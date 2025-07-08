@@ -15,7 +15,7 @@ root_dir=$(pwd)
 do_build() {
     cd build
     cmake ..
-    make hlc -j $(nproc)
+    make -j $(nproc)
 }
 
 do_ut() {
