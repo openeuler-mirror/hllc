@@ -19,7 +19,9 @@ endfunction()
 
 if(MAKE_GTEST)
     download_gtest()
-    add_subdirectory(third_party/gtest/googletest-release-1.12.1)
+    add_subdirectory(
+        ${PROJECT_SOURCE_PATH}/third_party/gtest/googletest-release-1.12.1
+        ${PROJECT_SOURCE_PATH}/build/gtest)
 endif()
 
 
@@ -38,6 +40,7 @@ file(GLOB src
 )
 
 include_directories(
+    ${PROJECT_SOURCE_PATH}/third_party/gtest/googletest-release-1.12.1/googletest/include/
     ${PROJECT_SOURCE_PATH}/include/
     ${PROJECT_SOURCE_PATH}/src/infra/cli/
     ${PROJECT_SOURCE_PATH}/src/infra/common/
@@ -48,6 +51,10 @@ include_directories(
 )
 
 add_executable(hlc_test ${src})
+
+target_link_directories(hlc_test PRIVATE
+    ${PROJECT_SOURCE_PATH}/build/lib
+)
 
 target_link_libraries(hlc_test PRIVATE
     gtest

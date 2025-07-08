@@ -2,7 +2,7 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
  */
  
-#include <gtest/gtest.h>
+#include "gtest/gtest.h"
 #include "common.h"
 #include "hlc.h"
 
