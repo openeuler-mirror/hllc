@@ -4,9 +4,9 @@
 #-----------------------------------------------------------------------------------
 set -e
 
-rm -rf build
 mkdir -p build
 mkdir -p output
+mkdir -p third_party/gtest/
 
 type=$1
 
@@ -20,7 +20,7 @@ do_build() {
 
 do_ut() {
     MAKE_GTEST=0
-    if [ ! -f "/usr/local/lib64/libgtest.a" ]; then
+    if [ ! -f "third_party/gtest/googletest.tar.gz" ]; then
         MAKE_GTEST=1
         mkdir -p ${root_dir}/third_party/gtest
     fi
@@ -29,7 +29,6 @@ do_ut() {
     cmake .. -DUT=1 -DMAKE_GTEST=${MAKE_GTEST}
     if [ ${MAKE_GTEST} -eq 1 ]; then
         make gtest -j $(nproc)
-        make install
     fi
     make hlc -j $(nproc)
     make hlc_test -j $(nproc)
