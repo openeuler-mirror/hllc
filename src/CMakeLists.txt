@@ -21,5 +21,3 @@ include_directories(
 
 # 添加共享库
 add_library(hlc SHARED ${src})
-
-add_subdirectory(hlcperf)
