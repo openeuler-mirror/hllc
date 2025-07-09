@@ -1,3 +1,7 @@
+set(EXECUTABLE_OUTPUT_PATH ${CMAKE_BINARY_DIR}/my_pkg_root/bin)
+set(LIBRARY_OUTPUT_PATH ${CMAKE_BINARY_DIR}/my_pkg_root/lib)
+
+
 file(GLOB src
     ${CMAKE_CURRENT_SOURCE_DIR}/infra/*/*.c
     ${CMAKE_CURRENT_SOURCE_DIR}/mpa/*.c
@@ -17,4 +21,3 @@ include_directories(
 
 # 添加共享库
 add_library(hlc SHARED ${src})
-set_target_properties(hlc PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${PROJECT_SOURCE_PATH}/output/lib)
