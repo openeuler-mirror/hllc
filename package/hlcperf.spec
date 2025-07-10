@@ -1,0 +1,36 @@
+%define name hlcperf
+%define version 1.0.0
+%define _topdir %(echo $PWD)/..
+%define hlcperfbuilddir %{_builddir}/%{name}-%{version}
+%define hlcperfinstalldir /opt
+
+Name:           %{name}
+Version:        %{version}
+Release:        1%{?dist}
+Summary:        HLC funtion
+Autoreq:        no
+License:        GPL
+Source0:        hlcperf_rpm.tar.gz
+
+%description
+hlcperf interface functions hlcperf rpm
+
+%global debug_package %{nil}
+
+%prep
+%setup -a 0 -c -q
+
+%build
+
+%install
+mkdir -p %buildroot%{hlcperfinstalldir}/hlc
+cp -rf %{hlcperfbuilddir}/hlcperf_rpm/bin %buildroot%{hlcperfinstalldir}/hlc
+
+%post
+chmod 550 %{hlcperfinstalldir}/hlc/bin/hlcperf
+
+%files
+%defattr(-,root,root)
+%{hlcperfinstalldir}/hlc
+
+%changelog
