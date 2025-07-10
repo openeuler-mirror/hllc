@@ -25,10 +25,14 @@ HLC interface functions hlc rpm
 %install
 mkdir -p %buildroot%{hlcinstalldir}/hlc
 cp -rf %{hlcbuilddir}/hlc_rpm/lib %buildroot%{hlcinstalldir}/hlc
+cp -rf %{hlcbuilddir}/hlc_rpm/conf %buildroot%{hlcinstalldir}/hlc
+
+%post
+chmod 644 %{hlcinstalldir}/hlc/lib/libhlc.so
+chmod 640 %{hlcinstalldir}/hlc/conf/hlc_config.json
 
 %files
 %defattr(-,root,root)
 %{hlcinstalldir}/hlc
 
 %changelog
-
