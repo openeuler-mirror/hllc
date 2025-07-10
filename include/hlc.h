@@ -7,8 +7,12 @@
 
 #ifdef __cplusplus
 extern "C" {
-    // 对外接口头文件
-    int HlcInit(int flag);
+#endif
+ 
+// 对外接口头文件
+int HlcInit(int flag);
+ 
+#ifdef __cplusplus
 }
 #endif
 #endif // HLC_H_

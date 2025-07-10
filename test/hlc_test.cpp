@@ -6,7 +6,6 @@
 #include "common.h"
 #include "hlc.h"
 
-
 TEST(HLC_TEST, TEST_1_1) {
     EXPECT_EQ(7 * 6, 42);
     HlcInit(1);

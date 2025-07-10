@@ -31,29 +31,37 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fprofile-arcs -ftest-coverage")
 # 链接选项
 set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -lgcov")
 
-file(GLOB src
+# 递归查找所有源文件
+file(GLOB_RECURSE src
     ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp
-    ${PROJECT_SOURCE_PATH}/src/infra/*/*.c
-    ${PROJECT_SOURCE_PATH}/src/mpa/*.c
-    ${PROJECT_SOURCE_PATH}/src/shm/*.c
-    ${PROJECT_SOURCE_PATH}/src/ubr/*.c
+    ${PROJECT_SOURCE_PATH}/src/*.c
 )
 
-include_directories(
-    ${PROJECT_SOURCE_PATH}/third_party/gtest/googletest-release-1.12.1/googletest/include/
-    ${PROJECT_SOURCE_PATH}/include/
-    ${PROJECT_SOURCE_PATH}/src/infra/cli/
-    ${PROJECT_SOURCE_PATH}/src/infra/common/
-    ${PROJECT_SOURCE_PATH}/src/infra/log/
-    ${PROJECT_SOURCE_PATH}/src/mpa
-    ${PROJECT_SOURCE_PATH}/src/shm
-    ${PROJECT_SOURCE_PATH}/src/ubr
+# 递归查找所有头文件
+file(GLOB_RECURSE HEADERS
+    ${CMAKE_CURRENT_SOURCE_DIR}/*.h
+    ${PROJECT_SOURCE_PATH}/third_party/gtest/usr/local/include/*.h
+    ${PROJECT_SOURCE_PATH}/include/*.h
+    ${PROJECT_SOURCE_PATH}/src/*.h
 )
+
+# 提取头文件所在的目录
+set(HEADER_DIRS)
+foreach(HEADER_FILE ${HEADERS})
+    get_filename_component(HEADER_DIR ${HEADER_FILE} DIRECTORY)
+    list(APPEND HEADER_DIRS ${HEADER_DIR})
+endforeach()
+
+# 去重
+list(REMOVE_DUPLICATES HEADER_DIRS)
+
+# 添加头文件路径到 include_directories
+include_directories(${HEADER_DIRS})
 
 add_executable(hlc_test ${src})
 
 target_link_directories(hlc_test PRIVATE
-    ${PROJECT_SOURCE_PATH}/build/lib
+    ${PROJECT_SOURCE_PATH}/third_party/gtest/usr/local/lib64
 )
 
 target_link_libraries(hlc_test PRIVATE
