@@ -59,4 +59,3 @@ target_link_directories(hlc_test PRIVATE
 target_link_libraries(hlc_test PRIVATE
     gtest
 )
-set_target_properties(hlc_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_PATH}/output/bin)
