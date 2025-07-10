@@ -1,7 +1,3 @@
-set(EXECUTABLE_OUTPUT_PATH ${CMAKE_BINARY_DIR}/my_pkg_root/bin)
-set(LIBRARY_OUTPUT_PATH ${CMAKE_BINARY_DIR}/my_pkg_root/lib)
-
-
 file(GLOB src
     ${CMAKE_CURRENT_SOURCE_DIR}/infra/*/*.c
     ${CMAKE_CURRENT_SOURCE_DIR}/mpa/*.c
