@@ -11,6 +11,7 @@ extern "C" {
  
 // 对外接口头文件
 int HlcInit(int flag);
+void HlcFini();
  
 #ifdef __cplusplus
 }
