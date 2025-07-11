@@ -4,13 +4,15 @@
 #-----------------------------------------------------------------------------------
 set -e
 
-mkdir -p build
-mkdir -p output
-mkdir -p third_party/gtest/
-
 type=$1
 
+rm -rf build
+mkdir -p build
+mkdir -p output
+
 root_dir=$(pwd)
+gtest_dir=${root_dir}/third_party/gtest/
+mkdir -p ${gtest_dir}
 
 do_build() {
     cd build
@@ -20,19 +22,19 @@ do_build() {
 
 do_ut() {
     MAKE_GTEST=0
-    if [ ! -f "third_party/gtest/googletest.tar.gz" ]; then
+    if [ -z "$(ls -A ${gtest_dir})" ]; then
         MAKE_GTEST=1
-        mkdir -p ${root_dir}/third_party/gtest
     fi
 
     cd ${root_dir}/build
     cmake .. -DUT=1 -DMAKE_GTEST=${MAKE_GTEST}
     if [ ${MAKE_GTEST} -eq 1 ]; then
         make gtest -j $(nproc)
+        make install DESTDIR=${gtest_dir}
     fi
-    make hlc -j $(nproc)
-    make hlc_test -j $(nproc)
+    make -j $(nproc)
     cd ${root_dir}
+
     ./build/my_pkg_root/bin/hlc_test --gtest_output=xml:test_detail.xml
 
     lcov -c -d . -o hlc.info --rc lcov_branch_coverage=1
