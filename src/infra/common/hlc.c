@@ -15,9 +15,15 @@ int HlcInit(int flag)
     if (flag == 1) {
         printf("test\n");
     }
-    LogInit();
+    SyslogInit();
     ShmMgrInit();
     UbrMgrInit();
     SocketMgrInit();
     return HLC_OK;
 }
+
+void HlcFini()
+{
+    SyslogFini();
+}
+

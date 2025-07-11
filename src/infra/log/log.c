@@ -2,13 +2,15 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
  */
 
-#include <stdio.h>
-#include "common.h"
+#include <syslog.h>
 #include "log.h"
 
-
-RETURN_CODE LogInit()
+void SyslogInit()
 {
-    printf("log init success\n");
-    return HLC_OK;
+    openlog("HLC", LOG_CONS | LOG_NDELAY | LOG_PID, LOG_USER);
+}
+ 
+void SyslogFini()
+{
+    closelog();
 }
