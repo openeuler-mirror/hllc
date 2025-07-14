@@ -40,7 +40,6 @@ file(GLOB_RECURSE src
 # 递归查找所有头文件
 file(GLOB_RECURSE HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/*.h
-    ${PROJECT_SOURCE_PATH}/third_party/gtest/usr/local/include/*.h
     ${PROJECT_SOURCE_PATH}/include/*.h
     ${PROJECT_SOURCE_PATH}/src/*.h
 )
@@ -56,7 +55,9 @@ endforeach()
 list(REMOVE_DUPLICATES HEADER_DIRS)
 
 # 添加头文件路径到 include_directories
-include_directories(${HEADER_DIRS})
+include_directories(${HEADER_DIRS}
+    ${PROJECT_SOURCE_PATH}/third_party/gtest/usr/local/include/
+)
 
 add_executable(hlc_test ${src})
 
