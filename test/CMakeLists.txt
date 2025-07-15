@@ -17,7 +17,7 @@ function(download_gtest)
     endif()
 endfunction()
 
-if(MAKE_GTEST)
+if(NOT EXISTS ${PROJECT_SOURCE_PATH}/third_party/gtest/googletest.tar.gz)
     download_gtest()
     add_subdirectory(
         ${PROJECT_SOURCE_PATH}/third_party/gtest/googletest-release-1.12.1
@@ -58,15 +58,18 @@ list(REMOVE_DUPLICATES HEADER_DIRS)
 # 添加头文件路径到 include_directories
 include_directories(${HEADER_DIRS}
     ${PROJECT_SOURCE_PATH}/third_party/gtest/usr/local/include/
+    ${PROJECT_SOURCE_PATH}/third_party/zlog/include/
 )
 
 add_executable(hlc_test ${src})
 
 target_link_directories(hlc_test PRIVATE
     ${PROJECT_SOURCE_PATH}/third_party/gtest/usr/local/lib64
+    ${PROJECT_SOURCE_PATH}/build/my_pkg_root/lib
 )
 
 target_link_libraries(hlc_test PRIVATE
     ${COMMON_LIBS}
     gtest
+    hlc
 )
