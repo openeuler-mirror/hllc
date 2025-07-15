@@ -8,6 +8,10 @@
 // c++
 #include <map>
 
+#ifndef UNREFERENCE_PARAM
+#define UNREFERENCE_PARAM(x) ((void)(x))
+#endif
+
 #define ADDR(CLASS_NAME, MEMBER_NAME) (&CLASS_NAME::MEMBER_NAME)
 
 /**********************************************************

@@ -24,6 +24,7 @@ if(MAKE_GTEST)
         ${PROJECT_SOURCE_PATH}/build/gtest)
 endif()
 
+set(COMMON_LIBS -lpthread -lrt)
 
 # 对 C 和 C++ 代码均生效
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fprofile-arcs -ftest-coverage")
@@ -66,5 +67,6 @@ target_link_directories(hlc_test PRIVATE
 )
 
 target_link_libraries(hlc_test PRIVATE
+    ${COMMON_LIBS}
     gtest
 )

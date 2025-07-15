@@ -1,3 +1,4 @@
+set(COMMON_LIBS -lpthread -lrt)
 # 递归查找所有源文件
 file(GLOB_RECURSE src
     ${CMAKE_CURRENT_SOURCE_DIR}/*.c
@@ -24,3 +25,5 @@ include_directories(${HEADER_DIRS})
 
 # 添加共享库
 add_library(hlc SHARED ${src})
+
+target_link_libraries(hlc PRIVATE ${COMMON_LIBS})
