@@ -7,6 +7,15 @@ set(CMAKE_C_STANDARD 11)
 set(PROJECT_SOURCE_PATH ${CMAKE_SOURCE_DIR})
 set(EXECUTABLE_OUTPUT_PATH ${CMAKE_BINARY_DIR}/my_pkg_root/bin)
 set(LIBRARY_OUTPUT_PATH ${CMAKE_BINARY_DIR}/my_pkg_root/lib)
+set(RACK_MEM_INCLUDE_PATH ${PROJECT_SOURCE_PATH}/third_party/rack_mem)
+set(RACK_MEM_STUB_LIB_PATH ${CMAKE_BINARY_DIR}/my_pkg_root/stub)
+set(COMMON_LIBS
+    memfabric_client # rack_mem_lib
+    -lpthread # pthead
+    -lrt # ipc shm
+)
+
+add_subdirectory(third_party/rack_mem) # 编译libmemfabric_client.so
 
 add_subdirectory(src)
 add_subdirectory(util)
