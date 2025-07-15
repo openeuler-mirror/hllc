@@ -6,7 +6,6 @@
 #include "common.h"
 #include "shm_mgr.h"
 
-
 RETURN_CODE ShmMgrInit()
 {
     printf("shm mgr init success\n");
