@@ -12,26 +12,41 @@ mkdir -p output
 
 root_dir=$(pwd)
 gtest_dir=${root_dir}/third_party/gtest/
+zlog_dir=${root_dir}/third_party/zlog/
 mkdir -p ${gtest_dir}
+mkdir -p ${zlog_dir}
+
+make_zlog() {
+    if [[ ! -e "${zlog_dir}/include" ]]; then
+        cd ${zlog_dir}/zlog-1.2.18
+        make -j $(nproc)
+        unset LIBRARY_PATH
+        make PREFIX=${zlog_dir} install
+        cd -
+    fi
+}
+
+make_gtest() {
+    if [[ ! -e "${gtest_dir}/usr" ]]; then
+        make gtest -j $(nproc)
+        make install DESTDIR=${gtest_dir}
+    fi
+}
 
 do_build() {
     cd build
     cmake ..
+
+    make_zlog
     make -j $(nproc)
 }
 
 do_ut() {
-    MAKE_GTEST=0
-    if [ -z "$(ls -A ${gtest_dir})" ]; then
-        MAKE_GTEST=1
-    fi
+    cd build
+    cmake .. -DUT=1
 
-    cd ${root_dir}/build
-    cmake .. -DUT=1 -DMAKE_GTEST=${MAKE_GTEST}
-    if [ ${MAKE_GTEST} -eq 1 ]; then
-        make gtest -j $(nproc)
-        make install DESTDIR=${gtest_dir}
-    fi
+    make_zlog
+    make_gtest
     make -j $(nproc)
     cd ${root_dir}
 

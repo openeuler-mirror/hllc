@@ -12,11 +12,15 @@
 
 int HlcInit()
 {
-    SyslogInit();
+    if (HlcLogInit() != HLC_OK) {
+        HLC_SYS_LOG_ERROR("Hlc log init failed.");
+        return HLC_ERR;
+    }
 
     int ret = TimerInit();
     if (UNLIKELY(ret != HLC_OK)) {
         fprintf(stderr, "Failed to init timer module. ret(%d)\n", ret);
+        HlcLogFini();
         return HLC_ERR;
     }
     ShmMgrInit();
@@ -28,6 +32,6 @@ int HlcInit()
 
 void HlcFini()
 {
-    SyslogFini();
+    HlcLogFini();
 }
 
