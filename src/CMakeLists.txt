@@ -21,9 +21,48 @@ if(NOT EXISTS ${PROJECT_SOURCE_PATH}/third_party/zlog/zlog.tar.gz)
     download_zlog()
 endif()
 
+function(download_securec)
+    set(SECUREC_DOWNLOAD_DIR ${PROJECT_SOURCE_PATH}/third_party/)
+    set(SECUREC_URL ssh://git@codehub-dg-y.huawei.com:2222/hwsecurec_group/huawei_secure_c.git)
+    execute_process(COMMAND git clone ${SECUREC_URL} securec
+                    WORKING_DIRECTORY ${SECUREC_DOWNLOAD_DIR}
+                    RESULT_VARIABLE retcode)
+    if(NOT retcode EQUAL 0)
+        message(FATAL_ERROR "Failed to download securec, code:${retcode}")
+    endif()
+endfunction()
+ 
+if(NOT EXISTS ${PROJECT_SOURCE_PATH}/third_party/securec/)
+    download_securec()
+endif()
+
+function(download_cjson)
+    set(CJSON_DOWNLOAD_DIR ${PROJECT_SOURCE_PATH}/third_party/cjson)
+    set(CJSON_URL https://cmc.cloudartifact.szv.dragon.tools.huawei.com/artifactory/opensource_general/cJSON/1.7.18/package/cJSON-1.7.18.tar.gz)
+    execute_process(COMMAND wget -q --no-check-certificate
+                    -O "${CJSON_DOWNLOAD_DIR}/cjson.tar.gz"
+                    ${CJSON_URL}
+                    RESULT_VARIABLE retcode)
+    if(NOT retcode EQUAL 0)
+        message(FATAL_ERROR "Failed to download cjson, code:${retcode}")
+    endif()
+ 
+    execute_process(COMMAND tar -zxvf "${CJSON_DOWNLOAD_DIR}/cjson.tar.gz"
+                    WORKING_DIRECTORY ${CJSON_DOWNLOAD_DIR}
+                    RESULT_VARIABLE retcode)
+    if(NOT retcode EQUAL 0)
+        message(FATAL_ERROR "Failed to extract cjson, code:${retcode}")
+    endif()
+endfunction()
+ 
+if(NOT EXISTS ${PROJECT_SOURCE_PATH}/third_party/cjson/cjson.tar.gz)
+    download_cjson()
+endif()
+
 # 递归查找所有源文件
 file(GLOB_RECURSE src
     ${CMAKE_CURRENT_SOURCE_DIR}/*.c
+    ${PROJECT_SOURCE_PATH}/third_party/cjson/cJSON-1.7.18/cJSON.c
 )
 
 # 递归查找所有头文件
@@ -31,6 +70,8 @@ file(GLOB_RECURSE HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/*.h
     ${PROJECT_SOURCE_PATH}/include/*.h
     ${RACK_MEM_INCLUDE_PATH}/*.h
+    ${PROJECT_SOURCE_PATH}/third_party/securec/include/securec.h
+    ${PROJECT_SOURCE_PATH}/third_party/cjson/cJSON-1.7.18/cJSON.h
 )
 
 # 提取头文件所在的目录
@@ -54,9 +95,11 @@ add_library(hlc SHARED ${src})
 target_link_directories(hlc PRIVATE
     ${PROJECT_SOURCE_PATH}/third_party/zlog/lib
     ${RACK_MEM_STUB_LIB_PATH}
+    ${PROJECT_SOURCE_PATH}/third_party/securec/lib
 )
 
 target_link_libraries(hlc PRIVATE
     ${COMMON_LIBS}
     libzlog.a
+    libsecurec.so
 )
