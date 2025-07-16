@@ -12,6 +12,7 @@
 #include <unistd.h>
 #include <stdatomic.h>
 #include "common.h"
+#include "log.h"
 #include "timer_mgr.h"
 
 int32_t g_epollFd = -1;
@@ -24,7 +25,7 @@ uint32_t TimerInit(void)
 
     g_epollFd = epoll_create1(0);
     if (UNLIKELY(g_epollFd == -1)) {
-        fprintf(stderr, "Failed to create epoll. errno :%d\n", errno);
+        HLC_LOG_ERROR("Failed to create epoll. errno=%d", errno);
         return HLC_ERR;
     }
     pthread_t timerExecutorThread;
@@ -39,7 +40,7 @@ uint32_t TimerInit(void)
     if (UNLIKELY(ret != 0)) {
         close(g_epollFd);
         g_epollFd = -1;
-        fprintf(stderr, "Failed to set thread affinity when init. errno(%d)\n", errno);
+        HLC_LOG_ERROR("Failed to set thread affinity when init. errno=%d", errno);
         return HLC_ERR;
     }
 
@@ -47,7 +48,7 @@ uint32_t TimerInit(void)
     if (UNLIKELY(ret != 0)) {
         close(g_epollFd);
         g_epollFd = -1;
-        fprintf(stderr, "Failed to set thread detach status when init. errno(%d)\n", errno);
+        HLC_LOG_ERROR("Failed to set thread detach status when init. errno=%d", errno);
         return HLC_ERR;
     }
 
@@ -55,7 +56,7 @@ uint32_t TimerInit(void)
     if (UNLIKELY(err != 0)) {
         close(g_epollFd);
         g_epollFd = -1;
-        fprintf(stderr, "Failed to create thread err:%d\n", err);
+        HLC_LOG_ERROR("Failed to create thread err=%d", err);
         return HLC_ERR;
     }
 
@@ -70,10 +71,10 @@ void *TimerEpoll(void *args)
         int32_t readyNum = epoll_wait(g_epollFd, readyEvents, MAX_TIMER, -1);
         if (UNLIKELY(readyNum == -1)) {
             if (LIKELY(errno == EINTR)) {
-                fprintf(stderr, "Epoll wait was interrupted. errno(%d)\n", errno);
+                HLC_LOG_ERROR("Epoll wait was interrupted. errno=%d", errno);
                 continue;
             }
-            fprintf(stderr, "Epoll wait internal error. errno(%d)\n", errno);
+            HLC_LOG_ERROR("Epoll wait internal error. errno=%d", errno);
             break;
         }
 
@@ -81,7 +82,7 @@ void *TimerEpoll(void *args)
             struct epoll_event *event = &readyEvents[i];
             int32_t timerFd = event->data.fd;
             if (TimerFdCtxValidate(timerFd) != HLC_OK) {
-                fprintf(stderr, "Timer ctx is not valid\n", timerFd);
+                HLC_LOG_ERROR("Timer ctx is not valid", timerFd);
                 continue;
             }
             pthread_attr_t attr;
@@ -92,17 +93,17 @@ void *TimerEpoll(void *args)
 
             error_t err = pthread_attr_setaffinity_np(&attr, sizeof(cpu_set_t), &cpuset);
             if (err != 0) {
-                fprintf(stderr, "Failed to set thread affinity when executing callback. errno(%d)\n", err);
+                HLC_LOG_ERROR("Failed to set thread affinity when executing callback. errno=%d", err);
             }
             err = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
             if (err != 0) {
-                fprintf(stderr, "Failed to set thread detach status when executing callback\n");
+                HLC_LOG_ERROR("Failed to set thread detach status when executing callback");
             }
 
             pthread_t cbThread;
             err = pthread_create(&cbThread, &attr, g_fdStatusMap[timerFd].cb, g_fdStatusMap[timerFd].args);
             if (err != 0) {
-                fprintf(stderr, "Failed to create thread while executing callback due to errno(%d).\n", err);
+                HLC_LOG_ERROR("Failed to create thread while executing callback due to errno=%d.", err);
                 DestroyCtxFromEpoll(timerFd);
                 continue;
             }
@@ -115,7 +116,7 @@ void *TimerEpoll(void *args)
 void DestroyCtxFromEpoll(uint32_t fd)
 {
     if (epoll_ctl(g_epollFd, EPOLL_CTL_DEL, fd, NULL) != 0) {
-        fprintf(stderr, "Failed to delete the timer fd(%d) with errno(%d).\n", fd, errno);
+        HLC_LOG_ERROR("Failed to delete the timer fd=%d with errno=%d.", fd, errno);
     }
     
     CloseTimerFd(fd);
@@ -125,13 +126,13 @@ void DestroyCtxFromEpoll(uint32_t fd)
 uint32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args)
 {
     if (g_epollFd == -1) {
-        fprintf(stderr, "Timer epoll encountered internal error, now re-init.\n");
+        HLC_LOG_ERROR("Timer epoll encountered internal error, now re-init.");
         return HLC_ERR;
     }
 
     int timerFd = timerfd_create(CLOCK_MONOTONIC, 0);
     if (UNLIKELY(timerFd >= MAX_FD || timerFd == -1)) {
-        fprintf(stderr, "Failed to create timerfd(%d). errno(%d)\n", timerFd, errno);
+        HLC_LOG_ERROR("Failed to create timerfd=%d. errno=%d", timerFd, errno);
         return HLC_ERR;
     }
 
@@ -148,7 +149,7 @@ uint32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *ar
     int ret = epoll_ctl(g_epollFd, EPOLL_CTL_ADD, timerFd, &event);
     if (UNLIKELY(ret != 0)) {
         CloseTimerFd(timerFd);
-        fprintf(stderr, "Failed to add event to epoll. errno: %d\n", errno);
+        HLC_LOG_ERROR("Failed to add event to epoll. errno=%d", errno);
         return HLC_ERR;
     }
 
@@ -157,11 +158,11 @@ uint32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *ar
     ret = timerfd_settime(timerFd, 0, time, NULL);
     if (UNLIKELY(ret != 0)) {
         if (epoll_ctl(g_epollFd, EPOLL_CTL_DEL, timerFd, NULL) != 0) {
-            fprintf(stderr, "Failed to delete the timer fd(%d) with errno(%d).\n", timerFd, errno);
+            HLC_LOG_ERROR("Failed to delete the timer fd=%d with errno=%d.", timerFd, errno);
         }
         CloseTimerFd(timerFd);
         atomic_fetch_sub(&g_totalTimerNum, 1);
-        fprintf(stderr, "Failed to set timer\n");
+        HLC_LOG_ERROR("Failed to set timer");
         return HLC_ERR;
     }
 
@@ -180,7 +181,7 @@ void CloseTimerFd(uint32_t fd)
     g_fdStatusMap[fd].status = 0;
     g_fdStatusMap[fd].fd = 0;
     if (close(fd) != 0) {
-        fprintf(stderr, "Failed to close timer fd(%d), errno(%d).\n", fd, errno);
+        HLC_LOG_ERROR("Failed to close timer fd=%d, errno=%d.", fd, errno);
         return;
     }
 }
@@ -188,15 +189,15 @@ void CloseTimerFd(uint32_t fd)
 uint32_t TimerFdCtxValidate(uint32_t fd)
 {
     if (fd >= MAX_FD) {
-        fprintf(stderr, "TimerFd(%d) is out of range(%d)\n", fd, MAX_FD);
+        HLC_LOG_ERROR("TimerFd=%d is out of range=%d.", fd, MAX_FD);
         return HLC_ERR;
     }
     if (g_fdStatusMap[fd].status != 1) {
-        fprintf(stderr, "TimerFd(%d) has wrong status(%d)\n", fd, g_fdStatusMap[fd].status);
+        HLC_LOG_ERROR("TimerFd=%d has wrong status=%d.", fd, g_fdStatusMap[fd].status);
         return HLC_ERR;
     }
     if (g_fdStatusMap[fd].cb == NULL) {
-        fprintf(stderr, "The callback is not set\n");
+        HLC_LOG_ERROR("The callback is not set.");
         return HLC_ERR;
     }
 
