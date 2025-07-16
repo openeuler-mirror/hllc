@@ -19,7 +19,7 @@ int HlcInit()
 
     int ret = TimerInit();
     if (UNLIKELY(ret != HLC_OK)) {
-        fprintf(stderr, "Failed to init timer module. ret(%d)\n", ret);
+        HLC_LOG_ERROR("Failed to init timer module. ret=%d", ret);
         HlcLogFini();
         return HLC_ERR;
     }
