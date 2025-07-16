@@ -13,8 +13,11 @@ mkdir -p output
 root_dir=$(pwd)
 gtest_dir=${root_dir}/third_party/gtest/
 zlog_dir=${root_dir}/third_party/zlog/
+securec_dir=${root_dir}/third_party/securec/
+cjson_dir=${root_dir}/third_party/cjson/
 mkdir -p ${gtest_dir}
 mkdir -p ${zlog_dir}
+mkdir -p ${cjson_dir}
 
 make_zlog() {
     if [[ ! -e "${zlog_dir}/include" ]]; then
@@ -33,11 +36,27 @@ make_gtest() {
     fi
 }
 
+make_securec() {
+    if [[ ! -e "${securec_dir}/lib" ]]; then
+        cd ${securec_dir}/src
+        make
+        cd -
+    fi
+}
+
+make_env() {
+    make_zlog
+    make_securec
+    if [ "$1" == "ut" ] ; then
+        make_gtest
+    fi
+}
+
 do_build() {
     cd build
     cmake ..
 
-    make_zlog
+    make_env
     make -j $(nproc)
 }
 
@@ -45,11 +64,10 @@ do_ut() {
     cd build
     cmake .. -DUT=1
 
-    make_zlog
-    make_gtest
+    make_env "ut"
     make -j $(nproc)
-    cd ${root_dir}
 
+    cd ${root_dir}
     ./build/my_pkg_root/bin/hlc_test --gtest_output=xml:test_detail.xml
 
     lcov -c -d . -o hlc.info --rc lcov_branch_coverage=1
@@ -58,6 +76,7 @@ do_ut() {
     lcov --remove hlc.info "${root_dir}/test/*" -o hlc.info --rc lcov_branch_coverage=1
     lcov --remove hlc.info "*/12.3.0/*" -o hlc.info --rc lcov_branch_coverage=1
     lcov --remove hlc.info "*/gtest/*" -o hlc.info --rc lcov_branch_coverage=1
+    lcov --remove hlc.info "*/cjson/*" -o hlc.info --rc lcov_branch_coverage=1
     genhtml --branch-coverage -o result hlc.info --show-details
 }
 
