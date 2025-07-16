@@ -24,8 +24,6 @@ if(NOT EXISTS ${PROJECT_SOURCE_PATH}/third_party/gtest/googletest.tar.gz)
         ${PROJECT_SOURCE_PATH}/build/gtest)
 endif()
 
-set(COMMON_LIBS -lpthread -lrt)
-
 # 对 C 和 C++ 代码均生效
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fprofile-arcs -ftest-coverage")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fprofile-arcs -ftest-coverage")
@@ -43,6 +41,7 @@ file(GLOB_RECURSE HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/*.h
     ${PROJECT_SOURCE_PATH}/include/*.h
     ${PROJECT_SOURCE_PATH}/src/*.h
+    ${RACK_MEM_INCLUDE_PATH}/*.h
 )
 
 # 提取头文件所在的目录
@@ -66,6 +65,7 @@ add_executable(hlc_test ${src})
 target_link_directories(hlc_test PRIVATE
     ${PROJECT_SOURCE_PATH}/third_party/gtest/usr/local/lib64
     ${PROJECT_SOURCE_PATH}/build/my_pkg_root/lib
+    ${RACK_MEM_STUB_LIB_PATH}
 )
 
 target_link_libraries(hlc_test PRIVATE

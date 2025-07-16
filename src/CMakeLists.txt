@@ -1,5 +1,3 @@
-set(COMMON_LIBS -lpthread -lrt)
-
 function(download_zlog)
     set(ZLOG_DOWNLOAD_DIR ${PROJECT_SOURCE_PATH}/third_party/zlog)
     set(ZLOG_URL https://cmc.cloudartifact.szv.dragon.tools.huawei.com/artifactory/opensource_general/zlog/1.2.18/package/zlog-1.2.18.tar.gz)
@@ -10,7 +8,7 @@ function(download_zlog)
     if(NOT retcode EQUAL 0)
         message(FATAL_ERROR "Failed to download zlog, code:${retcode}")
     endif()
- 
+
     execute_process(COMMAND tar -zxvf "${ZLOG_DOWNLOAD_DIR}/zlog.tar.gz"
                     WORKING_DIRECTORY ${ZLOG_DOWNLOAD_DIR}
                     RESULT_VARIABLE retcode)
@@ -18,7 +16,7 @@ function(download_zlog)
         message(FATAL_ERROR "Failed to extract zlog, code:${retcode}")
     endif()
 endfunction()
- 
+
 if(NOT EXISTS ${PROJECT_SOURCE_PATH}/third_party/zlog/zlog.tar.gz)
     download_zlog()
 endif()
@@ -32,6 +30,7 @@ file(GLOB_RECURSE src
 file(GLOB_RECURSE HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/*.h
     ${PROJECT_SOURCE_PATH}/include/*.h
+    ${RACK_MEM_INCLUDE_PATH}/*.h
 )
 
 # 提取头文件所在的目录
@@ -54,8 +53,9 @@ add_library(hlc SHARED ${src})
 
 target_link_directories(hlc PRIVATE
     ${PROJECT_SOURCE_PATH}/third_party/zlog/lib
+    ${RACK_MEM_STUB_LIB_PATH}
 )
- 
+
 target_link_libraries(hlc PRIVATE
     ${COMMON_LIBS}
     libzlog.a
