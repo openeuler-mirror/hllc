@@ -1,2 +1,25 @@
 {
+    "infra": {
+        "latency_stat_switch": 0,
+        "hlc_log_level": 1,
+        "stat_printf_switch": 0,
+        "stat_printf_cycle": 5
+    },
+    "mpa": {
+        "hlc_min_port": 50000,
+        "hlc_max_port": 51023,
+        "send_timeout_ns": -1,
+        "recv_timeout_ns": -1,
+        "ip": "127.0.0.1/24"
+    },
+    "ubr": {
+        "data_queue_size": 2,
+        "tail_update_after_read": 8,
+        "flying_io_timeout":2,
+        "connect_timeout":500,
+        "disconnect_timeout": 500,
+        "ubr_max_managed_num": 1000,
+        "ubr_max_listener_num": 16,
+        "server_port_max_connect_num": 16
+    }
 }

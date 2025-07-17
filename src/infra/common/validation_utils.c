@@ -1,0 +1,114 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+ */
+#include "validation_utils.h"
+
+static RETURN_CODE IsValidPart(const char *part)
+{
+    if (*part == '\0') {
+        return HLC_ERR;
+    }
+    for (const char *p = part; *p; p++) {
+        if (!isdigit(*p)) {
+            return HLC_ERR;
+        }
+    }
+    if (strlen(part) > 1 && part[0] == '0') {
+        return HLC_ERR;
+    }
+    int num = atoi(part);
+    if (num < 0 || num > IP_NUM_MAX) {
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+RETURN_CODE IsIpv4Str(const char *ip)
+{
+    if (ip == NULL || strlen(ip) == 0) {
+        return HLC_ERR;
+    }
+    char copy[IP_MAX_SIZE];
+    if (strncpy_s(copy, sizeof(copy), ip, sizeof(copy) - 1) != HLC_OK) {
+        HLC_LOG_ERROR("Error copying string.");
+        return HLC_ERR;
+    }
+
+    char *part = NULL;
+    char *context = NULL;
+    int partCount = 0;
+
+    part = strtok_r(copy, ".", &context);
+    while (part != NULL) {
+        partCount++;
+        if (partCount > MAX_IP_NUM || IsValidPart(part) != HLC_OK) {
+            return HLC_ERR;
+        }
+        part = strtok_r(NULL, ".", &context);
+    }
+    return (partCount == MAX_IP_NUM) ? HLC_OK : HLC_ERR;
+}
+
+RETURN_CODE IsMaskStr(const char *mask)
+{
+    if (mask == NULL || strlen(mask) == 0) {
+        return HLC_ERR;
+    }
+    char *endptr;
+    long maskNum = strtol(mask, &endptr, 10);
+
+    if (*endptr != '\0') {
+        return HLC_ERR;
+    }
+
+    if (maskNum < 0 || maskNum > IP_MASK_MAX_NUM) {
+        return HLC_ERR;
+    }
+
+    if (strlen(mask) > 1 && mask[0] == '0') {
+        return HLC_ERR;
+    }
+
+    return 0;
+}
+
+RETURN_CODE IsIpMaskStr(const char *ipMask)
+{
+    if (ipMask == NULL || strlen(ipMask) == 0) {
+        return HLC_ERR;
+    }
+    char *ip = NULL;
+    char *mask = NULL;
+    char *context = NULL;
+    
+    char temp[IP_MAX_SIZE];
+    size_t ipMaskLen = strlen(ipMask);
+    if (ipMaskLen >= IP_MAX_SIZE) {
+        return HLC_ERR;
+    }
+    if (strncpy_s(temp, IP_MAX_SIZE, ipMask, IP_MAX_SIZE - 1) != HLC_OK) {
+        HLC_LOG_ERROR("Error copying ipMask.");
+        return HLC_ERR;
+    }
+
+    ip = strtok_r(temp, "/", &context);
+    if (ip == NULL) {
+        return HLC_ERR;
+    }
+    mask = strtok_r(NULL, "/", &context);
+    if (mask == NULL || strtok_r(NULL, "/", &context) != NULL) {
+        return HLC_ERR;
+    }
+
+    if (IsMaskStr(mask) != HLC_OK) {
+        HLC_LOG_ERROR("Mask verification failed, check mask format.");
+        return HLC_ERR;
+    }
+
+    if (IsIpv4Str(ip) != HLC_OK) {
+        HLC_LOG_ERROR("Ipv4 verification failed, check Ipv4 format.");
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
