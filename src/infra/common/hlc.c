@@ -18,20 +18,22 @@ int HlcInit()
         return HLC_ERR;
     }
 
-    int ret = TimerInit();
-    if (UNLIKELY(ret != HLC_OK)) {
-        HLC_LOG_ERROR("Failed to init timer module. ret=%d", ret);
-        HlcLogFini();
-        return HLC_ERR;
-    }
-
     if (HlcConfigInit(HLC_CONFIG_PATH) != HLC_OK) {
         HLC_LOG_ERROR("Hlc config init failed.");
+        HlcLogFini();
         return HLC_ERR;
     }
     HLC_LOG_INFO("HLC config init success");
     SetLogLevel((HlcLogLevel)g_hlcConfig->hlcLogLevel); // 设置Hlc日志等级
-    
+
+    int ret = TimerInit();
+    if (UNLIKELY(ret != HLC_OK)) {
+        HLC_LOG_ERROR("Failed to init timer module. ret=%d", ret);
+        HlcConfigFini();
+        HlcLogFini();
+        return HLC_ERR;
+    }
+
     ShmMgrInit();
     UbrMgrInit();
     SocketMgrInit();

@@ -15,13 +15,14 @@
 #include "common.h"
 #include "log.h"
 #include "cJSON.h"
+#include "shm_def.h"
 
 #define HLC_CONFIG_PATH "/opt/hlc/conf/hlc_config.json"
 #define NO_LIMIT 0
 #define STAT_UP 1
 #define STAT_OFF 0
 #define STAT_MIN_CYCLE 1
-#define STAT_MAX_CYCLE 30
+#define STAT_MAX_CYCLE 300
 #define MIN_PORT 1025
 #define MAX_PORT 65535
 #define MIN_TIMEOUT (-1)
@@ -30,11 +31,14 @@
 #define DATA_QUEUE_MAX_SIZE 4
 #define UPDATE_TAIL_MIN_PRO 1
 #define UPDATE_TAIL_MAX_PRO 1024
+#define TIMER_MIN_INTERVAL 100
+#define TIMER_MAX_INTERVAL 10000
 #define IO_MIN_TIMEOUT 2
 #define IO_MAX_TIMEOUT 4
 #define LINK_MIN_TIMEOUT 500
 #define LINK_MAX_TIMEOUT 10300
 #define MAX_SOCKET_NUM 1024
+#define SERVER_PORT_MAX_CONNECT_NUM 16
 
 #ifdef __cplusplus
 extern "C"
@@ -53,11 +57,13 @@ typedef struct TagHlcConfig {
     uint32_t dataQueueSize;
     uint32_t updateTailReadData; // 更新tail读取数据个数
     uint32_t flyingIoTimeOut;
+    uint32_t eventQTimerInterval;
     uint32_t connectTimeout;
     uint32_t disconnectTimeout;
     uint32_t ubrMaxManagedNum;
     uint32_t ubrMaxListenerNum;
     uint32_t maxConnectNumServerPort;
+    uint32_t shmType; // shm类型 0: ub, 1:ipc, 其他是unsupport
     char ip[IP_MAX_SIZE];
 } HlcConfig;
 
@@ -101,6 +107,12 @@ RETURN_CODE HlcConfigLoad(const char *hlcConfigPath, cJSON **json);
  * @return 返回配置项结构体
  */
 RETURN_CODE HlcConfigParse(cJSON **json);
+
+/**
+ * @brief 主动释放申请的资源
+ * @details
+ */
+void HlcConfigFini();
 
 #ifdef __cplusplus
 }

@@ -9,7 +9,7 @@ HlcConfig* g_hlcConfig = NULL;
 static RETURN_CODE ValidateNumberRange(const char *key, const void *value, const int minValue, const int maxValue)
 {
     int number = *(const int*)value;
-    if (number < minValue || number > maxValue) {
+    if (minValue > maxValue || number < minValue || number > maxValue) {
         HLC_LOG_ERROR("Config item %s error, values range from %d to %d", key, minValue, maxValue);
         return HLC_ERR;
     }
@@ -26,11 +26,14 @@ static RETURN_CODE ValidateLogLevel(const char *key, const void *value, const in
     return HLC_OK;
 }
 
-static RETURN_CODE ValidatePort(const char *key, const void *value, const int minValue, const int maxValue)
+static RETURN_CODE ValidateConfig(const char *key)
 {
-    int maxPort = *(const int*)value;
-    if (maxPort < g_hlcConfig->hlcMinPort || maxPort > maxValue) {
-        HLC_LOG_ERROR("Config item %s error, values range from %d to %d", key, g_hlcConfig->hlcMinPort, maxValue);
+    if (strcmp(key, "hlc_max_port") == 0 && g_hlcConfig->hlcMinPort > g_hlcConfig->hlcMaxPort) {
+        HLC_LOG_ERROR("hlc_min_port less than hlc_max_port");
+        return HLC_ERR;
+    }
+    if (strcmp(key, "disconnect_timeout") == 0 && g_hlcConfig->eventQTimerInterval >= g_hlcConfig->disconnectTimeout) {
+        HLC_LOG_ERROR("event_queue_timer_interval less than or equal disconnect_timeout");
         return HLC_ERR;
     }
     return HLC_OK;
@@ -40,7 +43,18 @@ RETURN_CODE ValidateIpMask(const char *key, const void *value, const int minValu
 {
     const char *ipMask = (const char*)value;
     if (IsIpMaskStr(ipMask) != HLC_OK) {
+        HLC_LOG_ERROR("HLC config item %s validate error, checkout ip/mask format", key);
         return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+RETURN_CODE ValidateShmType(const char *key, const void *value, const int minValue, const int maxValue)
+{
+    const int shmType = *(const int*)value;
+    if (shmType != SHM_TYPE_UB && shmType != SHM_TYPE_IPC) {
+        HLC_LOG_WARN("HLC config item %s validate error, default 0", key);
+        g_hlcConfig->shmType = SHM_TYPE_UB;
     }
     return HLC_OK;
 }
@@ -91,8 +105,8 @@ static RETURN_CODE ProcessConfigItem(ConfigItem *item, cJSON **json)
         }
     }
 
-    if (item->validator && item->validator(item->key, item->configValue, item->minValue, item->maxValue) != HLC_OK) {
-        HLC_LOG_ERROR("HLC config item validate error=%s", item->key);
+    if ((item->validator && item->validator(item->key, item->configValue, item->minValue, item->maxValue) != HLC_OK) ||
+        ValidateConfig(item->key) != HLC_OK) {
         return HLC_ERR;
     }
 
@@ -112,7 +126,7 @@ RETURN_CODE HlcConfigParse(cJSON **json)
         {"hlc_min_port", "mpa", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->hlcMinPort, MIN_PORT, MAX_PORT, 0, ValidateNumberRange},
         {"hlc_max_port", "mpa", HLC_CONFIG_TYPE_UINT32,
-            &g_hlcConfig->hlcMaxPort, MIN_PORT, MAX_PORT, 0, ValidatePort},
+            &g_hlcConfig->hlcMaxPort, MIN_PORT, MAX_PORT, 0, ValidateNumberRange},
         {"send_timeout_ns", "mpa", HLC_CONFIG_TYPE_INT,
             &g_hlcConfig->sendTimeout, MIN_TIMEOUT, MAX_TIMEOUT, 0, ValidateNumberRange},
         {"recv_timeout_ns", "mpa", HLC_CONFIG_TYPE_INT,
@@ -124,6 +138,8 @@ RETURN_CODE HlcConfigParse(cJSON **json)
             &g_hlcConfig->updateTailReadData, UPDATE_TAIL_MIN_PRO, UPDATE_TAIL_MAX_PRO, 0, ValidateNumberRange},
         {"flying_io_timeout", "ubr", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->flyingIoTimeOut, IO_MIN_TIMEOUT, IO_MAX_TIMEOUT, 0, ValidateNumberRange},
+        {"event_queue_timer_interval", "ubr", HLC_CONFIG_TYPE_UINT32,
+            &g_hlcConfig->eventQTimerInterval, TIMER_MIN_INTERVAL, TIMER_MAX_INTERVAL, 0, ValidateNumberRange},
         {"connect_timeout", "ubr", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->connectTimeout, LINK_MIN_TIMEOUT, LINK_MAX_TIMEOUT, 0, ValidateNumberRange},
         {"disconnect_timeout", "ubr", HLC_CONFIG_TYPE_UINT32,
@@ -133,7 +149,8 @@ RETURN_CODE HlcConfigParse(cJSON **json)
         {"ubr_max_listener_num", "ubr", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->ubrMaxListenerNum, 0, MAX_SOCKET_NUM, 0, ValidateNumberRange},
         {"server_port_max_connect_num", "ubr", HLC_CONFIG_TYPE_UINT32,
-            &g_hlcConfig->maxConnectNumServerPort, 0, 0, 0, NULL},
+            &g_hlcConfig->maxConnectNumServerPort, 0, SERVER_PORT_MAX_CONNECT_NUM, 0, ValidateNumberRange},
+        {"shm_type", "shm", HLC_CONFIG_TYPE_INT, &g_hlcConfig->shmType, 0, 0, 0, ValidateShmType},
         {NULL}
     };
     for (ConfigItem* item = configItems; item->key != NULL; item++) {
@@ -229,4 +246,12 @@ RETURN_CODE HlcConfigInit(const char *hlcConfigPath)
     }
     cJSON_Delete(json);
     return HLC_OK;
+}
+
+void HlcConfigFini()
+{
+    if (g_hlcConfig != NULL) {
+        free(g_hlcConfig);
+        g_hlcConfig = NULL;
+    }
 }
