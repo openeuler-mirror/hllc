@@ -46,7 +46,7 @@ static int CreateHlcLogPath(const char * hlcLogPath)
 
     int ret = mkdir(hlcLogPath, 0755);
     if (ret != 0) {
-        HLC_SYS_LOG_ERROR("Create hlc log directory failed, errno: %d.", errno);
+        HLC_SYS_LOG_ERROR("Create hlc log directory failed, errno=%d.", errno);
         return HLC_ERR;
     }
     return HLC_OK;
