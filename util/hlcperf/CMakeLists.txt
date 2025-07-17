@@ -6,6 +6,7 @@ file(GLOB_RECURSE src
 # 递归查找所有头文件
 file(GLOB_RECURSE HEADERS
     ${PROJECT_SOURCE_PATH}/include/*.h
+    ${PROJECT_SOURCE_PATH}/*.h
 )
 
 # 提取头文件所在的目录

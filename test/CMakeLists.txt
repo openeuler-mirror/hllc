@@ -35,6 +35,7 @@ file(GLOB_RECURSE src
     ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp
     ${PROJECT_SOURCE_PATH}/src/*.c
     ${PROJECT_SOURCE_PATH}/third_party/cjson/cJSON-1.7.18/cJSON.c
+    ${PROJECT_SOURCE_PATH}/util/hlcperf/hlcparse.c
 )
 
 # 递归查找所有头文件
@@ -42,6 +43,7 @@ file(GLOB_RECURSE HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/*.h
     ${PROJECT_SOURCE_PATH}/include/*.h
     ${PROJECT_SOURCE_PATH}/src/*.h
+    ${PROJECT_SOURCE_PATH}/util/*.h
     ${RACK_MEM_INCLUDE_PATH}/*.h
 )
 
