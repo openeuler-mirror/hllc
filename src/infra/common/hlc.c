@@ -30,6 +30,7 @@ int HlcInit()
         return HLC_ERR;
     }
     HLC_LOG_INFO("HLC config init success");
+    SetLogLevel((HlcLogLevel)g_hlcConfig->hlcLogLevel); // 设置Hlc日志等级
     
     ShmMgrInit();
     UbrMgrInit();
