@@ -33,7 +33,6 @@ int HlcInit()
     SetLogLevel((HlcLogLevel)g_hlcConfig->hlcLogLevel); // 设置Hlc日志等级
     
     ShmMgrInit();
-    UbrMgrInit();
     SocketMgrInit();
 
     return HLC_OK;
