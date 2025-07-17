@@ -1,0 +1,108 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+ */
+
+#ifndef HLC_CONFIG_H
+#define HLC_CONFIG_H
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <limits.h>
+#include <errno.h>
+#include "validation_utils.h"
+#include "common.h"
+#include "log.h"
+#include "cJSON.h"
+
+#define HLC_CONFIG_PATH "/opt/hlc/conf/hlc_config.json"
+#define NO_LIMIT 0
+#define STAT_UP 1
+#define STAT_OFF 0
+#define STAT_MIN_CYCLE 1
+#define STAT_MAX_CYCLE 30
+#define MIN_PORT 1025
+#define MAX_PORT 65535
+#define MIN_TIMEOUT (-1)
+#define MAX_TIMEOUT INT_MAX
+#define DATA_QUEUE_MIN_SIZE 2
+#define DATA_QUEUE_MAX_SIZE 4
+#define UPDATE_TAIL_MIN_PRO 1
+#define UPDATE_TAIL_MAX_PRO 1024
+#define IO_MIN_TIMEOUT 2
+#define IO_MAX_TIMEOUT 4
+#define LINK_MIN_TIMEOUT 500
+#define LINK_MAX_TIMEOUT 10300
+#define MAX_SOCKET_NUM 1024
+
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
+typedef struct TagHlcConfig {
+    uint32_t latencyStatSwitch;   // 时延统计开关
+    uint32_t hlcLogLevel;
+    uint32_t statPrintfSwitch; // 统计信息打印开关;
+    uint32_t statPrinftCycle; // 统计信息打印周期;
+    uint32_t hlcMinPort;
+    uint32_t hlcMaxPort;
+    int sendTimeout;
+    int recvTimeout;
+    uint32_t dataQueueSize;
+    uint32_t updateTailReadData; // 更新tail读取数据个数
+    uint32_t flyingIoTimeOut;
+    uint32_t connectTimeout;
+    uint32_t disconnectTimeout;
+    uint32_t ubrMaxManagedNum;
+    uint32_t ubrMaxListenerNum;
+    uint32_t maxConnectNumServerPort;
+    char ip[IP_MAX_SIZE];
+} HlcConfig;
+
+typedef enum TagHlcConfigType {
+    HLC_CONFIG_TYPE_UINT32,
+    HLC_CONFIG_TYPE_INT,
+    HLC_CONFIG_TYPE_STRING
+} HlcConfigType;
+
+typedef RETURN_CODE (*ConfigValidator)(const char *key, const void *value, const int minValue, const int maxValue);
+
+typedef struct TagConfigItem {
+    const char *key;    // 配置项名称
+    const char *parentKey; // 当前配置项属于哪个子对象
+    HlcConfigType type; // 配置项类型
+    void *configValue;  // 配置项值在HlcConfig结构体中的地址
+    int minValue;    // 配置项最小值，针对数值型配置项
+    int maxValue;    // 配置项最大值，针对数值型配置项
+    size_t maxSize;  // 配置项最大长度，针对字符串配置项
+    ConfigValidator validator;  // 配置项验证函数，用于验证配置项是否合法
+} ConfigItem;
+
+extern HlcConfig* g_hlcConfig;
+
+/**
+ * @brief 配置文件初始化
+ * @details 用于解析配置文件，配置文件为JSON格式
+ */
+RETURN_CODE HlcConfigInit(const char* hlcConfigPath);
+
+/**
+ * @brief 获取配置项
+ * @param 无
+* @return 返回配置项JSON对象
+ */
+RETURN_CODE HlcConfigLoad(const char *hlcConfigPath, cJSON **json);
+
+/**
+ * @brief 初始化全局配置项
+ * @param 无
+ * @return 返回配置项结构体
+ */
+RETURN_CODE HlcConfigParse(cJSON **json);
+
+#ifdef __cplusplus
+}
+#endif
+#endif // HLC_CONFIG_H

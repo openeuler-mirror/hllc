@@ -81,6 +81,8 @@ do_ut() {
 }
 
 if [ "$type" == "ut" ] ; then
+    mkdir -p /opt/hlc/conf/
+    cp -rf ./conf/hlc_config.json /opt/hlc/conf/
     do_ut
 else
     do_build

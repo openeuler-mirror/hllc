@@ -1,0 +1,232 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+ */
+
+#include "hlc_config.h"
+
+HlcConfig* g_hlcConfig = NULL;
+
+static RETURN_CODE ValidateNumberRange(const char *key, const void *value, const int minValue, const int maxValue)
+{
+    int number = *(const int*)value;
+    if (number < minValue || number > maxValue) {
+        HLC_LOG_ERROR("Config item %s error, values range from %d to %d", key, minValue, maxValue);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE ValidateLogLevel(const char *key, const void *value, const int minValue, const int maxValue)
+{
+    int logLevel = *(const int*)value;
+    if (logLevel < HLC_LOG_DEBUG_LEVEL || logLevel > HLC_LOG_ERROR_LEVEL) {
+        HLC_LOG_ERROR("Config item %s error, check log level %d to %d", key, HLC_LOG_DEBUG_LEVEL, HLC_LOG_ERROR_LEVEL);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE ValidatePort(const char *key, const void *value, const int minValue, const int maxValue)
+{
+    int maxPort = *(const int*)value;
+    if (maxPort < g_hlcConfig->hlcMinPort || maxPort > maxValue) {
+        HLC_LOG_ERROR("Config item %s error, values range from %d to %d", key, g_hlcConfig->hlcMinPort, maxValue);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+RETURN_CODE ValidateIpMask(const char *key, const void *value, const int minValue, const int maxValue)
+{
+    const char *ipMask = (const char*)value;
+    if (IsIpMaskStr(ipMask) != HLC_OK) {
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE ProcessConfigItem(ConfigItem *item, cJSON **json)
+{
+    cJSON *parent = cJSON_GetObjectItem(*json, item->parentKey);
+    if (!parent) {
+        HLC_LOG_ERROR("HLC config parent object not found=%s", item->parentKey);
+        return HLC_ERR;
+    }
+    cJSON *jsonValue = cJSON_GetObjectItem(parent, item->key);
+    if (!jsonValue) {
+        HLC_LOG_ERROR("HLC config item not found=%s", item->key);
+        return HLC_ERR;
+    }
+    switch (item->type) {
+        case HLC_CONFIG_TYPE_UINT32: {
+            if (jsonValue->type != cJSON_Number || jsonValue->valueint < 0) {
+                HLC_LOG_ERROR("HLC config item error=%s", item->key);
+                return HLC_ERR;
+            }
+            *(uint32_t*)item->configValue = jsonValue->valueint;
+            break;
+        }
+        case HLC_CONFIG_TYPE_INT: {
+            if (jsonValue->type != cJSON_Number) {
+                HLC_LOG_ERROR("HLC config item error=%s", item->key);
+                return HLC_ERR;
+            }
+            *(int*)item->configValue = jsonValue->valueint;
+            break;
+        }
+        case HLC_CONFIG_TYPE_STRING: {
+            if (jsonValue->type != cJSON_String) {
+                HLC_LOG_ERROR("HLC config item error=%s", item->key);
+                return HLC_ERR;
+            }
+            if (strncpy_s((char*)item->configValue, item->maxSize, jsonValue->valuestring, item->maxSize - 1) != 0) {
+                HLC_LOG_ERROR("HLC config item copy error=%s", item->key);
+                return HLC_ERR;
+            }
+            break;
+        }
+        default: {
+            HLC_LOG_ERROR("Unknown type for %s", item->key);
+            return HLC_ERR;
+        }
+    }
+
+    if (item->validator && item->validator(item->key, item->configValue, item->minValue, item->maxValue) != HLC_OK) {
+        HLC_LOG_ERROR("HLC config item validate error=%s", item->key);
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
+
+RETURN_CODE HlcConfigParse(cJSON **json)
+{
+    ConfigItem configItems[] = {
+        {"latency_stat_switch", "infra", HLC_CONFIG_TYPE_UINT32,
+            &g_hlcConfig->latencyStatSwitch, STAT_OFF, STAT_UP, 0, ValidateNumberRange},
+        {"hlc_log_level", "infra", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->hlcLogLevel, 0, 0, 0, ValidateLogLevel},
+        {"stat_printf_switch", "infra", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->statPrintfSwitch,
+            STAT_OFF, STAT_UP, 0, ValidateNumberRange},
+        {"stat_printf_cycle", "infra", HLC_CONFIG_TYPE_INT, &g_hlcConfig->statPrinftCycle,
+            STAT_MIN_CYCLE, STAT_MAX_CYCLE, 0, ValidateNumberRange},
+        {"hlc_min_port", "mpa", HLC_CONFIG_TYPE_UINT32,
+            &g_hlcConfig->hlcMinPort, MIN_PORT, MAX_PORT, 0, ValidateNumberRange},
+        {"hlc_max_port", "mpa", HLC_CONFIG_TYPE_UINT32,
+            &g_hlcConfig->hlcMaxPort, MIN_PORT, MAX_PORT, 0, ValidatePort},
+        {"send_timeout_ns", "mpa", HLC_CONFIG_TYPE_INT,
+            &g_hlcConfig->sendTimeout, MIN_TIMEOUT, MAX_TIMEOUT, 0, ValidateNumberRange},
+        {"recv_timeout_ns", "mpa", HLC_CONFIG_TYPE_INT,
+            &g_hlcConfig->recvTimeout, MIN_TIMEOUT, MAX_TIMEOUT, 0, ValidateNumberRange},
+        {"ip", "mpa", HLC_CONFIG_TYPE_STRING, g_hlcConfig->ip, 0, 0, IP_MAX_SIZE, ValidateIpMask},
+        {"data_queue_size", "ubr", HLC_CONFIG_TYPE_UINT32,
+            &g_hlcConfig->dataQueueSize, DATA_QUEUE_MIN_SIZE, DATA_QUEUE_MAX_SIZE, 0, ValidateNumberRange},
+        {"tail_update_after_read", "ubr", HLC_CONFIG_TYPE_UINT32,
+            &g_hlcConfig->updateTailReadData, UPDATE_TAIL_MIN_PRO, UPDATE_TAIL_MAX_PRO, 0, ValidateNumberRange},
+        {"flying_io_timeout", "ubr", HLC_CONFIG_TYPE_UINT32,
+            &g_hlcConfig->flyingIoTimeOut, IO_MIN_TIMEOUT, IO_MAX_TIMEOUT, 0, ValidateNumberRange},
+        {"connect_timeout", "ubr", HLC_CONFIG_TYPE_UINT32,
+            &g_hlcConfig->connectTimeout, LINK_MIN_TIMEOUT, LINK_MAX_TIMEOUT, 0, ValidateNumberRange},
+        {"disconnect_timeout", "ubr", HLC_CONFIG_TYPE_UINT32,
+            &g_hlcConfig->disconnectTimeout, LINK_MIN_TIMEOUT, LINK_MAX_TIMEOUT, 0, ValidateNumberRange},
+        {"ubr_max_managed_num", "ubr", HLC_CONFIG_TYPE_UINT32,
+            &g_hlcConfig->ubrMaxManagedNum, 0, MAX_SOCKET_NUM, 0, ValidateNumberRange},
+        {"ubr_max_listener_num", "ubr", HLC_CONFIG_TYPE_UINT32,
+            &g_hlcConfig->ubrMaxListenerNum, 0, MAX_SOCKET_NUM, 0, ValidateNumberRange},
+        {"server_port_max_connect_num", "ubr", HLC_CONFIG_TYPE_UINT32,
+            &g_hlcConfig->maxConnectNumServerPort, 0, 0, 0, NULL},
+        {NULL}
+    };
+    for (ConfigItem* item = configItems; item->key != NULL; item++) {
+        RETURN_CODE ret = ProcessConfigItem(item, json);
+        if (ret != HLC_OK) {
+            return ret;
+        }
+    }
+    return HLC_OK;
+}
+
+RETURN_CODE HlcConfigLoad(const char *hlcConfigPath, cJSON **json)
+{
+    FILE *file = fopen(hlcConfigPath, "r");
+    if (!file) {
+        HLC_LOG_ERROR("HLC config file open failed, errno=%d, path=%s", errno, hlcConfigPath);
+        return HLC_ERR;
+    }
+    if (fseek(file, 0, SEEK_END) != 0) {
+        HLC_LOG_ERROR("HLC config file seek to end failed, errno=%d", errno);
+        fclose(file);
+        return HLC_ERR;
+    }
+    long length = ftell(file);
+    if (fseek(file, 0, SEEK_SET) != 0) {
+        HLC_LOG_ERROR("HLC config file seek to start failed, errno=%d", errno);
+        fclose(file);
+        return HLC_ERR;
+    }
+    char *buffer = (char *)malloc(length + 1);
+    if (buffer == NULL) {
+        HLC_LOG_ERROR("HLC config malloc failed");
+        fclose(file);
+        return HLC_ERR;
+    }
+    if (fread(buffer, 1, length, file) != length) {
+        HLC_LOG_ERROR("HLC config file read failed, errno=%d", errno);
+        free(buffer);
+        buffer = NULL;
+        fclose(file);
+        return HLC_ERR;
+    }
+    buffer[length] = '\0';
+    if (fclose(file) != 0) {
+        HLC_LOG_ERROR("HLC config file close failed, errno=%d", errno);
+        free(buffer);
+        buffer = NULL;
+        return HLC_ERR;
+    }
+    *json = cJSON_Parse(buffer);
+    if (*json == NULL) {
+        HLC_LOG_ERROR("HLC config cJSON_Parse failed");
+        free(buffer);
+        buffer = NULL;
+        return HLC_ERR;
+    }
+    free(buffer);
+    buffer = NULL;
+    return HLC_OK;
+}
+
+RETURN_CODE HlcConfigInit(const char *hlcConfigPath)
+{
+    HLC_LOG_INFO("HLC config init start");
+    cJSON *json = NULL;
+    g_hlcConfig = (HlcConfig *)malloc(sizeof(HlcConfig));
+    if (g_hlcConfig == NULL) {
+        HLC_LOG_ERROR("g_hlcConfig is not initialized");
+        return HLC_ERR;
+    }
+    errno_t result = memset_s(g_hlcConfig, sizeof(HlcConfig), 0, sizeof(HlcConfig));
+    if (result != 0) {
+        HLC_LOG_ERROR("Failed to initialize configuration");
+        free(g_hlcConfig);
+        g_hlcConfig = NULL;
+        return HLC_ERR;
+    }
+
+    RETURN_CODE ret = HlcConfigLoad(hlcConfigPath, &json);
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("HLC config load failed");
+        free(g_hlcConfig);
+        g_hlcConfig = NULL;
+        return HLC_ERR;
+    }
+    ret = HlcConfigParse(&json);
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("HLC config parse failed");
+        cJSON_Delete(json);
+        free(g_hlcConfig);
+        g_hlcConfig = NULL;
+        return HLC_ERR;
+    }
+    cJSON_Delete(json);
+    return HLC_OK;
+}

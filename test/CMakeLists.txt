@@ -43,8 +43,6 @@ file(GLOB_RECURSE HEADERS
     ${PROJECT_SOURCE_PATH}/include/*.h
     ${PROJECT_SOURCE_PATH}/src/*.h
     ${RACK_MEM_INCLUDE_PATH}/*.h
-    ${PROJECT_SOURCE_PATH}/third_party/securec/include/securec.h
-    ${PROJECT_SOURCE_PATH}/third_party/cjson/cJSON-1.7.18/cJSON.h
 )
 
 # 提取头文件所在的目录
@@ -61,6 +59,8 @@ list(REMOVE_DUPLICATES HEADER_DIRS)
 include_directories(${HEADER_DIRS}
     ${PROJECT_SOURCE_PATH}/third_party/gtest/usr/local/include/
     ${PROJECT_SOURCE_PATH}/third_party/zlog/include/
+    ${PROJECT_SOURCE_PATH}/third_party/cjson/cJSON-1.7.18
+    ${PROJECT_SOURCE_PATH}/third_party/securec/include/
 )
 
 add_executable(hlc_test ${src})
@@ -69,10 +69,12 @@ target_link_directories(hlc_test PRIVATE
     ${PROJECT_SOURCE_PATH}/third_party/gtest/usr/local/lib64
     ${PROJECT_SOURCE_PATH}/build/my_pkg_root/lib
     ${RACK_MEM_STUB_LIB_PATH}
+    ${PROJECT_SOURCE_PATH}/third_party/securec/lib
 )
 
 target_link_libraries(hlc_test PRIVATE
     ${COMMON_LIBS}
     gtest
     hlc
+    -lsecurec
 )

@@ -9,6 +9,7 @@
 #include "shm_mgr.h"
 #include "ubr_mgr.h"
 #include "timer_mgr.h"
+#include "hlc_config.h"
 
 int HlcInit()
 {
@@ -23,6 +24,13 @@ int HlcInit()
         HlcLogFini();
         return HLC_ERR;
     }
+
+    if (HlcConfigInit(HLC_CONFIG_PATH) != HLC_OK) {
+        HLC_LOG_ERROR("Hlc config init failed.");
+        return HLC_ERR;
+    }
+    HLC_LOG_INFO("HLC config init success");
+    
     ShmMgrInit();
     UbrMgrInit();
     SocketMgrInit();
