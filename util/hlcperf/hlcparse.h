@@ -7,6 +7,11 @@
 #ifndef HLC_PARSE_H_
 #define HLC_PARSE_H_
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+
 void PrintHelp();
 int CheckIpport(char *name);
 int CheckArgc(int argc, int expect);
@@ -14,4 +19,7 @@ int ParseUbrArg(int argc, char *argv[]);
 int ParseTcpArg(int argc, char *argv[]);
 int ParseArgument(int argc, char *argv[]);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

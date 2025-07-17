@@ -23,7 +23,7 @@ endif()
 
 function(download_securec)
     set(SECUREC_DOWNLOAD_DIR ${PROJECT_SOURCE_PATH}/third_party/)
-    set(SECUREC_URL ssh://git@codehub-dg-y.huawei.com:2222/hwsecurec_group/huawei_secure_c.git)
+    set(SECUREC_URL https://codehub-dg-y.huawei.com/hwsecurec_group/huawei_secure_c.git)
     execute_process(COMMAND git clone ${SECUREC_URL} securec
                     WORKING_DIRECTORY ${SECUREC_DOWNLOAD_DIR}
                     RESULT_VARIABLE retcode)

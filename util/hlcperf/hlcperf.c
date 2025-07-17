@@ -17,4 +17,4 @@ int main(int argc, char *argv[])
         return HLC_ERR;
     }
     return HLC_OK;
-}g
+}
