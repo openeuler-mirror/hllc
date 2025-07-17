@@ -73,7 +73,6 @@ int HlcLogInit()
         HlcLogFini();
         return HLC_ERR;
     }
-    SetLogLevel(ZLOG_LEVEL_INFO);
     return HLC_OK;
 }
 
