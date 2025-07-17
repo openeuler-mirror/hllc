@@ -1,0 +1,17 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+* Description: Timer Manager 头文件
+* Created: 2025/07/10
+ */
+
+#ifndef HLC_PARSE_H_
+#define HLC_PARSE_H_
+
+void PrintHelp();
+int CheckIpport(char *name);
+int CheckArgc(int argc, int expect);
+int ParseUbrArg(int argc, char *argv[]);
+int ParseTcpArg(int argc, char *argv[]);
+int ParseArgument(int argc, char *argv[]);
+
+#endif

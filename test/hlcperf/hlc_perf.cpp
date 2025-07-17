@@ -4,7 +4,7 @@
 
 #include <stdio.h>
 #include "gtest/gtest.h"
-#include "hlcperf.h"
+#include "hlcparse.h"
 #include "common.h"
 #include "stub.h"
  
