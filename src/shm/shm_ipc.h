@@ -8,9 +8,20 @@
 
 #include "shm_def.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-RETURN_CODE IpcShmLocalMalloc(SHM* shm);
-RETURN_CODE IpcShmLocalFree(const char* name);
-RETURN_CODE IpcShmRemoteMalloc(SHM* shm);
-RETURN_CODE IpcShmRemoteFree(const char* name);
+#define SHM_IPC_NAME_PREFIX "HLC_"
+#define SHM_IPC_NAME_PREFIX_LEN 4
+#define SHM_IPC_BUFF_LEN (SHM_IPC_NAME_PREFIX_LEN + SHM_MAX_NAME_BUFF_LEN)
+#define SHM_IPC_MODE 0666
+
+RETURN_CODE IpcShmLocalMalloc(SHM *shm);
+RETURN_CODE IpcShmLocalFree(SHM *shm);
+RETURN_CODE IpcShmRemoteMalloc(SHM *shm);
+RETURN_CODE IpcShmRemoteFree(SHM *shm);
+#ifdef __cplusplus
+}
+#endif
 #endif // SHM_IPC_H_

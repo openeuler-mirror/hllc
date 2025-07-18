@@ -23,7 +23,7 @@
 typedef enum { SHM_TYPE_UB, SHM_TYPE_IPC, SHM_TYPE_UNSUPPORT } SHM_TYPE;
 
 typedef struct {
-    uint8_t* addr; // shm地址
+    uint8_t *addr; // shm地址
     size_t len; // shm长度
     uint64_t memid; // shm的memid
     char name[SHM_MAX_NAME_BUFF_LEN];
