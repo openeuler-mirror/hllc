@@ -55,6 +55,7 @@ make_env() {
 do_build() {
     cd build
     cmake ..
+    #cmake -DCMAKE_BUILD_TYPE=Debug ..
 
     make_env
     make -j $(nproc)
@@ -63,6 +64,7 @@ do_build() {
 do_ut() {
     cd build
     cmake .. -DUT=1
+    #cmake -DCMAKE_BUILD_TYPE=Debug .. -DUT=1
 
     make_env "ut"
     make -j $(nproc)

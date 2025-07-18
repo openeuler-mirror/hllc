@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include "common.h"
 #include "hlc.h"
+#include "hlc_config.h"
 
 #define SECONDARG 2
 #define THIRDARG 3
@@ -35,6 +36,16 @@ void PrintHelp()
 
 int CheckIpport(char *name)
 {
+    char *ipPort = strdup(name);
+    char *ip = strtok(ipPort, ":");
+    char *port = strtok(NULL, ":");
+    if (IsIpv4Str(ip)) {
+        return HLC_ERR;
+    }
+    int portNUM = atoi(port);
+    if (portNUM < MIN_PORT || portNUM > MAX_PORT) {
+        return HLC_ERR;
+    }
     return HLC_OK;
 }
 
