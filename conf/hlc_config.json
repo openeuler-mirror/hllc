@@ -16,10 +16,14 @@
         "data_queue_size": 2,
         "tail_update_after_read": 8,
         "flying_io_timeout":2,
+        "event_queue_timer_interval":100,
         "connect_timeout":500,
         "disconnect_timeout": 500,
         "ubr_max_managed_num": 1000,
         "ubr_max_listener_num": 16,
         "server_port_max_connect_num": 16
+    },
+    "shm": {
+        "shm_type": 0
     }
 }

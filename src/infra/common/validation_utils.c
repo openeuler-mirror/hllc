@@ -30,7 +30,7 @@ RETURN_CODE IsIpv4Str(const char *ip)
     }
     char copy[IP_MAX_SIZE];
     if (strncpy_s(copy, sizeof(copy), ip, sizeof(copy) - 1) != HLC_OK) {
-        HLC_LOG_ERROR("Error copying string.");
+        HLC_LOG_ERROR("Error copying IP.");
         return HLC_ERR;
     }
 
@@ -84,6 +84,7 @@ RETURN_CODE IsIpMaskStr(const char *ipMask)
     char temp[IP_MAX_SIZE];
     size_t ipMaskLen = strlen(ipMask);
     if (ipMaskLen >= IP_MAX_SIZE) {
+        HLC_LOG_ERROR("ipMask length exceeds limit: %zu", ipMaskLen);
         return HLC_ERR;
     }
     if (strncpy_s(temp, IP_MAX_SIZE, ipMask, IP_MAX_SIZE - 1) != HLC_OK) {
@@ -93,10 +94,12 @@ RETURN_CODE IsIpMaskStr(const char *ipMask)
 
     ip = strtok_r(temp, "/", &context);
     if (ip == NULL) {
+        HLC_LOG_ERROR("Failed to parse IP part from ipMask: %s", ipMask);
         return HLC_ERR;
     }
     mask = strtok_r(NULL, "/", &context);
     if (mask == NULL || strtok_r(NULL, "/", &context) != NULL) {
+        HLC_LOG_ERROR("Invalid ipMask format: %s", ipMask);
         return HLC_ERR;
     }
 

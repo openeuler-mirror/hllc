@@ -13,7 +13,7 @@ const char *jsonStr =
 "        \"stat_printf_cycle\": 5\n"
 "    },\n"
 "    \"mpa\": {\n"
-"        \"hlc_min_port\": 50000,\n"
+"        \"hlc_min_port\": 51000,\n"
 "        \"hlc_max_port\": 51023,\n"
 "        \"send_timeout_ns\": -1,\n"
 "        \"recv_timeout_ns\": -1,\n"
@@ -23,12 +23,16 @@ const char *jsonStr =
 "        \"data_queue_size\": 2,\n"
 "        \"tail_update_after_read\": 8,\n"
 "        \"flying_io_timeout\": 2,\n"
+"        \"event_queue_timer_interval\": 100,\n"
 "        \"connect_timeout\": 500,\n"
 "        \"disconnect_timeout\": 500,\n"
 "        \"ubr_max_managed_num\": 1000,\n"
 "        \"ubr_max_listener_num\": 16,\n"
 "        \"server_port_max_connect_num\": 16\n"
-"    }\n"
+"    },\n"
+"    \"shm\": {\n"
+"        \"shm_type\": 0\n"
+"    }"
 "}";
 
 /* ****************************************************************************
@@ -110,12 +114,23 @@ TEST_F(HlcConfigTest, TEST_INVALID_TYPE) {
     cJSON_Delete(json);
 }
 
-TEST_F(HlcConfigTest, TEST_OUT_OF_RANGE) {
+TEST_F(HlcConfigTest, TEST_OUT_OF_MIN_RANGE) {
     CreateTestConfig("test_config.json", jsonStr);
     HlcConfigInit("test_config.json");
     cJSON *json = cJSON_Parse(jsonStr);
     cJSON *infra = cJSON_GetObjectItem(json, "infra");
     cJSON_SetNumberValue(cJSON_GetObjectItem(infra, "latency_stat_switch"), -1); // 设置为负数
+
+    EXPECT_EQ(HlcConfigParse(&json), HLC_ERR);
+    cJSON_Delete(json);
+}
+
+TEST_F(HlcConfigTest, TEST_OUT_OF_MAX_RANGE) {
+    CreateTestConfig("test_config.json", jsonStr);
+    HlcConfigInit("test_config.json");
+    cJSON *json = cJSON_Parse(jsonStr);
+    cJSON *infra = cJSON_GetObjectItem(json, "infra");
+    cJSON_SetNumberValue(cJSON_GetObjectItem(infra, "latency_stat_switch"), 5);
 
     EXPECT_EQ(HlcConfigParse(&json), HLC_ERR);
     cJSON_Delete(json);
@@ -129,5 +144,37 @@ TEST_F(HlcConfigTest, TEST_PORT_VALIDATE) {
     cJSON_SetNumberValue(cJSON_GetObjectItem(mpa, "hlc_min_port"), 50024);
     cJSON_SetNumberValue(cJSON_GetObjectItem(mpa, "hlc_max_port"), 50000);
     EXPECT_EQ(HlcConfigParse(&json), HLC_ERR);
+    cJSON_Delete(json);
+}
+
+TEST_F(HlcConfigTest, TEST_TIMEOUT_VALIDATE) {
+    CreateTestConfig("test_config.json", jsonStr);
+    HlcConfigInit("test_config.json");
+    cJSON *json = cJSON_Parse(jsonStr);
+    cJSON *ubr = cJSON_GetObjectItem(json, "ubr");
+    cJSON_SetNumberValue(cJSON_GetObjectItem(ubr, "event_queue_timer_interval"), 600);
+    EXPECT_EQ(HlcConfigParse(&json), HLC_ERR);
+    cJSON_Delete(json);
+}
+
+TEST_F(HlcConfigTest, TEST_LOG_LEVEL_VALIDATE) {
+    CreateTestConfig("test_config.json", jsonStr);
+    HlcConfigInit("test_config.json");
+    cJSON *json = cJSON_Parse(jsonStr);
+    cJSON *infra = cJSON_GetObjectItem(json, "infra");
+    cJSON_SetNumberValue(cJSON_GetObjectItem(infra, "hlc_log_level"), 5);
+    EXPECT_EQ(HlcConfigParse(&json), HLC_ERR);
+    cJSON_Delete(json);
+}
+
+TEST_F(HlcConfigTest, TEST_SHM_TYPE_VALIDATE) {
+    CreateTestConfig("test_config.json", jsonStr);
+    HlcConfigInit("test_config.json");
+    cJSON *json = cJSON_Parse(jsonStr);
+    cJSON *shm = cJSON_GetObjectItem(json, "shm");
+    cJSON_SetNumberValue(cJSON_GetObjectItem(shm, "shm_type"), 5);
+    EXPECT_EQ(HlcConfigParse(&json), HLC_OK);
+    EXPECT_EQ(g_hlcConfig->shmType, 0);
+    HlcConfigFini();
     cJSON_Delete(json);
 }

@@ -57,11 +57,13 @@ protected:
         printf("  dataQueueSize: %u\n", g_hlcConfig->dataQueueSize);
         printf("  UpdateTailReadData: %u\n", g_hlcConfig->updateTailReadData);
         printf("  flyingIoTimeOut: %u\n", g_hlcConfig->flyingIoTimeOut);
+        printf("  eventQTimerInterval: %u\n", g_hlcConfig->eventQTimerInterval);
         printf("  connectTimeout: %u\n", g_hlcConfig->connectTimeout);
         printf("  disconnectTimeout: %u\n", g_hlcConfig->disconnectTimeout);
         printf("  ubrMaxManagedNum: %u\n", g_hlcConfig->ubrMaxManagedNum);
         printf("  ubrMaxListenerNum: %u\n", g_hlcConfig->ubrMaxListenerNum);
         printf("  maxConnectNumServerPort: %u\n", g_hlcConfig->maxConnectNumServerPort);
+        printf("  shmType: %u\n", g_hlcConfig->shmType);
         printf("  ip: %s\n", g_hlcConfig->ip);
     }
 
