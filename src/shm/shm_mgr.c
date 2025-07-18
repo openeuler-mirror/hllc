@@ -44,7 +44,7 @@ static bool CheckInputShmParam(SHM *shm)
 
 RETURN_CODE ShmMgrInit()
 {
-    if (LIKELY(g_hlcConfig != NULL)) {
+    if (UNLIKELY(g_hlcConfig == NULL)) {
         HLC_LOG_ERROR("Get Shm module's config failed, config is NULL.");
         return HLC_ERR;
     }
