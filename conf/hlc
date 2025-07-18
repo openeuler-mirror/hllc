@@ -1,0 +1,27 @@
+#!/bin/bash
+
+# HLC 主控制脚本
+HLC_PREFIX=/opt/hlc
+HLC_LIB_PATH=$HLC_PREFIX/lib
+HLC_LIB=$HLC_LIB_PATH/libhlc.so
+
+main() {
+    # 检查HLC_LIB_PATH是否存在
+    if [ ! -d "$HLC_LIB_PATH" ]; then
+        echo "Error: Directory $HLC_LIB_PATH does not exist."
+        exit 1
+    fi
+
+    # 检查HLC_LIB是否存在
+    if [ ! -f "$HLC_LIB" ]; then
+        echo "Error: File $HLC_LIB does not exist."
+        exit 1
+    fi
+
+    export LD_LIBRARY_PATH=$HLC_LIB_PATH:$LD_LIBRARY_PATH
+    export LD_PRELOAD=$HLC_LIB
+
+    exec "$@"
+}
+
+main $@

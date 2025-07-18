@@ -21,11 +21,16 @@ function initialize()
     mkdir -p $curd/tmp/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
     mkdir -p $curd/tmp/hlc_rpm/lib
     mkdir -p $curd/tmp/hlc_rpm/conf
+    mkdir -p $curd/tmp/hlc_rpm/bin
 
     #so文件
     cp -rf $hlc_dir/build/my_pkg_root/lib/libhlc.so $curd/tmp/hlc_rpm/lib/
+
     #conf文件
     cp -rf $hlc_dir/conf/hlc_config.json $curd/tmp/hlc_rpm/conf/
+
+    #启动脚本文件
+    cp -rf $hlc_dir/conf/hlc $curd/tmp/hlc_rpm/bin/
 
     cd $curd/tmp
     tar -zcvf hlc_rpm.tar.gz hlc_rpm/
