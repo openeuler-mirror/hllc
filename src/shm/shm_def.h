@@ -7,14 +7,25 @@
 
 #include <stdint.h>
 
-#define SHM_MAX_NAME_BUFF_LEN 128 // 127 char + \0
+#define PROT_READ 0x1 /* Page can be read.  */
+#define PROT_WRITE 0x2 /* Page can be written.  */
+#define PROT_EXEC 0x4 /* Page can be executed.  */
+#define PROT_NONE 0x0 /* Page can not be accessed.  */
+#define PROT_GROWSDOWN 0x01000000 /* Extend change to start of growsdown vma (mprotect only).  */
+#define PROT_GROWSUP 0x02000000 /* Extend change to start of growsup vma (mprotect only).  */
+/* Sharing types (must choose one and only one of these).  */
+#define MAP_SHARED 0x01 /* Share changes.  */
+#define MAP_PRIVATE 0x02 /* Changes are private.  */
+#define SHM_MAX_NAME_BUFF_LEN 128 // byte, buffer size
+#define SHM_MAX_NAME_LEN (SHM_MAX_NAME_BUFF_LEN - 1) // byte, string length
+#define SHM_ALLOC_UNIT_SIZE (2 * 1024 * 1024) // 2MB
 
-typedef enum { SHM_TYPE_UB, SHM_TYPE_IPC } SHM_TYPE;
+typedef enum { SHM_TYPE_UB, SHM_TYPE_IPC, SHM_TYPE_UNSUPPORT } SHM_TYPE;
 
 typedef struct {
     uint8_t* addr; // shm地址
     size_t len; // shm长度
-    uint16_t memid; // shm的memid
+    uint64_t memid; // shm的memid
     char name[SHM_MAX_NAME_BUFF_LEN];
 } SHM;
 
