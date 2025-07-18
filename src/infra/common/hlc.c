@@ -34,7 +34,15 @@ int HlcInit()
         return HLC_ERR;
     }
 
-    ShmMgrInit();
+    ret = ShmMgrInit();
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Failed to init shm module, ret=%d", ret);
+        // 添加Timer模块去初始化
+        HlcConfigFini();
+        HlcLogFini();
+        return HLC_ERR;
+    }
+
     SocketMgrInit();
 
     return HLC_OK;
