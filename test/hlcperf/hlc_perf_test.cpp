@@ -103,3 +103,14 @@ TEST(HlcPerfTest, TEST_HLCPERFUDP)
     ret = ParseArgument(sizeof(arg4) / sizeof(char *), (char **)arg4);
     EXPECT_EQ(ret, HLC_ERR);
 }
+
+TEST(HlcPerfTest, TEST_TIMEOUT)
+{
+    const char *arg1[] = {"hlcperf", "timeout"};
+    int ret = ParseArgument(sizeof(arg1) / sizeof(char *), (char **)arg1);
+    EXPECT_EQ(ret, HLC_ERR);
+
+    const char *arg2[] = {"hlcperf", "timeout", "connect", "0"};
+    ret = ParseArgument(sizeof(arg2) / sizeof(char *), (char **)arg2);
+    EXPECT_EQ(ret, HLC_OK);
+}
