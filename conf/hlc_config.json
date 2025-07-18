@@ -1,6 +1,10 @@
 {
+    "system": {
+        "max_fd": 1024
+    },
     "infra": {
         "latency_stat_switch": 0,
+        "latency_stat_num": 1024,
         "hlc_log_level": 1,
         "stat_printf_switch": 0,
         "stat_printf_cycle": 5

@@ -13,6 +13,8 @@
 #define UNREFERENCE_PARAM(x) ((void)(x))
 #endif
 
+#define MAX_FD 1024
+
 typedef enum {
     HLC_OK = 0,
     HLC_ERR = 1,
