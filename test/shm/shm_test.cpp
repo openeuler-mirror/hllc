@@ -1,0 +1,228 @@
+/*
+* Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+*/
+
+#include <stdint.h>
+#include <string.h>
+#include <errno.h>
+#include "gtest/gtest.h"
+#include "log.h"
+#include "common.h"
+#include "stub.h"
+#include "rack_mem_shm.h"
+#include "shm_mgr.h"
+
+static uint8_t g_stubShm[SHM_ALLOC_UNIT_SIZE];
+
+class ShmTest : public ::testing::Test {
+public:
+    ShmTest() {}
+
+    virtual ~ShmTest() {}
+};
+
+int RackMemShmLookupShareRegionsStub(const char *baseNid, ShmRegionType type, SHMRegions *regions)
+{
+    regions->region[0].num = 2;
+    return 0;
+}
+
+int RackMemShmLookupShareRegionsStubErrByNoRegion(const char *baseNid, ShmRegionType type, SHMRegions *regions)
+{
+    regions->region[0].num = 0;
+    return 0;
+}
+
+int RackMemShmLookupShareRegionsStubErr(const char *baseNid, ShmRegionType type, SHMRegions *regions)
+{
+    return E_CODE_INVALID_PAR;
+}
+
+int RackMemShmCreateStub(const char *name, uint64_t size, const char *baseNid, const SHMRegionDesc *shmRegion)
+{
+    return 0;
+}
+
+int RackMemShmCreateStubExist(const char *name, uint64_t size, const char *baseNid, const SHMRegionDesc *shmRegion)
+{
+    return E_CODE_RESOURCE_EXIST;
+}
+
+int RackMemShmCreateStubErr(const char *name, uint64_t size, const char *baseNid, const SHMRegionDesc *shmRegion)
+{
+    return E_CODE_INVALID_PAR;
+}
+
+void *RackMemShmMmapStub(void *start, size_t length, int prot, int flags, const char *name, off_t offset)
+{
+    return g_stubShm;
+}
+
+void *RackMemShmMmapStubErr(void *start, size_t length, int prot, int flags, const char *name, off_t offset)
+{
+    errno = E_CODE_INVALID_PAR;
+    return NULL;
+}
+
+int RackMemShmUnmmapStub(void *start, size_t length)
+{
+    return 0;
+}
+
+int RackMemShmUnmmapStubErr(void *start, size_t length)
+{
+    return E_CODE_INVALID_PAR;
+}
+
+int RackMemShmDeleteStub(const char *name)
+{
+    return 0;
+}
+
+int RackMemShmDeleteStubErr(const char *name)
+{
+    return E_CODE_INVALID_PAR;
+}
+
+TEST_F(ShmTest, SHM_TEST_PARAM_ERR) {
+    EXPECT_EQ(ShmLocalMalloc(NULL), SHM_ERR_INPUT_INVALID);
+    SHM shm;
+    memset(shm.name, 0, SHM_MAX_NAME_BUFF_LEN);
+    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR_INPUT_INVALID); // name len == 0
+    memset(shm.name, 1, SHM_MAX_NAME_BUFF_LEN);
+    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR_INPUT_INVALID); // name len > SHM_MAX_NAME_LEN
+    strcpy(shm.name, "test_shm_name");
+    shm.len = 0;
+    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR_INPUT_INVALID); // len <= 0
+    shm.len = SHM_ALLOC_UNIT_SIZE - 1;
+    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR_INPUT_INVALID); // len is not 1...n * 2MB
+    shm.len = SHM_ALLOC_UNIT_SIZE + 1;
+    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR_INPUT_INVALID); // len is not 1...n * 2MB
+    EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR_INPUT_INVALID);
+    EXPECT_EQ(ShmRemoteMalloc(&shm), SHM_ERR_INPUT_INVALID);
+    EXPECT_EQ(ShmRemoteFree(&shm), SHM_ERR_INPUT_INVALID);
+    shm.addr = NULL;
+    shm.len = SHM_ALLOC_UNIT_SIZE;
+    EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR_INPUT_INVALID);
+    EXPECT_EQ(ShmRemoteFree(&shm), SHM_ERR_INPUT_INVALID);
+}
+
+TEST_F(ShmTest, TEST_SHM_SHM_UNSUPPORT) {
+    SetShmType(SHM_TYPE_UNSUPPORT); // unsupport
+    SHM shm;
+    shm.len = SHM_ALLOC_UNIT_SIZE;
+    strcpy(shm.name, "test_shm_name");
+    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR);
+    EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR);
+    EXPECT_EQ(ShmRemoteMalloc(&shm), SHM_ERR);
+    EXPECT_EQ(ShmRemoteFree(&shm), SHM_ERR);
+    SetShmType(SHM_TYPE_UB);
+}
+
+TEST_F(ShmTest, SHM_TEST_UB_SHM_LOCAL_MALLOC) {
+    SetShmType(SHM_TYPE_UB);
+
+    SHM shm;
+    shm.len = SHM_ALLOC_UNIT_SIZE;
+    strcpy(shm.name, "test_shm_name");
+    Stub stub;
+    // no region
+    stub.set(RackMemShmLookupShareRegions, RackMemShmLookupShareRegionsStubErrByNoRegion);
+    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR);
+    stub.reset(RackMemShmLookupShareRegions);
+
+    // lookup region fail
+    stub.set(RackMemShmLookupShareRegions, RackMemShmLookupShareRegionsStubErr);
+    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR);
+    stub.reset(RackMemShmLookupShareRegions);
+
+    // shm exist
+    stub.set(RackMemShmLookupShareRegions, RackMemShmLookupShareRegionsStub); // toreset
+    stub.set(RackMemShmCreate, RackMemShmCreateStubExist);
+    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR_EXIST);
+    stub.reset(RackMemShmCreate);
+
+    // shm create fail
+    stub.set(RackMemShmCreate, RackMemShmCreateStubErr);
+    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR);
+    stub.reset(RackMemShmCreate);
+
+    // map fail
+    stub.set(RackMemShmCreate, RackMemShmCreateStub); // toreset
+    stub.set(RackMemShmMmap, RackMemShmMmapStubErr); // map失败
+    stub.set(RackMemShmUnmmap, RackMemShmUnmmapStub); // toreset
+    stub.set(RackMemShmDelete, RackMemShmDeleteStub); // toreset
+    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR);
+    stub.reset(RackMemShmMmap);
+
+    // success
+    stub.set(RackMemShmMmap, RackMemShmMmapStub); // toreset
+    EXPECT_EQ(ShmLocalMalloc(&shm), HLC_OK);
+    stub.reset(RackMemShmMmap);
+    stub.reset(RackMemShmDelete);
+    stub.reset(RackMemShmUnmmap);
+    stub.reset(RackMemShmCreate);
+    stub.reset(RackMemShmLookupShareRegions);
+}
+
+TEST_F(ShmTest, SHM_TEST_UB_SHM_LOCAL_FREE) {
+    SHM shm;
+    shm.len = SHM_ALLOC_UNIT_SIZE;
+    strcpy(shm.name, "test_shm_name");
+    shm.addr = g_stubShm;
+
+    Stub stub;
+    // unmap fail
+    stub.set(RackMemShmUnmmap, RackMemShmUnmmapStubErr);
+    EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR);
+    stub.reset(RackMemShmUnmmap);
+
+    // delete fail
+    stub.set(RackMemShmUnmmap, RackMemShmUnmmapStub); // toreset
+    stub.set(RackMemShmDelete, RackMemShmDeleteStubErr);
+    EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR);
+    stub.reset(RackMemShmDelete);
+
+    // success
+    stub.set(RackMemShmDelete, RackMemShmDeleteStub); // toreset
+    EXPECT_EQ(ShmLocalFree(&shm), HLC_OK);
+    stub.reset(RackMemShmDelete);
+    stub.reset(RackMemShmUnmmap);
+}
+
+TEST_F(ShmTest, SHM_TEST_UB_SHM_REMOTE_MALLOC) {
+    SHM shm;
+    shm.len = SHM_ALLOC_UNIT_SIZE;
+    strcpy(shm.name, "test_shm_name");
+
+    Stub stub;
+    // map fail
+    stub.set(RackMemShmMmap, RackMemShmMmapStubErr);
+    EXPECT_EQ(ShmRemoteMalloc(&shm), SHM_ERR);
+    stub.reset(RackMemShmMmap);
+
+    // success
+    stub.set(RackMemShmMmap, RackMemShmMmapStub);
+    EXPECT_EQ(ShmRemoteMalloc(&shm), HLC_OK);
+    stub.reset(RackMemShmMmap);
+}
+
+TEST_F(ShmTest, SHM_TEST_UB_SHM_REMOTE_FREE) {
+
+    SHM shm;
+    shm.len = SHM_ALLOC_UNIT_SIZE;
+    strcpy(shm.name, "test_shm_name");
+    shm.addr = g_stubShm;
+
+    Stub stub;
+    // map fail
+    stub.set(RackMemShmUnmmap, RackMemShmUnmmapStubErr);
+    EXPECT_EQ(ShmRemoteFree(&shm), SHM_ERR);
+    stub.reset(RackMemShmUnmmap);
+
+    // success
+    stub.set(RackMemShmUnmmap, RackMemShmUnmmapStub);
+    EXPECT_EQ(ShmRemoteFree(&shm), HLC_OK);
+    stub.reset(RackMemShmUnmmap);
+
+}

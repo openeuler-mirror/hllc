@@ -9,6 +9,10 @@
 #include "common.h"
 #include "shm_def.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /**
  * @brief 修改shm类型，仅初始化时被调用
  *
@@ -29,15 +33,15 @@ RETURN_CODE ShmMgrInit();
  * @param shm [IN/OUT] 共享内存指针，需要提供name与len字段，返回addr与memid
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
-RETURN_CODE ShmLocalMalloc(SHM* shm);
+RETURN_CODE ShmLocalMalloc(SHM *shm);
 
 /**
  * @brief 解映射并释放本端创建的共享内存
  *
- * @param name [IN] 共享内存名称
- * @return RETURN_CODE 成功返回0，失败返回对应错误码
+ * @param shm [IN/OUT] 共享内存指针，需要提供name、addr、len字段
+ * @return RETURN_CODE 成功返回0并将addr置空，失败返回对应错误码
  */
-RETURN_CODE ShmLocalFree(const char* name);
+RETURN_CODE ShmLocalFree(SHM *shm);
 
 /**
  * @brief 映射对端创建的共享内存
@@ -45,14 +49,17 @@ RETURN_CODE ShmLocalFree(const char* name);
  * @param shm [IN/OUT] 共享内存指针，需要提供name与len字段，返回addr
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
-RETURN_CODE ShmRemoteMalloc(SHM* shm);
+RETURN_CODE ShmRemoteMalloc(SHM *shm);
 
 /**
  * @brief 解映射对端的共享内存
  *
- * @param name [IN] 共享内存名称
- * @return RETURN_CODE 成功返回0，失败返回对应错误码
+ * @param [IN/OUT] 共享内存指针，需要提供name、addr、len字段
+ * @return RETURN_CODE 成功返回0并将addr置空，失败返回对应错误码
  */
-RETURN_CODE ShmRemoteFree(const char* name);
+RETURN_CODE ShmRemoteFree(SHM *shm);
 
+#ifdef __cplusplus
+}
+#endif
 #endif // SHM_MGR_H_
