@@ -11,7 +11,6 @@
 extern "C" {
 #endif
 
-
 void PrintHelp();
 int CheckIpport(char *name);
 int CheckArgc(int argc, int expect);
