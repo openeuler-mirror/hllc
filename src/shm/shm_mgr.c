@@ -5,9 +5,12 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include "common.h"
 #include "log.h"
+#include "hlc_config.h"
 #include "shm_ub.h"
+#include "shm_ipc.h"
 #include "shm_mgr.h"
 
 static SHM_TYPE g_shmType;
@@ -41,7 +44,17 @@ static bool CheckInputShmParam(SHM *shm)
 
 RETURN_CODE ShmMgrInit()
 {
-    g_shmType = SHM_TYPE_UB;
+    if (LIKELY(g_hlcConfig != NULL)) {
+        HLC_LOG_ERROR("Get Shm module's config failed, config is NULL.");
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY(g_hlcConfig->shmType >= (uint32_t)SHM_TYPE_UNSUPPORT)) {
+        HLC_LOG_ERROR("Shm type config=%d is not supported.", g_hlcConfig->shmType);
+        return HLC_ERR;
+    }
+
+    g_shmType = (SHM_TYPE)g_hlcConfig->shmType;
     // 从配置模块加载配置
     HLC_LOG_INFO("shm mgr init success, shm type=%d.", g_shmType);
     return HLC_OK;
@@ -62,6 +75,8 @@ RETURN_CODE ShmLocalMalloc(SHM *shm)
     switch (g_shmType) {
         case SHM_TYPE_UB:
             return UbShmLocalMalloc(shm);
+        case SHM_TYPE_IPC:
+            return IpcShmLocalMalloc(shm);
         default:
             HLC_LOG_ERROR("Unsupported shm type."); // can not run here
     }
@@ -79,6 +94,8 @@ RETURN_CODE ShmLocalFree(SHM *shm)
     switch (g_shmType) {
         case SHM_TYPE_UB:
             return UbShmLocalFree(shm);
+        case SHM_TYPE_IPC:
+            return IpcShmLocalFree(shm);
         default:
             HLC_LOG_ERROR("Unsupported shm type."); // can not run here
     }
@@ -96,6 +113,8 @@ RETURN_CODE ShmRemoteMalloc(SHM *shm)
     switch (g_shmType) {
         case SHM_TYPE_UB:
             return UbShmRemoteMalloc(shm);
+        case SHM_TYPE_IPC:
+            return IpcShmRemoteMalloc(shm);
         default:
             HLC_LOG_ERROR("Unsupported shm type."); // can not run here
     }
@@ -113,6 +132,8 @@ RETURN_CODE ShmRemoteFree(SHM *shm)
     switch (g_shmType) {
         case SHM_TYPE_UB:
             return UbShmRemoteFree(shm);
+        case SHM_TYPE_IPC:
+            return IpcShmRemoteFree(shm);
         default:
             HLC_LOG_ERROR("Unsupported shm type."); // can not run here
     }
