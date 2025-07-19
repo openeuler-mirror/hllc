@@ -23,11 +23,11 @@ void PrintHelp()
     printf("init                                                             init hydra light core(temporary)\n");
     printf("ubr [connect/listen/close] [ip:port]                             connect to/listen to/close ip:port with "
         "ubring\n");
-    printf("ubr [send/recv] [ip:port] [blocksize] [iops] [time]              send/recv data with ubring\n");
+    printf("ubr [send/recv/reply] [ip:port] [blocksize] [iops] [time]        send/recv/reply data with ubring\n");
     printf("tcp [connect/listen/close] [ip:port]                             connect to/listen to/close ip:port with "
         "tcp\n");
-    printf("tcp [send/recv] [ip:port] [blocksize] [iops] [time]              send/recv data with tcp\n");
-    printf("udp [send/recv] [ip:port] [blocksize] [iops] [time]              send/recv data with udp\n");
+    printf("tcp [send/recv/reply] [ip:port] [blocksize] [iops] [time]        send/recv/reply data with tcp\n");
+    printf("udp [send/recv/reply] [ip:port] [blocksize] [iops] [time]        send/recv/reply data with udp\n");
     printf("udp multirecv [ip:port] [blocksize] [iops] [time]                recv data with udp multicast\n");
 #ifndef POC
     printf("timeout [connect/listen/close/send/recv] [time]                  inject timeout at specified stage\n");
@@ -73,7 +73,7 @@ int ParseUbrArg(int argc, char *argv[])
         printf("Not Support Yet\n");
         return HLC_OK;
     }
-    if (!strcmp(argv[SECONDARG], "send") || !strcmp(argv[SECONDARG], "recv")) {
+    if (!strcmp(argv[SECONDARG], "send") || !strcmp(argv[SECONDARG], "recv") || !strcmp(argv[SECONDARG], "reply")) {
         if (CheckArgc(argc, ARGNUM7) || CheckIpport(argv[THIRDARG])) {
             return HLC_ERR;
         }
@@ -96,7 +96,7 @@ int ParseTcpArg(int argc, char *argv[])
         printf("Not Support Yet\n");
         return HLC_OK;
     }
-    if (!strcmp(argv[SECONDARG], "send") || !strcmp(argv[SECONDARG], "recv")) {
+    if (!strcmp(argv[SECONDARG], "send") || !strcmp(argv[SECONDARG], "recv") || !strcmp(argv[SECONDARG], "reply")) {
         if (CheckArgc(argc, ARGNUM7) || CheckIpport(argv[THIRDARG])) {
             return HLC_ERR;
         }
@@ -111,7 +111,8 @@ int ParseUdpArg(int argc, char *argv[])
     if (argc < ARGNUM7) {
         return HLC_ERR;
     }
-    if (!strcmp(argv[SECONDARG], "send") || !strcmp(argv[SECONDARG], "recv") || !strcmp(argv[SECONDARG], "multirecv")) {
+    if (!strcmp(argv[SECONDARG], "send") || !strcmp(argv[SECONDARG], "recv") || !strcmp(argv[SECONDARG], "reply") ||
+        !strcmp(argv[SECONDARG], "multirecv")) {
         if (CheckArgc(argc, ARGNUM7) || CheckIpport(argv[THIRDARG])) {
             return HLC_ERR;
         }
