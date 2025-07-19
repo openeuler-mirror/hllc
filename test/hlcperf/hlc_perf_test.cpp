@@ -41,9 +41,9 @@ TEST(HlcPerfTest, TEST_HLCPERFUBR)
     ret = ParseArgument(sizeof(arg2) / sizeof(char *), (char **)arg2);
     EXPECT_EQ(ret, HLC_OK);
 
-    const char *arg3[] = {"hlcperf","ubr", "listen", "0.0.0.0:2000"};
+    const char *arg3[] = {"hlcperf","ubr", "listen", "0.0.0.0:0"};
     ret = ParseArgument(sizeof(arg3) / sizeof(char *), (char **)arg3);
-    EXPECT_EQ(ret, HLC_OK);
+    EXPECT_EQ(ret, HLC_ERR);
 
     const char *arg4[] = {"hlcperf","ubr", "close", "0.0.0.0:2000"};
     ret = ParseArgument(sizeof(arg4) / sizeof(char *), (char **)arg4);
@@ -53,9 +53,13 @@ TEST(HlcPerfTest, TEST_HLCPERFUBR)
     ret = ParseArgument(sizeof(arg5) / sizeof(char *), (char **)arg5);
     EXPECT_EQ(ret, HLC_ERR);
 
-    const char *arg6[] = {"hlcperf","ubr" ,"recv", "0.0.0.0:2000"};
+    const char *arg6[] = {"hlcperf","ubr" ,"recv", "0.0.0.0:2000", "1", "2", "3"};
     ret = ParseArgument(sizeof(arg6) / sizeof(char *), (char **)arg6);
-    EXPECT_EQ(ret, HLC_ERR);
+    EXPECT_EQ(ret, HLC_OK);
+
+    const char *arg7[] = {"hlcperf", "ubr", "reply", "0.0.0.0:2000", "1", "2", "3"};
+    ret = ParseArgument(sizeof(arg7) / sizeof(char *), (char **)arg7);
+    EXPECT_EQ(ret, HLC_OK);
 }
 
 TEST(HlcPerfTest, TEST_HLCPERFTCP)
@@ -68,9 +72,9 @@ TEST(HlcPerfTest, TEST_HLCPERFTCP)
     ret = ParseArgument(sizeof(arg2) / sizeof(char *), (char **)arg2);
     EXPECT_EQ(ret, HLC_OK);
 
-    const char *arg3[] = {"hlcperf","tcp", "listen", "0.0.0.0:2000"};
+    const char *arg3[] = {"hlcperf","tcp", "listen", "0.0.0.0:0"};
     ret = ParseArgument(sizeof(arg3) / sizeof(char *), (char **)arg3);
-    EXPECT_EQ(ret, HLC_OK);
+    EXPECT_EQ(ret, HLC_ERR);
 
     const char *arg4[] = {"hlcperf","tcp", "close", "0.0.0.0:2000"};
     ret = ParseArgument(sizeof(arg4) / sizeof(char *), (char **)arg4);
@@ -80,9 +84,13 @@ TEST(HlcPerfTest, TEST_HLCPERFTCP)
     ret = ParseArgument(sizeof(arg5) / sizeof(char *), (char **)arg5);
     EXPECT_EQ(ret, HLC_ERR);
 
-    const char *arg6[] = {"hlcperf","tcp", "recv", "0.0.0.0:2000"};
+    const char *arg6[] = {"hlcperf","tcp", "recv", "0.0.0.0:2000", "1", "2", "3"};
     ret = ParseArgument(sizeof(arg6) / sizeof(char *), (char **)arg6);
-    EXPECT_EQ(ret, HLC_ERR);
+    EXPECT_EQ(ret, HLC_OK);
+
+    const char *arg7[] = {"hlcperf", "tcp", "reply", "0.0.0.0:2000", "1", "2", "3"};
+    ret = ParseArgument(sizeof(arg7) / sizeof(char *), (char **)arg7);
+    EXPECT_EQ(ret, HLC_OK);
 }
 
 TEST(HlcPerfTest, TEST_HLCPERFUDP)
@@ -99,9 +107,13 @@ TEST(HlcPerfTest, TEST_HLCPERFUDP)
     ret = ParseArgument(sizeof(arg3) / sizeof(char *), (char **)arg3);
     EXPECT_EQ(ret, HLC_ERR);
 
-    const char *arg4[] = {"hlcperf", "udp", "multirecv", "0.0.0.0:2000"};
+    const char *arg4[] = {"hlcperf", "udp", "reply", "0.0.0.0:2000", "1", "2", "3"};
     ret = ParseArgument(sizeof(arg4) / sizeof(char *), (char **)arg4);
-    EXPECT_EQ(ret, HLC_ERR);
+    EXPECT_EQ(ret, HLC_OK);
+
+    const char *arg5[] = {"hlcperf", "udp", "multirecv", "0.0.0.0:2000", "1", "2", "3"};
+    ret = ParseArgument(sizeof(arg5) / sizeof(char *), (char **)arg5);
+    EXPECT_EQ(ret, HLC_OK);
 }
 
 TEST(HlcPerfTest, TEST_TIMEOUT)
