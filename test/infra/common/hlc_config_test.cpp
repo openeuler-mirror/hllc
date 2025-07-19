@@ -6,8 +6,12 @@
  
 const char *jsonStr = 
 "{\n"
+"    \"system\": {\n"
+"        \"max_fd\": 1024\n"
+"    },"
 "    \"infra\": {\n"
 "        \"latency_stat_switch\": 1,\n"
+"        \"latency_stat_num\": 1024,\n"
 "        \"hlc_log_level\": 1,\n"
 "        \"stat_printf_switch\": 0,\n"
 "        \"stat_printf_cycle\": 5\n"

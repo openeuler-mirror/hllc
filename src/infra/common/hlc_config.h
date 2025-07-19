@@ -39,6 +39,10 @@
 #define LINK_MAX_TIMEOUT 10300
 #define MAX_SOCKET_NUM 1024
 #define SERVER_PORT_MAX_CONNECT_NUM 16
+#define MIN_SYSTEM_FD 1024
+#define MAX_SYSTEM_FD INT32_MAX
+#define MIN_LATENCY_STAT_NUM_CONFIG 1
+#define MAX_LATENCY_STAT_NUM_CONFIG INT32_MAX
 
 #ifdef __cplusplus
 extern "C"
@@ -46,16 +50,20 @@ extern "C"
 #endif
 
 typedef struct TagHlcConfig {
-    uint32_t latencyStatSwitch;   // 时延统计开关
+    uint32_t maxSystemFd;          // 系统最大fd
+
+    uint32_t latencyStatSwitch;     // 时延统计开关
+    uint32_t latencyStatNum;        // 每条任务统计的时延最大数
+
     uint32_t hlcLogLevel;
-    uint32_t statPrintfSwitch; // 统计信息打印开关;
-    uint32_t statPrinftCycle; // 统计信息打印周期;
+    uint32_t statPrintfSwitch;      // 统计信息打印开关;
+    uint32_t statPrinftCycle;       // 统计信息打印周期;
     uint32_t hlcMinPort;
     uint32_t hlcMaxPort;
     int sendTimeout;
     int recvTimeout;
     uint32_t dataQueueSize;
-    uint32_t updateTailReadData; // 更新tail读取数据个数
+    uint32_t updateTailReadData;    // 更新tail读取数据个数
     uint32_t flyingIoTimeOut;
     uint32_t eventQTimerInterval;
     uint32_t connectTimeout;

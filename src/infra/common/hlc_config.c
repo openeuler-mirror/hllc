@@ -116,8 +116,13 @@ static RETURN_CODE ProcessConfigItem(ConfigItem *item, cJSON **json)
 RETURN_CODE HlcConfigParse(cJSON **json)
 {
     ConfigItem configItems[] = {
+        {"max_fd", "system", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->maxSystemFd,
+            MIN_SYSTEM_FD, MAX_SYSTEM_FD, 0, ValidateNumberRange},
         {"latency_stat_switch", "infra", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->latencyStatSwitch, STAT_OFF, STAT_UP, 0, ValidateNumberRange},
+        {"latency_stat_num", "infra", HLC_CONFIG_TYPE_UINT32,
+            &g_hlcConfig->latencyStatNum, MIN_LATENCY_STAT_NUM_CONFIG,
+            MAX_LATENCY_STAT_NUM_CONFIG, 0, ValidateNumberRange},
         {"hlc_log_level", "infra", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->hlcLogLevel, 0, 0, 0, ValidateLogLevel},
         {"stat_printf_switch", "infra", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->statPrintfSwitch,
             STAT_OFF, STAT_UP, 0, ValidateNumberRange},
