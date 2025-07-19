@@ -32,7 +32,7 @@ extern zlog_category_t *HLC_LOG_HANDLE;
 #define HLC_LOG_INTERVAL 30  // limit日志时间间隔(s) => 30s
 #endif
 
-inline uint64_t GetCurSeconds()
+static inline uint64_t GetCurSeconds()
 {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);

@@ -42,6 +42,14 @@ int HlcInit()
         HlcLogFini();
         return HLC_ERR;
     }
+    ret = UbrMgrInit();
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Ubr manager init failed.");
+        // 添加Timer模块去初始化
+        HlcConfigFini();
+        HlcLogFini();
+        return HLC_ERR;
+    }
 
     SocketMgrInit();
 
@@ -50,6 +58,7 @@ int HlcInit()
 
 void HlcFini()
 {
+    UbrMgrFini();
     HlcLogFini();
 }
 

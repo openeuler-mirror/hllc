@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 #include "shm_def.h"
+#include "common.h"
 
 typedef enum {
     UBR_STATE_NONE,

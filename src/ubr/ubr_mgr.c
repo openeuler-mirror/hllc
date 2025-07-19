@@ -1,0 +1,233 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+ */
+
+#include <stdlib.h>
+#include <pthread.h>
+#include "securec.h"
+#include "common.h"
+#include "log.h"
+#include "hlc_config.h"
+#include "ubr_mgr.h"
+
+UbrMgr g_ubrMgr;
+uint64_t g_ubrTrxNum = 0;
+uint64_t g_ubrListenerNum = 0;
+
+pthread_mutex_t g_ubrTrxMgrMtx = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t g_ubrListenerMgrMtx = PTHREAD_MUTEX_INITIALIZER;
+
+static RETURN_CODE UbrMgrDefault()
+{
+    if (UNLIKELY(g_hlcConfig == NULL)) {
+        HLC_LOG_ERROR("Init ubr manager failed, hlc config is null.");
+        return HLC_ERR;
+    }
+    g_ubrMgr.trxNum = 0;
+    g_ubrMgr.trxCap = g_hlcConfig->ubrMaxManagedNum;
+    g_ubrMgr.listenerNum = 0;
+    g_ubrMgr.listenerCap = g_hlcConfig->ubrMaxListenerNum;
+    g_ubrMgr.trxMgrUnitStatus = NULL;
+    g_ubrMgr.listenerMgrUnitStatus = NULL;
+    g_ubrMgr.trxMgr = NULL;
+    g_ubrMgr.listenerMgr = NULL;
+    return HLC_OK;
+}
+
+RETURN_CODE UbrMgrInit()
+{
+    RETURN_CODE rc = UbrMgrDefault();
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Ubr manager set default values failed.");
+        return rc;
+    }
+
+    size_t trxMgrSize = g_ubrMgr.trxCap * sizeof(UbrTrx);
+    g_ubrMgr.trxMgr = (UbrTrx *)malloc(trxMgrSize);
+    size_t listenerMgrSize = g_ubrMgr.listenerCap * sizeof(UbrListener);
+    g_ubrMgr.listenerMgr = (UbrListener *)malloc(listenerMgrSize);
+    size_t trxMgrStatusSize = g_ubrMgr.trxCap * sizeof(UbrMgrUnitStatus);
+    g_ubrMgr.trxMgrUnitStatus = (UbrMgrUnitStatus *)malloc(trxMgrStatusSize);
+    size_t listenerMgrStatusSize = g_ubrMgr.listenerCap * sizeof(UbrMgrUnitStatus);
+    g_ubrMgr.listenerMgrUnitStatus = (UbrMgrUnitStatus *)malloc(listenerMgrStatusSize);
+    if (UNLIKELY(g_ubrMgr.trxMgr == NULL || g_ubrMgr.listenerMgr == NULL ||
+        g_ubrMgr.trxMgrUnitStatus == NULL || g_ubrMgr.trxMgrUnitStatus == NULL)) {
+        HLC_LOG_ERROR("Ubr manager memory allocation failed.");
+        UbrMgrFini();
+        return HLC_ERR;
+    }
+
+    errno_t ret = memset_s(g_ubrMgr.trxMgr, trxMgrSize, 0, trxMgrSize);
+    if (UNLIKELY(ret != 0)) {
+        HLC_LOG_ERROR("Ubr trx manager memset failed, ret=%d.", ret);
+        UbrMgrFini();
+        return HLC_ERR;
+    }
+    ret = memset_s(g_ubrMgr.listenerMgr, listenerMgrSize, 0, listenerMgrSize);
+    if (UNLIKELY(ret != 0)) {
+        HLC_LOG_ERROR("Ubr listener manager memset failed, ret=%d.", ret);
+        UbrMgrFini();
+        return HLC_ERR;
+    }
+    ret = memset_s(g_ubrMgr.trxMgrUnitStatus, trxMgrStatusSize, UBR_MGR_UNIT_FREE, trxMgrStatusSize);
+    if (UNLIKELY(ret != 0)) {
+        HLC_LOG_ERROR("Ubr trx manager status memset failed, ret=%d.", ret);
+        UbrMgrFini();
+        return HLC_ERR;
+    }
+    ret = memset_s(g_ubrMgr.listenerMgrUnitStatus, listenerMgrStatusSize, UBR_MGR_UNIT_FREE, listenerMgrStatusSize);
+    if (UNLIKELY(ret != 0)) {
+        HLC_LOG_ERROR("Ubr listener manager memset failed, ret=%d.", ret);
+        UbrMgrFini();
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+void UbrMgrFini()
+{
+    {
+        LOCK_GUARD(g_ubrTrxMgrMtx);
+        FREE_PTR(g_ubrMgr.trxMgr);
+        FREE_PTR(g_ubrMgr.trxMgrUnitStatus);
+    }
+    {
+        LOCK_GUARD(g_ubrListenerMgrMtx);
+        FREE_PTR(g_ubrMgr.listenerMgr);
+        FREE_PTR(g_ubrMgr.listenerMgrUnitStatus);
+    }
+    g_ubrMgr.trxNum = 0;
+    g_ubrMgr.trxCap = 0;
+    g_ubrMgr.listenerNum = 0;
+    g_ubrMgr.listenerCap = 0;
+}
+
+RETURN_CODE AcquireUbrTrxFromMgr(UbrTrx **trx)
+{
+    if (UNLIKELY(trx == NULL)) {
+        HLC_LOG_ERROR("Acquire trx failed, trx is null.");
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY(g_ubrMgr.trxMgr == NULL)) {
+        HLC_LOG_ERROR("Acquire trx failed, trxMgr is null.");
+        return HLC_ERR;
+    }
+
+    LOCK_GUARD(g_ubrTrxMgrMtx);
+    if (g_ubrMgr.trxNum >= g_ubrMgr.trxCap) {
+        HLC_LOG_ERROR("Acquire trx failed, trx number is full.");
+        return HLC_ERR;
+    }
+
+    for (uint32_t i = 0; i < g_ubrMgr.trxCap; ++i) {
+        if (g_ubrMgr.trxMgrUnitStatus[i] == UBR_MGR_UNIT_FREE) {
+            errno_t ret = memset_s(&g_ubrMgr.trxMgr[i], sizeof(UbrTrx), 0, sizeof(UbrTrx));
+            if (UNLIKELY(ret != 0)) {
+                HLC_LOG_ERROR("Ubr trxMgr manager memset failed, ret=%d.", ret);
+                return HLC_ERR;
+            }
+            g_ubrMgr.trxMgrUnitStatus[i] = UBR_MGR_UNIT_USED;
+            *trx = &g_ubrMgr.trxMgr[i];
+            (*trx)->trxMgrIndex = i;
+            (*trx)->ubrId = g_ubrTrxNum;
+            ++g_ubrMgr.trxNum;
+            ++g_ubrTrxNum;
+            return HLC_OK;
+        }
+    }
+    HLC_LOG_ERROR("Acquire trx failed, no available space.");
+    return HLC_ERR;
+}
+
+RETURN_CODE ReleaseUbrTrxFromMgr(UbrTrx *trx)
+{
+    if (UNLIKELY(trx == NULL)) {
+        HLC_LOG_ERROR("Release trx failed, trx is null.");
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY(g_ubrMgr.trxMgr == NULL)) {
+        HLC_LOG_ERROR("Release trx failed, trxMgr is null.");
+        return HLC_ERR;
+    }
+
+    LOCK_GUARD(g_ubrTrxMgrMtx);
+    if (g_ubrMgr.trxNum == 0) {
+        HLC_LOG_ERROR("Release trx failed, trx number is 0.");
+        return HLC_ERR;
+    }
+
+    uint32_t idx = trx->trxMgrIndex;
+    if (g_ubrMgr.trxMgrUnitStatus[idx] == UBR_MGR_UNIT_FREE) {
+        HLC_LOG_ERROR("Release trx failed, trx is not in manager.");
+        return HLC_ERR;
+    }
+    g_ubrMgr.trxMgrUnitStatus[idx] = UBR_MGR_UNIT_FREE;
+    --g_ubrMgr.trxNum;
+    return HLC_OK;
+}
+
+RETURN_CODE AcquireUbrListenerFromMgr(UbrListener **listener)
+{
+    if (UNLIKELY(listener == NULL)) {
+        HLC_LOG_ERROR("Acquire listener failed, listener is null.");
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY(g_ubrMgr.listenerMgr == NULL)) {
+        HLC_LOG_ERROR("Acquire listener failed, listenerMgr is null.");
+        return HLC_ERR;
+    }
+
+    LOCK_GUARD(g_ubrListenerMgrMtx);
+    if (g_ubrMgr.listenerNum >= g_ubrMgr.listenerCap) {
+        HLC_LOG_ERROR("Acquire listener failed, listener number is full.");
+        return HLC_ERR;
+    }
+
+    for (uint32_t i = 0; i < g_ubrMgr.listenerCap; ++i) {
+        if (g_ubrMgr.listenerMgrUnitStatus[i] == UBR_MGR_UNIT_FREE) {
+            errno_t ret = memset_s(&g_ubrMgr.listenerMgr[i], sizeof(UbrListener), 0, sizeof(UbrListener));
+            if (UNLIKELY(ret != 0)) {
+                HLC_LOG_ERROR("Ubr listenerMgr manager memset failed, ret=%d.", ret);
+                return HLC_ERR;
+            }
+            g_ubrMgr.listenerMgrUnitStatus[i] = UBR_MGR_UNIT_USED;
+            *listener = &g_ubrMgr.listenerMgr[i];
+            (*listener)->listenerMgrIndex = i;
+            ++g_ubrMgr.listenerNum;
+            return HLC_OK;
+        }
+    }
+    HLC_LOG_ERROR("Acquire listener failed, no available space.");
+    return HLC_ERR;
+}
+
+RETURN_CODE ReleaseUbrListenerFromMgr(UbrListener *listener)
+{
+    if (UNLIKELY(listener == NULL)) {
+        HLC_LOG_ERROR("Release listener failed, listener is null.");
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY(g_ubrMgr.listenerMgr == NULL)) {
+        HLC_LOG_ERROR("Release listener failed, listenerMgr is null.");
+        return HLC_ERR;
+    }
+
+    LOCK_GUARD(g_ubrListenerMgrMtx);
+    if (g_ubrMgr.listenerNum == 0) {
+        HLC_LOG_ERROR("Release listener failed, listener number is 0.");
+        return HLC_ERR;
+    }
+
+    uint32_t idx = listener->listenerMgrIndex;
+    if (g_ubrMgr.listenerMgrUnitStatus[idx] == UBR_MGR_UNIT_FREE) {
+        HLC_LOG_ERROR("Release listener failed, listener is not in manager.");
+        return HLC_ERR;
+    }
+    g_ubrMgr.listenerMgrUnitStatus[idx] = UBR_MGR_UNIT_FREE;
+    --g_ubrMgr.listenerNum;
+    return HLC_OK;
+}

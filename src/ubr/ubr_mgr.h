@@ -9,18 +9,26 @@
 
 #include "ubr_trx.h"
 #include "ubr_listener.h"
+#include "common.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+typedef enum {
+    UBR_MGR_UNIT_FREE,
+    UBR_MGR_UNIT_USED
+} UbrMgrUnitStatus;
 
 typedef struct TagUbrMgr {
     uint32_t trxNum;
     uint32_t trxCap;
     uint32_t listenerNum;
     uint32_t listenerCap;
-    UbrTrx **trxMgr;
-    UbrListener **listenerMgr;
+    UbrTrx *trxMgr;
+    UbrListener *listenerMgr;
+    UbrMgrUnitStatus *trxMgrUnitStatus;
+    UbrMgrUnitStatus *listenerMgrUnitStatus;
 } UbrMgr;
 
 
@@ -32,39 +40,37 @@ RETURN_CODE UbrMgrInit();
 
 /**
  * @description: 释放ubrMgr的资源
- * @param *trx [in] 要释放的trx
  * @return
  */
-void UbrMgrFini(UbrTrx *trx);
+void UbrMgrFini();
 
 /**
- * @description: 添加trx到ubrMgr中
- * @param *trx [in] 待添加的trx
+ * @description: 尝试从trxMgr中获取一个可用的trx
+ * @param **trx [out] 仅初始化，可使用的trx
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
-RETURN_CODE AddUbrToMgr(UbrTrx *trx);
-
-
-/**
- * @description: 将trx从ubrMgr中去除
- * @param *trx [in] 带去除的trx
- * @return RETURN_CODE 成功返回0，失败返回对应错误码
- */
-RETURN_CODE RemoveUbrFromMgr(UbrTrx *trx);
+RETURN_CODE AcquireUbrTrxFromMgr(UbrTrx **trx);
 
 /**
- * @description: 添加listener到ubrMgr中
- * @param *listener [in] 待添加的listener
+ * @description: 释放当前trx在ubrMgr中所占用的资源
+ * @param *trx [in] 待释放的trx
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
-RETURN_CODE AddUbrListenerToMgr(UbrListener *listener);
+RETURN_CODE ReleaseUbrTrxFromMgr(UbrTrx *trx);
 
 /**
- * @description: 将listener从ubrMgr中去除
- * @param *listener [in] 待去除的listener
+ * @description: 尝试从listenerMgr中获取一个可用的listener
+ * @param **listener [out] 仅初始化，可使用的listener
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
-RETURN_CODE RemoveUbrListenerFromMgr(UbrListener *listener);
+RETURN_CODE AcquireUbrListenerFromMgr(UbrListener **listener);
+
+/**
+ * @description: 释放当前listener在listenerMgr中所占用的资源
+ * @param *listener [in] 待释放的listener
+ * @return RETURN_CODE 成功返回0，失败返回对应错误码
+ */
+RETURN_CODE ReleaseUbrListenerFromMgr(UbrListener *listener);
 
 
 #ifdef __cplusplus

@@ -1,0 +1,186 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+ */
+
+#include <pthread.h>
+#include "securec.h"
+#include "gtest/gtest.h"
+#include "stub.h"
+#include "ubr_mgr.h"
+
+#define THREADS 4
+#define PRE_THREADS_TRX_NUMS 10
+#define PRE_THREADS_LISTENER_NUMS 4
+
+int g_trxSum = 0;
+int g_listenerSum = 0;
+pthread_mutex_t g_mtx = PTHREAD_MUTEX_INITIALIZER;
+
+class UbrMgrTest : public ::testing::Test{
+public:
+    UbrMgrTest() {
+    }
+ 
+    virtual ~UbrMgrTest() {
+    }
+
+    static void SetUpTestCase() {}
+
+    static void TearDownTestCase()
+    {
+        UbrMgrFini();
+        UbrMgrInit();
+    }
+};
+
+void *AcquireTrx(void *start)
+{
+    uint32_t start_id = *(uint32_t *)start;
+    for (int i = start_id * PRE_THREADS_TRX_NUMS; i < (start_id + 1) * PRE_THREADS_TRX_NUMS; i++) {
+        LOCK_GUARD(g_mtx);
+        UbrTrx *trx;
+        EXPECT_EQ(AcquireUbrTrxFromMgr(&trx), HLC_OK);
+        g_trxSum += i;
+    }
+    return NULL;
+}
+
+TEST_F(UbrMgrTest, TEST_ACQUIRE_TRX) {
+    pthread_t tid[THREADS];
+    uint32_t nums[THREADS];
+    for (uint32_t i = 0; i < THREADS; ++i) {
+        nums[i] = i;
+        pthread_create(&tid[i], NULL, AcquireTrx, &nums[i]);
+    }
+
+    for (uint32_t i = 0; i < THREADS; ++i) {
+        pthread_join(tid[i], NULL);
+    }
+
+    EXPECT_EQ(g_trxSum, 780);
+}
+
+TEST_F(UbrMgrTest, TEST_ACQUIRE_TRX_FAIL) {
+    EXPECT_EQ(AcquireUbrTrxFromMgr(NULL), HLC_ERR);
+}
+
+void *ReleaseTrx(void *start)
+{
+    uint32_t start_id = *(uint32_t *)start;
+    for (int i = start_id * PRE_THREADS_TRX_NUMS; i < (start_id + 1) * PRE_THREADS_TRX_NUMS; i++) {
+        LOCK_GUARD(g_mtx);
+        UbrTrx trx;
+        trx.trxMgrIndex = i;
+        EXPECT_EQ(ReleaseUbrTrxFromMgr(&trx), HLC_OK);
+        g_trxSum -= i;
+    }
+    return NULL;
+}
+
+TEST_F(UbrMgrTest, TEST_RELEASE_TRX) {
+    pthread_t tid[THREADS];
+    uint32_t nums[THREADS];
+    for (uint32_t i = 0; i < THREADS; ++i) {
+        nums[i] = i;
+        pthread_create(&tid[i], NULL, ReleaseTrx, &nums[i]);
+    }
+
+    for (uint32_t i = 0; i < THREADS; ++i) {
+        pthread_join(tid[i], NULL);
+    }
+
+    EXPECT_EQ(g_trxSum, 0);
+}
+
+TEST_F(UbrMgrTest, TEST_RELEASE_TRX_FAIL) {
+    EXPECT_EQ(ReleaseUbrTrxFromMgr(NULL), HLC_ERR);
+}
+
+void *AcquireListener(void *start)
+{
+    uint32_t start_id = *(uint32_t *)start;
+    for (int i = start_id * PRE_THREADS_LISTENER_NUMS; i < (start_id + 1) * PRE_THREADS_LISTENER_NUMS; i++) {
+        LOCK_GUARD(g_mtx);
+        UbrListener *listener;
+        EXPECT_EQ(AcquireUbrListenerFromMgr(&listener), HLC_OK);
+        g_listenerSum += i;
+    }
+    return NULL;
+}
+
+TEST_F(UbrMgrTest, TEST_ACQUIRE_LISTENER) {
+    pthread_t tid[THREADS];
+    uint32_t nums[THREADS];
+    for (uint32_t i = 0; i < THREADS; ++i) {
+        nums[i] = i;
+        pthread_create(&tid[i], NULL, AcquireListener, &nums[i]);
+    }
+
+    for (uint32_t i = 0; i < THREADS; ++i) {
+        pthread_join(tid[i], NULL);
+    }
+
+    EXPECT_EQ(g_listenerSum, 120);
+}
+
+TEST_F(UbrMgrTest, TEST_ACQUIRE_LISTENER_FAIL) {
+    EXPECT_EQ(AcquireUbrListenerFromMgr(NULL), HLC_ERR);
+}
+
+void *ReleaseListener(void *start)
+{
+    uint32_t start_id = *(uint32_t *)start;
+    for (int i = start_id * PRE_THREADS_LISTENER_NUMS; i < (start_id + 1) * PRE_THREADS_LISTENER_NUMS; i++) {
+        LOCK_GUARD(g_mtx);
+        UbrListener listener;
+        listener.listenerMgrIndex = i;
+        EXPECT_EQ(ReleaseUbrListenerFromMgr(&listener), HLC_OK);
+        g_listenerSum -= i;
+    }
+    return NULL;
+}
+
+TEST_F(UbrMgrTest, TEST_RELEASE_LISTENER) {
+    pthread_t tid[THREADS];
+    uint32_t nums[THREADS];
+    for (uint32_t i = 0; i < THREADS; ++i) {
+        nums[i] = i;
+        pthread_create(&tid[i], NULL, ReleaseListener, &nums[i]);
+    }
+
+    for (uint32_t i = 0; i < THREADS; ++i) {
+        pthread_join(tid[i], NULL);
+    }
+
+    EXPECT_EQ(g_listenerSum, 0);
+}
+
+TEST_F(UbrMgrTest, TEST_RELEASE_LISTENER_FAIL) {
+    EXPECT_EQ(ReleaseUbrListenerFromMgr(NULL), HLC_ERR);
+}
+
+void* mallocStub(size_t size)
+{
+    return NULL;
+}
+
+errno_t memsetStub(void *dest, size_t destMax, int c, size_t count)
+{
+    return 1;
+}
+
+TEST_F(UbrMgrTest, TEST_UBRMGR_INIT_FAIL) {
+    Stub stub;
+    stub.set(malloc, mallocStub);
+    EXPECT_EQ(UbrMgrInit(), HLC_ERR);
+    stub.reset(malloc);
+
+    stub.set(memset_s, memsetStub);
+    EXPECT_EQ(UbrMgrInit(), HLC_ERR);
+    stub.reset(memset_s);
+}
+
+TEST_F(UbrMgrTest, TEST_UBRMGR_END) {
+    UbrMgrFini();
+    UbrMgrInit();
+}
