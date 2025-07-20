@@ -126,7 +126,7 @@ RETURN_CODE HlcConfigParse(cJSON **json)
         {"hlc_log_level", "infra", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->hlcLogLevel, 0, 0, 0, ValidateLogLevel},
         {"stat_printf_switch", "infra", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->statPrintfSwitch,
             STAT_OFF, STAT_UP, 0, ValidateNumberRange},
-        {"stat_printf_cycle", "infra", HLC_CONFIG_TYPE_INT, &g_hlcConfig->statPrinftCycle,
+        {"stat_printf_cycle", "infra", HLC_CONFIG_TYPE_INT, &g_hlcConfig->statPrintfCycle,
             STAT_MIN_CYCLE, STAT_MAX_CYCLE, 0, ValidateNumberRange},
         {"hlc_min_port", "mpa", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->hlcMinPort, MIN_PORT, MAX_PORT, 0, ValidateNumberRange},

@@ -1,0 +1,332 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+ */
+
+#include "statistics.h"
+
+pthread_mutex_t g_fileWriteMutex = PTHREAD_MUTEX_INITIALIZER;
+int g_delayFd = 0;
+int g_linkFd = 0;
+
+STATIC RETURN_CODE HlcStatPathCreate()
+{
+    struct stat st;
+    if (stat(HLC_STATISTICS_PATH, &st) == 0 && S_ISDIR(st.st_mode)) {
+        return HLC_OK;
+    }
+
+    int ret = mkdir(HLC_STATISTICS_PATH, 0750);
+    if (ret != 0) {
+        HLC_LOG_ERROR("Create hlc statistics directory failed, errno=%d.", errno);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+STATIC char* HlcGetTimeStr(char *timeStr, size_t size, char* format)
+{
+    if (timeStr == NULL || size < MAX_TIME_STRING_SIZE) {
+        return NULL;
+    }
+
+    time_t rawtime;
+    struct tm tmStruct;
+
+    if (time(&rawtime) < 0) {
+        return NULL;
+    }
+    if (localtime_r(&rawtime, &tmStruct) == NULL) {
+        return NULL;
+    }
+
+    if (strftime(timeStr, size, format, &tmStruct) == 0) {
+        return NULL;
+    }
+
+    return timeStr;
+}
+
+STATIC RETURN_CODE UnlockAndCloseFile(FILE **filePtr)
+{
+    if (filePtr != NULL) {
+        if (pthread_mutex_unlock(&g_fileWriteMutex) != 0) {
+            HLC_LOG_ERROR("Failed to unlock mutex");
+            return HLC_ERR;
+        }
+        int ret = fclose(*filePtr);
+        if (ret != 0) {
+            HLC_LOG_ERROR("HLC file close failed, errno=%d", errno);
+            return HLC_ERR;
+        }
+        *filePtr = NULL;
+    }
+    return HLC_OK;
+}
+
+STATIC RETURN_CODE BackupStatFile(char* fileBaseName)
+{
+    char oldFilePath[MAX_FILE_PATH_SIZE] = {0};
+    int result = snprintf_s(oldFilePath, sizeof(oldFilePath), sizeof(oldFilePath) - 1, "%s/%s%s",
+        HLC_STATISTICS_PATH, fileBaseName, HLC_STAT_FILE_EXTENSION);
+    if (result < 0) {
+        HLC_LOG_ERROR("Failed to format old file path. Buffer overflow.");
+        return HLC_ERR;
+    }
+
+    struct stat st;
+    if (stat(oldFilePath, &st) != 0) {
+        return HLC_OK;
+    }
+
+    char timeStr[MAX_TIME_STRING_SIZE] = {0};
+    if (HlcGetTimeStr(timeStr, sizeof(timeStr), "%Y%m%d%H%M%S") == NULL) {
+        HLC_LOG_ERROR("Failed to get time string");
+        return HLC_ERR;
+    }
+
+    char newFilePath[MAX_FILE_PATH_SIZE] = {0};
+    result = snprintf_s(newFilePath, sizeof(newFilePath), sizeof(newFilePath) - 1, "%s/%s_%s%s",
+        HLC_STATISTICS_PATH, fileBaseName, timeStr, HLC_STAT_FILE_EXTENSION);
+    if (result < 0) {
+        HLC_LOG_ERROR("Failed to format new file path. Buffer overflow.");
+        return HLC_ERR;
+    }
+
+    if (rename(oldFilePath, newFilePath) != 0) {
+        HLC_LOG_ERROR("Failed to rename %s to %s, errno=%d.", oldFilePath, newFilePath, errno);
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
+
+STATIC RETURN_CODE OpenAndLockFile(const char *fileBaseName, FILE **filePtr)
+{
+    char statFilePath[MAX_FILE_PATH_SIZE] = {0};
+    int result = snprintf_s(statFilePath, sizeof(statFilePath), sizeof(statFilePath) - 1, "%s/%s%s",
+        HLC_STATISTICS_PATH, fileBaseName, HLC_STAT_FILE_EXTENSION);
+    if (result < 0) {
+        HLC_LOG_ERROR("Failed to format file path. Buffer overflow.");
+        return HLC_ERR;
+    }
+
+    *filePtr = fopen(statFilePath, "a");
+    if (*filePtr == NULL) {
+        HLC_LOG_ERROR("Failed to open %s=", fileBaseName);
+        return HLC_ERR;
+    }
+
+    if (pthread_mutex_lock(&g_fileWriteMutex) != 0) {
+        HLC_LOG_ERROR("Failed to lock mutex");
+        fclose(*filePtr);
+        *filePtr = NULL;
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
+
+
+RETURN_CODE HlcPrintfDelayStatInfo(FILE *delayFile)
+{
+    if (delayFile == NULL) {
+        HLC_LOG_ERROR("Failed to open delay file");
+        return HLC_ERR;
+    }
+
+    char timeStr[MAX_TIME_STRING_SIZE] = {0};
+    if (HlcGetTimeStr(timeStr, sizeof(timeStr), "%Y-%m-%d %H:%M:%S") == NULL) {
+        HLC_LOG_ERROR("Failed to get time string");
+        return HLC_ERR;
+    }
+
+    for (LatencyTaskType type = 0; type < LATENCY_TASK_TYPE_NUM; type++) {
+        if (type == UBR_CONNECT_LATENCY || type == UBR_CLOSE_LATENCY) {
+            continue;
+        }
+        for (int fd = 0; fd < g_hlcConfig->maxSystemFd; fd++) {
+            uint64_t delayDataP50 = LatencyFetchByPercentile(type, P50, fd);
+            if (delayDataP50 == 0) {
+                continue;
+            }
+            uint64_t delayDataP90 = LatencyFetchByPercentile(type, P90, fd);
+            uint64_t delayDataP95 = LatencyFetchByPercentile(type, P95, fd);
+            uint64_t delayDataP99 = LatencyFetchByPercentile(type, P99, fd);
+            uint64_t delayDataAvg = LatencyFetchAvg(type, fd);
+            const char* typeName = LATENCY_TYPE_ATTR[type].name;
+            if (fprintf(delayFile, "[%s][HLC][%d][%s]%s=%llu, %s=%llu, %s=%llu, %s=%llu, %s=%llu\n", timeStr, fd,
+                typeName, "P50", delayDataP50, "P90", delayDataP90, "P95", delayDataP95,
+                "P99", delayDataP99, "AVG", delayDataAvg) < 0) {
+                HLC_LOG_ERROR("Failed to write to delay file, errno=%d", errno);
+                return HLC_ERR;
+            }
+        }
+    }
+
+    return HLC_OK;
+}
+
+void *HlcPrintfDelayStatInfoCallBack(void *args)
+{
+    char *statFileName = HLC_DELAY_FILE_BASE_NAME;
+    FILE *statFile = NULL;
+    if (OpenAndLockFile(statFileName, &statFile) != HLC_OK) {
+        DeleteTimer(g_delayFd);
+        HLC_LOG_ERROR("Failed to open to delay file");
+        return NULL;
+    }
+
+    if (HlcPrintfDelayStatInfo(statFile) != HLC_OK) {
+        DeleteTimer(g_delayFd);
+        if (UnlockAndCloseFile(&statFile) != HLC_OK) {
+            HLC_LOG_ERROR("Failed to unlock or close delay file");
+        }
+        HLC_LOG_ERROR("Failed to printf to delay file");
+        return NULL;
+    }
+
+    if (UnlockAndCloseFile(&statFile) != HLC_OK) {
+        DeleteTimer(g_delayFd);
+        HLC_LOG_ERROR("Failed to unlock or close delay file");
+        return NULL;
+    }
+    return NULL;
+}
+
+RETURN_CODE HlcPrintfLinkInfo(FILE *linkFile)
+{
+    char timeStr[MAX_TIME_STRING_SIZE] = {0};
+    if (HlcGetTimeStr(timeStr, sizeof(timeStr), "%Y-%m-%d %H:%M:%S") == NULL) {
+        HLC_LOG_ERROR("Failed to get time string");
+        return HLC_ERR;
+    }
+    
+    if (fprintf(linkFile, "[%s][HLC]%s\n", timeStr, "linkInfo") < 0) {
+        HLC_LOG_ERROR("Failed to write to link file");
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
+
+void *HlcPrintfLinkInfoCallBack(void *args)
+{
+    char *statFileName = HLC_LINK_FILE_BASE_NAME;
+    FILE *statFile = NULL;
+    if (OpenAndLockFile(statFileName, &statFile) != HLC_OK) {
+        DeleteTimer(g_linkFd);
+        HLC_LOG_ERROR("Failed to open to link file");
+        return NULL;
+    }
+
+    if (HlcPrintfLinkInfo(statFile) != HLC_OK) {
+        DeleteTimer(g_linkFd);
+        if (UnlockAndCloseFile(&statFile) != HLC_OK) {
+            HLC_LOG_ERROR("Failed to unlock or close link file");
+        }
+        HLC_LOG_ERROR("Failed to printf to link file");
+        return NULL;
+    }
+
+    if (UnlockAndCloseFile(&statFile) != HLC_OK) {
+        DeleteTimer(g_linkFd);
+        HLC_LOG_ERROR("Failed to unlock or close link file");
+        return NULL;
+    }
+    return NULL;
+}
+
+RETURN_CODE HlcStatTimerCreate(char *fileBaseName)
+{
+    if (BackupStatFile(fileBaseName) != HLC_OK) {
+        HLC_LOG_ERROR("Failed to backup %s file", fileBaseName);
+        return HLC_ERR;
+    }
+
+    struct itimerspec timeSpec = {
+        .it_interval = {.tv_sec = g_hlcConfig->statPrintfCycle, .tv_nsec = 0},
+        .it_value = {.tv_sec = g_hlcConfig->statPrintfCycle, .tv_nsec = 0}
+    };
+    if (strcmp(fileBaseName, HLC_DELAY_FILE_BASE_NAME) == 0) {
+        g_delayFd = TimerStart(&timeSpec, HlcPrintfDelayStatInfoCallBack, NULL);
+        if (g_delayFd < 0) {
+            HLC_LOG_ERROR("Failed to start delay timer");
+            return HLC_ERR;
+        }
+    } else if (strcmp(fileBaseName, HLC_LINK_FILE_BASE_NAME) == 0) {
+        g_linkFd = TimerStart(&timeSpec, HlcPrintfLinkInfoCallBack, NULL);
+        if (g_linkFd < 0) {
+            HLC_LOG_ERROR("Failed to start link timer");
+            return HLC_ERR;
+        }
+    }
+    return HLC_OK;
+}
+
+int HlcStatInit()
+{
+    HLC_LOG_INFO("Hlc statistics init start.");
+
+    if (g_hlcConfig == NULL) {
+        HLC_LOG_ERROR("HlcStatInit config is null, not init");
+        return HLC_ERR;
+    }
+
+    if (g_hlcConfig->statPrintfSwitch != STAT_UP) {
+        return HLC_OK;
+    }
+
+    if (HlcStatPathCreate() != HLC_OK) {
+        HLC_LOG_ERROR("Hlc create statistics path failed.");
+        return HLC_ERR;
+    }
+
+    if (HlcStatTimerCreate(HLC_DELAY_FILE_BASE_NAME) != HLC_OK) {
+        HLC_LOG_ERROR("Hlc create delay timer failed.");
+        return HLC_ERR;
+    }
+
+    if (HlcStatTimerCreate(HLC_LINK_FILE_BASE_NAME) != HLC_OK) {
+        DeleteTimer(g_delayFd);
+        HLC_LOG_ERROR("Hlc create link timer failed.");
+        return HLC_ERR;
+    }
+
+    HLC_LOG_INFO("Hlc stat module init success");
+    return HLC_OK;
+}
+
+RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskType type, uint32_t fd)
+{
+    if (type != UBR_CONNECT_LATENCY && type != UBR_CLOSE_LATENCY) {
+        HLC_LOG_ERROR("Printf type error");
+        return HLC_ERR;
+    }
+    FILE *statFile = NULL;
+    char timeStr[MAX_TIME_STRING_SIZE] = {0};
+    if (HlcGetTimeStr(timeStr, sizeof(timeStr), "%Y-%m-%d %H:%M:%S") == NULL) {
+        HLC_LOG_ERROR("Failed to get time string");
+        return HLC_ERR;
+    }
+
+    if (OpenAndLockFile(fileBaseName, &statFile) != HLC_OK) {
+        HLC_LOG_ERROR("Failed to open to link file");
+        return HLC_ERR;
+    }
+
+    uint64_t latencyData = LatencyPeek(type, fd);
+    const char* typeName = LATENCY_TYPE_ATTR[type].name;
+    if (fprintf(statFile, "[%s][HLC][%d][%s]%llu\n", timeStr, fd, typeName, latencyData) < 0) {
+        if (UnlockAndCloseFile(&statFile) != HLC_OK) {
+            HLC_LOG_ERROR("Failed to unlock or close delay file");
+        }
+        HLC_LOG_ERROR("Failed to write to delay file=%s", typeName);
+        return HLC_ERR;
+    }
+
+    if (UnlockAndCloseFile(&statFile) != HLC_OK) {
+        HLC_LOG_ERROR("Failed to unlock or close delay file");
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}

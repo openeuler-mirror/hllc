@@ -50,7 +50,7 @@ protected:
         printf("  latencyStatSwitch: %u\n", g_hlcConfig->latencyStatNum);
         printf("  hlcLogLevel: %u\n", g_hlcConfig->hlcLogLevel);
         printf("  statPrintfSwitch: %u\n", g_hlcConfig->statPrintfSwitch);
-        printf("  statPrinftCycle: %u\n", g_hlcConfig->statPrinftCycle);
+        printf("  statPrintfCycle: %u\n", g_hlcConfig->statPrintfCycle);
         printf("  hlcMinPort: %u\n", g_hlcConfig->hlcMinPort);
         printf("  hlcMaxPort: %u\n", g_hlcConfig->hlcMaxPort);
         printf("  sendTimeout: %d\n", g_hlcConfig->sendTimeout);
