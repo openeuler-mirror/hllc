@@ -12,6 +12,7 @@
 #include <unistd.h>
 #include <stdatomic.h>
 #include "common.h"
+#include "hlc_config.h"
 #include "log.h"
 #include "timer_mgr.h"
 
@@ -34,7 +35,7 @@ uint32_t TimerInit(void)
 
     cpu_set_t cpuset;
     CPU_ZERO(&cpuset);
-    CPU_SET(TIMER_CORE, &cpuset);
+    CPU_SET(g_hlcConfig->timerCpuCore, &cpuset);
 
     int ret = pthread_attr_setaffinity_np(&attr, sizeof(cpu_set_t), &cpuset);
     if (UNLIKELY(ret != 0)) {
@@ -89,7 +90,7 @@ void *TimerEpoll(void *args)
             pthread_attr_init(&attr);
             cpu_set_t cpuset;
             CPU_ZERO(&cpuset);
-            CPU_SET(TIMER_CORE, &cpuset);
+            CPU_SET(g_hlcConfig->timerCpuCore, &cpuset);
 
             error_t err = pthread_attr_setaffinity_np(&attr, sizeof(cpu_set_t), &cpuset);
             if (err != 0) {
