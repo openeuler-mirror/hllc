@@ -4,7 +4,17 @@
 #-----------------------------------------------------------------------------------
 set -e
 
-type=$1
+type=release
+pum=disable
+
+for arg in "$@"
+do
+    if [ "${arg}" == "pmu" ] || [ "${arg}" == "PMU" ] ; then
+        pmu="enbale"
+    else
+        type=${arg}
+    fi
+done
 
 rm -rf build
 mkdir -p build
@@ -54,18 +64,24 @@ make_env() {
 
 do_build() {
     cd build
-    cmake ..
-    #cmake -DCMAKE_BUILD_TYPE=Debug ..
-
+    if [ "${pmu}" == "enbale" ] ; then
+        cmake -DPMU_ENABLE=1 ..
+    else
+        cmake ..
+        #cmake -DCMAKE_BUILD_TYPE=Debug ..
+    fi
     make_env
     make -j $(nproc)
 }
 
 do_ut() {
     cd build
-    cmake .. -DUT=1
-    #cmake -DCMAKE_BUILD_TYPE=Debug .. -DUT=1
-
+    if [ "${pmu}" == "enbale" ] ; then
+        cmake -DPMU_ENABLE=1 -DUT=1 ..
+    else
+        cmake .. -DUT=1
+        #cmake -DCMAKE_BUILD_TYPE=Debug .. -DUT=1
+    fi
     make_env "ut"
     make -j $(nproc)
 
