@@ -43,6 +43,7 @@
 #define MAX_SYSTEM_FD INT32_MAX
 #define MIN_LATENCY_STAT_NUM_CONFIG 1
 #define MAX_LATENCY_STAT_NUM_CONFIG INT32_MAX
+#define TIMER_CPU_CORE_MAX 48
 
 #ifdef __cplusplus
 extern "C"
@@ -54,6 +55,8 @@ typedef struct TagHlcConfig {
 
     uint32_t latencyStatSwitch;     // 时延统计开关
     uint32_t latencyStatNum;        // 每条任务统计的时延最大数
+
+    uint32_t timerCpuCore;          // Timer模块绑核核心
 
     uint32_t hlcLogLevel;
     uint32_t statPrintfSwitch;      // 统计信息打印开关;

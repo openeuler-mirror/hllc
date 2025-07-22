@@ -11,7 +11,6 @@
 #ifdef __cplusplus
 extern "C"{
 #endif
-#define TIMER_CORE 10
 #define MAX_TIMER 1024
 
 typedef struct {

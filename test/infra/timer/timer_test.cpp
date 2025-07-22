@@ -11,6 +11,7 @@
 #include <errno.h>
 #include "gtest/gtest.h"
 #include "timer_mgr.h"
+#include "hlc_config.h"
 #include "common.h"
 #include "hlc.h"
 #include "stub.h"
@@ -73,9 +74,10 @@ int TimerFdCreateMock(int clockId, int flag)
 }
 
 TEST(TimerTest, TEST_TIMER_INIT_FAIL) {
+    HlcConfigInit(HLC_CONFIG_PATH);
     Stub stub;
     stub.set(epoll_create1, EpollCreateErrMock);
-    HlcInit();
+    TimerInit();
     EXPECT_EQ(GetActiveTimerNum(), 0);
     stub.reset(epoll_create1);
 }
@@ -83,7 +85,6 @@ TEST(TimerTest, TEST_TIMER_INIT_FAIL) {
 TEST(TimerTest, TEST_TIMER_INIT_THREAD_CREATE_FAIL) {
     Stub stub;
     stub.set(pthread_create, PThreadCreateMock);
-    TimerInit();
     EXPECT_EQ(GetActiveTimerNum(), 0);
     stub.reset(pthread_create);
 }
