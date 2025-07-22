@@ -82,6 +82,8 @@ void *TimerEpoll(void *args)
         for (int32_t i = 0; i < readyNum; i++) {
             struct epoll_event *event = &readyEvents[i];
             int32_t timerFd = event->data.fd;
+            uint64_t exp = 0;
+            read(timerFd, &exp, sizeof(exp));
             if (TimerFdCtxValidate(timerFd) != HLC_OK) {
                 HLC_LOG_ERROR("Timer ctx is not valid", timerFd);
                 continue;
@@ -105,16 +107,17 @@ void *TimerEpoll(void *args)
             err = pthread_create(&cbThread, &attr, g_fdStatusMap[timerFd].cb, g_fdStatusMap[timerFd].args);
             if (err != 0) {
                 HLC_LOG_ERROR("Failed to create thread while executing callback due to errno=%d.", err);
-                DestroyCtxFromEpoll(timerFd);
+                DeleteTimer(timerFd);
                 continue;
             }
-
-            DestroyCtxFromEpoll(timerFd);
+            if (UNLIKELY(!g_fdStatusMap[timerFd].periodical)) {
+                DeleteTimer(timerFd);
+            }
         }
     }
 }
 
-void DestroyCtxFromEpoll(uint32_t fd)
+void DeleteTimer(uint32_t fd)
 {
     if (epoll_ctl(g_epollFd, EPOLL_CTL_DEL, fd, NULL) != 0) {
         HLC_LOG_ERROR("Failed to delete the timer fd=%d with errno=%d.", fd, errno);
@@ -124,23 +127,27 @@ void DestroyCtxFromEpoll(uint32_t fd)
     atomic_fetch_sub(&g_totalTimerNum, 1);
 }
 
-uint32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args)
+int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args)
 {
     if (g_epollFd == -1) {
         HLC_LOG_ERROR("Timer epoll encountered internal error, now re-init.");
-        return HLC_ERR;
+        return -1;
     }
 
     int timerFd = timerfd_create(CLOCK_MONOTONIC, 0);
     if (UNLIKELY(timerFd >= MAX_FD || timerFd == -1)) {
         HLC_LOG_ERROR("Failed to create timerfd=%d. errno=%d", timerFd, errno);
-        return HLC_ERR;
+        return -1;
     }
 
     g_fdStatusMap[timerFd].status = 1;
     g_fdStatusMap[timerFd].cb = cb;
     g_fdStatusMap[timerFd].args = args;
     g_fdStatusMap[timerFd].fd = timerFd;
+    
+    if (LIKELY(time->it_interval.tv_sec > 0 || time->it_interval.tv_nsec > 0)) {
+        g_fdStatusMap[timerFd].periodical = 1;
+    }
 
     struct epoll_event event = {
         .events = EPOLLIN,
@@ -151,7 +158,7 @@ uint32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *ar
     if (UNLIKELY(ret != 0)) {
         CloseTimerFd(timerFd);
         HLC_LOG_ERROR("Failed to add event to epoll. errno=%d", errno);
-        return HLC_ERR;
+        return -1;
     }
 
     atomic_fetch_add(&g_totalTimerNum, 1);
@@ -164,10 +171,10 @@ uint32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *ar
         CloseTimerFd(timerFd);
         atomic_fetch_sub(&g_totalTimerNum, 1);
         HLC_LOG_ERROR("Failed to set timer");
-        return HLC_ERR;
+        return -1;
     }
 
-    return HLC_OK;
+    return timerFd;
 }
 
 uint32_t GetActiveTimerNum()
@@ -181,6 +188,7 @@ void CloseTimerFd(uint32_t fd)
     g_fdStatusMap[fd].args = NULL;
     g_fdStatusMap[fd].status = 0;
     g_fdStatusMap[fd].fd = 0;
+    g_fdStatusMap[fd].periodical = 0;
     if (close(fd) != 0) {
         HLC_LOG_ERROR("Failed to close timer fd=%d, errno=%d.", fd, errno);
         return;

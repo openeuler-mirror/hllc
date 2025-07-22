@@ -142,13 +142,15 @@ TEST(TimerTest, TEST_TIMER_FD_CREATE_FAIL) {
 
 TEST(TimerTest, TEST_TIMER_CALLBACK_TEST) {
     struct itimerspec timeSpec = {
-        .it_interval = {.tv_sec = 0, .tv_nsec = 0},
+        .it_interval = {.tv_sec = 0, .tv_nsec = 500 * 1000 * 1000},
         .it_value = {.tv_sec = TIMER_SEC_VALUE, .tv_nsec = 0}
     };
 
     std::string args = "This is a callback args";
-    TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str());
+    int32_t fd =TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str());
     EXPECT_EQ(GetActiveTimerNum(), 1);
     sleep(TIMER_SEC_VALUE + 1);
+    EXPECT_EQ(GetActiveTimerNum(), 1);
+    DeleteTimer(fd);
     EXPECT_EQ(GetActiveTimerNum(), 0);
 }

@@ -18,14 +18,15 @@ typedef struct {
     void *args;
     uint32_t fd;
     uint32_t status; // 1: the fd and ctx is using, 0: it is not using
+    uint32_t periodical;
 } TimerFdCtx;
 
 uint32_t TimerInit(void);
 void *TimerEpoll(void *args);
-uint32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args);
+int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args);
 uint32_t GetActiveTimerNum();
 void CloseTimerFd(uint32_t fd);
-void DestroyCtxFromEpoll(uint32_t fd);
+void DeleteTimer(uint32_t fd);
 uint32_t TimerFdCtxValidate(uint32_t fd);
 #ifdef __cplusplus
 }
