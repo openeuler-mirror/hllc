@@ -23,14 +23,7 @@ TEST(HLC_TEST, TEST_HLC_INIT_FAIL) {
 
 int main(int argc, char *argv[])
 {
-    int ret = HlcInit();
-    if (ret != HLC_OK) {
-        printf("Hlc init failed.\n");
-        return 0;
-    }
     testing::InitGoogleTest(&argc, argv);
-    ret = RUN_ALL_TESTS();
-    HlcFini();
-    return ret;
+    return RUN_ALL_TESTS();
 }
 

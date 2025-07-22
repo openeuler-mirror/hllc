@@ -8,33 +8,72 @@
 #define LATENCY_MGR_H_
 #include <unistd.h>
 #include <stdint.h>
+#include <time.h>
+#include "hlc_config.h"
+#include "common.h"
+#include "latency.h"
 #ifdef __cplusplus
 extern "C"{
 #endif
-#define MAX_LATENCY_NUM 1024
+
+#ifdef UT
+#define STATIC
+#else
+#define STATIC static
+#endif
+#define NANO_SEC_TO_SEC 1000000000
+#define CPU_GHZ 2.6
+
+extern LatencyFdStat *g_latencyStats;
+
 int LatencyInit(void);
-int LatencyDestroy(void);
-static inline uint64_t GetCurrentTimeValue(void)
+void LatencyDestroy(void);
+
+uint32_t InitFdStats(int32_t fd);
+uint32_t DestroyFdStats(int32_t fd);
+static inline uint64_t GetCurrentTimeValue()
 {
-    return 0;
+#ifndef PMU_ENABLE
+    struct timespec ts = {0};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t ret = ts.tv_sec * NANO_SEC_TO_SEC + ts.tv_nsec;
+    return ret;
+#else
+    uint64_t clock;
+    asm volatile ("mrs %0, PMCCNTR_EL0" : "=r" (clock));
+    return clock / CPU_GHZ;
+#endif
 };
-static inline uint64_t CalLatency(uint64_t start, uint64_t end)
-{
-    return 0;
-};
+
 static inline uint64_t LatencyStart(void)
 {
-    return 0;
+    return GetCurrentTimeValue();
 };
-static inline void LatencyEnd(const LatencyTaskType type, uint64_t startVal)
+
+static inline void LatencyEnd(const uint32_t fd, const LatencyTaskType type, uint64_t startVal)
 {
+    /* 性能敏感区，上层需保证fd为合理范围，此处不做额外校验 */
+    uint64_t end = GetCurrentTimeValue();
+
+    LatencyTaskStat *taskStat = &g_latencyStats[fd].tasks[type];
+    taskStat->slots[taskStat->cur].latency = end - startVal;
+
+    if (UNLIKELY(taskStat->cur + 1 >= g_hlcConfig->latencyStatNum)) {
+        taskStat->cur = 0;
+    } else {
+        taskStat->cur++;
+    }
 };
 
-uint64_t LatencyFetchP90(const LatencyTaskType type);
-uint64_t LatencyFetchAvg(const LatencyTaskType type);
+uint32_t LatencyFetchByPercentile(const LatencyTaskType type, const float percentile, uint64_t *fdLatency);
+uint32_t LatencyFetchAvg(const LatencyTaskType type, uint64_t *fdAvgLatency);
 
-void FreeFirstIndexByRange(uint32_t exclEnd);
-void FreeSecondIndexByRange(uint32_t exclEnd);
+static uint32_t GetTotalSlotsNum(const LatencyStatSlot *slots);
+
+
+STATIC uint32_t SortSlots(LatencyStatSlot *slots);
+STATIC uint32_t IsSorted(LatencyStatSlot *slots);
+STATIC void FreeStats(void);
 #ifdef __cplusplus
 }
 #endif

@@ -11,26 +11,202 @@
 #include "latency_mgr.h"
 
 LatencyFdStat *g_latencyStats;
+
 int LatencyInit(void)
 {
-    return HLC_OK;
-}
-int LatencyDestroy(void)
-{
+    uint32_t maxFd = g_hlcConfig->maxSystemFd;
+    uint32_t latencyMaxNum = g_hlcConfig->latencyStatNum;
+
+    g_latencyStats = (LatencyFdStat *)malloc(maxFd * sizeof(LatencyFdStat));
+    if (g_latencyStats == NULL) {
+        HLC_LOG_ERROR("Failed to malloc g_latencyStats during init. errno=%d", errno);
+        return HLC_ERR;
+    }
+    errno_t err = memset_s(g_latencyStats, maxFd * sizeof(LatencyFdStat), 0, maxFd * sizeof(LatencyFdStat));
+    if (err != EOK) {
+        HLC_LOG_ERROR("Failed to initialize latency stats. errno=%d", err);
+        free(g_latencyStats);
+        g_latencyStats = NULL;
+        return HLC_ERR;
+    }
     return HLC_OK;
 }
 
-uint64_t LatencyFetchP90(const LatencyTaskType type)
+void LatencyDestroy(void)
 {
-    return 0;
+    FreeStats();
 }
-uint64_t LatencyFetchAvg(const LatencyTaskType type)
+
+uint32_t InitFdStats(int32_t fd)
 {
-    return 0;
+    uint32_t maxFd = g_hlcConfig->maxSystemFd;
+    uint32_t latencyMaxNum = g_hlcConfig->latencyStatNum;
+
+    if (fd < 0 || fd >= maxFd) {
+        HLC_LOG_ERROR("Invalid fd=%d", fd);
+        return HLC_ERR;
+    }
+
+    if (g_latencyStats[fd].tasks) {
+        HLC_LOG_INFO("The latency stat of fd(%d) already init", fd);
+        return HLC_OK;
+    }
+
+    g_latencyStats[fd].tasks = (LatencyTaskStat *)malloc(LATENCY_TASK_TYPE_NUM * sizeof(LatencyTaskStat));
+    if (g_latencyStats[fd].tasks == NULL) {
+        HLC_LOG_ERROR("Failed to malloc g_latencyStats second index during init. errno=%d", errno);
+        FreeStats();
+        return HLC_ERR;
+    }
+    for (uint32_t j = 0; j < LATENCY_TASK_TYPE_NUM; j++) {
+        g_latencyStats[fd].tasks[j].slots = (LatencyStatSlot *)malloc(latencyMaxNum * sizeof(LatencyStatSlot));
+        if (g_latencyStats[fd].tasks[j].slots == NULL) {
+            HLC_LOG_ERROR("Failed to malloc g_latencyStats slot during init. errno=%d", errno);
+            FreeStats();
+            return HLC_ERR;
+        }
+        errno_t err = memset_s(g_latencyStats[fd].tasks[j].slots, latencyMaxNum * sizeof(LatencyStatSlot),
+            0, latencyMaxNum * sizeof(LatencyStatSlot));
+        if (err != EOK) {
+            HLC_LOG_ERROR("Failed to initialize latency slots. errno=%d", err);
+            FreeStats();
+            return HLC_ERR;
+        }
+        g_latencyStats[fd].tasks[j].cur = 0;
+    }
+    return HLC_OK;
 }
-void FreeFirstIndexByRange(uint32_t exclEnd)
+
+uint32_t DestroyFdStats(int32_t fd)
 {
+    if (fd < 0) {
+        HLC_LOG_ERROR("Invalid fd=%d", fd);
+        return HLC_ERR;
+    }
+
+    if (!g_latencyStats[fd].tasks) {
+        HLC_LOG_INFO("The latency stat of fd(%d) already destroyed", fd);
+        return HLC_OK;
+    }
+
+    for (uint32_t i = 0; i < LATENCY_TASK_TYPE_NUM; i++) {
+        if (!g_latencyStats[fd].tasks[i].slots) {
+            continue;
+        }
+        free(g_latencyStats[fd].tasks[i].slots);
+        g_latencyStats[fd].tasks[i].slots = NULL;
+        g_latencyStats[fd].tasks[i].cur = 0;
+    }
+    free(g_latencyStats[fd].tasks);
+    g_latencyStats[fd].tasks = NULL;
+    return HLC_OK;
 }
-void FreeSecondIndexByRange(uint32_t exclEnd)
+
+uint32_t LatencyFetchByPercentile(const LatencyTaskType type, const float percentile, uint64_t *fdLatency)
 {
+    if (type < 0 || type > LATENCY_TASK_TYPE_NUM) {
+        HLC_LOG_ERROR("Task type is incorrect type=%d", type);
+        return HLC_ERR;
+    }
+
+    uint32_t maxFd = g_hlcConfig->maxSystemFd;
+    for (uint32_t fd = 0; fd < maxFd; fd++) {
+        if (!g_latencyStats[fd].tasks) {
+            fdLatency[fd] = 0;
+            continue;
+        }
+
+        uint32_t ret = SortSlots(g_latencyStats[fd].tasks[type].slots);
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Sort task slots failed. fd(%d) task(%s)", fd, g_latencyTypeName[type]);
+            continue;
+        }
+        uint32_t position = GetTotalSlotsNum(g_latencyStats[fd].tasks[type].slots) * percentile;
+        fdLatency[fd] = g_latencyStats[fd].tasks[type].slots[position].latency;
+    }
+    return HLC_OK;
+}
+
+uint32_t LatencyFetchAvg(const LatencyTaskType type, uint64_t *fdAvgLatency)
+{
+    uint32_t maxFd = g_hlcConfig->maxSystemFd;
+    uint32_t latencyMaxNum = g_hlcConfig->latencyStatNum;
+    for (uint32_t fd = 0; fd < maxFd; fd++) {
+        if (!g_latencyStats[fd].tasks) {
+            continue;
+        }
+
+        uint32_t count = 0;
+        uint64_t sum = 0;
+        for (uint32_t k = 0; k < latencyMaxNum; k++) {
+            LatencyStatSlot *slot = &g_latencyStats[fd].tasks[type].slots[k];
+            count = slot->latency > 0 ? count + 1 : count;
+            sum = slot->latency > 0 ? sum + slot->latency : sum;
+        }
+        fdAvgLatency[fd] = (count == 0) ? 0 : (sum / count);
+    }
+
+    return HLC_OK;
+}
+
+static uint32_t GetTotalSlotsNum(const LatencyStatSlot *slots)
+{
+    uint32_t latencyMaxNum = g_hlcConfig->latencyStatNum;
+    if (!slots) {
+        return 0;
+    }
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < latencyMaxNum; i++) {
+        if (slots[i].latency > 0) {
+            count++;
+        }
+    }
+    return count;
+}
+
+/*
+*   排序由小到大，并将not using的slot 放在最后
+*   在一次排序后，序列基本为有序，故此处采用插入排序。
+*/
+STATIC uint32_t SortSlots(LatencyStatSlot *slots)
+{
+    uint32_t maxStat = g_hlcConfig->latencyStatNum;
+
+    for (uint32_t i = 1; i < maxStat; i++) {
+        LatencyStatSlot tmp = {0};
+        LatencySlotCopy(&tmp, slots + i);
+        int32_t j = i - 1;
+        uint8_t greater = slots[j].latency > tmp.latency || !(slots[j].latency);
+        while (j >= 0 && greater) {
+            LatencySlotCopy(slots + (j + 1), slots + i);
+            j--;
+        }
+        LatencySlotCopy(slots + j + 1, &tmp);
+    }
+    return HLC_OK;
+}
+
+STATIC void FreeStats()
+{
+    uint32_t maxFd = g_hlcConfig->maxSystemFd;
+    
+    /* 先将前 N - 1个一级索引释放，再根据seconIndexExcl释放最后一个一级索引 */
+    for (uint32_t i = 0; i < maxFd; i++) {
+        if (!g_latencyStats[i].tasks) {
+            continue;
+        }
+        for (uint32_t j = 0; j < LATENCY_TASK_TYPE_NUM; j++) {
+            if (!g_latencyStats[i].tasks[j].slots) {
+                continue;
+            }
+            free(g_latencyStats[i].tasks[j].slots);
+            g_latencyStats[i].tasks[j].slots = NULL;
+            g_latencyStats[i].tasks[j].cur = 0;
+        }
+        free(g_latencyStats[i].tasks);
+        g_latencyStats[i].tasks = NULL;
+    }
+
+    free(g_latencyStats);
+    g_latencyStats = NULL;
 }

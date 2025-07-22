@@ -20,6 +20,11 @@ add_subdirectory(third_party/rack_mem) # 编译libmemfabric_client.so
 add_subdirectory(src)
 add_subdirectory(util)
 
+if(PMU_ENABLE)
+    add_definitions(-DPMU_ENABLE)
+endif()
+
 if(UT)
+    add_definitions(-DUT)
     add_subdirectory(test)
 endif()

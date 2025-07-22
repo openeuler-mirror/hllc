@@ -11,7 +11,19 @@ class LatencyTest : public ::testing::Test{
 public:
     LatencyTest() {}
     virtual ~LatencyTest() {}
+    static uint32_t IsSorted(LatencyStatSlot *slots)
+    {
+        uint32_t maxStat = g_hlcConfig->latencyStatNum;
+        if (maxStat <= 1) {
+            return HLC_OK;
+        }
 
+        for (uint32_t i = 0; i < maxStat - 1; i++) {
+            if ((slots + i)->latency > (slots + i + 1)->latency) {
+                return HLC_ERR;
+            }
+        }
+        return HLC_OK;
+    }
 };
-
 #endif // LATENCY_TEST_H_
