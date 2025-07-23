@@ -27,6 +27,7 @@ mkdir -p %buildroot%{hlcperfinstalldir}/hlc
 cp -rf %{hlcperfbuilddir}/hlcperf_rpm/bin %buildroot%{hlcperfinstalldir}/hlc
 
 %post
+chmod 550 %{hlcperfinstalldir}/hlc/bin
 chmod 550 %{hlcperfinstalldir}/hlc/bin/hlcperf
 
 %files
