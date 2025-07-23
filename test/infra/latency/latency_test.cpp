@@ -27,14 +27,11 @@ TEST(LatencyTest, TEST) {
     uint64_t start = LatencyStart();
     LatencyEnd(0, TCP_RTT_LATENCY, start);
 
-    uint64_t *fd = (uint64_t *)malloc(sizeof(uint64_t) * g_hlcConfig->maxSystemFd);
-    ret = LatencyFetchAvg(TCP_RTT_LATENCY, fd);
-    EXPECT_EQ(ret, HLC_OK);
+    uint64_t result = LatencyFetchAvg(TCP_RTT_LATENCY, 0);
 
-    printf("Avg latency : %d\n", fd[0]);
-    EXPECT_GT(fd[0], 0);
+    printf("Avg latency : %d\n", result);
+    EXPECT_GT(result, 0);
     DestroyFdStats(0);
-    free(fd);
 }
 
 TEST(LatencyTest, LATENCY_FILLING_TEST) {
@@ -44,13 +41,9 @@ TEST(LatencyTest, LATENCY_FILLING_TEST) {
         LatencyEnd(0, TCP_RTT_LATENCY, start);
     }
 
-    uint64_t *fd = (uint64_t *)malloc(sizeof(uint64_t) * g_hlcConfig->maxSystemFd);
-    uint32_t ret = LatencyFetchAvg(TCP_RTT_LATENCY, fd);
-    EXPECT_EQ(ret, HLC_OK);
-
-    printf("Avg latency : %d\n", fd[0]);
-    EXPECT_GT(fd[0], 0);
-    free(fd);
+    uint64_t ret = LatencyFetchAvg(TCP_RTT_LATENCY, 0);
+    EXPECT_GT(ret, 0);
+    printf("Avg latency : %d\n", ret);
 }
 
 TEST(LatencyTest, SORT_TEST) {
@@ -60,13 +53,9 @@ TEST(LatencyTest, SORT_TEST) {
         LatencyEnd(0, TCP_RTT_LATENCY, start);
     }
 
-    uint64_t *fd = (uint64_t *)malloc(sizeof(uint64_t) * g_hlcConfig->maxSystemFd);
-    uint32_t ret = LatencyFetchAvg(TCP_RTT_LATENCY, fd);
-    EXPECT_EQ(ret, HLC_OK);
-
-    printf("Avg latency : %d\n", fd[0]);
-    EXPECT_GT(fd[0], 0);
-    free(fd);
+    uint64_t ret = LatencyFetchAvg(TCP_RTT_LATENCY, 0);
+    printf("Avg latency : %d\n", ret);
+    EXPECT_GT(ret, 0);
     
     SortSlots(g_latencyStats[0].tasks[TCP_RTT_LATENCY].slots);
     EXPECT_EQ(LatencyTest::IsSorted(g_latencyStats[0].tasks[TCP_RTT_LATENCY].slots), HLC_OK);
@@ -78,23 +67,22 @@ TEST(LatencyTest, PERCENTILE_TEST) {
         uint64_t start = LatencyStart();
         LatencyEnd(1, TCP_RTT_LATENCY, start);
     }
-    uint64_t *fd = (uint64_t *)malloc(sizeof(uint64_t) * g_hlcConfig->maxSystemFd);
-    uint32_t ret = LatencyFetchByPercentile(TCP_RTT_LATENCY, P50, fd);
-    EXPECT_EQ(ret, HLC_OK);
-    printf("p50 latency : %d\n", fd[1]);
-    EXPECT_GT(fd[1], 0);
 
-    LatencyFetchByPercentile(TCP_RTT_LATENCY, P90, fd);
-    printf("P90 latency : %d\n", fd[1]);
-    EXPECT_GT(fd[1], 0);
+    uint64_t ret = LatencyFetchByPercentile(TCP_RTT_LATENCY, P50, 1);
+    printf("p50 latency : %d\n", ret);
+    EXPECT_GT(ret, 0);
 
-    LatencyFetchByPercentile(TCP_RTT_LATENCY, P95, fd);
-    printf("P95 latency : %d\n", fd[1]);
-    EXPECT_GT(fd[1], 0);
+    ret = LatencyFetchByPercentile(TCP_RTT_LATENCY, P90, 1);
+    printf("P90 latency : %d\n", ret);
+    EXPECT_GT(ret, 0);
 
-    LatencyFetchByPercentile(TCP_RTT_LATENCY, P99, fd);
-    printf("p99 latency : %d\n", fd[1]);
-    EXPECT_GT(fd[1], 0);
+    ret = LatencyFetchByPercentile(TCP_RTT_LATENCY, P95, 1);
+    printf("P95 latency : %d\n", ret);
+    EXPECT_GT(ret, 0);
+
+    ret = LatencyFetchByPercentile(TCP_RTT_LATENCY, P99, 1);
+    printf("p99 latency : %d\n", ret);
+    EXPECT_GT(ret, 0);
 }
 
 TEST(LatencyTest, PEEK_TEST) {
@@ -103,11 +91,9 @@ TEST(LatencyTest, PEEK_TEST) {
         uint64_t start = LatencyStart();
         LatencyEnd(0, UBR_CONNECT_LATENCY, start);
     }
-    uint64_t *fd = (uint64_t *)malloc(sizeof(uint64_t) * g_hlcConfig->maxSystemFd);
-    uint32_t ret = LatencyPeek(UBR_CONNECT_LATENCY, fd);
-    EXPECT_EQ(ret, 0);
-    EXPECT_GT(fd[0], 0);
-    printf("%s head latency in fd(%d) is %d\n", LATENCY_TYPE_ATTR[UBR_CONNECT_LATENCY].name, 0, fd[0]);
+    uint64_t ret = LatencyPeek(UBR_CONNECT_LATENCY, 0);
+    EXPECT_GT(ret, 0);
+    printf("%s head latency in fd(%d) is %d\n", LATENCY_TYPE_ATTR[UBR_CONNECT_LATENCY].name, 0, ret);
 }
 
 TEST(LatencyTest, HLC_DESTROY_TEST) {

@@ -65,9 +65,9 @@ static inline void LatencyEnd(const uint32_t fd, const LatencyTaskType type, uin
     }
 };
 
-uint32_t LatencyFetchByPercentile(const LatencyTaskType type, const float percentile, uint64_t *fdLatency);
-uint32_t LatencyFetchAvg(const LatencyTaskType type, uint64_t *fdAvgLatency);
-uint32_t LatencyPeek(const LatencyTaskType type, uint64_t *fdHeadLatency);
+uint64_t LatencyFetchByPercentile(const LatencyTaskType type, const float percentile, const uint32_t fd);
+uint64_t LatencyFetchAvg(const LatencyTaskType type, const uint32_t fd);
+uint64_t LatencyPeek(const LatencyTaskType type, const uint32_t fd);
 
 static uint32_t GetTotalSlotsNum(const LatencyStatSlot *slots);
 
