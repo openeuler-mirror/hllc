@@ -10,7 +10,7 @@
 #ifdef __cplusplus
 extern "C"{
 #endif
-
+#define MAX_TYPE_NAME_LENGTH 64
 typedef enum {
     TCP_RTT_LATENCY,
     UDP_RTT_LATENCY,
@@ -24,15 +24,20 @@ typedef enum {
     LATENCY_TASK_TYPE_NUM
 } LatencyTaskType;
 
-static const char *g_latencyTypeName[] = {
-    "TCP_RTT_LATENCY",
-    "UDP_RTT_LATENCY",
-    "UDP_MULTI_RTT_LATENCY",
-    "SEND_LATENCY",
-    "RECV_LATENCY",
-    "UBR_CONNECT_LATENCY",
-    "UBR_CLOSE_LATENCY",
-    "UBR_RTT_LATENCY"
+typedef struct {
+    char name[MAX_TYPE_NAME_LENGTH];
+    uint32_t runTimeSlotSize;               // 0代表运行时大小由配置文件决定， 其他则指明大小
+} LatencyTaskTypeAttr;
+
+static const LatencyTaskTypeAttr LATENCY_TYPE_ATTR[] = {
+    {"TCP_RTT_LATENCY", 0},
+    {"UDP_RTT_LATENCY", 0},
+    {"UDP_MULTI_RTT_LATENCY", 0},
+    {"SEND_LATENCY", 0},
+    {"RECV_LATENCY", 0},
+    {"UBR_CONNECT_LATENCY", 1},
+    {"UBR_CLOSE_LATENCY", 1},
+    {"UBR_RTT_LATENCY", 0}
 };
 
 typedef struct {

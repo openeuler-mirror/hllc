@@ -97,6 +97,19 @@ TEST(LatencyTest, PERCENTILE_TEST) {
     EXPECT_GT(fd[1], 0);
 }
 
+TEST(LatencyTest, PEEK_TEST) {
+    InitFdStats(0);
+    for (uint32_t i = 0; i < LATENCY_TEST_NUM; i++) {
+        uint64_t start = LatencyStart();
+        LatencyEnd(0, UBR_CONNECT_LATENCY, start);
+    }
+    uint64_t *fd = (uint64_t *)malloc(sizeof(uint64_t) * g_hlcConfig->maxSystemFd);
+    uint32_t ret = LatencyPeek(UBR_CONNECT_LATENCY, fd);
+    EXPECT_EQ(ret, 0);
+    EXPECT_GT(fd[0], 0);
+    printf("%s head latency in fd(%d) is %d\n", LATENCY_TYPE_ATTR[UBR_CONNECT_LATENCY].name, 0, fd[0]);
+}
+
 TEST(LatencyTest, HLC_DESTROY_TEST) {
     HlcFini();
     EXPECT_EQ(NULL, g_latencyStats);

@@ -59,14 +59,17 @@ uint32_t InitFdStats(int32_t fd)
         return HLC_ERR;
     }
     for (uint32_t j = 0; j < LATENCY_TASK_TYPE_NUM; j++) {
+        uint32_t slotSize = LATENCY_TYPE_ATTR[j].runTimeSlotSize ? LATENCY_TYPE_ATTR[j].runTimeSlotSize : latencyMaxNum;
+
         g_latencyStats[fd].tasks[j].slots = (LatencyStatSlot *)malloc(latencyMaxNum * sizeof(LatencyStatSlot));
+
         if (g_latencyStats[fd].tasks[j].slots == NULL) {
             HLC_LOG_ERROR("Failed to malloc g_latencyStats slot during init. errno=%d", errno);
             FreeStats();
             return HLC_ERR;
         }
-        errno_t err = memset_s(g_latencyStats[fd].tasks[j].slots, latencyMaxNum * sizeof(LatencyStatSlot),
-            0, latencyMaxNum * sizeof(LatencyStatSlot));
+        errno_t err = memset_s(g_latencyStats[fd].tasks[j].slots, slotSize * sizeof(LatencyStatSlot),
+            0, slotSize * sizeof(LatencyStatSlot));
         if (err != EOK) {
             HLC_LOG_ERROR("Failed to initialize latency slots. errno=%d", err);
             FreeStats();
@@ -118,7 +121,7 @@ uint32_t LatencyFetchByPercentile(const LatencyTaskType type, const float percen
 
         uint32_t ret = SortSlots(g_latencyStats[fd].tasks[type].slots);
         if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Sort task slots failed. fd(%d) task(%s)", fd, g_latencyTypeName[type]);
+            HLC_LOG_ERROR("Sort task slots failed. fd(%d) task(%s)", fd, LATENCY_TYPE_ATTR[type].name);
             continue;
         }
         uint32_t position = GetTotalSlotsNum(g_latencyStats[fd].tasks[type].slots) * percentile;
@@ -146,6 +149,19 @@ uint32_t LatencyFetchAvg(const LatencyTaskType type, uint64_t *fdAvgLatency)
         fdAvgLatency[fd] = (count == 0) ? 0 : (sum / count);
     }
 
+    return HLC_OK;
+}
+
+uint32_t LatencyPeek(const LatencyTaskType type, uint64_t *fdHeadLatency)
+{
+    uint32_t maxFd = g_hlcConfig->maxSystemFd;
+    uint32_t latencyMaxNum = g_hlcConfig->latencyStatNum;
+    for (uint32_t fd = 0; fd < maxFd; fd++) {
+        if (!g_latencyStats[fd].tasks) {
+            continue;
+        }
+        fdHeadLatency[fd] = g_latencyStats[fd].tasks[type].slots[0].latency;
+    }
     return HLC_OK;
 }
 
