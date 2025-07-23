@@ -41,9 +41,9 @@ static RETURN_CODE ValidateConfig(const char *key)
 
 RETURN_CODE ValidateIpMask(const char *key, const void *value, const int minValue, const int maxValue)
 {
-    const char *ipMask = (const char*)value;
-    if (IsIpMaskStr(ipMask) != HLC_OK) {
-        HLC_LOG_ERROR("HLC config item %s validate error, checkout ip/mask format", key);
+    const char *ip = (const char*)value;
+    if (IsIpv4Str(ip) != HLC_OK) {
+        HLC_LOG_ERROR("HLC config item %s validate error, checkout ip format", key);
         return HLC_ERR;
     }
     return HLC_OK;
@@ -116,10 +116,8 @@ static RETURN_CODE ProcessConfigItem(ConfigItem *item, cJSON **json)
 RETURN_CODE HlcConfigParse(cJSON **json)
 {
     ConfigItem configItems[] = {
-        {"max_fd", "system", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->maxSystemFd,
-            MIN_SYSTEM_FD, MAX_SYSTEM_FD, 0, ValidateNumberRange},
-        {"latency_stat_switch", "infra", HLC_CONFIG_TYPE_UINT32,
-            &g_hlcConfig->latencyStatSwitch, STAT_OFF, STAT_UP, 0, ValidateNumberRange},
+        {"node_location", "infra", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->nodeLocation,
+            SERVER_PORT_MIN_CONNECT_NUM - 1, SERVER_PORT_MAX_CONNECT_NUM - 1, 0, ValidateNumberRange},
         {"latency_stat_num", "infra", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->latencyStatNum, MIN_LATENCY_STAT_NUM_CONFIG,
             MAX_LATENCY_STAT_NUM_CONFIG, 0, ValidateNumberRange},
@@ -152,11 +150,11 @@ RETURN_CODE HlcConfigParse(cJSON **json)
         {"disconnect_timeout", "ubr", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->disconnectTimeout, LINK_MIN_TIMEOUT, LINK_MAX_TIMEOUT, 0, ValidateNumberRange},
         {"ubr_max_managed_num", "ubr", HLC_CONFIG_TYPE_UINT32,
-            &g_hlcConfig->ubrMaxManagedNum, 0, MAX_SOCKET_NUM, 0, ValidateNumberRange},
+            &g_hlcConfig->ubrMaxManagedNum, MIN_SOCKET_NUM, MAX_SOCKET_NUM, 0, ValidateNumberRange},
         {"ubr_max_listener_num", "ubr", HLC_CONFIG_TYPE_UINT32,
-            &g_hlcConfig->ubrMaxListenerNum, 0, MAX_SOCKET_NUM, 0, ValidateNumberRange},
-        {"server_port_max_connect_num", "ubr", HLC_CONFIG_TYPE_UINT32,
-            &g_hlcConfig->maxConnectNumServerPort, 0, SERVER_PORT_MAX_CONNECT_NUM, 0, ValidateNumberRange},
+            &g_hlcConfig->ubrMaxListenerNum, MIN_SOCKET_NUM, MAX_SOCKET_NUM, 0, ValidateNumberRange},
+        {"server_port_max_connect_num", "ubr", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->maxConnectNumServerPort,
+            SERVER_PORT_MIN_CONNECT_NUM, SERVER_PORT_MAX_CONNECT_NUM, 0, ValidateNumberRange},
         {"shm_type", "shm", HLC_CONFIG_TYPE_INT, &g_hlcConfig->shmType, 0, 0, 0, ValidateShmType},
         {NULL}
     };
@@ -229,12 +227,21 @@ RETURN_CODE HlcConfigInit(const char *hlcConfigPath)
         return HLC_ERR;
     }
     errno_t result = memset_s(g_hlcConfig, sizeof(HlcConfig), 0, sizeof(HlcConfig));
-    if (result != 0) {
+    if (result != HLC_OK) {
         HLC_LOG_ERROR("Failed to initialize configuration");
         free(g_hlcConfig);
         g_hlcConfig = NULL;
         return HLC_ERR;
     }
+
+    struct rlimit rlim;
+    if (getrlimit(RLIMIT_NOFILE, &rlim) != HLC_OK) {
+        HLC_LOG_ERROR("Failed to get fd");
+        free(g_hlcConfig);
+        g_hlcConfig = NULL;
+        return HLC_ERR;
+    }
+    g_hlcConfig->maxSystemFd = (uint32_t)rlim.rlim_cur;
 
     RETURN_CODE ret = HlcConfigLoad(hlcConfigPath, &json);
     if (ret != HLC_OK) {
