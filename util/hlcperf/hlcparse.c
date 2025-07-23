@@ -10,29 +10,40 @@
 #include "hlc.h"
 #include "hlc_config.h"
 
-#define SECONDARG 2
-#define THIRDARG 3
-#define ARGNUM2 2
-#define ARGNUM4 4
-#define ARGNUM7 7
+#define BASE_CMD_NUM 2
+#define MAX_INPUT_LENGTH 256
+#define MAX_ARGS 10
 
-void PrintHelp()
-{
-    printf("[Commamd]                                                        [Description]\n");
-    printf("help                                                             print help Infomation\n");
-    printf("init                                                             init hydra light core(temporary)\n");
-    printf("ubr [connect/listen/close] [ip:port]                             connect to/listen to/close ip:port with "
-        "ubring\n");
-    printf("ubr [send/recv/reply] [ip:port] [blocksize] [iops] [time]        send/recv/reply data with ubring\n");
-    printf("tcp [connect/listen/close] [ip:port]                             connect to/listen to/close ip:port with "
-        "tcp\n");
-    printf("tcp [send/recv/reply] [ip:port] [blocksize] [iops] [time]        send/recv/reply data with tcp\n");
-    printf("udp [send/recv/reply] [ip:port] [blocksize] [iops] [time]        send/recv/reply data with udp\n");
-    printf("udp multirecv [ip:port] [blocksize] [iops] [time]                recv data with udp multicast\n");
-#ifndef POC
-    printf("timeout [connect/listen/close/send/recv] [time]                  inject timeout at specified stage\n");
-#endif
-}
+typedef struct {
+    const char *name;
+    void (*func)(int, char *[]);
+    const char *help;
+} Command;
+
+void ExcuteConnect(int argc, char *argv[]);
+void ExcuteListen(int argc, char *argv[]);
+void ExcuteAccept(int argc, char *argv[]);
+void ExcuteClose(int argc, char *argv[]);
+void ExcuteSend(int argc, char *argv[]);
+void ExcuteRecv(int argc, char *argv[]);
+void ExcuteRttc(int argc, char *argv[]);
+void ExcuteRtts(int argc, char *argv[]);
+void ExcuteTimeout(int argc, char *argv[]);
+void ExcuteExit(int argc, char *argv[]);
+
+Command g_commands[] = {
+    {"connect", ExcuteConnect, "connect [client_ip:client_port] [server_ip:server_port]->fd"},
+    {"listen", ExcuteListen, "listen [server_ip:server_port]->listenfd"},
+    {"accept", ExcuteAccept, "accept [listenfd]->fd"},
+    {"close", ExcuteClose, "close [fd]"},
+    {"send", ExcuteSend, "send [fd] [blocksize] [iops] [times]"},
+    {"recv", ExcuteRecv, "recv [fd] [blocksize] [iops] [times]"},
+    {"rttc", ExcuteRttc, "rttc [fd] [blocksize] [iops] [times]"},
+    {"rtts", ExcuteRtts, "rtts [fd] [blocksize] [iops] [times]"},
+    {"timeout", ExcuteTimeout, "timeout [connect/listen/close/send/recv] [time]"},
+    {"exit", NULL, "exit CLI"},
+    {NULL, NULL, NULL} // 结束标记
+};
 
 int CheckIpport(char *name)
 {
@@ -49,104 +60,121 @@ int CheckIpport(char *name)
     return HLC_OK;
 }
 
-int CheckArgc(int argc, int expect)
+void ExcuteConnect(int argc, char *argv[])
 {
-    if (argc < expect) {
-        return HLC_ERR;
+    printf("Not Support Yet\n");
+}
+
+void ExcuteListen(int argc, char *argv[])
+{
+    printf("Not Support Yet\n");
+}
+
+void ExcuteAccept(int argc, char *argv[])
+{
+    printf("Not Support Yet\n");
+}
+
+void ExcuteClose(int argc, char *argv[])
+{
+    printf("Not Support Yet\n");
+}
+
+void ExcuteSend(int argc, char *argv[])
+{
+    printf("Not Support Yet\n");
+}
+
+void ExcuteRecv(int argc, char *argv[])
+{
+    printf("Not Support Yet\n");
+}
+
+void ExcuteRttc(int argc, char *argv[])
+{
+    printf("Not Support Yet\n");
+}
+
+void ExcuteRtts(int argc, char *argv[])
+{
+    printf("Not Support Yet\n");
+}
+
+void ExcuteTimeout(int argc, char *argv[])
+{
+    printf("Not Support Yet\n");
+}
+
+void PrintHelp()
+{
+    for (Command *cmd = g_commands; cmd->name != NULL; cmd++) {
+        printf("%s     %s\n", cmd->name, cmd->help);
     }
-    if (argc > expect) {
-        printf("Too much argument\n");
+}
+
+int ParseInput(char *input)
+{
+    if (input == NULL) {
+        return HLC_OK;
     }
+
+    // 移除行尾换行符
+    input[strcspn(input, "\n")] = '\0';
+
+    // 跳过前导空白
+    while (isspace(*input)) {
+        input++;
+    }
+
+    if (*input == '\0') {
+        return HLC_OK;
+    }
+
+    char *args[MAX_ARGS] = {0};
+    int argc = 0;
+
+    // 分割命令行参数
+    char *token = strtok(input, " ");
+    while (token != NULL && argc < MAX_ARGS - 1) {
+        args[argc++] = token;
+        token = strtok(NULL, " ");
+    }
+
+    // 查找并执行命令
+    for (Command *cmd = g_commands; cmd->name != NULL; cmd++) {
+        if (strcmp(args[0], cmd->name) == 0) {
+            if (cmd->func == NULL) {
+                return HLC_ERR;
+            }
+            cmd->func(argc, args);
+            return HLC_OK;
+        }
+    }
+    PrintHelp();
     return HLC_OK;
 }
 
-int ParseUbrArg(int argc, char *argv[])
+void EnterCli(char *title)
 {
-    if (argc < ARGNUM4) {
-        return HLC_ERR;
-    }
-    if (!strcmp(argv[SECONDARG], "connect") || !strcmp(argv[SECONDARG], "listen") ||
-        !strcmp(argv[SECONDARG], "close")) {
-        if (CheckArgc(argc, ARGNUM4) || CheckIpport(argv[THIRDARG])) {
-            return HLC_ERR;
+    char input[MAX_INPUT_LENGTH];
+    while (1) {
+        printf("%s>", title);
+        if (fgets(input, MAX_INPUT_LENGTH, stdin) == NULL) {
+            break; // 处理EOF (Ctrl+D)
         }
-        printf("Not Support Yet\n");
-        return HLC_OK;
-    }
-    if (!strcmp(argv[SECONDARG], "send") || !strcmp(argv[SECONDARG], "recv") || !strcmp(argv[SECONDARG], "reply")) {
-        if (CheckArgc(argc, ARGNUM7) || CheckIpport(argv[THIRDARG])) {
-            return HLC_ERR;
+        int ret = ParseInput(input);
+        if (ret != HLC_OK) {
+            break;
         }
-        printf("Not Support Yet\n");
-        return HLC_OK;
     }
-    return HLC_ERR;
-}
-
-int ParseTcpArg(int argc, char *argv[])
-{
-    if (argc < ARGNUM4) {
-        return HLC_ERR;
-    }
-    if (!strcmp(argv[SECONDARG], "connect") || !strcmp(argv[SECONDARG], "listen") ||
-        !strcmp(argv[SECONDARG], "close")) {
-        if (CheckArgc(argc, ARGNUM4) || CheckIpport(argv[THIRDARG])) {
-            return HLC_ERR;
-        }
-        printf("Not Support Yet\n");
-        return HLC_OK;
-    }
-    if (!strcmp(argv[SECONDARG], "send") || !strcmp(argv[SECONDARG], "recv") || !strcmp(argv[SECONDARG], "reply")) {
-        if (CheckArgc(argc, ARGNUM7) || CheckIpport(argv[THIRDARG])) {
-            return HLC_ERR;
-        }
-        printf("Not Support Yet\n");
-        return HLC_OK;
-    }
-    return HLC_ERR;
-}
-
-int ParseUdpArg(int argc, char *argv[])
-{
-    if (argc < ARGNUM7) {
-        return HLC_ERR;
-    }
-    if (!strcmp(argv[SECONDARG], "send") || !strcmp(argv[SECONDARG], "recv") || !strcmp(argv[SECONDARG], "reply") ||
-        !strcmp(argv[SECONDARG], "multirecv")) {
-        if (CheckArgc(argc, ARGNUM7) || CheckIpport(argv[THIRDARG])) {
-            return HLC_ERR;
-        }
-        printf("Not Support Yet\n");
-        return HLC_OK;
-    }
-    return HLC_ERR;
-}
-
-int ParseTimeOutArg(int argc, char *argv[])
-{
-    if (argc < ARGNUM4) {
-        return HLC_ERR;
-    }
-    if (!strcmp(argv[SECONDARG], "connect") || !strcmp(argv[SECONDARG], "listen") ||
-        !strcmp(argv[SECONDARG], "close") || !strcmp(argv[SECONDARG], "send") || !strcmp(argv[SECONDARG], "recv")) {
-        if (CheckArgc(argc, ARGNUM4)) {
-            return HLC_ERR;
-        }
-        printf("Not Support Yet\n");
-        return HLC_OK;
-    }
-    return HLC_ERR;
 }
 
 int ParseArgument(int argc, char *argv[])
 {
-    if (argc <= 1) {
+    if (argc != BASE_CMD_NUM) {
         return HLC_ERR;
     }
     if (!strcmp(argv[1], "init")) {
-        if (CheckArgc(argc, ARGNUM2)) {
-            return HLC_ERR;
-        }
         int ret = HlcInit();
         if (ret != HLC_OK) {
             printf("HlcInit failed.\n");
@@ -156,18 +184,16 @@ int ParseArgument(int argc, char *argv[])
         return HLC_OK;
     }
     if (!strcmp(argv[1], "ubr")) {
-        return ParseUbrArg(argc, argv);
+        EnterCli("UBR");
+        return HLC_OK;
     }
     if (!strcmp(argv[1], "tcp")) {
-        return ParseTcpArg(argc, argv);
+        EnterCli("TCP");
+        return HLC_OK;
     }
     if (!strcmp(argv[1], "udp")) {
-        return ParseUdpArg(argc, argv);
+        EnterCli("UDP");
+        return HLC_OK;
     }
-#ifndef POC
-    if (!strcmp(argv[1], "timeout")) {
-        return ParseTimeOutArg(argc, argv);
-    }
-#endif
     return HLC_ERR;
 }
