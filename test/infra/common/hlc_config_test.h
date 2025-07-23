@@ -22,6 +22,7 @@ protected:
     }
 
     void TearDown() override {
+        HlcConfigInit("conf/hlc_config.json");
         // 清理生成的文件
         remove("test_config.json");
     }
@@ -46,7 +47,7 @@ protected:
         }
 
         printf("HlcConfig:\n");
-        printf("  latencyStatSwitch: %u\n", g_hlcConfig->latencyStatSwitch);
+        printf("  latencyStatSwitch: %u\n", g_hlcConfig->latencyStatNum);
         printf("  hlcLogLevel: %u\n", g_hlcConfig->hlcLogLevel);
         printf("  statPrintfSwitch: %u\n", g_hlcConfig->statPrintfSwitch);
         printf("  statPrinftCycle: %u\n", g_hlcConfig->statPrinftCycle);
@@ -77,10 +78,8 @@ protected:
         cJSON_AddItemToObject(root, "mpa", mpa);
         cJSON_AddItemToObject(root, "ubr", ubr);
 
-        // 故意缺少某些字段
         cJSON_AddNumberToObject(infra, "latency_stat_switch", 0);
         cJSON_AddNumberToObject(infra, "hlc_log_level", 1);
-        // 省略其他字段...
 
         return root;
     }

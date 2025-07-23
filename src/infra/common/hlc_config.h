@@ -11,6 +11,7 @@
 #include <string.h>
 #include <limits.h>
 #include <errno.h>
+#include <sys/resource.h>
 #include "validation_utils.h"
 #include "common.h"
 #include "log.h"
@@ -37,10 +38,10 @@
 #define IO_MAX_TIMEOUT 4
 #define LINK_MIN_TIMEOUT 500
 #define LINK_MAX_TIMEOUT 10300
+#define MIN_SOCKET_NUM 1
 #define MAX_SOCKET_NUM 1024
+#define SERVER_PORT_MIN_CONNECT_NUM 1
 #define SERVER_PORT_MAX_CONNECT_NUM 16
-#define MIN_SYSTEM_FD 1024
-#define MAX_SYSTEM_FD INT32_MAX
 #define MIN_LATENCY_STAT_NUM_CONFIG 1
 #define MAX_LATENCY_STAT_NUM_CONFIG INT32_MAX
 #define TIMER_CPU_CORE_MAX 48
@@ -52,8 +53,7 @@ extern "C"
 
 typedef struct TagHlcConfig {
     uint32_t maxSystemFd;          // 系统最大fd
-
-    uint32_t latencyStatSwitch;     // 时延统计开关
+    uint32_t nodeLocation;          // 节点在集群中的位置
     uint32_t latencyStatNum;        // 每条任务统计的时延最大数
 
     uint32_t timerCpuCore;          // Timer模块绑核核心
