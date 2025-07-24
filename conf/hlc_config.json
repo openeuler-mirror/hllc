@@ -5,7 +5,7 @@
         "hlc_log_level": 1,
         "stat_printf_switch": 0,
         "stat_printf_cycle": 5,
-        "timer_cpu_core": 10
+        "timer_cpu_core": 1
     },
     "mpa": {
         "hlc_min_port": 50000,
