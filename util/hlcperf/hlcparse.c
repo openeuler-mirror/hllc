@@ -20,6 +20,15 @@ typedef struct {
     const char *help;
 } Command;
 
+typedef enum {
+    UBR = 0,
+    TCP = 1,
+    UDP = 2,
+    INVALID = 3,
+} CliType;
+
+CliType g_cliType = INVALID;
+
 void ExcuteConnect(int argc, char *argv[]);
 void ExcuteListen(int argc, char *argv[]);
 void ExcuteAccept(int argc, char *argv[]);
@@ -29,6 +38,7 @@ void ExcuteRecv(int argc, char *argv[]);
 void ExcuteRttc(int argc, char *argv[]);
 void ExcuteRtts(int argc, char *argv[]);
 void ExcuteTimeout(int argc, char *argv[]);
+void ExcuteHelp(int argc, char *argv[]);
 void ExcuteExit(int argc, char *argv[]);
 
 Command g_commands[] = {
@@ -41,6 +51,7 @@ Command g_commands[] = {
     {"rttc", ExcuteRttc, "rttc [fd] [blocksize] [iops] [times]"},
     {"rtts", ExcuteRtts, "rtts [fd] [blocksize] [iops] [times]"},
     {"timeout", ExcuteTimeout, "timeout [connect/listen/close/send/recv] [time]"},
+    {"help", ExcuteHelp, "print help info"},
     {"exit", NULL, "exit CLI"},
     {NULL, NULL, NULL} // 结束标记
 };
@@ -107,6 +118,12 @@ void ExcuteTimeout(int argc, char *argv[])
 
 void PrintHelp()
 {
+    printf("Command List: init ubr tcp udp\n");
+}
+
+void ExcuteHelp(int argc, char *argv[])
+{
+    printf("[Command]  [Description]\n");
     for (Command *cmd = g_commands; cmd->name != NULL; cmd++) {
         printf("%s     %s\n", cmd->name, cmd->help);
     }
@@ -150,7 +167,7 @@ int ParseInput(char *input)
             return HLC_OK;
         }
     }
-    PrintHelp();
+    printf("Command not found, input 'help' for more infomation\n");
     return HLC_OK;
 }
 
@@ -184,15 +201,18 @@ int ParseArgument(int argc, char *argv[])
         return HLC_OK;
     }
     if (!strcmp(argv[1], "ubr")) {
-        EnterCli("UBR");
+        EnterCli("ubr");
+        g_cliType = UBR;
         return HLC_OK;
     }
     if (!strcmp(argv[1], "tcp")) {
-        EnterCli("TCP");
+        g_cliType = TCP;
+        EnterCli("tcp");
         return HLC_OK;
     }
     if (!strcmp(argv[1], "udp")) {
-        EnterCli("UDP");
+        g_cliType = UDP;
+        EnterCli("udp");
         return HLC_OK;
     }
     return HLC_ERR;
