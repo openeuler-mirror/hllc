@@ -36,6 +36,14 @@ RETURN_CODE ShmMgrInit();
 RETURN_CODE ShmLocalMalloc(SHM *shm);
 
 /**
+ * @brief 创建并映射由本端提供物理内存的共享内存，并对共享内存进行置0，创建粒度为2MB
+ *
+ * @param shm [IN/OUT] 共享内存指针，需要提供name与len字段，返回addr与memid
+ * @return RETURN_CODE 成功返回0，失败返回对应错误码
+ */
+RETURN_CODE ShmLocalCalloc(SHM *shm);
+
+/**
  * @brief 解映射并释放本端创建的共享内存
  *
  * @param shm [IN/OUT] 共享内存指针，需要提供name、addr、len字段

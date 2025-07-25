@@ -6,6 +6,7 @@
 #define SHM_DEF_H_
 
 #include <stdint.h>
+#include <stdlib.h>
 
 #define PROT_READ 0x1 /* Page can be read.  */
 #define PROT_WRITE 0x2 /* Page can be written.  */

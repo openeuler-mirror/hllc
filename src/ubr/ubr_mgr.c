@@ -17,6 +17,24 @@ uint64_t g_ubrListenerNum = 0;
 pthread_mutex_t g_ubrTrxMgrMtx = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t g_ubrListenerMgrMtx = PTHREAD_MUTEX_INITIALIZER;
 
+RETURN_CODE GetHlcDealMsgMaxCnt(const uint32_t capacity, uint32_t *dealMsgMaxCnt)
+{
+    if (UNLIKELY(g_hlcConfig == NULL)) {
+        HLC_LOG_ERROR("Get update factor failed, hlc config is null.");
+        return HLC_ERR;
+    }
+    if (UNLIKELY(dealMsgMaxCnt == NULL)) {
+        HLC_LOG_ERROR("Get update factor failed, dealMsgMaxCnt is null.");
+        return HLC_ERR;
+    }
+    if (UNLIKELY(g_hlcConfig->updateTailReadData == 0)) {
+        HLC_LOG_ERROR("Get update factor failed, factor is 0.");
+        return HLC_ERR;
+    }
+    *dealMsgMaxCnt = capacity / g_hlcConfig->updateTailReadData;
+    return HLC_OK;
+}
+
 static RETURN_CODE UbrMgrDefault()
 {
     if (UNLIKELY(g_hlcConfig == NULL)) {

@@ -14,13 +14,15 @@
 extern "C" {
 #endif
 
+#define SERVER_LISTENER_NAME "ubr_listener"
+
 typedef struct TagUbrListenerData {
-    uint32_t dataQLength;
-    char name[SHM_MAX_NAME_BUFF_LEN];
+    SHM clientData; // client端发送建链请求时，用于保存client端数据的共享内存
+    UbrMsgHdrFlag flag;
 } UbrListenerData;
 
 typedef struct TagUbrListener {
-    SHM *listenerAddrInfo;
+    SHM listenerShm;
     uint32_t listenerMgrIndex;
 } UbrListener;
 
@@ -36,15 +38,15 @@ UbrListener *UbrListenerCreate(const char *listenerName);
  * @param *listener [in] 待销毁的listener
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
-RETURN_CODE UbrListenerDestory(UbrListener *listener);
+RETURN_CODE UbrListenerDestroy(UbrListener *listener);
 
 /**
  * @description: 接收client端建链请求
  * @param *listener [in] 检查该listener上是否有建链请求
- * @param *ubrTrx [in/out] 建链成功后，用于消息收发的trx
+ * @param **ubrTrxPtr [out] 建链成功后，用于消息收发的trx
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
-RETURN_CODE UbrListenerAccept(UbrListener *listener, UbrTrx *ubrTrx);
+RETURN_CODE UbrListenerAccept(UbrListener *listener, UbrTrx **ubrTrxPtr);
 
 #ifdef __cplusplus
 }

@@ -180,6 +180,10 @@ TEST_F(UbrMgrTest, TEST_UBRMGR_INIT_FAIL) {
     stub.reset(memset_s);
 }
 
+TEST_F(UbrMgrTest, TEST_UBRMGR_GETCNT_FAIL) {
+    EXPECT_EQ(GetHlcDealMsgMaxCnt(1, NULL), HLC_ERR);
+}
+
 TEST_F(UbrMgrTest, TEST_UBRMGR_END) {
     UbrMgrFini();
     UbrMgrInit();

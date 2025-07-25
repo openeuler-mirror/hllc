@@ -43,6 +43,7 @@ static inline void UnlockMutex(pthread_mutex_t **mtx)
 typedef enum {
     HLC_OK = 0,
     HLC_ERR = 1,
+    HLC_RETRY = 2,
 
     // SHM模块
     SHM_ERR = 100,

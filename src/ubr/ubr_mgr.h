@@ -16,8 +16,8 @@ extern "C" {
 #endif
 
 typedef enum {
-    UBR_MGR_UNIT_FREE,
-    UBR_MGR_UNIT_USED
+    UBR_MGR_UNIT_FREE = 0,
+    UBR_MGR_UNIT_USED = 1
 } UbrMgrUnitStatus;
 
 typedef struct TagUbrMgr {
@@ -31,6 +31,13 @@ typedef struct TagUbrMgr {
     UbrMgrUnitStatus *listenerMgrUnitStatus;
 } UbrMgr;
 
+ /**
+  * @description: 获取recv最大处理的数据块后，更新tail
+  * @param capacity [in] trx的dataQ总容量
+  * @param *dealMsgMaxCnt [out] 最大处理的数据块
+  * @return RETURN_CODE 成功返回0，失败返回对应错误码
+  */
+RETURN_CODE GetHlcDealMsgMaxCnt(const uint32_t capacity, uint32_t *dealMsgMaxCnt);
 
 /**
  * @description: 对ubrMgr进行初始化

@@ -6,6 +6,7 @@
 #include <string.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include "securec.h"
 #include "common.h"
 #include "log.h"
 #include "hlc_config.h"
@@ -82,6 +83,22 @@ RETURN_CODE ShmLocalMalloc(SHM *shm)
     }
 
     return SHM_ERR;
+}
+
+RETURN_CODE ShmLocalCalloc(SHM *shm)
+{
+    RETURN_CODE rc = ShmLocalMalloc(shm);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Failed to alloc local shm.");
+        return rc;
+    }
+    errno_t ret = memset_s(shm->addr, shm->len, 0, shm->len);
+    if (UNLIKELY(ret != EOK)) {
+        (void)ShmLocalFree(shm);
+        HLC_LOG_ERROR("Failed to memset_s, ret=%d.", ret);
+        return HLC_ERR;
+    }
+    return HLC_OK;
 }
 
 RETURN_CODE ShmLocalFree(SHM *shm)
