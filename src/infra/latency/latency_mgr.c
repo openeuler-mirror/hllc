@@ -10,12 +10,17 @@
 #include "hlc_config.h"
 #include "latency_mgr.h"
 
-LatencyFdStat *g_latencyStats;
+LatencyFdStat *g_latencyStats = NULL;
 
 int LatencyInit(void)
 {
     uint32_t maxFd = g_hlcConfig->maxSystemFd;
     uint32_t latencyMaxNum = g_hlcConfig->latencyStatNum;
+
+    if (g_latencyStats != NULL) {
+        HLC_LOG_INFO("Latency module is already initialized.");
+        return HLC_OK;
+    }
 
     g_latencyStats = (LatencyFdStat *)malloc(maxFd * sizeof(LatencyFdStat));
     if (g_latencyStats == NULL) {
