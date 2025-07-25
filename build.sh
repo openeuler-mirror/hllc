@@ -62,7 +62,17 @@ make_env() {
     fi
 }
 
+do_pmu_build() {
+    cd ${root_dir}/driver
+    make
+    mkdir -p ${root_dir}/build/driver
+    cp *.ko ${root_dir}/build/driver
+    make clean
+    cd ${root_dir}
+}
+
 do_build() {
+    do_pmu_build
     cd build
     if [ "${pmu}" == "enbale" ] ; then
         cmake -DPMU_ENABLE=1 ..
@@ -75,6 +85,7 @@ do_build() {
 }
 
 do_ut() {
+    do_pmu_build
     cd build
     if [ "${pmu}" == "enbale" ] ; then
         cmake -DPMU_ENABLE=1 -DUT=1 ..
