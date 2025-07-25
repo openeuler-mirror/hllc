@@ -6,8 +6,32 @@
 #define UBR_TRX_H_
 
 #include <stdint.h>
+#include <stdlib.h>
 #include "shm_def.h"
 #include "common.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* +-------------------------------------------------------------+
+   │                       UbrTrx shm                            │
+   +-------------+-------------+-------------+-------------------+
+   │  TxEventQ   │  RxEventQ   │ DataStatusQ │      DataQ        │
+   +-------------+-------------+-------------+-------------------+ */
+
+#define UBR_EVENTQ_LEN sizeof(UbrEventQMsg)
+#define UBR_DATASTATUSQ_LEN sizeof(UbrDataStatusQMsg)
+
+#define TX_EVENTQ_ADDR_OFFSET 0
+#define RX_EVENTQ_ADDR_OFFSET UBR_EVENTQ_LEN
+#define DATASTATUSQ_ADDR_OFFSET ((UBR_EVENTQ_LEN) << 1)
+#define DATAQ_ADDR_OFFSET (DATASTATUSQ_ADDR_OFFSET + UBR_DATASTATUSQ_LEN)
+
+#define SERVER_SHM_NAME "server_shm_name"
+#define CLIENT_SHM_NAME "client_shm_name"
+
+#define UBR_MSG_ERR (-1)
 
 typedef enum {
     UBR_STATE_NONE,
@@ -16,35 +40,37 @@ typedef enum {
     UBR_STATE_CLOSED
 } EventQState;
 
-typedef struct TagUbrDataStatusQ {
+typedef struct TagUbrDataStatusQMsg {
     uint32_t tail;
-    SHM *statusMemInfo;
-} UbrDataStatusQ;
+} UbrDataStatusQMsg;
 
-typedef struct TagUbrEventQ {
+typedef struct TagUbrEventQMsg {
     EventQState flag;
-    SHM *eventMemInfo;
-} UbrEventQ;
+} UbrEventQMsg;
 
-typedef struct TagUbrDataQ {
-    uint32_t dataLength;
-    SHM *dataMemInfo;
-} UbrDataQ;
+typedef struct TagUbrAddrInfo {
+    uint8_t *addr;  // shm地址
+    size_t len;   // shm长度
+} UbrAddrInfo;
 
 typedef struct TagUbrTx {
-    UbrDataQ remoteDataQ;
-    UbrEventQ remoteRxEventQ;
-    UbrDataStatusQ localDataStatusQ;
-    UbrEventQ localTxEventQ;
+    UbrAddrInfo remoteDataQ;
+    UbrAddrInfo remoteRxEventQ;
+    UbrAddrInfo localDataStatusQ;
+    UbrAddrInfo localTxEventQ;
     uint32_t writePos;
+    uint32_t capacity;
 } UbrTx;
 
 typedef struct TagUbrRx {
-    UbrDataQ localDataQ;
-    UbrEventQ localRxEventQ;
-    UbrDataStatusQ remoteDataStatusQ;
-    UbrEventQ remoteTxEventQ;
+    UbrAddrInfo localDataQ;
+    UbrAddrInfo localRxEventQ;
+    UbrAddrInfo remoteDataStatusQ;
+    UbrAddrInfo remoteTxEventQ;
     uint32_t readPos;
+    uint32_t capacity;
+    uint32_t dealMsgNum;
+    uint32_t dealMsgMaxCnt;
 } UbrRx;
 
 typedef struct TagUbrTrx {
@@ -52,17 +78,28 @@ typedef struct TagUbrTrx {
     UbrRx ubrRx;
     uint32_t ubrId;
     uint32_t trxMgrIndex;
+    SHM localShm;
+    SHM remoteShm;
+    int timerFd;
 } UbrTrx;
 
+/**
+ * @description: 为trx映射本端共享内存和对端共享内存
+ * @param *trx [in/out] 待映射的trx
+ * @param *localShm [in] 本端共享内存
+ * @param *remoteShm [in] 对端共享内存
+ * @return
+ */
+RETURN_CODE UbrTrxMapShm(UbrTrx *trx, SHM *localShm, SHM *remoteShm);
 
 /**
  * @description: 发起ubr建链，创建用于通信的trx
  * @param *remoteName [in] 映射listener端的共享内存信息
  * @param *localName [in] 创建并映射本端的共享内存
- * @param *ubrTrx [in/out] 建链成功后，用于消息收发的trx
+ * @param **ubrTrx [in/out] 建链成功后，用于消息收发的trx
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
-RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, UbrTrx *ubrTrx);
+RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, UbrTrx **ubrTrxPtr);
 
 /**
  * @description: 发起ubr断链，回收trx的资源
@@ -71,22 +108,29 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, UbrTr
  */
 RETURN_CODE UbrTrxClose(UbrTrx *trx);
 
+RETURN_CODE UbrAddCloseTimer(UbrTrx *trx);
+
+void *UbrTrxCloseCallback(void *args);
+
 /**
  * @description: 将buf数据写入到tx的remoteDataQ中
  * @param *trx [in] 通信的trx
  * @param *buf [in] 待发送的数据
- * @param len [in] 数据长度
- * @return RETURN_CODE 成功返回0，失败返回对应错误码
+ * @param bufLen [in] 数据长度
+ * @return int 成功返回发送了的字节数，失败返回-1
  */
-RETURN_CODE UbrTrxSend(UbrTrx *trx, const uint8_t *buf, int len);
+int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen);
 
 /**
  * @description: 从rx的localDataQ中读取数据到buf中
  * @param *trx [in] 通信的trx
  * @param *buf [in/out] 接收数据的buf
- * @param len [in] buf长度
- * @return RETURN_CODE 成功返回0，失败返回对应错误码
+ * @param bufLen [in] buf长度
+ * @return int 成功返回发送了的字节数，失败返回-1
  */
-RETURN_CODE UbrTrxRecv(UbrTrx *trx, uint8_t *buf, int len);
+int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen);
 
+#ifdef __cplusplus
+}
+#endif
 #endif // UBR_TRX_H_

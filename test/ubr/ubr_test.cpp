@@ -1,0 +1,321 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+ */
+
+#include <thread>
+#include "gtest/gtest.h"
+#include "stub.h"
+#include "ubr_mgr.h"
+#include "shm_mgr.h"
+#include "ubr_listener.h"
+#include "hlc_config.h"
+
+#define SEND_BUF_LEN 101
+
+class UbrTest : public ::testing::Test{
+public:
+    UbrTest() {
+    }
+ 
+    virtual ~UbrTest() {
+    }
+
+    static void SetUpTestCase() {
+        HlcConfigInit(HLC_CONFIG_PATH);
+        UbrMgrFini();
+        UbrMgrInit();
+        SetShmType(SHM_TYPE_IPC);
+    }
+
+    static void TearDownTestCase(){}
+};
+
+void Client(UbrTrx *trx, const char *buf) {
+    RETURN_CODE rc = UbrTrxConnect("listenerName", "localName", &trx);
+    if (rc != HLC_OK) {
+        printf("UbrTrxConnect failed, rc=%d\n", rc);
+    }
+    ASSERT_EQ(rc, HLC_OK);
+    int sendLen = UbrTrxSend(trx, buf, strlen(buf) + 1);
+    EXPECT_EQ(sendLen, strlen(buf) + 1);
+    char recvBuf[1024];
+    int recvLen = 0;
+    while (1) {
+        recvLen = UbrTrxRecv(trx, recvBuf, 1024);
+        if (recvLen != -1){
+            break;
+        }
+    }
+    EXPECT_EQ(recvLen, strlen(buf) + 1);
+    printf("Client recv: %s\n", recvBuf);
+    UbrTrxClose(trx);
+    printf("Client End.\n");
+}
+
+void Server(UbrTrx *trx, UbrListener *listener) {
+    RETURN_CODE rc = UbrListenerAccept(listener, &trx);
+    if (rc != HLC_OK) {
+        printf("UbrTrxConnect failed, rc=%d\n", rc);
+    }
+    ASSERT_EQ(rc, HLC_OK);
+    char recvBuf[1024];
+    int recvLen = 0;
+    while (1) {
+        recvLen = UbrTrxRecv(trx, recvBuf, 1024);
+        if (recvLen != -1){
+            break;
+        }
+    }
+    printf("Server recv: %s\n", recvBuf);
+    int sendLen = UbrTrxSend(trx, recvBuf, strlen(recvBuf) + 1);
+    EXPECT_EQ(sendLen, recvLen);
+    UbrListenerDestroy(listener);
+    UbrTrxClose(trx);
+    printf("Server End.\n");
+}
+
+TEST_F(UbrTest, TEST_UBR_CONNECT_SHORT_MSG) {
+    UbrListener *listener = UbrListenerCreate(SERVER_LISTENER_NAME);
+    if (listener == NULL) {
+        printf("UbrListenerCreate failed\n");
+        return;
+    }
+
+    UbrTrx *clientTrx = nullptr;
+    std::thread clientT(Client, clientTrx, "TEST_UBR_CONNECT test");
+    sleep(2);
+    UbrTrx *serverTrx = nullptr;
+    std::thread serverT(Server, serverTrx, listener);
+    clientT.join();
+    serverT.join();
+}
+
+TEST_F(UbrTest, TEST_UBR_CONNECT_LONG_MSG) {
+    UbrListener *listener = UbrListenerCreate(SERVER_LISTENER_NAME);
+    if (listener == NULL) {
+        printf("UbrListenerCreate failed\n");
+        return;
+    }
+
+    UbrTrx *clientTrx = nullptr;
+    char buf[101] = {0};
+    for (uint32_t i = 0; i < sizeof(buf) - 1; ++i) {
+        buf[i] = '0' + i % 10;
+    }
+    std::thread clientT(Client, clientTrx, buf);
+    sleep(2);
+    UbrTrx *serverTrx = nullptr;
+    char recvBuf[1024];
+    std::thread serverT(Server, serverTrx, listener);
+    clientT.join();
+    serverT.join();
+}
+
+void ServerShortBuf(UbrTrx *trx, UbrListener *listener) {
+    RETURN_CODE rc = UbrListenerAccept(listener, &trx);
+    if (rc != HLC_OK) {
+        printf("UbrTrxConnect failed, rc=%d\n", rc);
+    }
+    char recvBuf[65] = {0};
+    int recvLen = 0;
+    char totalRecvBuf[1024];
+    uint32_t totalRecvLen = 0;
+    while (1) {
+        if (totalRecvLen == 101) {
+            break;
+        }
+        memset(recvBuf, 0, 65);
+        recvLen = UbrTrxRecv(trx, recvBuf, 64);
+        if (recvLen != -1) {
+            printf("recvLen: %d\n", recvLen);
+            printf("recvBuf: %s\n", recvBuf);
+            memcpy(totalRecvBuf + totalRecvLen, recvBuf, recvLen);
+            totalRecvLen += recvLen;
+            printf("totalRecvLen: %d\n", totalRecvLen);
+        }
+        sleep(1);
+    }
+    printf("Server recv: %s\n", totalRecvBuf);
+    int sendLen = UbrTrxSend(trx, totalRecvBuf, strlen(totalRecvBuf) + 1);
+    EXPECT_EQ(sendLen, totalRecvLen);
+    UbrListenerDestroy(listener);
+    UbrTrxClose(trx);
+    printf("Server End.\n");
+}
+
+TEST_F(UbrTest, TEST_UBR_CONNECT_SHORT_BUF) {
+    UbrListener *listener = UbrListenerCreate(SERVER_LISTENER_NAME);
+    if (listener == NULL) {
+        printf("UbrListenerCreate failed\n");
+        return;
+    }
+
+    UbrTrx *clientTrx = nullptr;
+    char buf[101] = {0};
+    for (uint32_t i = 0; i < sizeof(buf) - 1; ++i) {
+        buf[i] = '0' + i % 10;
+    }
+    std::thread clientT(Client, clientTrx, buf);
+    sleep(2);
+    UbrTrx *serverTrx = nullptr;
+    std::thread serverT(ServerShortBuf, serverTrx, listener);
+    clientT.join();
+    serverT.join();
+}
+
+void ClientIO(UbrTrx *trx, const char *buf, int ioNum) {
+    RETURN_CODE rc = UbrTrxConnect("listenerName", "localName", &trx);
+    if (rc != HLC_OK) {
+        printf("UbrTrxConnect failed, rc=%d\n", rc);
+    }
+    for (uint i = 0; i < ioNum; ++i) {
+        int sendLen = UbrTrxSend(trx, buf, strlen(buf) + 1);
+        EXPECT_EQ(sendLen, strlen(buf) + 1);
+        char recvBuf[1024] = {0};
+        int recvLen = 0;
+        while (1) {
+            recvLen = UbrTrxRecv(trx, recvBuf, 1024);
+            if (recvLen != -1){
+                break;
+            }
+        }
+        EXPECT_EQ(recvLen, strlen(buf) + 1);
+        for (uint8_t j = 0; j < SEND_BUF_LEN; ++j) {
+            EXPECT_EQ(*(uint8_t*)(buf + j), *(uint8_t*)(recvBuf + j));
+        }
+    }
+    UbrTrxClose(trx);
+    printf("Client End.\n");
+}
+
+void ServerIO(UbrTrx *trx, UbrListener *listener, int ioNum) {
+    RETURN_CODE rc = UbrListenerAccept(listener, &trx);
+    if (rc != HLC_OK) {
+        printf("UbrTrxConnect failed, rc=%d\n", rc);
+    }
+    for (uint32_t i = 0; i<ioNum; ++i) {
+        char recvBuf[1024] = {0};
+        int recvLen = 0;
+        while (1) {
+            recvLen = UbrTrxRecv(trx, recvBuf, 1024);
+            if (recvLen != -1){
+                break;
+            }
+        }
+        int sendLen = UbrTrxSend(trx, recvBuf, strlen(recvBuf) + 1);
+        EXPECT_EQ(sendLen, recvLen);
+    }
+    UbrListenerDestroy(listener);
+    UbrTrxClose(trx);
+    printf("Server End.\n");
+}
+
+TEST_F(UbrTest, TEST_UBR_CONNECT_IOPS) {
+    UbrListener *listener = UbrListenerCreate(SERVER_LISTENER_NAME);
+    if (listener == NULL) {
+        printf("UbrListenerCreate failed\n");
+        return;
+    }
+
+    UbrTrx *clientTrx = nullptr;
+    char buf[SEND_BUF_LEN] = {0};
+    for (uint8_t i = 1; i < SEND_BUF_LEN; ++i) {
+        buf[i-1] = i;
+    }
+    std::thread clientT(ClientIO, clientTrx, buf, 200000);
+    sleep(2);
+    UbrTrx *serverTrx = nullptr;
+    std::thread serverT(ServerIO, serverTrx, listener, 200000);
+    clientT.join();
+    serverT.join();
+}
+
+RETURN_CODE AcquireUbrListenerFromMgrStub(UbrListener **listener)
+{
+    return HLC_ERR;
+}
+
+errno_t strcpy_s_stub(char *strDest, size_t destMax, const char *strSrc)
+{
+    return -1;
+}
+
+RETURN_CODE ShmLocalCallocStub(SHM *shm)
+{
+    return HLC_ERR;
+}
+
+TEST_F(UbrTest, TEST_UBR_LISTENER_CREATE_FAIL) {
+    Stub stub;
+    stub.set(AcquireUbrListenerFromMgr, AcquireUbrListenerFromMgrStub);
+    EXPECT_TRUE(UbrListenerCreate(NULL) == NULL);
+    stub.reset(AcquireUbrListenerFromMgr);
+
+    stub.set(strcpy_s, strcpy_s_stub);
+    EXPECT_TRUE(UbrListenerCreate(NULL) == NULL);
+    stub.reset(strcpy_s);
+
+    stub.set(ShmLocalCalloc, ShmLocalCallocStub);
+    EXPECT_TRUE(UbrListenerCreate("NULL") == NULL);
+    stub.reset(ShmLocalCalloc);
+}
+
+TEST_F(UbrTest, TEST_UBR_LISTENER_DESTORY_FAIL) {
+    EXPECT_EQ(UbrListenerDestroy(NULL), HLC_ERR);
+}
+
+RETURN_CODE UbrTrxMapShmStub(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
+{
+    return HLC_ERR;
+}
+
+RETURN_CODE ShmRemoteMallocStub(SHM *shm)
+{
+    return HLC_ERR;
+}
+
+uint32_t TimerStartStub(const struct itimerspec *time, void *(*cb)(void *), void *args)
+{
+    return HLC_ERR;
+}
+
+TEST_F(UbrTest, TEST_UBR_LISTENER_ACCEPT_FAIL) {
+    EXPECT_EQ(UbrListenerAccept(NULL, NULL), HLC_ERR);
+
+    Stub stub;
+    UbrListener lst = {0};
+    UbrListenerData ld = {0};
+    lst.listenerShm.addr = (uint8_t *)&ld;
+    UbrTrx *ubrTrx;
+    EXPECT_EQ(UbrListenerAccept(&lst, &ubrTrx), HLC_RETRY);
+    ld.flag = UBR_MSG_CHUNK_EXIST;
+    EXPECT_EQ(UbrListenerAccept(&lst, &ubrTrx), HLC_ERR);
+    ld.clientData.len = 1;
+    stub.set(ShmRemoteMalloc, ShmRemoteMallocStub);
+    EXPECT_EQ(UbrListenerAccept(&lst, &ubrTrx), HLC_ERR);
+    stub.reset(ShmRemoteMalloc);
+}
+
+TEST_F(UbrTest, TEST_UBR_CONNECT_FAIL) {
+    EXPECT_EQ(UbrTrxConnect(NULL, NULL, NULL), HLC_ERR);
+
+    EXPECT_EQ(UbrTrxConnect("test", NULL, NULL), HLC_ERR);
+}
+
+TEST_F(UbrTest, TEST_UBR_SEND_FAIL) {
+    EXPECT_EQ(UbrTrxSend(NULL, NULL, 0), UBR_MSG_ERR);
+    UbrTrx ubrTrx = {0};
+    EXPECT_EQ(UbrTrxSend(&ubrTrx, NULL, 0), UBR_MSG_ERR);
+}
+
+TEST_F(UbrTest, TEST_UBR_RECV_FAIL) {
+    EXPECT_EQ(UbrTrxRecv(NULL, NULL, 0), UBR_MSG_ERR);
+    UbrTrx ubrTrx = {0};
+    EXPECT_EQ(UbrTrxRecv(&ubrTrx, NULL, 0), UBR_MSG_ERR);
+    char buf[10] = {0};
+    EXPECT_EQ(UbrTrxRecv(&ubrTrx, buf, 0), UBR_MSG_ERR);
+}
+
+TEST_F(UbrTest, TEST_UBR_CLOSE_FAIL) {
+    EXPECT_EQ(UbrTrxClose(NULL), HLC_ERR);
+}
