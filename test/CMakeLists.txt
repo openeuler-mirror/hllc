@@ -66,7 +66,6 @@ include_directories(${HEADER_DIRS}
 )
 
 add_executable(hlc_test ${src})
-target_compile_options(hlc_test PRIVATE -g)
 
 target_link_directories(hlc_test PRIVATE
     ${PROJECT_SOURCE_PATH}/third_party/gtest/usr/local/lib64

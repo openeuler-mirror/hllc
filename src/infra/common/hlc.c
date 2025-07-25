@@ -11,6 +11,7 @@
 #include "ubr_mgr.h"
 #include "timer_mgr.h"
 #include "hlc_config.h"
+#include "statistics.h"
 #include "hlc.h"
 #define MODULES_NUM 10
 
@@ -46,6 +47,10 @@ int HlcInit()
         HLC_LOG_ERROR("Failed to init timer module. ret=%d", ret);
         HlcFini();
         return HLC_ERR;
+    }
+
+    if (HlcStatInit() != HLC_OK) {
+        HLC_LOG_ERROR("Hlc stat module init failed.");
     }
 
     ret = ShmMgrInit();

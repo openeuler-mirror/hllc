@@ -19,8 +19,10 @@
 
 #define FREE_PTR(ptr) \
     do {              \
-        free(ptr);    \
-        (ptr) = NULL; \
+        if ((ptr) != NULL) { \
+            free(ptr);    \
+            (ptr) = NULL; \
+        }             \
     } while (0)
 
 static inline void UnlockMutex(pthread_mutex_t **mtx)

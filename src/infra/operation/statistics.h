@@ -1,0 +1,66 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+ */
+
+#ifndef STATISTICS_H
+#define STATISTICS_H
+
+#include <sys/stat.h>
+#include <sys/file.h>
+#include <sys/time.h>
+#include <stdio.h>
+#include <errno.h>
+#include "common.h"
+#include "log.h"
+#include "hlc_config.h"
+#include "latency.h"
+#include "latency_mgr.h"
+#include "timer_mgr.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#ifdef UT
+#define STATIC
+#else
+#define STATIC static
+#endif
+
+#define HLC_STATISTICS_PATH "/opt/hlc/run"
+#define HLC_DELAY_FILE_BASE_NAME "delay_info"
+#define HLC_LINK_FILE_BASE_NAME  "link_info"
+#define HLC_STAT_FILE_EXTENSION ".txt"
+#define MAX_TIME_STRING_SIZE 32
+#define MAX_FILE_PATH_SIZE 64
+#define P90 0.9
+#define P95 0.95
+#define P50 0.5
+#define P99 0.99
+
+typedef struct TagStatTimerPara {
+    char* fileName;
+} StatTimerPara;
+
+extern int g_delayFd;
+extern int g_linkFd;
+
+int HlcStatInit();
+RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskType type, uint32_t fd);
+RETURN_CODE HlcStatTimerCreate();
+RETURN_CODE HlcPrintfDelayStatInfo(FILE *delayFile);
+RETURN_CODE HlcPrintfLinkInfo(FILE *delayFile);
+
+void *HlcPrintfDelayStatInfoCallBack(void *args);
+void *HlcPrintfLinkInfoCallBack(void *args);
+
+STATIC RETURN_CODE HlcStatPathCreate();
+STATIC char* HlcGetTimeStr(char *timeStr, size_t size, char* format);
+STATIC RETURN_CODE BackupStatFile(char* fileBaseName);
+STATIC RETURN_CODE OpenAndLockFile(const char *fileBaseName, FILE **filePtr);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // STATISTICS_H

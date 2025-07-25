@@ -60,7 +60,7 @@ typedef struct TagHlcConfig {
 
     uint32_t hlcLogLevel;
     uint32_t statPrintfSwitch;      // 统计信息打印开关;
-    uint32_t statPrinftCycle;       // 统计信息打印周期;
+    uint32_t statPrintfCycle;       // 统计信息打印周期;
     uint32_t hlcMinPort;
     uint32_t hlcMaxPort;
     int sendTimeout;
