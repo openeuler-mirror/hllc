@@ -50,6 +50,7 @@ int HlcInit()
     }
 
     if (HlcStatInit() != HLC_OK) {
+        g_hlcConfig->statPrintfSwitch = STAT_OFF;
         HLC_LOG_ERROR("Hlc stat module init failed.");
     }
 
