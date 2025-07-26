@@ -12,7 +12,7 @@ extern "C" {
 #endif
 
 void PrintHelp();
-int CheckIpport(char *name);
+int CheckIpport(char *name, char **ip, unsigned int *port);
 int CheckArgc(int argc, int expect);
 int ParseUbrArg(int argc, char *argv[]);
 int ParseTcpArg(int argc, char *argv[]);
