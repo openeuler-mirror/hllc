@@ -23,16 +23,17 @@ extern "C" {
 
 #ifdef UT
 #define STATIC
+#define HLC_STATISTICS_PATH ROOT_PATH "/hlc/run"
 #else
 #define STATIC static
+#define HLC_STATISTICS_PATH "/opt/hlc/run"
 #endif
 
-#define HLC_STATISTICS_PATH "/opt/hlc/run"
 #define HLC_DELAY_FILE_BASE_NAME "delay_info"
 #define HLC_LINK_FILE_BASE_NAME  "link_info"
 #define HLC_STAT_FILE_EXTENSION ".txt"
 #define MAX_TIME_STRING_SIZE 32
-#define MAX_FILE_PATH_SIZE 64
+#define MAX_FILE_PATH_SIZE 128
 #define P90 0.9
 #define P95 0.95
 #define P50 0.5
