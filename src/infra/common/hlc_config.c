@@ -217,8 +217,9 @@ RETURN_CODE HlcConfigLoad(const char *hlcConfigPath, cJSON **json)
     return HLC_OK;
 }
 
-RETURN_CODE HlcConfigInit(const char *hlcConfigPath)
+RETURN_CODE HlcConfigInit()
 {
+    const char *hlcConfigPath = HLC_CONFIG_PATH;
     HLC_LOG_INFO("HLC config init start");
     cJSON *json = NULL;
     g_hlcConfig = (HlcConfig *)malloc(sizeof(HlcConfig));

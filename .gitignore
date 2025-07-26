@@ -1,0 +1,5 @@
+.vscode/
+build/
+third_party/cjson/
+third_party/securec/
+third_party/zlog/

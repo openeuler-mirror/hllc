@@ -123,3 +123,8 @@ int SetLogLevel(const HlcLogLevel level)
     }
     return HLC_OK;
 }
+
+RETURN_CODE HlcLogLevelInit() {
+    SetLogLevel((HlcLogLevel)g_hlcConfig->hlcLogLevel); // 设置Hlc日志等级
+    return HLC_OK;
+}
