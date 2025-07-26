@@ -26,6 +26,16 @@ add_executable(hlcperf ${src})
 
 target_link_directories(hlcperf PRIVATE
     ${PROJECT_SOURCE_PATH}/build/my_pkg_root/lib
+    ${PROJECT_SOURCE_PATH}/third_party/securec/lib
 )
 
-target_link_libraries(hlcperf PRIVATE hlc)
+target_link_libraries(hlcperf PRIVATE 
+    hlc
+    readline
+    libsecurec.so
+)
+
+target_compile_options(hlcperf PRIVATE
+    -g
+    -ggdb
+)

@@ -11,7 +11,14 @@
 
 int main(int argc, char *argv[])
 {
-    int ret = ParseArgument(argc, argv);
+    int ret = HlcInit();
+    if (ret != HLC_OK) {
+        printf("HlcInit failed.\n");
+        return HLC_ERR;
+    } else {
+        printf("HlcInit success.\n");
+    }
+    ret = ParseArgument(argc, argv);
     if (ret == HLC_ERR) {
         PrintHelp();
         return HLC_ERR;

@@ -103,3 +103,8 @@ target_link_libraries(hlc PRIVATE
     libzlog.a
     libsecurec.so
 )
+
+target_compile_options(hlc PRIVATE
+    -g
+    -ggdb
+)
