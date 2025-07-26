@@ -29,8 +29,8 @@ extern LatencyFdStat *g_latencyStats;
 int LatencyInit(void);
 void LatencyDestroy(void);
 
-uint32_t InitFdStats(int32_t fd);
-uint32_t DestroyFdStats(int32_t fd);
+RETURN_CODE InitFdStats(int32_t fd);
+RETURN_CODE DestroyFdStats(int32_t fd);
 static inline uint64_t GetCurrentTimeValue()
 {
 #ifndef PMU_ENABLE

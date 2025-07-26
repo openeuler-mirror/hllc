@@ -188,11 +188,11 @@ int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
 {
     if (UNLIKELY(trx == NULL)) {
         HLC_LOG_ERROR("Trx send failed, trx is null.");
-        return UBR_MSG_ERR;
+        return HLC_ERR;
     }
     if (UNLIKELY(buf == NULL)) {
         HLC_LOG_ERROR("Trx send failed, buf is null.");
-        return UBR_MSG_ERR;
+        return HLC_ERR;
     }
     UbrDataStatusQMsg *dataStatusMsg = (UbrDataStatusQMsg *)trx->ubrTx.localDataStatusQ.addr;
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrTx.remoteDataQ.addr;
@@ -203,7 +203,7 @@ int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
     uint32_t needMsgChunkNum = CalcUbrMsgChunkCnt(bufLen);
     if (remainChunkNum < needMsgChunkNum) {
         HLC_LOG_ERROR("Trx send failed, not enough space.");
-        return UBR_MSG_ERR;
+        return HLC_ERR;
     }
     UbrMsgFormat msg = {{0}, {0}};
     uint32_t totalSendLen = 0;
@@ -221,7 +221,7 @@ int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
             (uint8_t *)buf + totalSendLen, msg.header[UBR_MSG_LEN_INDEX]);
         if (UNLIKELY(ret != EOK)) {
             HLC_LOG_ERROR("Trx send failed, memcpy failed, ret=%d.", ret);
-            return UBR_MSG_ERR;
+            return HLC_ERR;
         }
         dataMsg[trx->ubrTx.writePos] = msg; // [tmp]保证原子性
         trx->ubrTx.writePos = (trx->ubrTx.writePos + 1) % cap;
@@ -252,7 +252,7 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
 {
     RETURN_CODE rc = CheckTrxRecvParam(trx, buf, bufLen);
     if (UNLIKELY(rc != HLC_OK)) {
-        return UBR_MSG_ERR;
+        return HLC_ERR;
     }
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localDataQ.addr;
     uint32_t readPosEnd = trx->ubrRx.readPos;
@@ -267,7 +267,7 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
 
     if (!eof) {
         HLC_LOG_ERROR("Trx recv failed, not found eof.");
-        return UBR_MSG_ERR;
+        return HLC_ERR;
     }
 
     uint32_t totalRecvLen = 0;
@@ -284,7 +284,7 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
             dataMsg[trx->ubrRx.readPos].payload.inner + curIndex, recvLen);
         if (UNLIKELY(ret != EOK)) {
             HLC_LOG_ERROR("Trx recv failed, memcpy failed, ret=%d.", ret);
-            return UBR_MSG_ERR;
+            return HLC_ERR;
         }
         totalRecvLen += recvLen;
         remainBufLen -= recvLen;

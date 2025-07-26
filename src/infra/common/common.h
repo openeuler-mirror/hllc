@@ -42,13 +42,13 @@ static inline void UnlockMutex(pthread_mutex_t **mtx)
 
 typedef enum {
     HLC_OK = 0,
-    HLC_ERR = 1,
-    HLC_RETRY = 2,
+    HLC_ERR = -1,
+    HLC_RETRY = -2,
 
     // SHM模块
-    SHM_ERR = 100,
-    SHM_ERR_INPUT_INVALID = 101,
-    SHM_ERR_EXIST = 102,  // 从100开始
+    SHM_ERR = -100,
+    SHM_ERR_INPUT_INVALID = -101,
+    SHM_ERR_EXIST = -102,  // 从-100开始
 } RETURN_CODE;
 
 #endif  // COMMON_H_

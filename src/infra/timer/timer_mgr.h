@@ -7,6 +7,7 @@
 #define TIMER_MGR_H_
 #include <sys/epoll.h>
 #include <sys/timerfd.h>
+#include "common.h"
 
 #ifdef __cplusplus
 extern "C"{
@@ -21,7 +22,7 @@ typedef struct {
     uint32_t periodical;
 } TimerFdCtx;
 
-uint32_t TimerInit(void);
+RETURN_CODE TimerInit(void);
 void *TimerEpoll(void *args);
 int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args);
 uint32_t GetActiveTimerNum();
