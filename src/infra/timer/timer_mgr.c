@@ -20,7 +20,7 @@ int32_t g_epollFd = -1;
 atomic_uint g_totalTimerNum;
 
 TimerFdCtx g_fdStatusMap[MAX_FD] = {0};
-uint32_t TimerInit(void)
+RETURN_CODE TimerInit(void)
 {
     atomic_init(&g_totalTimerNum, 0);
 
@@ -131,13 +131,13 @@ int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *arg
 {
     if (g_epollFd == -1) {
         HLC_LOG_ERROR("Timer epoll encountered internal error, now re-init.");
-        return -1;
+        return HLC_ERR;
     }
 
     int timerFd = timerfd_create(CLOCK_MONOTONIC, 0);
     if (UNLIKELY(timerFd >= MAX_FD || timerFd == -1)) {
         HLC_LOG_ERROR("Failed to create timerfd=%d. errno=%d", timerFd, errno);
-        return -1;
+        return HLC_ERR;
     }
 
     g_fdStatusMap[timerFd].status = 1;
@@ -158,7 +158,7 @@ int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *arg
     if (UNLIKELY(ret != 0)) {
         CloseTimerFd(timerFd);
         HLC_LOG_ERROR("Failed to add event to epoll. errno=%d", errno);
-        return -1;
+        return HLC_ERR;
     }
 
     atomic_fetch_add(&g_totalTimerNum, 1);
@@ -171,7 +171,7 @@ int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *arg
         CloseTimerFd(timerFd);
         atomic_fetch_sub(&g_totalTimerNum, 1);
         HLC_LOG_ERROR("Failed to set timer");
-        return -1;
+        return HLC_ERR;
     }
 
     return timerFd;

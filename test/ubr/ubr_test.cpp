@@ -303,17 +303,17 @@ TEST_F(UbrTest, TEST_UBR_CONNECT_FAIL) {
 }
 
 TEST_F(UbrTest, TEST_UBR_SEND_FAIL) {
-    EXPECT_EQ(UbrTrxSend(NULL, NULL, 0), UBR_MSG_ERR);
+    EXPECT_EQ(UbrTrxSend(NULL, NULL, 0), HLC_ERR);
     UbrTrx ubrTrx = {0};
-    EXPECT_EQ(UbrTrxSend(&ubrTrx, NULL, 0), UBR_MSG_ERR);
+    EXPECT_EQ(UbrTrxSend(&ubrTrx, NULL, 0), HLC_ERR);
 }
 
 TEST_F(UbrTest, TEST_UBR_RECV_FAIL) {
-    EXPECT_EQ(UbrTrxRecv(NULL, NULL, 0), UBR_MSG_ERR);
+    EXPECT_EQ(UbrTrxRecv(NULL, NULL, 0), HLC_ERR);
     UbrTrx ubrTrx = {0};
-    EXPECT_EQ(UbrTrxRecv(&ubrTrx, NULL, 0), UBR_MSG_ERR);
+    EXPECT_EQ(UbrTrxRecv(&ubrTrx, NULL, 0), HLC_ERR);
     char buf[10] = {0};
-    EXPECT_EQ(UbrTrxRecv(&ubrTrx, buf, 0), UBR_MSG_ERR);
+    EXPECT_EQ(UbrTrxRecv(&ubrTrx, buf, 0), HLC_ERR);
 }
 
 TEST_F(UbrTest, TEST_UBR_CLOSE_FAIL) {

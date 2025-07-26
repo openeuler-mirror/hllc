@@ -42,7 +42,7 @@ void LatencyDestroy(void)
     FreeStats();
 }
 
-uint32_t InitFdStats(int32_t fd)
+RETURN_CODE InitFdStats(int32_t fd)
 {
     uint32_t maxFd = g_hlcConfig->maxSystemFd;
     uint32_t latencyMaxNum = g_hlcConfig->latencyStatNum;
@@ -85,7 +85,7 @@ uint32_t InitFdStats(int32_t fd)
     return HLC_OK;
 }
 
-uint32_t DestroyFdStats(int32_t fd)
+RETURN_CODE DestroyFdStats(int32_t fd)
 {
     if (fd < 0) {
         HLC_LOG_ERROR("Invalid fd=%d", fd);
@@ -114,7 +114,7 @@ uint64_t LatencyFetchByPercentile(const LatencyTaskType type, const float percen
 {
     if (type < 0 || type > LATENCY_TASK_TYPE_NUM) {
         HLC_LOG_ERROR("Task type is incorrect type=%d", type);
-        return HLC_ERR;
+        return 0;
     }
 
     uint32_t maxFd = g_hlcConfig->maxSystemFd;

@@ -31,8 +31,6 @@ extern "C" {
 #define SERVER_SHM_NAME "server_shm_name"
 #define CLIENT_SHM_NAME "client_shm_name"
 
-#define UBR_MSG_ERR (-1)
-
 typedef enum {
     UBR_STATE_NONE,
     UBR_STATE_CONNECTED,
