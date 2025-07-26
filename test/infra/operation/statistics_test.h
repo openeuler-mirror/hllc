@@ -17,6 +17,23 @@ public:
     StatisticsTest() {}
     virtual ~StatisticsTest() {}
 
+protected:
+    void SetUp() override {
+        g_hlcConfig->statPrintfSwitch = STAT_UP;
+    }
+
+    void TearDown() override {
+    }
 };
+
+void StatTimerCreate()
+{
+    struct itimerspec timeSpec = {
+        .it_interval = {.tv_sec = g_hlcConfig->statPrintfCycle, .tv_nsec = 0},
+        .it_value = {.tv_sec = g_hlcConfig->statPrintfCycle, .tv_nsec = 0}
+    };
+    g_delayFd = TimerStart(&timeSpec, HlcPrintfDelayStatInfoCallBack, NULL);
+    g_linkFd = TimerStart(&timeSpec, HlcPrintfLinkInfoCallBack, NULL);
+}
 
 #endif // STATISTICS_TEST_H

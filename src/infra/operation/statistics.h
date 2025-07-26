@@ -38,6 +38,8 @@ extern "C" {
 #define P95 0.95
 #define P50 0.5
 #define P99 0.99
+#define LOCK 1
+#define UNLOCK 0
 
 typedef struct TagStatTimerPara {
     char* fileName;
@@ -48,7 +50,7 @@ extern int g_linkFd;
 
 int HlcStatInit();
 RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskType type, uint32_t fd);
-RETURN_CODE HlcStatTimerCreate();
+RETURN_CODE HlcStatTimerCreate(const char *fileBaseName);
 RETURN_CODE HlcPrintfDelayStatInfo(FILE *delayFile);
 RETURN_CODE HlcPrintfLinkInfo(FILE *delayFile);
 
@@ -57,8 +59,9 @@ void *HlcPrintfLinkInfoCallBack(void *args);
 
 STATIC RETURN_CODE HlcStatPathCreate();
 STATIC char* HlcGetTimeStr(char *timeStr, size_t size, char* format);
-STATIC RETURN_CODE BackupStatFile(char* fileBaseName);
-STATIC RETURN_CODE OpenAndLockFile(const char *fileBaseName, FILE **filePtr);
+STATIC RETURN_CODE BackupStatFile(const char* fileBaseName);
+STATIC RETURN_CODE OpenAndLockFile(const char *fileBaseName, FILE **filePtr, uint32_t isLock);
+STATIC RETURN_CODE UnlockAndCloseFile(FILE **filePtr, uint32_t isLock);
 
 #ifdef __cplusplus
 }
