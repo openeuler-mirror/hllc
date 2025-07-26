@@ -145,5 +145,6 @@ TEST_F(HlcConfigTest, TEST_SHM_TYPE_VALIDATE) {
     EXPECT_EQ(g_hlcConfig->shmType, 0);
     HlcConfigFini();
     cJSON_Delete(json);
-    HlcConfigInit("test_config.json");
+    g_hlcConfigPath = "test_config.json";
+    HlcConfigInit();
 }
