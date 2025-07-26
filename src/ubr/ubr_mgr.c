@@ -8,6 +8,7 @@
 #include "common.h"
 #include "log.h"
 #include "hlc_config.h"
+#include "thread_lock.h"
 #include "ubr_mgr.h"
 
 UbrMgr g_ubrMgr;

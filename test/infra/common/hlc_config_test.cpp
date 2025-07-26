@@ -12,7 +12,7 @@
 3. 配置项存在异常，初始化失败
 **************************************************************************** */
 TEST_F(HlcConfigTest, TEST_HLC_CONFIG_INIT) {
-    RETURN_CODE ret = HlcConfigInit(HLC_CONFIG_PATH);
+    RETURN_CODE ret = HlcConfigInit();
     EXPECT_EQ(HLC_OK, ret);
     EXPECT_STREQ(g_hlcConfig->ip, "127.0.0.1");
     EXPECT_EQ(g_hlcConfig->sendTimeout, -1);
@@ -20,14 +20,16 @@ TEST_F(HlcConfigTest, TEST_HLC_CONFIG_INIT) {
 }
 
 TEST_F(HlcConfigTest, TEST_HLC_CONFIG_LOAD_FAIL) {
-    RETURN_CODE ret = HlcConfigInit(HLC_CONFIG_PATH);
-    EXPECT_EQ(HlcConfigInit("nonexistent.json"), HLC_ERR);
+    RETURN_CODE ret = HlcConfigInit();
+    g_hlcConfigPath = "nonexistent.json";
+    EXPECT_EQ(HlcConfigInit(), HLC_ERR);
 }
 
 TEST_F(HlcConfigTest, TEST_HLC_CONFIG_PARSE_FAIL) {
     const char *invalidJson = "{ \"invalid\": \"json\" }";
     CreateTestConfig("test_config.json", invalidJson);
-    RETURN_CODE ret = HlcConfigInit("test_config.json");
+    g_hlcConfigPath = "test_config.json";
+    RETURN_CODE ret = HlcConfigInit();
     EXPECT_EQ(HLC_ERR, ret);
 }
 /* ****************************************************************************

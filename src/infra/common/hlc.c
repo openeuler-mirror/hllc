@@ -41,20 +41,21 @@ int HlcInit()
     uint32_t step, rollback;
     for (step = 0; step < (sizeof(g_hlcFunc) / sizeof(HlcFunc)); step++) {
         RETURN_CODE initRet = g_hlcFunc[step].init();
-        if (initRet != HLC_OK) {
-            HLC_SYS_LOG_ERROR("[%s] %s init fail, step : %d, Errcode : %d.",
-                __func__, g_hlcFunc[step].stepName, step, initRet);
-            for (rollback = step - 1; rollback >= 0; rollback--) {
-                void (* fini)() = g_hlcFunc[rollback].fini;
-                // 当前不是所有step都需要finish操作，所以注册时候通过NULL表示无需fini
-                if (fini == NULL) {
-                    continue;
-                }
-                fini();
-                HLC_SYS_LOG_ERROR("[%s] %s Rollback  %d done.", __func__, g_hlcFunc[rollback].stepName, rollback);
-            }
-            return HLC_ERR;
+        if (initRet == HLC_OK) {
+            continue;
         }
+        HLC_SYS_LOG_ERROR("[%s] %s init fail, step : %d, Errcode : %d.",
+            __func__, g_hlcFunc[step].stepName, step, initRet);
+        for (rollback = step - 1; rollback >= 0; rollback--) {
+            void (* fini)() = g_hlcFunc[rollback].fini;
+            // 当前不是所有step都需要finish操作，所以注册时候通过NULL表示无需fini
+            if (fini == NULL) {
+                continue;
+            }
+            fini();
+            HLC_SYS_LOG_ERROR("[%s] %s Rollback  %d done.", __func__, g_hlcFunc[rollback].stepName, rollback);
+        }
+        return HLC_ERR;
     }
     return HLC_OK;
 }

@@ -8,6 +8,7 @@
 #include <syslog.h>
 #include <stdint.h>
 #include <time.h>
+#include "common.h"
 #include "zlog.h"
 
 #ifdef __cplusplus
@@ -59,7 +60,7 @@ static inline uint64_t GetCurSeconds()
 #define HLC_SYS_LOG_WARN(fmt, ...) syslog(LOG_WARNING, fmt, ##__VA_ARGS__)
 #define HLC_SYS_LOG_INFO(fmt, ...) syslog(LOG_INFO, fmt, ##__VA_ARGS__)
 
-int HlcLogInit();
+RETURN_CODE HlcLogInit();
 void HlcLogFini();
 
 RETURN_CODE HlcLogLevelInit();
