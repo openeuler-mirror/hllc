@@ -25,6 +25,9 @@ if(PMU_ENABLE)
 endif()
 
 if(UT)
-    add_definitions(-DUT)
+    add_definitions(
+        -DUT
+        -DROOT_PATH="${CMAKE_SOURCE_DIR}"
+    )
     add_subdirectory(test)
 endif()

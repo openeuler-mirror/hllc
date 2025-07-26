@@ -12,7 +12,7 @@
 3. 配置项存在异常，初始化失败
 **************************************************************************** */
 TEST_F(HlcConfigTest, TEST_HLC_CONFIG_INIT) {
-    RETURN_CODE ret = HlcConfigInit("conf/hlc_config.json");
+    RETURN_CODE ret = HlcConfigInit(HLC_CONFIG_PATH);
     EXPECT_EQ(HLC_OK, ret);
     EXPECT_STREQ(g_hlcConfig->ip, "127.0.0.1");
     EXPECT_EQ(g_hlcConfig->sendTimeout, -1);
@@ -20,7 +20,7 @@ TEST_F(HlcConfigTest, TEST_HLC_CONFIG_INIT) {
 }
 
 TEST_F(HlcConfigTest, TEST_HLC_CONFIG_LOAD_FAIL) {
-    RETURN_CODE ret = HlcConfigInit("conf/hlc_config.json");
+    RETURN_CODE ret = HlcConfigInit(HLC_CONFIG_PATH);
     EXPECT_EQ(HlcConfigInit("nonexistent.json"), HLC_ERR);
 }
 
@@ -40,7 +40,7 @@ TEST_F(HlcConfigTest, TEST_HLC_CONFIG_PARSE_FAIL) {
 TEST_F(HlcConfigTest, TEST_HLC_CONFIG_LOAD) {
 
     cJSON *json = NULL;
-    EXPECT_EQ(HlcConfigLoad("conf/hlc_config.json", &json), HLC_OK);
+    EXPECT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
     EXPECT_NE(json, (void *)NULL);
     json = NULL;
 
@@ -65,7 +65,7 @@ TEST_F(HlcConfigTest, TEST_HLC_CONFIG_LOAD) {
 TEST_F(HlcConfigTest, TEST_PARSE_SUCCESS) {
     PrintHlcConfig();
     cJSON *json = NULL;
-    HlcConfigLoad("conf/hlc_config.json", &json);
+    HlcConfigLoad(HLC_CONFIG_PATH, &json);
     EXPECT_EQ(HlcConfigParse(&json), HLC_OK);
     cJSON_Delete(json);
 }
@@ -88,7 +88,7 @@ TEST_F(HlcConfigTest, TEST_INVALID_TYPE) {
 
 TEST_F(HlcConfigTest, TEST_OUT_OF_MIN_RANGE) {
     cJSON *json = NULL;
-    HlcConfigLoad("conf/hlc_config.json", &json);
+    HlcConfigLoad(HLC_CONFIG_PATH, &json);
     cJSON *infra = cJSON_GetObjectItem(json, "infra");
     cJSON_SetNumberValue(cJSON_GetObjectItem(infra, "latency_stat_num"), -1); // 设置为负数
 
@@ -98,7 +98,7 @@ TEST_F(HlcConfigTest, TEST_OUT_OF_MIN_RANGE) {
 
 TEST_F(HlcConfigTest, TEST_OUT_OF_MAX_RANGE) {
     cJSON *json = NULL;
-    HlcConfigLoad("conf/hlc_config.json", &json);
+    HlcConfigLoad(HLC_CONFIG_PATH, &json);
     cJSON *infra = cJSON_GetObjectItem(json, "infra");
     cJSON_SetNumberValue(cJSON_GetObjectItem(infra, "stat_printf_switch"), 10255);
 
@@ -108,7 +108,7 @@ TEST_F(HlcConfigTest, TEST_OUT_OF_MAX_RANGE) {
 
 TEST_F(HlcConfigTest, TEST_PORT_VALIDATE) {
     cJSON *json = NULL;
-    HlcConfigLoad("conf/hlc_config.json", &json);
+    HlcConfigLoad(HLC_CONFIG_PATH, &json);
     cJSON *mpa = cJSON_GetObjectItem(json, "mpa");
     cJSON_SetNumberValue(cJSON_GetObjectItem(mpa, "hlc_min_port"), 50024);
     cJSON_SetNumberValue(cJSON_GetObjectItem(mpa, "hlc_max_port"), 50000);
@@ -118,7 +118,7 @@ TEST_F(HlcConfigTest, TEST_PORT_VALIDATE) {
 
 TEST_F(HlcConfigTest, TEST_TIMEOUT_VALIDATE) {
     cJSON *json = NULL;
-    HlcConfigLoad("conf/hlc_config.json", &json);
+    HlcConfigLoad(HLC_CONFIG_PATH, &json);
     cJSON *ubr = cJSON_GetObjectItem(json, "ubr");
     cJSON_SetNumberValue(cJSON_GetObjectItem(ubr, "event_queue_timer_interval"), 600);
     EXPECT_EQ(HlcConfigParse(&json), HLC_ERR);
@@ -127,7 +127,7 @@ TEST_F(HlcConfigTest, TEST_TIMEOUT_VALIDATE) {
 
 TEST_F(HlcConfigTest, TEST_LOG_LEVEL_VALIDATE) {
     cJSON *json = NULL;
-    HlcConfigLoad("conf/hlc_config.json", &json);
+    HlcConfigLoad(HLC_CONFIG_PATH, &json);
     cJSON *infra = cJSON_GetObjectItem(json, "infra");
     cJSON_SetNumberValue(cJSON_GetObjectItem(infra, "hlc_log_level"), 5);
     EXPECT_EQ(HlcConfigParse(&json), HLC_ERR);
@@ -136,7 +136,7 @@ TEST_F(HlcConfigTest, TEST_LOG_LEVEL_VALIDATE) {
 
 TEST_F(HlcConfigTest, TEST_SHM_TYPE_VALIDATE) {
     cJSON *json = NULL;
-    HlcConfigLoad("conf/hlc_config.json", &json);
+    HlcConfigLoad(HLC_CONFIG_PATH, &json);
     cJSON *shm = cJSON_GetObjectItem(json, "shm");
     cJSON_SetNumberValue(cJSON_GetObjectItem(shm, "shm_type"), 5);
     EXPECT_EQ(HlcConfigParse(&json), HLC_OK);

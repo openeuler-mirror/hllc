@@ -8,6 +8,7 @@
 #include "common.h"
 #include "log.h"
 
+#ifndef UT
 const char *HLC_LOG_CONFIG_STR =
 "[global]\n"
 "strict init = true\n"
@@ -19,6 +20,21 @@ const char *HLC_LOG_CONFIG_STR =
 "log_fmt = \"[%d(%Y-%m-%d %H:%M:%S).%ms %d(%z)][%V][%p][%T][%f:%U:%L] %m%n\"\n"
 "[rules]\n"
 "hlc.debug \"/var/log/hlc/hlc.log\", 20MB*19 ~ \"/var/log/hlc/hlc_%d(%Y%m%d)_#2s.log\"; log_fmt\n";
+const char *LOG_DIR = "/var/log/hlc/";
+#else
+const char *HLC_LOG_CONFIG_STR =
+"[global]\n"
+"strict init = true\n"
+"buffer min = 128\n"
+"buffer max = 1024\n"
+"rotate lock file = /tmp/zlog.lock\n"
+"file perms = 640\n"
+"[formats]\n"
+"log_fmt = \"[%d(%Y-%m-%d %H:%M:%S).%ms %d(%z)][%V][%p][%T][%f:%U:%L] %m%n\"\n"
+"[rules]\n"
+"hlc.debug \"hlc/hlc.log\", 20MB*19 ~ \"hlc/hlc_%d(%Y%m%d)_#2s.log\"; log_fmt\n";
+const char *LOG_DIR = "hlc/";
+#endif
 
 zlog_category_t* HLC_LOG_HANDLE;
 
@@ -55,7 +71,7 @@ static int CreateHlcLogPath(const char * hlcLogPath)
 int HlcLogInit()
 {
     SyslogInit();
-    int ret = CreateHlcLogPath("/var/log/hlc/");
+    int ret = CreateHlcLogPath(LOG_DIR);
     if (ret != HLC_OK) {
         HLC_SYS_LOG_ERROR("Hlc create log path failed.");
         SyslogFini();

@@ -22,7 +22,7 @@ protected:
     }
 
     void TearDown() override {
-        HlcConfigInit("conf/hlc_config.json");
+        HlcConfigInit(HLC_CONFIG_PATH);
         // 清理生成的文件
         remove("test_config.json");
     }

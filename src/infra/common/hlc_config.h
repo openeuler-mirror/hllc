@@ -18,7 +18,12 @@
 #include "cJSON.h"
 #include "shm_def.h"
 
+#ifdef UT
+#define HLC_CONFIG_PATH ROOT_PATH "/conf/hlc_config.json"
+#else
 #define HLC_CONFIG_PATH "/opt/hlc/conf/hlc_config.json"
+#endif
+
 #define NO_LIMIT 0
 #define STAT_UP 1
 #define STAT_OFF 0
