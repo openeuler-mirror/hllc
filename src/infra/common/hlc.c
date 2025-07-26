@@ -46,6 +46,10 @@ int HlcInit()
         }
         HLC_SYS_LOG_ERROR("[%s] %s init fail, step : %d, Errcode : %d.",
             __func__, g_hlcFunc[step].stepName, step, initRet);
+        // 防止rollback初始化为超大值
+        if (step == 0) {
+            continue;
+        }
         for (rollback = step - 1; rollback >= 0; rollback--) {
             void (* fini)() = g_hlcFunc[rollback].fini;
             // 当前不是所有step都需要finish操作，所以注册时候通过NULL表示无需fini
