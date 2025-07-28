@@ -21,7 +21,6 @@
 #define MAX_ARGS 10
 #define ARGS_NUM_2 2
 #define ARGS_NUM_3 3
-#define ARGS_NUM_4 4
 #define ARGS_NUM_5 5
 
 typedef struct {
