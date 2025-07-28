@@ -14,6 +14,7 @@
 #include "hlc_config.h"
 #include "ubr_trx.h"
 #include "ubr_listener.h"
+#include "latency_mgr.h"
 
 #define MAX_IP_LENGTH 16
 #define MAX_PORT_LENGTH 6
@@ -39,6 +40,8 @@ typedef enum {
 typedef enum {
     SEND,
     RECV,
+    RTTC,
+    RTTS
 } DATA_OPERATION;
 
 CliType g_cliType = INVALID;
@@ -251,8 +254,9 @@ void RecvData(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
     }
     uint8_t failFlag = 0;
     uint32_t index = 0;
+    int recvLen = HLC_RETRY;
     for (uint32_t i = 0; i < iops; ++i) {
-        int recvLen = HLC_RETRY;
+        recvLen = HLC_RETRY;
         while (recvLen == HLC_RETRY) {
             recvLen = UbrTrxRecv(trx, recvBuf, buflen);
         }
@@ -262,6 +266,7 @@ void RecvData(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
             break;
         }
     }
+    printf("Recv len: %d\n", recvLen);
     printf("Recv data:\n");
     printf("%s\n", recvBuf);
     FREE_PTR(recvBuf);
@@ -269,6 +274,135 @@ void RecvData(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
         printf("RecvIdx: %d, Recv failed.\n", index);
     } else {
         printf("Recv success.\n");
+    }
+}
+
+static int RttCInit(char **sendBuf, char **recvBuf, uint32_t buflen)
+{
+    *sendBuf = (char *)calloc(buflen, sizeof(char));
+    if (*sendBuf == NULL) {
+        printf("Apply send memory failed.\n");
+        return HLC_ERR;
+    }
+    for (uint32_t i = 0; i < buflen - 1; ++i) {
+        (*sendBuf)[i] = '0' + (i % 10);    // 数据构造采用0-9循环构造(对10取余)
+    }
+
+    *recvBuf = (char *)calloc(buflen, sizeof(char));
+    if (recvBuf == NULL) {
+        printf("Apply recv memory failed.\n");
+        return HLC_ERR;
+    }
+
+    RETURN_CODE rc = InitFdStats(0);
+    if (rc != HLC_OK) {
+        printf("Latency init failed.\n");
+        return rc;
+    }
+    return HLC_OK;
+}
+
+static void DataCheck(char *sendBuf, char *recvBuf, uint32_t buflen, int recvLen, uint8_t *failFlag)
+{
+    for (uint32_t i = 0; i < buflen; ++i) {
+        if (sendBuf[i] != recvBuf[i]) {
+            printf("Data check error.\n");
+            printf("Error data: send=%d, recv=%d, idx=%d\n", sendBuf[i], recvBuf[i], i);
+            printf("Send total data:\n");
+            printf("%s\n", sendBuf);
+            printf("Recv total data:\n");
+            printf("%s\n", recvBuf);
+            printf("Recv len: %d\n", recvLen);
+            *failFlag = 1;
+            break;
+        }
+    }
+}
+
+void RttC(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
+{
+    char *sendBuf = NULL;
+    char *recvBuf = NULL;
+    if (RttCInit(&sendBuf, &recvBuf, buflen) != HLC_OK) {
+        return;
+    }
+
+    uint8_t failFlag = 0;
+    uint32_t index = 0;
+    for (uint32_t i = 0; i < iops; ++i) {
+        int ret = memset_s(recvBuf, buflen, 0, buflen);
+        if (UNLIKELY(ret != EOK)) {
+            printf("Recv buf memset failed.\n");
+            failFlag = 1;
+            index = i;
+            break;
+        }
+        uint64_t sendStart = LatencyStart();
+        int sendLen = UbrTrxSend(trx, sendBuf, buflen);
+        if (UNLIKELY(sendLen != buflen)) {
+            failFlag = 1;
+            index = i;
+            break;
+        }
+        LatencyEnd(0, SEND_LATENCY, sendStart);
+        uint64_t recvStart = LatencyStart();
+        int recvLen = HLC_RETRY;
+        while ((recvLen = UbrTrxRecv(trx, recvBuf, buflen)) == HLC_RETRY) {};
+        if (UNLIKELY(recvLen == HLC_ERR)) {
+            failFlag = 1;
+            index = i;
+            break;
+        }
+        LatencyEnd(0, RECV_LATENCY, recvStart);
+        LatencyEnd(0, UBR_RTT_LATENCY, sendStart);
+
+        DataCheck(sendBuf, recvBuf, buflen, recvLen, &failFlag);
+        if (failFlag) {
+            index = i;
+            break;
+        }
+    }
+    FREE_PTR(sendBuf);
+    FREE_PTR(recvBuf);
+    if (failFlag) {
+        printf("RttcIdx: %d, Rttc failed.\n", index);
+    } else {
+        printf("Rttc success.\n");
+    }
+}
+
+void RttS(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
+{
+    char *recvBuf = (char *)calloc(buflen, sizeof(char));
+    if (recvBuf == NULL) {
+        printf("Apply recv memory failed.\n");
+        return;
+    }
+
+    uint8_t failFlag = 0;
+    uint32_t index = 0;
+    for (uint32_t i = 0; i < iops; ++i) {
+        int recvLen = HLC_RETRY;
+        while ((recvLen = UbrTrxRecv(trx, recvBuf, buflen)) == HLC_RETRY) {};
+        if (recvLen == HLC_ERR) {
+            printf("Rtts recv failed.\n");
+            failFlag = 1;
+            index = i;
+            break;
+        }
+        int sendLen = UbrTrxSend(trx, recvBuf, strlen(recvBuf) + 1);
+        if (sendLen != strlen(recvBuf) + 1) {
+            printf("Rtts send failed.\n");
+            failFlag = 1;
+            index = i;
+            break;
+        }
+    }
+    FREE_PTR(recvBuf);
+    if (failFlag) {
+        printf("RttsIdx: %d, Rtts failed.\n", index);
+    } else {
+        printf("Rtts success.\n");
     }
 }
 
@@ -289,6 +423,12 @@ void ExcuteDataExchange(int argc, char *argv[], DATA_OPERATION operation)
             break;
         case RECV:
             RecvData(trx, buflen, iops, times);
+            break;
+        case RTTC:
+            RttC(trx, buflen, iops, times);
+            break;
+        case RTTS:
+            RttS(trx, buflen, iops, times);
             break;
         default:
             printf("Invalid operation type.\n");
@@ -316,12 +456,20 @@ void ExcuteRecv(int argc, char *argv[])
 
 void ExcuteRttc(int argc, char *argv[])
 {
-    printf("Not Support Yet\n");
+    if (argc != ARGS_NUM_5) {
+        printf("Invalid arg num.\n");
+        return;
+    }
+    ExcuteDataExchange(argc, argv, RTTC);
 }
 
 void ExcuteRtts(int argc, char *argv[])
 {
-    printf("Not Support Yet\n");
+    if (argc != ARGS_NUM_5) {
+        printf("Invalid arg num.\n");
+        return;
+    }
+    ExcuteDataExchange(argc, argv, RTTS);
 }
 
 void ExcuteTimeout(int argc, char *argv[])
