@@ -267,6 +267,7 @@ RETURN_CODE HlcConfigInit()
 void HlcConfigFini()
 {
     if (g_hlcConfig != NULL) {
+        g_hlcConfig->statPrintfSwitch = STAT_OFF;
         free(g_hlcConfig);
         g_hlcConfig = NULL;
     }

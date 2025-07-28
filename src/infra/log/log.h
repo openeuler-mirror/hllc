@@ -63,6 +63,7 @@ static inline uint64_t GetCurSeconds()
 RETURN_CODE HlcLogInit();
 void HlcLogFini();
 
+int SetLogLevel(const HlcLogLevel level);
 RETURN_CODE HlcLogLevelInit();
 
 #ifdef __cplusplus

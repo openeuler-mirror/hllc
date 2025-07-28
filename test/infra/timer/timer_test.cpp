@@ -74,7 +74,7 @@ int TimerFdCreateMock(int clockId, int flag)
 }
 
 TEST(TimerTest, TEST_TIMER_INIT_FAIL) {
-    HlcConfigInit(HLC_CONFIG_PATH);
+    HlcConfigInit();
     Stub stub;
     stub.set(epoll_create1, EpollCreateErrMock);
     TimerInit();

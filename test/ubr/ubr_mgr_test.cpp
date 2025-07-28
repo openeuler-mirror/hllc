@@ -6,6 +6,7 @@
 #include "securec.h"
 #include "gtest/gtest.h"
 #include "stub.h"
+#include "thread_lock.h"
 #include "ubr_mgr.h"
 
 #define THREADS 4

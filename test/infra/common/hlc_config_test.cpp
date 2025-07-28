@@ -21,14 +21,16 @@ TEST_F(HlcConfigTest, TEST_HLC_CONFIG_INIT) {
 
 TEST_F(HlcConfigTest, TEST_HLC_CONFIG_LOAD_FAIL) {
     RETURN_CODE ret = HlcConfigInit();
-    g_hlcConfigPath = "nonexistent.json";
+    char configPath[] = "nonexistent.json";
+    g_hlcConfigPath = configPath;
     EXPECT_EQ(HlcConfigInit(), HLC_ERR);
 }
 
 TEST_F(HlcConfigTest, TEST_HLC_CONFIG_PARSE_FAIL) {
     const char *invalidJson = "{ \"invalid\": \"json\" }";
     CreateTestConfig("test_config.json", invalidJson);
-    g_hlcConfigPath = "test_config.json";
+    char configPath[] = "test_config.json";
+    g_hlcConfigPath = configPath;
     RETURN_CODE ret = HlcConfigInit();
     EXPECT_EQ(HLC_ERR, ret);
 }
@@ -65,6 +67,9 @@ TEST_F(HlcConfigTest, TEST_HLC_CONFIG_LOAD) {
 3、JSON格式错误，读取失败
 **************************************************************************** */
 TEST_F(HlcConfigTest, TEST_PARSE_SUCCESS) {
+    char configPath[] = HLC_CONFIG_PATH;
+    g_hlcConfigPath = configPath;
+    HlcConfigInit();
     PrintHlcConfig();
     cJSON *json = NULL;
     HlcConfigLoad(HLC_CONFIG_PATH, &json);
@@ -90,6 +95,9 @@ TEST_F(HlcConfigTest, TEST_INVALID_TYPE) {
 
 TEST_F(HlcConfigTest, TEST_OUT_OF_MIN_RANGE) {
     cJSON *json = NULL;
+    char configPath[] = HLC_CONFIG_PATH;
+    g_hlcConfigPath = configPath;
+    HlcConfigInit();
     HlcConfigLoad(HLC_CONFIG_PATH, &json);
     cJSON *infra = cJSON_GetObjectItem(json, "infra");
     cJSON_SetNumberValue(cJSON_GetObjectItem(infra, "latency_stat_num"), -1); // 设置为负数
@@ -102,6 +110,9 @@ TEST_F(HlcConfigTest, TEST_OUT_OF_MAX_RANGE) {
     cJSON *json = NULL;
     HlcConfigLoad(HLC_CONFIG_PATH, &json);
     cJSON *infra = cJSON_GetObjectItem(json, "infra");
+    char configPath[] = HLC_CONFIG_PATH;
+    g_hlcConfigPath = configPath;
+    HlcConfigInit();
     cJSON_SetNumberValue(cJSON_GetObjectItem(infra, "stat_printf_switch"), 10255);
 
     EXPECT_EQ(HlcConfigParse(&json), HLC_ERR);
@@ -112,6 +123,9 @@ TEST_F(HlcConfigTest, TEST_PORT_VALIDATE) {
     cJSON *json = NULL;
     HlcConfigLoad(HLC_CONFIG_PATH, &json);
     cJSON *mpa = cJSON_GetObjectItem(json, "mpa");
+    char configPath[] = HLC_CONFIG_PATH;
+    g_hlcConfigPath = configPath;
+    HlcConfigInit();
     cJSON_SetNumberValue(cJSON_GetObjectItem(mpa, "hlc_min_port"), 50024);
     cJSON_SetNumberValue(cJSON_GetObjectItem(mpa, "hlc_max_port"), 50000);
     EXPECT_EQ(HlcConfigParse(&json), HLC_ERR);
@@ -120,6 +134,9 @@ TEST_F(HlcConfigTest, TEST_PORT_VALIDATE) {
 
 TEST_F(HlcConfigTest, TEST_TIMEOUT_VALIDATE) {
     cJSON *json = NULL;
+    char configPath[] = HLC_CONFIG_PATH;
+    g_hlcConfigPath = configPath;
+    HlcConfigInit();
     HlcConfigLoad(HLC_CONFIG_PATH, &json);
     cJSON *ubr = cJSON_GetObjectItem(json, "ubr");
     cJSON_SetNumberValue(cJSON_GetObjectItem(ubr, "event_queue_timer_interval"), 600);
@@ -132,12 +149,18 @@ TEST_F(HlcConfigTest, TEST_LOG_LEVEL_VALIDATE) {
     HlcConfigLoad(HLC_CONFIG_PATH, &json);
     cJSON *infra = cJSON_GetObjectItem(json, "infra");
     cJSON_SetNumberValue(cJSON_GetObjectItem(infra, "hlc_log_level"), 5);
+    char configPath[] = HLC_CONFIG_PATH;
+    g_hlcConfigPath = configPath;
+    HlcConfigInit();
     EXPECT_EQ(HlcConfigParse(&json), HLC_ERR);
     cJSON_Delete(json);
 }
 
 TEST_F(HlcConfigTest, TEST_SHM_TYPE_VALIDATE) {
     cJSON *json = NULL;
+    char path[] = HLC_CONFIG_PATH;
+    g_hlcConfigPath = path;
+    HlcConfigInit();
     HlcConfigLoad(HLC_CONFIG_PATH, &json);
     cJSON *shm = cJSON_GetObjectItem(json, "shm");
     cJSON_SetNumberValue(cJSON_GetObjectItem(shm, "shm_type"), 5);
@@ -145,6 +168,7 @@ TEST_F(HlcConfigTest, TEST_SHM_TYPE_VALIDATE) {
     EXPECT_EQ(g_hlcConfig->shmType, 0);
     HlcConfigFini();
     cJSON_Delete(json);
-    g_hlcConfigPath = "test_config.json";
+    char configPath[] = "test_config.json";
+    g_hlcConfigPath = configPath;
     HlcConfigInit();
 }

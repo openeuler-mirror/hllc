@@ -48,7 +48,7 @@ int HlcInit()
             __func__, g_hlcFunc[step].stepName, step, initRet);
         // 防止rollback初始化为超大值
         if (step == 0) {
-            continue;
+            return HLC_ERR;
         }
         for (rollback = step - 1; rollback >= 0; rollback--) {
             void (* fini)() = g_hlcFunc[rollback].fini;
@@ -66,8 +66,8 @@ int HlcInit()
 
 void HlcFini()
 {
-    uint32_t step;
-    for (step = (sizeof(g_hlcFunc) / sizeof(HlcFunc)); step >= 0; step--) {
+    int32_t step;
+    for (step = (sizeof(g_hlcFunc) / sizeof(HlcFunc)) - 1; step >= 0; step--) {
         void (* fini)() = g_hlcFunc[step].fini;
         if (fini == NULL) {
             continue;
