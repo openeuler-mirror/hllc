@@ -42,10 +42,11 @@ void Client(UbrTrx *trx, const char *buf) {
     int recvLen = 0;
     while (1) {
         recvLen = UbrTrxRecv(trx, recvBuf, 1024);
-        if (recvLen != -1){
+        if (recvLen != HLC_RETRY){
             break;
         }
     }
+    ASSERT_NE(recvLen, HLC_ERR);
     EXPECT_EQ(recvLen, strlen(buf) + 1);
     printf("Client recv: %s\n", recvBuf);
     UbrTrxClose(trx);
@@ -62,10 +63,11 @@ void Server(UbrTrx *trx, UbrListener *listener) {
     int recvLen = 0;
     while (1) {
         recvLen = UbrTrxRecv(trx, recvBuf, 1024);
-        if (recvLen != -1){
+        if (recvLen != HLC_RETRY){
             break;
         }
     }
+    ASSERT_NE(recvLen, HLC_ERR);
     printf("Server recv: %s\n", recvBuf);
     int sendLen = UbrTrxSend(trx, recvBuf, strlen(recvBuf) + 1);
     EXPECT_EQ(sendLen, recvLen);
@@ -126,7 +128,7 @@ void ServerShortBuf(UbrTrx *trx, UbrListener *listener) {
         }
         memset(recvBuf, 0, 65);
         recvLen = UbrTrxRecv(trx, recvBuf, 64);
-        if (recvLen != -1) {
+        if (recvLen >= 0) {
             printf("recvLen: %d\n", recvLen);
             printf("recvBuf: %s\n", recvBuf);
             memcpy(totalRecvBuf + totalRecvLen, recvBuf, recvLen);
@@ -175,10 +177,11 @@ void ClientIO(UbrTrx *trx, const char *buf, int ioNum) {
         int recvLen = 0;
         while (1) {
             recvLen = UbrTrxRecv(trx, recvBuf, 1024);
-            if (recvLen != -1){
+            if (recvLen != HLC_RETRY){
                 break;
             }
         }
+        ASSERT_NE(recvLen, HLC_ERR);
         EXPECT_EQ(recvLen, strlen(buf) + 1);
         for (uint8_t j = 0; j < SEND_BUF_LEN; ++j) {
             EXPECT_EQ(*(uint8_t*)(buf + j), *(uint8_t*)(recvBuf + j));
@@ -198,10 +201,11 @@ void ServerIO(UbrTrx *trx, UbrListener *listener, int ioNum) {
         int recvLen = 0;
         while (1) {
             recvLen = UbrTrxRecv(trx, recvBuf, 1024);
-            if (recvLen != -1){
+            if (recvLen != HLC_RETRY){
                 break;
             }
         }
+        ASSERT_NE(recvLen, HLC_ERR);
         int sendLen = UbrTrxSend(trx, recvBuf, strlen(recvBuf) + 1);
         EXPECT_EQ(sendLen, recvLen);
     }

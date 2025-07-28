@@ -266,8 +266,8 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
     }
 
     if (!eof) {
-        HLC_LOG_ERROR("Trx recv failed, not found eof.");
-        return HLC_ERR;
+        HLC_LOG_WARN("Trx recv failed, not found eof.");
+        return HLC_RETRY;
     }
 
     uint32_t totalRecvLen = 0;

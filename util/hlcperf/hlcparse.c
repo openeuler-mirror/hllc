@@ -4,15 +4,24 @@
 
 #include "hlcparse.h"
 #include <stdio.h>
-#include <string.h>
 #include <stdlib.h>
+#include <string.h>
+#include <readline/readline.h>
+#include <readline/history.h>
+#include "securec.h"
 #include "common.h"
 #include "hlc.h"
 #include "hlc_config.h"
+#include "ubr_trx.h"
+#include "ubr_listener.h"
 
-#define BASE_CMD_NUM 2
-#define MAX_INPUT_LENGTH 256
+#define MAX_IP_LENGTH 16
+#define MAX_PORT_LENGTH 6
+
 #define MAX_ARGS 10
+#define ARGS_NUM_2 2
+#define ARGS_NUM_3 3
+#define ARGS_NUM_5 5
 
 typedef struct {
     const char *name;
@@ -27,7 +36,19 @@ typedef enum {
     INVALID = 3,
 } CliType;
 
+typedef enum {
+    SEND,
+    RECV,
+} DATA_OPERATION;
+
 CliType g_cliType = INVALID;
+UbrTrx *g_clientTrx = NULL;
+UbrTrx *g_serverTrx = NULL;
+UbrListener *g_listener = NULL;
+
+static uint32_t g_listenFd = 100;
+static uint32_t g_connectFd = 101;
+static uint32_t g_acceptFd = 102;
 
 void ExcuteConnect(int argc, char *argv[]);
 void ExcuteListen(int argc, char *argv[]);
@@ -42,63 +63,255 @@ void ExcuteHelp(int argc, char *argv[]);
 void ExcuteExit(int argc, char *argv[]);
 
 Command g_commands[] = {
-    {"connect", ExcuteConnect, "connect [client_ip:client_port] [server_ip:server_port]->fd"},
+    {"connect", ExcuteConnect, "connect [client_ip:client_port] [server_ip:server_port]->connectfd"},
     {"listen", ExcuteListen, "listen [server_ip:server_port]->listenfd"},
-    {"accept", ExcuteAccept, "accept [listenfd]->fd"},
-    {"close", ExcuteClose, "close [fd]"},
-    {"send", ExcuteSend, "send [fd] [blocksize] [iops] [times]"},
-    {"recv", ExcuteRecv, "recv [fd] [blocksize] [iops] [times]"},
-    {"rttc", ExcuteRttc, "rttc [fd] [blocksize] [iops] [times]"},
-    {"rtts", ExcuteRtts, "rtts [fd] [blocksize] [iops] [times]"},
+    {"accept", ExcuteAccept, "accept [listenfd]->acceptfd"},
+    {"close", ExcuteClose, "close [connectfd/acceptfd/listenfd]"},
+    {"send", ExcuteSend, "send [connectfd/acceptfd] [buflen] [iops] [times]"},
+    {"recv", ExcuteRecv, "recv [connectfd/acceptfd] [buflen] [iops] [times]"},
+    {"rttc", ExcuteRttc, "rttc [connectfd/acceptfd] [buflen] [iops] [times]"},
+    {"rtts", ExcuteRtts, "rtts [connectfd/acceptfd] [buflen] [iops] [times]"},
     {"timeout", ExcuteTimeout, "timeout [connect/listen/close/send/recv] [time]"},
     {"help", ExcuteHelp, "print help info"},
     {"exit", NULL, "exit CLI"},
     {NULL, NULL, NULL} // 结束标记
 };
 
-int CheckIpport(char *name)
+int CheckIpport(char *name, char *ip, uint32_t *port)
 {
-    char *ipPort = strdup(name);
-    char *ip = strtok(ipPort, ":");
-    char *port = strtok(NULL, ":");
-    if (IsIpv4Str(ip)) {
+    char *ipStr = strtok(name, ":");
+    char *portStr = strtok(NULL, ":");
+    if (IsIpv4Str(ipStr) != HLC_OK) {
         return HLC_ERR;
     }
-    int portNUM = atoi(port);
+    int portNUM = atoi(portStr);
     if (portNUM < MIN_PORT || portNUM > MAX_PORT) {
         return HLC_ERR;
     }
+    int ret = memcpy_s(ip, MAX_IP_LENGTH, ipStr, strlen(ipStr) + 1);
+    if (ret != EOK) {
+        printf("Ip memcpy failed.\n");
+        return HLC_ERR;
+    }
+    *port = portNUM;
     return HLC_OK;
 }
 
 void ExcuteConnect(int argc, char *argv[])
 {
-    printf("Not Support Yet\n");
+    if (argc != ARGS_NUM_3) {
+        printf("Invalid arg num\n");
+        return;
+    }
+    char clientIp[MAX_IP_LENGTH] = {0};
+    uint32_t clientPort = 0;
+    char serverIp[MAX_IP_LENGTH] = {0};
+    uint32_t serverPort = 0;
+    if ((CheckIpport(argv[1], clientIp, &clientPort) != HLC_OK) ||
+        (CheckIpport(argv[2], serverIp, &serverPort) != HLC_OK)) {  // 索引为2的参数
+        printf("Invalid [ip:port] format.\n");
+        return;
+    }
+    RETURN_CODE rc = UbrTrxConnect("listenerName", "localName", &g_clientTrx);
+    if (rc == HLC_OK) {
+        printf("Connect to server [%s:%d] success.\n", serverIp, serverPort);
+        printf("Client fd: %d\n", g_connectFd);
+    } else {
+        printf("Connect to server [%s:%d] failed.\n", serverIp, serverPort);
+    }
 }
 
 void ExcuteListen(int argc, char *argv[])
 {
-    printf("Not Support Yet\n");
+    if (argc != ARGS_NUM_2) {
+        printf("Invalid arg num.\n");
+        return;
+    }
+    char serverIp[MAX_IP_LENGTH] = {0};
+    uint32_t serverPort = 0;
+    if (CheckIpport(argv[1], serverIp, &serverPort) != HLC_OK) {
+        printf("Invalid [ip:port] format\n");
+        return;
+    }
+    g_listener = UbrListenerCreate(SERVER_LISTENER_NAME);
+    if (g_listener != NULL) {
+        printf("Create listener success.\n");
+        printf("Listen fd: %d\n", g_listenFd);
+    } else {
+        printf("Create listener failed.\n");
+    }
 }
 
 void ExcuteAccept(int argc, char *argv[])
 {
-    printf("Not Support Yet\n");
+    if (argc != ARGS_NUM_2) {
+        printf("Invalid arg num.\n");
+        return;
+    }
+    int listenFd = atoi(argv[1]);
+    if (listenFd != g_listenFd) {
+        printf("Error listen fd.\n");
+        return;
+    }
+    RETURN_CODE rc = UbrListenerAccept(g_listener, &g_serverTrx);
+    if (rc == HLC_OK) {
+        printf("Listener accept success.\n");
+        printf("Server fd: %d\n", g_acceptFd);
+    } else {
+        printf("Listener accept failed.\n");
+    }
+}
+
+static void *GetTrxByFd(int fd)
+{
+    if (fd == g_connectFd) {
+        return g_clientTrx;
+    } else if (fd == g_acceptFd) {
+        return g_serverTrx;
+    } else if (fd == g_listenFd) {
+        return g_listener;
+    }
+    return NULL;
+}
+
+static void ResetTrxByFd(int fd)
+{
+    if (fd == g_connectFd) {
+        g_clientTrx = NULL;
+    } else if (fd == g_acceptFd) {
+        g_serverTrx = NULL;
+    } else if (fd == g_listenFd) {
+        g_listener = NULL;
+    }
 }
 
 void ExcuteClose(int argc, char *argv[])
 {
-    printf("Not Support Yet\n");
+    if (argc != ARGS_NUM_2) {
+        printf("Invalid arg num.\n");
+        return;
+    }
+    int fd = atoi(argv[1]);
+    void *trx = GetTrxByFd(fd);
+    if (trx == NULL) {
+        printf("Error fd.\n");
+        return;
+    }
+    int ret = HLC_OK;
+    if (fd == g_listenFd) {
+        ret = UbrListenerDestroy((UbrListener*)trx);
+    } else {
+        ret = UbrTrxClose((UbrTrx*)trx);
+    }
+    ResetTrxByFd(fd);
+    if (ret == HLC_OK) {
+        printf("Close fd success.\n");
+    } else {
+        printf("Close fd failed.\n");
+    }
+}
+
+void SendData(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
+{
+    char *sendBuf = (char *)calloc(buflen, sizeof(char));
+    if (sendBuf == NULL) {
+        printf("Apply send memory failed.\n");
+        return;
+    }
+    for (uint32_t i = 0; i < buflen - 1; ++i) {
+        sendBuf[i] = '0' + (i % 10);    // 数据构造采用0-9循环构造(对10取余)
+    }
+    printf("send data:\n");
+    printf("%s\n", sendBuf);
+
+    uint8_t failFlag = 0;
+    uint32_t index = 0;
+    for (uint32_t i = 0; i < iops; ++i) {
+        int sendLen = UbrTrxSend(trx, sendBuf, buflen);
+        if (sendLen != buflen) {
+            failFlag = 1;
+            index = i;
+            break;
+        }
+    }
+    FREE_PTR(sendBuf);
+    if (failFlag) {
+        printf("SendIdx: %d, Send failed.\n", index);
+    } else {
+        printf("Send success.\n");
+    }
+}
+
+void RecvData(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
+{
+    char *recvBuf = (char *)calloc(buflen, sizeof(char));
+    if (recvBuf == NULL) {
+        printf("Apply recv memory failed.\n");
+        return;
+    }
+    uint8_t failFlag = 0;
+    uint32_t index = 0;
+    for (uint32_t i = 0; i < iops; ++i) {
+        int recvLen = HLC_RETRY;
+        while (recvLen == HLC_RETRY) {
+            recvLen = UbrTrxRecv(trx, recvBuf, buflen);
+        }
+        if (recvLen == HLC_ERR) {
+            failFlag = 1;
+            index = i;
+            break;
+        }
+    }
+    printf("Recv data:\n");
+    printf("%s\n", recvBuf);
+    FREE_PTR(recvBuf);
+    if (failFlag) {
+        printf("RecvIdx: %d, Recv failed.\n", index);
+    } else {
+        printf("Recv success.\n");
+    }
+}
+
+void ExcuteDataExchange(int argc, char *argv[], DATA_OPERATION operation)
+{
+    int fd = atoi(argv[1]);
+    uint32_t buflen = atoi(argv[2]);
+    uint32_t iops = atoi(argv[3]);
+    uint32_t times = atoi(argv[4]);
+    UbrTrx *trx = GetTrxByFd(fd);
+    if (trx == NULL) {
+        printf("Error fd.\n");
+        return;
+    }
+    switch (operation) {
+        case SEND:
+            SendData(trx, buflen, iops, times);
+            break;
+        case RECV:
+            RecvData(trx, buflen, iops, times);
+            break;
+        default:
+            printf("Invalid operation type.\n");
+            break;
+    }
 }
 
 void ExcuteSend(int argc, char *argv[])
 {
-    printf("Not Support Yet\n");
+    if (argc != ARGS_NUM_5) {
+        printf("Invalid arg num.\n");
+        return;
+    }
+    ExcuteDataExchange(argc, argv, SEND);
 }
 
 void ExcuteRecv(int argc, char *argv[])
 {
-    printf("Not Support Yet\n");
+    if (argc != ARGS_NUM_5) {
+        printf("Invalid arg num.\n");
+        return;
+    }
+    ExcuteDataExchange(argc, argv, RECV);
 }
 
 void ExcuteRttc(int argc, char *argv[])
@@ -118,7 +331,7 @@ void ExcuteTimeout(int argc, char *argv[])
 
 void PrintHelp()
 {
-    printf("Command List: init ubr tcp udp\n");
+    printf("Command List: ubr tcp udp\n");
 }
 
 void ExcuteHelp(int argc, char *argv[])
@@ -134,29 +347,23 @@ int ParseInput(char *input)
     if (input == NULL) {
         return HLC_OK;
     }
-
     // 移除行尾换行符
     input[strcspn(input, "\n")] = '\0';
-
     // 跳过前导空白
     while (isspace(*input)) {
         input++;
     }
-
     if (*input == '\0') {
         return HLC_OK;
     }
-
     char *args[MAX_ARGS] = {0};
     int argc = 0;
-
     // 分割命令行参数
     char *token = strtok(input, " ");
     while (token != NULL && argc < MAX_ARGS - 1) {
         args[argc++] = token;
         token = strtok(NULL, " ");
     }
-
     // 查找并执行命令
     for (Command *cmd = g_commands; cmd->name != NULL; cmd++) {
         if (strcmp(args[0], cmd->name) == 0) {
@@ -173,46 +380,42 @@ int ParseInput(char *input)
 
 void EnterCli(char *title)
 {
-    char input[MAX_INPUT_LENGTH];
+    char *input = NULL;
     while (1) {
-        printf("%s>", title);
-        if (fgets(input, MAX_INPUT_LENGTH, stdin) == NULL) {
-            break; // 处理EOF (Ctrl+D)
-        }
-        int ret = ParseInput(input);
-        if (ret != HLC_OK) {
+        input = readline(title);
+        if (!input) {
+            printf("hlcperf exit.\n");
             break;
         }
+        if (strlen(input) > 0) {
+            add_history(input);
+            int ret = ParseInput(input);
+            if (ret != HLC_OK) {
+                break;
+            }
+        }
+        free(input);
     }
 }
 
 int ParseArgument(int argc, char *argv[])
 {
-    if (argc != BASE_CMD_NUM) {
+    if (argc != ARGS_NUM_2) {
         return HLC_ERR;
     }
-    if (!strcmp(argv[1], "init")) {
-        int ret = HlcInit();
-        if (ret != HLC_OK) {
-            printf("HlcInit failed.\n");
-        } else {
-            printf("HlcInit success.\n");
-        }
-        return HLC_OK;
-    }
     if (!strcmp(argv[1], "ubr")) {
-        EnterCli("ubr");
+        EnterCli("ubr>");
         g_cliType = UBR;
         return HLC_OK;
     }
     if (!strcmp(argv[1], "tcp")) {
         g_cliType = TCP;
-        EnterCli("tcp");
+        EnterCli("tcp>");
         return HLC_OK;
     }
     if (!strcmp(argv[1], "udp")) {
         g_cliType = UDP;
-        EnterCli("udp");
+        EnterCli("udp>");
         return HLC_OK;
     }
     return HLC_ERR;
