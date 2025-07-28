@@ -25,5 +25,15 @@ public:
         }
         return HLC_OK;
     }
+
+protected:
+    void SetUp() override {
+        HlcInit();
+    }
+
+    void TearDown() override {
+        HlcFini();
+    }
+
 };
 #endif // LATENCY_TEST_H_

@@ -2,6 +2,7 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
  */
 
+#include "thread_lock.h"
 #include "statistics.h"
 
 pthread_mutex_t g_fileWriteMutex = PTHREAD_MUTEX_INITIALIZER;

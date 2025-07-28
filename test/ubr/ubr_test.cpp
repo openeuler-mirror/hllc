@@ -21,7 +21,7 @@ public:
     }
 
     static void SetUpTestCase() {
-        HlcConfigInit(HLC_CONFIG_PATH);
+        HlcConfigInit();
         UbrMgrFini();
         UbrMgrInit();
         SetShmType(SHM_TYPE_IPC);

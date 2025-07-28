@@ -18,6 +18,8 @@
 #include "cJSON.h"
 #include "shm_def.h"
 
+extern char *g_hlcConfigPath;
+
 #ifdef UT
 #define HLC_CONFIG_PATH ROOT_PATH "/conf/hlc_config.json"
 #else
@@ -108,7 +110,7 @@ extern HlcConfig* g_hlcConfig;
  * @brief 配置文件初始化
  * @details 用于解析配置文件，配置文件为JSON格式
  */
-RETURN_CODE HlcConfigInit(const char* hlcConfigPath);
+RETURN_CODE HlcConfigInit();
 
 /**
  * @brief 获取配置项

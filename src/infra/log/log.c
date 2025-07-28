@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 #include <errno.h>
 #include "common.h"
+#include "hlc_config.h"
 #include "log.h"
 
 #ifndef UT
@@ -121,5 +122,11 @@ int SetLogLevel(const HlcLogLevel level)
         HLC_SYS_LOG_ERROR("Hlc set log level failed.");
         return HLC_ERR;
     }
+    return HLC_OK;
+}
+
+RETURN_CODE HlcLogLevelInit()
+{
+    SetLogLevel((HlcLogLevel)g_hlcConfig->hlcLogLevel); // 设置Hlc日志等级
     return HLC_OK;
 }

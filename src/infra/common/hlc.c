@@ -15,70 +15,64 @@
 #include "hlc.h"
 #define MODULES_NUM 10
 
-static void(*g_destroyStack[MODULES_NUM])(void) = {0};
-static int8_t g_destroyStackSize = 0;
+
+typedef struct {
+    RETURN_CODE (* init)();
+    void (* fini)(); // 当前不是所有step都需要finish操作，所以注册时候通过NULL表示无需fini
+    const char *stepName; // 当前处理的流程名称
+} HlcFunc;
+
+/* 当前系统初始化、退出时，会按照g_hlcFunc的注册流程顺序遍历完成
+    请注意后续注册流程与前后继流程的配合关系 */
+HlcFunc g_hlcFunc[] = {
+    {HlcLogInit, HlcLogFini, "HlcLog"},
+    {HlcConfigInit, HlcConfigFini, "HlcConfig"},
+    {LatencyInit, LatencyDestroy, "Latency"},
+    {HlcLogLevelInit, NULL, "HlcLogLevel"}, // HlcLogLevel设置依赖config信息读取完毕
+    {TimerInit, NULL, "Timer"},
+    {HlcStatInit, NULL, "HlcStat"},
+    {ShmMgrInit, NULL, "ShmMgr"},
+    {UbrMgrInit, UbrMgrFini, "UbrMgr"},
+    {SocketMgrInit, NULL, "Socket"},
+};
+
 int HlcInit()
 {
-    if (HlcLogInit() != HLC_OK) {
-        HLC_SYS_LOG_ERROR("Hlc log init failed.");
+    uint32_t step, rollback;
+    for (step = 0; step < (sizeof(g_hlcFunc) / sizeof(HlcFunc)); step++) {
+        RETURN_CODE initRet = g_hlcFunc[step].init();
+        if (initRet == HLC_OK) {
+            continue;
+        }
+        HLC_SYS_LOG_ERROR("[%s] %s init fail, step : %d, Errcode : %d.",
+            __func__, g_hlcFunc[step].stepName, step, initRet);
+        // 防止rollback初始化为超大值
+        if (step == 0) {
+            return HLC_ERR;
+        }
+        for (rollback = step - 1; rollback >= 0; rollback--) {
+            void (* fini)() = g_hlcFunc[rollback].fini;
+            // 当前不是所有step都需要finish操作，所以注册时候通过NULL表示无需fini
+            if (fini == NULL) {
+                continue;
+            }
+            fini();
+            HLC_SYS_LOG_ERROR("[%s] %s Rollback  %d done.", __func__, g_hlcFunc[rollback].stepName, rollback);
+        }
         return HLC_ERR;
     }
-    g_destroyStack[g_destroyStackSize++] = HlcLogFini;
-
-    if (HlcConfigInit(HLC_CONFIG_PATH) != HLC_OK) {
-        HLC_LOG_ERROR("Hlc config init failed.");
-        HlcFini();
-        return HLC_ERR;
-    }
-    g_destroyStack[g_destroyStackSize++] = HlcConfigFini;
-    HLC_LOG_INFO("HLC config init success");
-    
-    if (LatencyInit() != HLC_OK) {
-        HLC_LOG_ERROR("HLC latency init failed.");
-        HlcFini();
-        return HLC_ERR;
-    }
-    g_destroyStack[g_destroyStackSize++] = LatencyDestroy;
-
-    SetLogLevel((HlcLogLevel)g_hlcConfig->hlcLogLevel); // 设置Hlc日志等级
-
-    int ret = TimerInit();
-    if (UNLIKELY(ret != HLC_OK)) {
-        HLC_LOG_ERROR("Failed to init timer module. ret=%d", ret);
-        HlcFini();
-        return HLC_ERR;
-    }
-
-    if (HlcStatInit() != HLC_OK) {
-        g_hlcConfig->statPrintfSwitch = STAT_OFF;
-        HLC_LOG_ERROR("Hlc stat module init failed.");
-    }
-
-    ret = ShmMgrInit();
-    if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Failed to init shm module, ret=%d", ret);
-        HlcFini();
-        return HLC_ERR;
-    }
-
-    ret = UbrMgrInit();
-    if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Ubr manager init failed.");
-        HlcFini();
-        return HLC_ERR;
-    }
-    g_destroyStack[g_destroyStackSize++] = UbrMgrFini;
-
-    SocketMgrInit();
-
     return HLC_OK;
 }
 
 void HlcFini()
 {
-    while (--g_destroyStackSize >= 0) {
-        g_destroyStack[g_destroyStackSize]();
-        g_destroyStack[g_destroyStackSize] = NULL;
+    int32_t step;
+    for (step = (sizeof(g_hlcFunc) / sizeof(HlcFunc)) - 1; step >= 0; step--) {
+        void (* fini)() = g_hlcFunc[step].fini;
+        if (fini == NULL) {
+            continue;
+        }
+        fini();
+        HLC_SYS_LOG_ERROR("[%s] %s Fini  %d done.", __func__, g_hlcFunc[step].stepName, step);
     }
-    g_destroyStackSize = 0;
 }

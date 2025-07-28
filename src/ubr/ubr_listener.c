@@ -10,6 +10,8 @@
 #include "shm_mgr.h"
 #include "timer_mgr.h"
 #include "ubr_trx.h"
+#include "log.h"
+#include "thread_lock.h"
 #include "ubr_listener.h"
 
 UbrListener *UbrListenerCreate(const char *listenerName)

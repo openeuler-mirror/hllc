@@ -5,8 +5,6 @@
 #define COMMON_H_
 #include <unistd.h>
 #include <stdlib.h>
-#include <pthread.h>
-#include "log.h"
 
 #define LIKELY(x) __builtin_expect(!!(x), 1)
 #define UNLIKELY(x) __builtin_expect(!!(x), 0)
@@ -25,20 +23,6 @@
         }             \
     } while (0)
 
-static inline void UnlockMutex(pthread_mutex_t **mtx)
-{
-    if (LIKELY(mtx != NULL && *mtx != NULL)) {
-        pthread_mutex_unlock(*mtx);
-    } else {
-        HLC_LOG_ERROR("Invalid input for mtx.");
-    }
-}
-
-#define LOCK_GUARD(mtxPtr)                                              \
-    pthread_mutex_t *__attribute__((cleanup(UnlockMutex))) _mtxPtr = ({ \
-        pthread_mutex_lock(&(mtxPtr));                                  \
-        &(mtxPtr);                                                      \
-    })
 
 typedef enum {
     HLC_OK = 0,

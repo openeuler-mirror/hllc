@@ -20,7 +20,8 @@
 extern LatencyFdStat *g_latencyStats;
 TEST(LatencyTest, TEST) {
     printf("%s\n",HLC_CONFIG_PATH );
-    HlcConfigInit(HLC_CONFIG_PATH);
+    g_hlcConfigPath = HLC_CONFIG_PATH;
+    HlcConfigInit();
     HlcFini();
     uint32_t ret = HlcInit();
     ASSERT_EQ(ret, HLC_OK);
