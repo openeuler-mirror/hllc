@@ -31,7 +31,7 @@ public:
         "[formats]\n"
         "log_fmt = \"[%d(%Y-%m-%d %H:%M:%S).%ms %d(%z)][%V][%p][%T][%f:%U:%L] %m%n\"\n"
         "[rules]\n"
-        "hlc.debug \"./hlc_test.log\", 20MB*19 ~ \"/var/log/hlc/hlc_%d(%Y%m%d) #2s.log\"; log_fmt\n";
+        "hlc.debug \"./hlc_test.log\"; log_fmt\n";
 
         int ret = zlog_reload_from_string(HLC_LOG_CONFIG_STR_TEST);
         if (ret != 0) {
@@ -51,7 +51,7 @@ public:
         "[formats]\n"
         "log_fmt = \"[%d(%Y-%m-%d %H:%M:%S).%ms %d(%z)][%V][%p][%T][%f:%U:%L] %m%n\"\n"
         "[rules]\n"
-        "hlc.debug \"/var/log/hlc/hlc.log\", 20MB*19 ~ \"/var/log/hlc/hlc_%d(%Y%m%d)_#2s.log\"; log_fmt\n";
+        "hlc.debug \"hlc/hlc.log\", 16M*30 ~ \"hlc/hlc_#2s.log\"; log_fmt\n";
 
         int ret = zlog_reload_from_string(HLC_LOG_CONFIG_STR_TEST);
         if (ret != 0) {

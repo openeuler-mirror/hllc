@@ -11,8 +11,8 @@
 extern "C" {
 #endif
 
-#define UBR_MSG_HEADER_LEN 8
-#define UBR_MSG_PAYLOAD_LEN 56
+#define UBR_MSG_HEADER_LEN 4
+#define UBR_MSG_PAYLOAD_LEN 60
 #define UBR_MSG_LEN (UBR_MSG_HEADER_LEN + UBR_MSG_PAYLOAD_LEN)
 
 #define UBR_MSG_FLAG_INDEX 0
