@@ -10,6 +10,7 @@
 #include "common.h"
 #include "log.h"
 #include "hlc_config.h"
+#include "latency_mgr.h"
 #include "shm_ub.h"
 #include "shm_ipc.h"
 #include "shm_mgr.h"
@@ -43,6 +44,15 @@ static bool CheckInputShmParam(SHM *shm)
     return true;
 }
 
+static inline void ShmLatencyEnd(SHM *shm, LatencyTaskType type, uint64_t start)
+{
+    if (UNLIKELY(g_latencyStats == NULL || shm == NULL)) {
+        return; // no log here, no lat stat here
+    }
+
+    LatencyEnd(shm->fd, type, start);
+}
+
 RETURN_CODE ShmMgrInit()
 {
     if (UNLIKELY(g_hlcConfig == NULL)) {
@@ -68,8 +78,10 @@ void SetShmType(SHM_TYPE type)
 
 RETURN_CODE ShmLocalMalloc(SHM *shm)
 {
+    uint64_t ts = LatencyStart();
     if (UNLIKELY(!CheckInputShmParam(shm))) {
         HLC_LOG_ERROR("Input param shm is invalid.");
+        ShmLatencyEnd(shm, SHM_LOCAL_MALLOC_LATENCY, ts);
         return SHM_ERR_INPUT_INVALID;
     }
 
@@ -82,6 +94,7 @@ RETURN_CODE ShmLocalMalloc(SHM *shm)
             HLC_LOG_ERROR("Unsupported shm type."); // can not run here
     }
 
+    ShmLatencyEnd(shm, SHM_LOCAL_FREE_LATENCY, ts);
     return SHM_ERR;
 }
 
@@ -103,8 +116,10 @@ RETURN_CODE ShmLocalCalloc(SHM *shm)
 
 RETURN_CODE ShmLocalFree(SHM *shm)
 {
+    uint64_t ts = LatencyStart();
     if (UNLIKELY(!CheckInputShmParam(shm))) {
         HLC_LOG_ERROR("Input param shm is invalid.");
+        ShmLatencyEnd(shm, SHM_LOCAL_FREE_LATENCY, ts);
         return SHM_ERR_INPUT_INVALID;
     }
 
@@ -117,13 +132,16 @@ RETURN_CODE ShmLocalFree(SHM *shm)
             HLC_LOG_ERROR("Unsupported shm type."); // can not run here
     }
 
+    ShmLatencyEnd(shm, SHM_LOCAL_FREE_LATENCY, ts);
     return SHM_ERR;
 }
 
 RETURN_CODE ShmRemoteMalloc(SHM *shm)
 {
+    uint64_t ts = LatencyStart();
     if (UNLIKELY(!CheckInputShmParam(shm))) {
         HLC_LOG_ERROR("Input param shm is invalid.");
+        ShmLatencyEnd(shm, SHM_REMOTE_MALLOC_LATENCY, ts);
         return SHM_ERR_INPUT_INVALID;
     }
 
@@ -136,13 +154,16 @@ RETURN_CODE ShmRemoteMalloc(SHM *shm)
             HLC_LOG_ERROR("Unsupported shm type."); // can not run here
     }
 
+    ShmLatencyEnd(shm, SHM_REMOTE_MALLOC_LATENCY, ts);
     return SHM_ERR;
 }
 
 RETURN_CODE ShmRemoteFree(SHM *shm)
 {
+    uint64_t ts = LatencyStart();
     if (UNLIKELY(!CheckInputShmParam(shm))) {
         HLC_LOG_ERROR("Input param shm is invalid.");
+        ShmLatencyEnd(shm, SHM_REMOTE_FREE_LATENCY, ts);
         return SHM_ERR_INPUT_INVALID;
     }
 
@@ -155,5 +176,6 @@ RETURN_CODE ShmRemoteFree(SHM *shm)
             HLC_LOG_ERROR("Unsupported shm type."); // can not run here
     }
 
+    ShmLatencyEnd(shm, SHM_REMOTE_FREE_LATENCY, ts);
     return SHM_ERR;
 }

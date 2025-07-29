@@ -116,7 +116,7 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, UbrTrx **ubrTrxPtr)
         HLC_LOG_ERROR("Trx apply remote shared memory failed.");
         return rc;
     }
-    SHM localTrxShm = {NULL, listenerData->clientData.len, 0, SERVER_SHM_NAME}; // [tmp]server端共享内存名称
+    SHM localTrxShm = {NULL, listenerData->clientData.len, 0, SERVER_SHM_NAME, 0}; // [tmp]server端共享内存名称
     rc = ShmLocalCalloc(&localTrxShm);  // 本端共享内存
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Trx apply local shared memory failed.");

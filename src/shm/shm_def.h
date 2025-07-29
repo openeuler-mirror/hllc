@@ -28,6 +28,7 @@ typedef struct {
     size_t len; // shm长度
     uint64_t memid; // shm的memid
     char name[SHM_MAX_NAME_BUFF_LEN];
+    uint32_t fd;
 } SHM;
 
 #endif // SHM_DEF_H_
