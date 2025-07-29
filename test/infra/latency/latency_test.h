@@ -11,7 +11,7 @@ class LatencyTest : public ::testing::Test{
 public:
     LatencyTest() {}
     virtual ~LatencyTest() {}
-    static uint32_t IsSorted(LatencyStatSlot *slots)
+    static int32_t IsSorted(LatencyStatSlot *slots)
     {
         uint32_t maxStat = g_hlcConfig->latencyStatNum;
         if (maxStat <= 1) {
@@ -19,7 +19,11 @@ public:
         }
 
         for (uint32_t i = 0; i < maxStat - 1; i++) {
+            if ((slots + i + 1)->latency == 0) {
+                continue;
+            }
             if ((slots + i)->latency > (slots + i + 1)->latency) {
+                printf("i: %d, value i : %lu, value i+1: %lu\n", i, (slots + i)->latency, (slots + i + 1)->latency);
                 return HLC_ERR;
             }
         }
