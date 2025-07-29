@@ -9,6 +9,9 @@
 #include "log.h"
 #include "common.h"
 #include "stub.h"
+#include "hlc.h"
+#include "hlc_config.h"
+#include "latency_mgr.h"
 #include "rack_mem_shm.h"
 #include "shm_mgr.h"
 
@@ -19,6 +22,11 @@ public:
     ShmTest() {}
 
     virtual ~ShmTest() {}
+
+    void SetUp() override {
+        InitFdStats(0);
+        InitFdStats(1);
+    }
 };
 
 int RackMemShmLookupShareRegionsStub(const char *baseNid, ShmRegionType type, SHMRegions *regions)
@@ -87,6 +95,7 @@ int RackMemShmDeleteStubErr(const char *name)
 TEST_F(ShmTest, SHM_TEST_PARAM_ERR) {
     EXPECT_EQ(ShmLocalMalloc(NULL), SHM_ERR_INPUT_INVALID);
     SHM shm;
+    shm.fd = 0;
     memset(shm.name, 0, SHM_MAX_NAME_BUFF_LEN);
     EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR_INPUT_INVALID); // name len == 0
     memset(shm.name, 1, SHM_MAX_NAME_BUFF_LEN);
@@ -112,6 +121,7 @@ TEST_F(ShmTest, TEST_SHM_SHM_UNSUPPORT) {
     SHM shm;
     shm.len = SHM_ALLOC_UNIT_SIZE;
     strcpy(shm.name, "test_shm_name");
+    shm.fd = 0;
     EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR);
     EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR);
     EXPECT_EQ(ShmRemoteMalloc(&shm), SHM_ERR);
@@ -125,6 +135,7 @@ TEST_F(ShmTest, SHM_TEST_UB_SHM_LOCAL_MALLOC) {
     SHM shm;
     shm.len = SHM_ALLOC_UNIT_SIZE;
     strcpy(shm.name, "test_shm_name");
+    shm.fd = 0;
     Stub stub;
     // no region
     stub.set(RackMemShmLookupShareRegions, RackMemShmLookupShareRegionsStubErrByNoRegion);
@@ -163,6 +174,11 @@ TEST_F(ShmTest, SHM_TEST_UB_SHM_LOCAL_MALLOC) {
     stub.reset(RackMemShmUnmmap);
     stub.reset(RackMemShmCreate);
     stub.reset(RackMemShmLookupShareRegions);
+
+    // 打印时延统计
+    uint64_t avg = LatencyFetchAvg(SHM_LOCAL_MALLOC_LATENCY, shm.fd);
+    uint64_t p90 = LatencyFetchByPercentile(SHM_LOCAL_MALLOC_LATENCY, 0.90f, shm.fd);
+    printf("Latency(shm_local_malloc): avg=%lu, p90=%lu.\n", avg, p90);
 }
 
 TEST_F(ShmTest, SHM_TEST_UB_SHM_LOCAL_FREE) {
@@ -170,6 +186,7 @@ TEST_F(ShmTest, SHM_TEST_UB_SHM_LOCAL_FREE) {
     shm.len = SHM_ALLOC_UNIT_SIZE;
     strcpy(shm.name, "test_shm_name");
     shm.addr = g_stubShm;
+    shm.fd = 0;
 
     Stub stub;
     // unmap fail
@@ -188,12 +205,18 @@ TEST_F(ShmTest, SHM_TEST_UB_SHM_LOCAL_FREE) {
     EXPECT_EQ(ShmLocalFree(&shm), HLC_OK);
     stub.reset(RackMemShmDelete);
     stub.reset(RackMemShmUnmmap);
+
+    // 打印时延统计
+    uint64_t avg = LatencyFetchAvg(SHM_LOCAL_FREE_LATENCY, shm.fd);
+    uint64_t p90 = LatencyFetchByPercentile(SHM_LOCAL_FREE_LATENCY, 0.90f, shm.fd);
+    printf("Latency(shm_local_free): avg=%lu, p90=%lu.\n", avg, p90);
 }
 
 TEST_F(ShmTest, SHM_TEST_UB_SHM_REMOTE_MALLOC) {
     SHM shm;
     shm.len = SHM_ALLOC_UNIT_SIZE;
     strcpy(shm.name, "test_shm_name");
+    shm.fd = 0;
 
     Stub stub;
     // map fail
@@ -205,6 +228,11 @@ TEST_F(ShmTest, SHM_TEST_UB_SHM_REMOTE_MALLOC) {
     stub.set(RackMemShmMmap, RackMemShmMmapStub);
     EXPECT_EQ(ShmRemoteMalloc(&shm), HLC_OK);
     stub.reset(RackMemShmMmap);
+
+    // 打印时延统计
+    uint64_t avg = LatencyFetchAvg(SHM_REMOTE_MALLOC_LATENCY, shm.fd);
+    uint64_t p90 = LatencyFetchByPercentile(SHM_REMOTE_MALLOC_LATENCY, 0.90f, shm.fd);
+    printf("Latency(shm_remote_malloc): avg=%lu, p90=%lu.\n", avg, p90);
 }
 
 TEST_F(ShmTest, SHM_TEST_UB_SHM_REMOTE_FREE) {
@@ -213,6 +241,7 @@ TEST_F(ShmTest, SHM_TEST_UB_SHM_REMOTE_FREE) {
     shm.len = SHM_ALLOC_UNIT_SIZE;
     strcpy(shm.name, "test_shm_name");
     shm.addr = g_stubShm;
+    shm.fd = 0;
 
     Stub stub;
     // map fail
@@ -225,4 +254,8 @@ TEST_F(ShmTest, SHM_TEST_UB_SHM_REMOTE_FREE) {
     EXPECT_EQ(ShmRemoteFree(&shm), HLC_OK);
     stub.reset(RackMemShmUnmmap);
 
+    // 打印时延统计
+    uint64_t avg = LatencyFetchAvg(SHM_REMOTE_FREE_LATENCY, shm.fd);
+    uint64_t p90 = LatencyFetchByPercentile(SHM_REMOTE_FREE_LATENCY, 0.90f, shm.fd);
+    printf("Latency(shm_remote_free): avg=%lu, p90=%lu.\n", avg, p90);
 }

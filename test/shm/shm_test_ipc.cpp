@@ -14,6 +14,9 @@
 #include "log.h"
 #include "common.h"
 #include "stub.h"
+#include "hlc.h"
+#include "hlc_config.h"
+#include "latency_mgr.h"
 #include "shm_ipc.h"
 #include "shm_mgr.h"
 
@@ -22,6 +25,11 @@ public:
     ShmTestIpc() {}
 
     virtual ~ShmTestIpc() {}
+
+    void SetUp() override {
+        InitFdStats(0);
+        InitFdStats(1);
+    }
 };
 
 // 不添加param以及unsupport参数校验
@@ -70,6 +78,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_UNSUPPORT) {
     SHM shm;
     strcpy(shm.name, "test_case_shm_name");
     shm.len = SHM_ALLOC_UNIT_SIZE;
+    shm.fd = 0;
     EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR);
     EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR);
     EXPECT_EQ(ShmRemoteMalloc(&shm), SHM_ERR);
@@ -84,6 +93,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_GET_IPC_NAME) {
     SHM shm;
     strcpy(shm.name, "test_case_shm_name_local_alloc");
     shm.len = SHM_ALLOC_UNIT_SIZE;
+    shm.fd = 0;
 
     EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR);
     EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR);
@@ -100,6 +110,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_LOCAL_MALLOC) {
     SHM shm;
     strcpy(shm.name, "test_case_shm_name_local_alloc");
     shm.len = SHM_ALLOC_UNIT_SIZE;
+    shm.fd = 0;
     DeleteIpcShm(shm.name);
 
     Stub stub;
@@ -135,6 +146,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_LOCAL_FREE) {
     shm.len = SHM_ALLOC_UNIT_SIZE;
     DeleteIpcShm(shm.name);
     shm.addr = NULL;
+    shm.fd = 0;
     EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR_INPUT_INVALID);
 
     EXPECT_EQ(ShmLocalMalloc(&shm), HLC_OK);
@@ -157,6 +169,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_LOCAL_FREE_BY_SHM_UNLINK_FAIL) {
     SHM shm;
     strcpy(shm.name, "test_case_shm_name_local_free");
     shm.len = SHM_ALLOC_UNIT_SIZE;
+    shm.fd = 0;
     DeleteIpcShm(shm.name);
 
     EXPECT_EQ(ShmLocalMalloc(&shm), HLC_OK);
@@ -173,10 +186,10 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_LOCAL_FREE_BY_SHM_UNLINK_FAIL) {
 
 TEST_F(ShmTestIpc, SHM_TEST_IPC_REMOTE_MALLOC) {
     SetShmType(SHM_TYPE_IPC);
-
     SHM shm;
     strcpy(shm.name, "test_case_shm_name_remote_alloc");
     shm.len = SHM_ALLOC_UNIT_SIZE;
+    shm.fd = 0;
     DeleteIpcShm(shm.name);
 
     EXPECT_EQ(ShmLocalMalloc(&shm), HLC_OK);
@@ -185,6 +198,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_REMOTE_MALLOC) {
     SHM shmr;
     strcpy(shmr.name, shm.name);
     shmr.len = SHM_ALLOC_UNIT_SIZE;
+    shmr.fd = 1;
 
     Stub stub;
     stub.set(shm_open, shm_open_Stub);
@@ -209,6 +223,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_REMOTE_FREE) {
     shm.len = SHM_ALLOC_UNIT_SIZE;
     DeleteIpcShm(shm.name);
     shm.addr = NULL;
+    shm.fd = 0;
     EXPECT_EQ(ShmRemoteFree(&shm), SHM_ERR_INPUT_INVALID);
 
     EXPECT_EQ(ShmLocalMalloc(&shm), HLC_OK);
@@ -218,6 +233,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_REMOTE_FREE) {
     strcpy(shmr.name, shm.name);
     shmr.len = SHM_ALLOC_UNIT_SIZE;
     shmr.addr = shm.addr;
+    shmr.fd = 0;
 
     Stub stub;
     stub.set(munmap, munmap_Stub);

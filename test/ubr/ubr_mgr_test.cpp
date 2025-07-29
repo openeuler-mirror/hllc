@@ -7,6 +7,7 @@
 #include "gtest/gtest.h"
 #include "stub.h"
 #include "thread_lock.h"
+#include "latency_mgr.h"
 #include "ubr_mgr.h"
 
 #define THREADS 4
@@ -26,6 +27,11 @@ public:
     }
 
     static void SetUpTestCase() {}
+
+    void SetUp() override {
+        InitFdStats(0);
+        InitFdStats(1);
+    }
 
     static void TearDownTestCase()
     {
