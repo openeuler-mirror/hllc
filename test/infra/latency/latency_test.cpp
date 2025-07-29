@@ -21,7 +21,6 @@ extern LatencyFdStat *g_latencyStats;
 TEST(LatencyTest, TEST) {
     printf("%s\n",HLC_CONFIG_PATH );
     g_hlcConfigPath = (char *)(HLC_CONFIG_PATH);
-    HlcConfigInit();
     uint32_t ret = HlcInit();
     ASSERT_EQ(ret, HLC_OK);
     InitFdStats(0);
@@ -54,12 +53,33 @@ TEST(LatencyTest, SORT_TEST) {
         LatencyEnd(0, TCP_RTT_LATENCY, start);
     }
 
+    SortSlots(g_latencyStats[0].tasks[TCP_RTT_LATENCY].slots);
+    EXPECT_EQ(LatencyTest::IsSorted(g_latencyStats[0].tasks[TCP_RTT_LATENCY].slots), HLC_OK);
+    
     uint64_t ret = LatencyFetchAvg(TCP_RTT_LATENCY, 0);
     printf("Avg latency : %d\n", ret);
     EXPECT_GT(ret, 0);
-    
+
+}
+
+TEST(LatencyTest, SORT_SMALL_AMOUNT_TEST) {
+    DestroyFdStats(0);
+    InitFdStats(0);
+    for (uint32_t i = 0; i < 1; i++) {
+        uint64_t start = LatencyStart();
+        LatencyEnd(0, TCP_RTT_LATENCY, start);
+    }
+
     SortSlots(g_latencyStats[0].tasks[TCP_RTT_LATENCY].slots);
     EXPECT_EQ(LatencyTest::IsSorted(g_latencyStats[0].tasks[TCP_RTT_LATENCY].slots), HLC_OK);
+
+    uint64_t ret = LatencyFetchAvg(TCP_RTT_LATENCY, 0);
+    printf("Avg latency : %d\n", ret);
+    EXPECT_GT(ret, 0);
+
+    ret = LatencyFetchByPercentile(TCP_RTT_LATENCY, P90, 0);
+    printf("Avg latency : %d\n", ret);
+    EXPECT_GT(ret, 0);
 }
 
 TEST(LatencyTest, PERCENTILE_TEST) {

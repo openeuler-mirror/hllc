@@ -67,7 +67,6 @@ RETURN_CODE InitFdStats(int32_t fd)
         uint32_t slotSize = LATENCY_TYPE_ATTR[j].runTimeSlotSize ? LATENCY_TYPE_ATTR[j].runTimeSlotSize : latencyMaxNum;
 
         g_latencyStats[fd].tasks[j].slots = (LatencyStatSlot *)malloc(latencyMaxNum * sizeof(LatencyStatSlot));
-
         if (g_latencyStats[fd].tasks[j].slots == NULL) {
             HLC_LOG_ERROR("Failed to malloc g_latencyStats slot during init. errno=%d", errno);
             FreeStats();
@@ -200,10 +199,11 @@ STATIC uint32_t SortSlots(LatencyStatSlot *slots)
         LatencyStatSlot tmp = {0};
         LatencySlotCopy(&tmp, slots + i);
         int32_t j = i - 1;
-        uint8_t greater = slots[j].latency > tmp.latency || !(slots[j].latency);
+        uint8_t greater = !(slots[j].latency) || (tmp.latency != 0 && slots[j].latency > tmp.latency);
         while (j >= 0 && greater) {
-            LatencySlotCopy(slots + (j + 1), slots + i);
+            LatencySlotCopy(slots + (j + 1), slots + j);
             j--;
+            greater = !(slots[j].latency) || (tmp.latency != 0 && slots[j].latency > tmp.latency);
         }
         LatencySlotCopy(slots + j + 1, &tmp);
     }
