@@ -18,9 +18,7 @@
 #define P50 0.5
 #define P99 0.99
 extern LatencyFdStat *g_latencyStats;
-TEST(LatencyTest, TEST) {
-    printf("%s\n",HLC_CONFIG_PATH );
-    g_hlcConfigPath = (char *)(HLC_CONFIG_PATH);
+TEST_F(LatencyTest, TEST_F) {
     uint32_t ret = HlcInit();
     ASSERT_EQ(ret, HLC_OK);
     InitFdStats(0);
@@ -34,7 +32,7 @@ TEST(LatencyTest, TEST) {
     DestroyFdStats(0);
 }
 
-TEST(LatencyTest, LATENCY_FILLING_TEST) {
+TEST_F(LatencyTest, LATENCY_FILLING_TEST) {
     InitFdStats(0);
     for (uint32_t i = 0; i < LATENCY_TEST_NUM; i++) {
         uint64_t start = LatencyStart();
@@ -46,7 +44,7 @@ TEST(LatencyTest, LATENCY_FILLING_TEST) {
     printf("Avg latency : %d\n", ret);
 }
 
-TEST(LatencyTest, SORT_TEST) {
+TEST_F(LatencyTest, SORT_TEST) {
     InitFdStats(0);
     for (uint32_t i = 0; i < LATENCY_TEST_NUM; i++) {
         uint64_t start = LatencyStart();
@@ -62,7 +60,7 @@ TEST(LatencyTest, SORT_TEST) {
 
 }
 
-TEST(LatencyTest, SORT_SMALL_AMOUNT_TEST) {
+TEST_F(LatencyTest, SORT_SMALL_AMOUNT_TEST) {
     DestroyFdStats(0);
     InitFdStats(0);
     for (uint32_t i = 0; i < 1; i++) {
@@ -82,7 +80,7 @@ TEST(LatencyTest, SORT_SMALL_AMOUNT_TEST) {
     EXPECT_GT(ret, 0);
 }
 
-TEST(LatencyTest, PERCENTILE_TEST) {
+TEST_F(LatencyTest, PERCENTILE_TEST) {
     InitFdStats(1);
     for (uint32_t i = 0; i < LATENCY_TEST_NUM; i++) {
         uint64_t start = LatencyStart();
@@ -106,7 +104,7 @@ TEST(LatencyTest, PERCENTILE_TEST) {
     EXPECT_GT(ret, 0);
 }
 
-TEST(LatencyTest, PEEK_TEST) {
+TEST_F(LatencyTest, PEEK_TEST) {
     InitFdStats(0);
     for (uint32_t i = 0; i < LATENCY_TEST_NUM; i++) {
         uint64_t start = LatencyStart();
@@ -117,7 +115,7 @@ TEST(LatencyTest, PEEK_TEST) {
     printf("%s head latency in fd(%d) is %d\n", LATENCY_TYPE_ATTR[UBR_CONNECT_LATENCY].name, 0, ret);
 }
 
-TEST(LatencyTest, HLC_DESTROY_TEST) {
+TEST_F(LatencyTest, HLC_DESTROY_TEST) {
     HlcFini();
     EXPECT_EQ(NULL, g_latencyStats);
     uint32_t ret = HlcInit();

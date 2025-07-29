@@ -3,6 +3,9 @@
  */
  
 #include <stdio.h>
+#include "common.h"
+#include "hlc.h"
+#include "hlc_config.h"
 #include "gtest/gtest.h"
 #include "validation_utils.h"
  
@@ -11,11 +14,19 @@ public:
     ValidationUtilsTest() {
     }
  
-    virtual ~ValidationUtilsTest() {
+    virtual ~ValidationUtilsTest() {}
+    static void SetUpTestCase()
+    {
+        HlcInit();
+    }
+    static void TearDownTestCase()
+    {
+        HlcConfigInit();
+        HlcFini();
     }
 };
  
-TEST(ValidationUtilsTest, TEST_IP_VALIDATE) {
+TEST_F(ValidationUtilsTest, TEST_IP_VALIDATE) {
     // 测试有效IP地址
     EXPECT_EQ(IsIpv4Str("192.168.1.1"), HLC_OK);    // 标准IPv4地址
     EXPECT_EQ(IsIpv4Str("0.0.0.0"), HLC_OK);        // 最小值
@@ -34,7 +45,7 @@ TEST(ValidationUtilsTest, TEST_IP_VALIDATE) {
     EXPECT_EQ(IsIpv4Str("123.456.789.10"), HLC_ERR); // 数值超过255
 }
 
-TEST(ValidationUtilsTest, TEST_MASK_VALIDATE) {
+TEST_F(ValidationUtilsTest, TEST_MASK_VALIDATE) {
     // 测试有效子网掩码
     EXPECT_EQ(IsMaskStr("0"), HLC_OK);    // 最小值
     EXPECT_EQ(IsMaskStr("16"), HLC_OK);   // 有效掩码
@@ -48,7 +59,7 @@ TEST(ValidationUtilsTest, TEST_MASK_VALIDATE) {
     EXPECT_EQ(IsMaskStr("-1"), HLC_ERR);   // 负数
 }
 
-TEST(ValidationUtilsTest, TEST_IP_MASK_VALIDATE) {
+TEST_F(ValidationUtilsTest, TEST_IP_MASK_VALIDATE) {
     // 测试有效IP/Mask组合
     EXPECT_EQ(IsIpMaskStr("192.168.1.1/24"), HLC_OK);    // 标准格式
     EXPECT_EQ(IsIpMaskStr("0.0.0.0/0"), HLC_OK);        // 最小值

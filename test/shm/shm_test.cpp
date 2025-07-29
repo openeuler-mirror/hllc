@@ -8,6 +8,7 @@
 #include "gtest/gtest.h"
 #include "log.h"
 #include "common.h"
+#include "hlc.h"
 #include "stub.h"
 #include "hlc.h"
 #include "hlc_config.h"
@@ -26,6 +27,15 @@ public:
     void SetUp() override {
         InitFdStats(0);
         InitFdStats(1);
+    }
+
+    static void SetUpTestCase()
+    {
+        HlcInit();
+    }
+    static void TearDownTestCase()
+    {
+        HlcFini();
     }
 };
 

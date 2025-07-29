@@ -12,6 +12,7 @@
 #include "gtest/gtest.h"
 #include "securec.h"
 #include "log.h"
+#include "hlc.h"
 #include "common.h"
 #include "stub.h"
 #include "hlc.h"
@@ -29,6 +30,14 @@ public:
     void SetUp() override {
         InitFdStats(0);
         InitFdStats(1);
+    }
+    static void SetUpTestCase()
+    {
+        HlcInit();
+    }
+    static void TearDownTestCase()
+    {
+        HlcFini();
     }
 };
 

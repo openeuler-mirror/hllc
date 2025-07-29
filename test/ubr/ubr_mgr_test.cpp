@@ -6,6 +6,7 @@
 #include "securec.h"
 #include "gtest/gtest.h"
 #include "stub.h"
+#include "hlc.h"
 #include "thread_lock.h"
 #include "latency_mgr.h"
 #include "ubr_mgr.h"
@@ -26,7 +27,9 @@ public:
     virtual ~UbrMgrTest() {
     }
 
-    static void SetUpTestCase() {}
+    static void SetUpTestCase() {
+        HlcInit();
+    }
 
     void SetUp() override {
         InitFdStats(0);
@@ -35,8 +38,7 @@ public:
 
     static void TearDownTestCase()
     {
-        UbrMgrFini();
-        UbrMgrInit();
+        HlcFini();
     }
 };
 

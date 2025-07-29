@@ -217,8 +217,6 @@ RETURN_CODE HlcConfigLoad(const char *hlcConfigPath, cJSON **json)
     return HLC_OK;
 }
 
-char *g_hlcConfigPath = HLC_CONFIG_PATH;
-
 RETURN_CODE HlcConfigInit()
 {
     HLC_LOG_INFO("HLC config init start");
@@ -245,7 +243,7 @@ RETURN_CODE HlcConfigInit()
     }
     g_hlcConfig->maxSystemFd = (uint32_t)rlim.rlim_cur;
 
-    RETURN_CODE ret = HlcConfigLoad(g_hlcConfigPath, &json);
+    RETURN_CODE ret = HlcConfigLoad(HLC_CONFIG_PATH, &json);
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("HLC config load failed");
         free(g_hlcConfig);

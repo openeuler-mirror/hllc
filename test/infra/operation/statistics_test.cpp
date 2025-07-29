@@ -5,6 +5,7 @@
 #include "statistics_test.h"
 #include "hlc.h"
 #include <unistd.h>
+#include "common.h"
 
 int StatMock(const char *__restrict __file, struct stat *__restrict __buf)
 {
@@ -109,7 +110,7 @@ TEST_F(StatisticsTest, STAT_INIT_SUCCESS) {
     g_hlcConfig->statPrintfCycle = 2;
 
     EXPECT_EQ(GetActiveTimerNum(), 0);
-    EXPECT_EQ(HlcStatInit(), HLC_OK);
+    ASSERT_EQ(HlcStatInit(), HLC_OK);
     EXPECT_EQ(GetActiveTimerNum(), 2);
     printf("g_delayFd=%d,g_linkFd=%d\n", g_delayFd, g_linkFd);
     sleep(g_hlcConfig->statPrintfCycle + 1);

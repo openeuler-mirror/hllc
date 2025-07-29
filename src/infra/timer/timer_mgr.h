@@ -23,6 +23,7 @@ typedef struct {
 } TimerFdCtx;
 
 RETURN_CODE TimerInit(void);
+void TimerModuleDestroy(void);
 void *TimerEpoll(void *args);
 int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args);
 uint32_t GetActiveTimerNum();

@@ -7,16 +7,23 @@
 #ifndef STATISTICS_TEST_H
 #define STATISTICS_TEST_H
 
-
 #include "gtest/gtest.h"
 #include "statistics.h"
+#include "hlc.h"
 #include "stub.h"
 
 class StatisticsTest : public ::testing::Test{
 public:
     StatisticsTest() {}
     virtual ~StatisticsTest() {}
-
+    static void SetUpTestCase()
+    {
+        HlcInit();
+    }
+    static void TearDownTestCase()
+    {
+        HlcFini();
+    }
 protected:
     void SetUp() override {
         g_hlcConfig->statPrintfSwitch = STAT_UP;
