@@ -34,10 +34,10 @@ extern "C" {
 #define HLC_STAT_FILE_EXTENSION ".txt"
 #define MAX_TIME_STRING_SIZE 32
 #define MAX_FILE_PATH_SIZE 128
-#define P90 0.9
-#define P95 0.95
-#define P50 0.5
-#define P99 0.99
+#define P90 0.9f
+#define P95 0.95f
+#define P50 0.5f
+#define P99 0.99f
 #define LOCK 1
 #define UNLOCK 0
 
@@ -57,11 +57,13 @@ RETURN_CODE HlcPrintfLinkInfo(FILE *delayFile);
 void *HlcPrintfDelayStatInfoCallBack(void *args);
 void *HlcPrintfLinkInfoCallBack(void *args);
 
+#ifdef UT
 STATIC RETURN_CODE HlcStatPathCreate();
-STATIC char* HlcGetTimeStr(char *timeStr, size_t size, char* format);
+STATIC char* HlcGetTimeStr(char *timeStr, size_t size, const char* format);
 STATIC RETURN_CODE BackupStatFile(const char* fileBaseName);
 STATIC RETURN_CODE OpenAndLockFile(const char *fileBaseName, FILE **filePtr, uint32_t isLock);
 STATIC RETURN_CODE UnlockAndCloseFile(FILE **filePtr, uint32_t isLock);
+#endif
 
 #ifdef __cplusplus
 }

@@ -18,6 +18,8 @@ static RETURN_CODE ValidateNumberRange(const char *key, const void *value, const
 
 static RETURN_CODE ValidateLogLevel(const char *key, const void *value, const int minValue, const int maxValue)
 {
+    UNREFERENCE_PARAM(minValue);
+    UNREFERENCE_PARAM(maxValue);
     int logLevel = *(const int*)value;
     if (logLevel < HLC_LOG_DEBUG_LEVEL || logLevel > HLC_LOG_ERROR_LEVEL) {
         HLC_LOG_ERROR("Config item %s error, check log level %d to %d", key, HLC_LOG_DEBUG_LEVEL, HLC_LOG_ERROR_LEVEL);
@@ -41,6 +43,8 @@ static RETURN_CODE ValidateConfig(const char *key)
 
 RETURN_CODE ValidateIpMask(const char *key, const void *value, const int minValue, const int maxValue)
 {
+    UNREFERENCE_PARAM(minValue);
+    UNREFERENCE_PARAM(maxValue);
     const char *ip = (const char*)value;
     if (IsIpv4Str(ip) != HLC_OK) {
         HLC_LOG_ERROR("HLC config item %s validate error, checkout ip format", key);
@@ -51,6 +55,8 @@ RETURN_CODE ValidateIpMask(const char *key, const void *value, const int minValu
 
 RETURN_CODE ValidateShmType(const char *key, const void *value, const int minValue, const int maxValue)
 {
+    UNREFERENCE_PARAM(minValue);
+    UNREFERENCE_PARAM(maxValue);
     const int shmType = *(const int*)value;
     if (shmType != SHM_TYPE_UB && shmType != SHM_TYPE_IPC) {
         HLC_LOG_WARN("HLC config item %s validate error, default 0", key);
@@ -191,7 +197,7 @@ RETURN_CODE HlcConfigLoad(const char *hlcConfigPath, cJSON **json)
         fclose(file);
         return HLC_ERR;
     }
-    if (fread(buffer, 1, length, file) != length) {
+    if (fread(buffer, 1, length, file) != (size_t)length) {
         HLC_LOG_ERROR("HLC config file read failed, errno=%d", errno);
         free(buffer);
         buffer = NULL;

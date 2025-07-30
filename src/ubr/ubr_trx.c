@@ -205,7 +205,7 @@ int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
         HLC_LOG_ERROR("Trx send failed, not enough space.");
         return HLC_ERR;
     }
-    UbrMsgFormat msg = {{0}, {0}};
+    UbrMsgFormat msg = {{{0}}, {0}};
     uint32_t totalSendLen = 0;
     uint32_t remainBufLen = bufLen;
     while (remainBufLen > 0) {
@@ -218,7 +218,7 @@ int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
             msg.header[UBR_MSG_LEN_INDEX] = remainBufLen;
         }
         int ret = memcpy_s(msg.payload.inner, UBR_MSG_PAYLOAD_LEN,
-            (uint8_t *)buf + totalSendLen, msg.header[UBR_MSG_LEN_INDEX]);
+            (const uint8_t *)buf + totalSendLen, msg.header[UBR_MSG_LEN_INDEX]);
         if (UNLIKELY(ret != EOK)) {
             HLC_LOG_ERROR("Trx send failed, memcpy failed, ret=%d.", ret);
             return HLC_ERR;
@@ -279,7 +279,8 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
         }
         uint8_t chunkMsgLen = dataMsg[trx->ubrRx.readPos].header[UBR_MSG_LEN_INDEX];
         uint8_t curIndex = dataMsg[trx->ubrRx.readPos].header[UBR_MSG_CUR_INDEX];
-        uint8_t recvLen = remainBufLen > (chunkMsgLen - curIndex) ? (chunkMsgLen - curIndex) : remainBufLen;
+        uint8_t recvLen =
+            remainBufLen > (uint32_t)(chunkMsgLen - curIndex) ? (uint8_t)(chunkMsgLen - curIndex) : remainBufLen;
         int ret = memcpy_s((uint8_t *)buf + totalRecvLen, remainBufLen,
             dataMsg[trx->ubrRx.readPos].payload.inner + curIndex, recvLen);
         if (UNLIKELY(ret != EOK)) {
@@ -292,8 +293,7 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
         if (dataMsg[trx->ubrRx.readPos].header[UBR_MSG_CUR_INDEX] == chunkMsgLen) {
             dataMsg[trx->ubrRx.readPos].header[UBR_MSG_FLAG_INDEX] = UBR_MSG_CHUNK_NONE;
             trx->ubrRx.readPos = (trx->ubrRx.readPos + 1) % trx->ubrRx.capacity;
-            ++trx->ubrRx.dealMsgNum;
-            if (trx->ubrRx.dealMsgNum >= trx->ubrRx.dealMsgMaxCnt) {
+            if (++trx->ubrRx.dealMsgNum >= trx->ubrRx.dealMsgMaxCnt) {
                 ((UbrDataStatusQMsg *)trx->ubrRx.remoteDataStatusQ.addr)->tail = trx->ubrRx.readPos;
                 trx->ubrRx.dealMsgNum = 0;
             }

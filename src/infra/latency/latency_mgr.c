@@ -12,10 +12,72 @@
 
 LatencyFdStat *g_latencyStats = NULL;
 
-int LatencyInit(void)
+static uint32_t GetTotalSlotsNum(const LatencyStatSlot *slots)
+{
+    uint32_t latencyMaxNum = g_hlcConfig->latencyStatNum;
+    if (!slots) {
+        return 0;
+    }
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < latencyMaxNum; i++) {
+        if (slots[i].latency > 0) {
+            count++;
+        }
+    }
+    return count;
+}
+
+/*
+*   排序由小到大，并将not using的slot 放在最后
+*   在一次排序后，序列基本为有序，故此处采用插入排序。
+*/
+STATIC uint32_t SortSlots(LatencyStatSlot *slots)
+{
+    uint32_t maxStat = g_hlcConfig->latencyStatNum;
+
+    for (uint32_t i = 1; i < maxStat; i++) {
+        LatencyStatSlot tmp = {0};
+        LatencySlotCopy(&tmp, slots + i);
+        int32_t j = i - 1;
+        uint8_t greater = !(slots[j].latency) || (tmp.latency != 0 && slots[j].latency > tmp.latency);
+        while (j >= 0 && greater) {
+            LatencySlotCopy(slots + (j + 1), slots + j);
+            j--;
+            greater = !(slots[j].latency) || (tmp.latency != 0 && slots[j].latency > tmp.latency);
+        }
+        LatencySlotCopy(slots + j + 1, &tmp);
+    }
+    return HLC_OK;
+}
+
+STATIC void FreeStats()
 {
     uint32_t maxFd = g_hlcConfig->maxSystemFd;
-    uint32_t latencyMaxNum = g_hlcConfig->latencyStatNum;
+    
+    /* 先将前 N - 1个一级索引释放，再根据seconIndexExcl释放最后一个一级索引 */
+    for (uint32_t i = 0; i < maxFd; i++) {
+        if (!g_latencyStats[i].tasks) {
+            continue;
+        }
+        for (uint32_t j = 0; j < LATENCY_TASK_TYPE_NUM; j++) {
+            if (!g_latencyStats[i].tasks[j].slots) {
+                continue;
+            }
+            free(g_latencyStats[i].tasks[j].slots);
+            g_latencyStats[i].tasks[j].slots = NULL;
+            g_latencyStats[i].tasks[j].cur = 0;
+        }
+        free(g_latencyStats[i].tasks);
+        g_latencyStats[i].tasks = NULL;
+    }
+
+    free(g_latencyStats);
+    g_latencyStats = NULL;
+}
+
+int LatencyInit(void)
+{
+    int32_t maxFd = (int32_t)g_hlcConfig->maxSystemFd;
 
     if (g_latencyStats != NULL) {
         HLC_LOG_INFO("Latency module is already initialized.");
@@ -44,7 +106,7 @@ void LatencyDestroy(void)
 
 RETURN_CODE InitFdStats(int32_t fd)
 {
-    uint32_t maxFd = g_hlcConfig->maxSystemFd;
+    int32_t maxFd = (int32_t)g_hlcConfig->maxSystemFd;
     uint32_t latencyMaxNum = g_hlcConfig->latencyStatNum;
 
     if (fd < 0 || fd >= maxFd) {
@@ -132,7 +194,7 @@ uint64_t LatencyFetchByPercentile(const LatencyTaskType type, const float percen
         return 0;
     }
 
-    uint32_t position = GetTotalSlotsNum(g_latencyStats[fd].tasks[type].slots) * percentile;
+    uint32_t position = (uint32_t)(GetTotalSlotsNum(g_latencyStats[fd].tasks[type].slots) * percentile);
     return g_latencyStats[fd].tasks[type].slots[position].latency;
 }
 
@@ -170,67 +232,4 @@ uint64_t LatencyPeek(const LatencyTaskType type, const uint32_t fd)
     }
 
     return g_latencyStats[fd].tasks[type].slots[0].latency;
-}
-
-static uint32_t GetTotalSlotsNum(const LatencyStatSlot *slots)
-{
-    uint32_t latencyMaxNum = g_hlcConfig->latencyStatNum;
-    if (!slots) {
-        return 0;
-    }
-    uint32_t count = 0;
-    for (uint32_t i = 0; i < latencyMaxNum; i++) {
-        if (slots[i].latency > 0) {
-            count++;
-        }
-    }
-    return count;
-}
-
-/*
-*   排序由小到大，并将not using的slot 放在最后
-*   在一次排序后，序列基本为有序，故此处采用插入排序。
-*/
-STATIC uint32_t SortSlots(LatencyStatSlot *slots)
-{
-    uint32_t maxStat = g_hlcConfig->latencyStatNum;
-
-    for (uint32_t i = 1; i < maxStat; i++) {
-        LatencyStatSlot tmp = {0};
-        LatencySlotCopy(&tmp, slots + i);
-        int32_t j = i - 1;
-        uint8_t greater = !(slots[j].latency) || (tmp.latency != 0 && slots[j].latency > tmp.latency);
-        while (j >= 0 && greater) {
-            LatencySlotCopy(slots + (j + 1), slots + j);
-            j--;
-            greater = !(slots[j].latency) || (tmp.latency != 0 && slots[j].latency > tmp.latency);
-        }
-        LatencySlotCopy(slots + j + 1, &tmp);
-    }
-    return HLC_OK;
-}
-
-STATIC void FreeStats()
-{
-    uint32_t maxFd = g_hlcConfig->maxSystemFd;
-    
-    /* 先将前 N - 1个一级索引释放，再根据seconIndexExcl释放最后一个一级索引 */
-    for (uint32_t i = 0; i < maxFd; i++) {
-        if (!g_latencyStats[i].tasks) {
-            continue;
-        }
-        for (uint32_t j = 0; j < LATENCY_TASK_TYPE_NUM; j++) {
-            if (!g_latencyStats[i].tasks[j].slots) {
-                continue;
-            }
-            free(g_latencyStats[i].tasks[j].slots);
-            g_latencyStats[i].tasks[j].slots = NULL;
-            g_latencyStats[i].tasks[j].cur = 0;
-        }
-        free(g_latencyStats[i].tasks);
-        g_latencyStats[i].tasks = NULL;
-    }
-
-    free(g_latencyStats);
-    g_latencyStats = NULL;
 }
