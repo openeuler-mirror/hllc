@@ -115,6 +115,13 @@ void ExcuteConnect(int argc, char *argv[])
         printf("Invalid [ip:port] format.\n");
         return;
     }
+    // 初始化FdStat
+    RETURN_CODE initFdRc = InitFdStats(0); // 当前默认为0
+    if (initFdRc != HLC_OK) {
+        printf("Init fdstat 0 failed.\n");
+        // 不退出
+    }
+
     RETURN_CODE rc = UbrTrxConnect("listenerName", "localName", &g_clientTrx);
     if (rc == HLC_OK) {
         printf("Connect to server [%s:%d] success.\n", serverIp, serverPort);
@@ -136,6 +143,13 @@ void ExcuteListen(int argc, char *argv[])
         printf("Invalid [ip:port] format\n");
         return;
     }
+
+    RETURN_CODE initFdRc = InitFdStats(0);
+    if (initFdRc != HLC_OK) {
+        printf("Init fdstat 0 failed.\n");
+        // 不退出
+    }
+
     g_listener = UbrListenerCreate(SERVER_LISTENER_NAME);
     if (g_listener != NULL) {
         printf("Create listener success.\n");
@@ -156,6 +170,13 @@ void ExcuteAccept(int argc, char *argv[])
         printf("Error listen fd.\n");
         return;
     }
+
+    RETURN_CODE initFdRc = InitFdStats(0);
+    if (initFdRc != HLC_OK) {
+        printf("Init fdstat 0 failed.\n");
+        // 不退出
+    }
+
     RETURN_CODE rc = UbrListenerAccept(g_listener, &g_serverTrx);
     if (rc == HLC_OK) {
         printf("Listener accept success.\n");

@@ -9,6 +9,7 @@
 #include "shm_mgr.h"
 #include "common.h"
 #include "hlc.h"
+#include "latency_mgr.h"
 #include "ubr_listener.h"
 #include "hlc_config.h"
 
@@ -24,6 +25,7 @@ public:
 
     static void SetUpTestCase() {
         HlcInit();
+        InitFdStats(0);
         SetShmType(SHM_TYPE_IPC);
     }
 

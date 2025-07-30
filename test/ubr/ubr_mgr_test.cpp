@@ -29,11 +29,7 @@ public:
 
     static void SetUpTestCase() {
         HlcInit();
-    }
-
-    void SetUp() override {
         InitFdStats(0);
-        InitFdStats(1);
     }
 
     static void TearDownTestCase()

@@ -85,17 +85,21 @@ RETURN_CODE ShmLocalMalloc(SHM *shm)
         return SHM_ERR_INPUT_INVALID;
     }
 
+    RETURN_CODE rc = HLC_OK;
     switch (g_shmType) {
         case SHM_TYPE_UB:
-            return UbShmLocalMalloc(shm);
+            rc = UbShmLocalMalloc(shm);
+            break;
         case SHM_TYPE_IPC:
-            return IpcShmLocalMalloc(shm);
+            rc = IpcShmLocalMalloc(shm);
+            break;
         default:
+            rc = SHM_ERR;
             HLC_LOG_ERROR("Unsupported shm type."); // can not run here
     }
 
-    ShmLatencyEnd(shm, SHM_LOCAL_FREE_LATENCY, ts);
-    return SHM_ERR;
+    ShmLatencyEnd(shm, SHM_LOCAL_MALLOC_LATENCY, ts);
+    return rc;
 }
 
 RETURN_CODE ShmLocalCalloc(SHM *shm)
@@ -123,17 +127,21 @@ RETURN_CODE ShmLocalFree(SHM *shm)
         return SHM_ERR_INPUT_INVALID;
     }
 
+    RETURN_CODE rc = HLC_OK;
     switch (g_shmType) {
         case SHM_TYPE_UB:
-            return UbShmLocalFree(shm);
+            rc = UbShmLocalFree(shm);
+            break;
         case SHM_TYPE_IPC:
-            return IpcShmLocalFree(shm);
+            rc = IpcShmLocalFree(shm);
+            break;
         default:
+            rc = SHM_ERR;
             HLC_LOG_ERROR("Unsupported shm type."); // can not run here
     }
 
     ShmLatencyEnd(shm, SHM_LOCAL_FREE_LATENCY, ts);
-    return SHM_ERR;
+    return rc;
 }
 
 RETURN_CODE ShmRemoteMalloc(SHM *shm)
@@ -145,17 +153,21 @@ RETURN_CODE ShmRemoteMalloc(SHM *shm)
         return SHM_ERR_INPUT_INVALID;
     }
 
+    RETURN_CODE rc = HLC_OK;
     switch (g_shmType) {
         case SHM_TYPE_UB:
-            return UbShmRemoteMalloc(shm);
+            rc = UbShmRemoteMalloc(shm);
+            break;
         case SHM_TYPE_IPC:
-            return IpcShmRemoteMalloc(shm);
+            rc = IpcShmRemoteMalloc(shm);
+            break;
         default:
+            rc = SHM_ERR;
             HLC_LOG_ERROR("Unsupported shm type."); // can not run here
     }
 
     ShmLatencyEnd(shm, SHM_REMOTE_MALLOC_LATENCY, ts);
-    return SHM_ERR;
+    return rc;
 }
 
 RETURN_CODE ShmRemoteFree(SHM *shm)
@@ -167,15 +179,19 @@ RETURN_CODE ShmRemoteFree(SHM *shm)
         return SHM_ERR_INPUT_INVALID;
     }
 
+    RETURN_CODE rc = HLC_OK;
     switch (g_shmType) {
         case SHM_TYPE_UB:
-            return UbShmRemoteFree(shm);
+            rc = UbShmRemoteFree(shm);
+            break;
         case SHM_TYPE_IPC:
-            return IpcShmRemoteFree(shm);
+            rc = IpcShmRemoteFree(shm);
+            break;
         default:
+            rc = SHM_ERR;
             HLC_LOG_ERROR("Unsupported shm type."); // can not run here
     }
 
     ShmLatencyEnd(shm, SHM_REMOTE_FREE_LATENCY, ts);
-    return SHM_ERR;
+    return rc;
 }

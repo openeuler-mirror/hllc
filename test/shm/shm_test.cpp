@@ -24,14 +24,11 @@ public:
 
     virtual ~ShmTest() {}
 
-    void SetUp() override {
-        InitFdStats(0);
-        InitFdStats(1);
-    }
-
     static void SetUpTestCase()
     {
         HlcInit();
+        InitFdStats(0);
+        InitFdStats(1);
     }
     static void TearDownTestCase()
     {
@@ -103,6 +100,7 @@ int RackMemShmDeleteStubErr(const char *name)
 }
 
 TEST_F(ShmTest, SHM_TEST_PARAM_ERR) {
+    SetShmType(SHM_TYPE_UB);
     EXPECT_EQ(ShmLocalMalloc(NULL), SHM_ERR_INPUT_INVALID);
     SHM shm;
     shm.fd = 0;
@@ -192,6 +190,7 @@ TEST_F(ShmTest, SHM_TEST_UB_SHM_LOCAL_MALLOC) {
 }
 
 TEST_F(ShmTest, SHM_TEST_UB_SHM_LOCAL_FREE) {
+    SetShmType(SHM_TYPE_UB);
     SHM shm;
     shm.len = SHM_ALLOC_UNIT_SIZE;
     strcpy(shm.name, "test_shm_name");
@@ -223,6 +222,7 @@ TEST_F(ShmTest, SHM_TEST_UB_SHM_LOCAL_FREE) {
 }
 
 TEST_F(ShmTest, SHM_TEST_UB_SHM_REMOTE_MALLOC) {
+    SetShmType(SHM_TYPE_UB);
     SHM shm;
     shm.len = SHM_ALLOC_UNIT_SIZE;
     strcpy(shm.name, "test_shm_name");
@@ -246,7 +246,7 @@ TEST_F(ShmTest, SHM_TEST_UB_SHM_REMOTE_MALLOC) {
 }
 
 TEST_F(ShmTest, SHM_TEST_UB_SHM_REMOTE_FREE) {
-
+    SetShmType(SHM_TYPE_UB);
     SHM shm;
     shm.len = SHM_ALLOC_UNIT_SIZE;
     strcpy(shm.name, "test_shm_name");

@@ -27,13 +27,11 @@ public:
 
     virtual ~ShmTestIpc() {}
 
-    void SetUp() override {
-        InitFdStats(0);
-        InitFdStats(1);
-    }
     static void SetUpTestCase()
     {
         HlcInit();
+        InitFdStats(0);
+        InitFdStats(1);
     }
     static void TearDownTestCase()
     {
