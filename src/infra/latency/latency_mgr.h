@@ -47,11 +47,16 @@ static inline uint64_t GetCurrentTimeValue()
 
 static inline uint64_t LatencyStart(void)
 {
+#ifndef LATENCY_DISABLE
     return GetCurrentTimeValue();
+#else
+    return 0;
+#endif
 };
 
 static inline void LatencyEnd(const uint32_t fd, const LatencyTaskType type, uint64_t startVal)
 {
+#ifndef LATENCY_DISABLE
     /* 性能敏感区，上层需保证fd为合理范围，此处不做额外校验 */
     uint64_t end = GetCurrentTimeValue();
 
@@ -63,6 +68,7 @@ static inline void LatencyEnd(const uint32_t fd, const LatencyTaskType type, uin
     } else {
         taskStat->cur++;
     }
+#endif
 };
 
 uint64_t LatencyFetchByPercentile(const LatencyTaskType type, const float percentile, const uint32_t fd);

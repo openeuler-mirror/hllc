@@ -104,7 +104,9 @@ target_link_libraries(hlc PRIVATE
     libsecurec.so
 )
 
-target_compile_options(hlc PRIVATE
-    -g
-    -ggdb
-)
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    target_compile_options(hlc PRIVATE
+        -g
+        -ggdb
+    )
+endif()

@@ -5,16 +5,20 @@
 set -e
 
 type=release
-pum=disable
+pmu=disable
 
 for arg in "$@"
 do
     if [ "${arg}" == "pmu" ] || [ "${arg}" == "PMU" ] ; then
-        pmu="enbale"
+        pmu="enable"
     else
         type=${arg}
     fi
 done
+
+if [ ${pmu} == "enable" ] ; then
+    pmuopt="-DPMU_ENABLE=1"
+fi
 
 rm -rf build
 mkdir -p build
@@ -74,11 +78,12 @@ do_pmu_build() {
 do_build() {
     do_pmu_build
     cd build
-    if [ "${pmu}" == "enbale" ] ; then
-        cmake -DPMU_ENABLE=1 ..
+    if [ "${type}" == "debug" ] || [ "${type}" == "DEBUG" ] ; then
+        cmake .. ${pmuopt} -DCMAKE_BUILD_TYPE=Debug
+    elif [ "${type}" == "nolat" ] || [ "${type}" == "NOLAT" ] ; then
+        cmake .. ${pmuopt} -DCMAKE_BUILD_TYPE=Release -DLATENCY_DISABLE=1
     else
-        cmake ..
-        #cmake -DCMAKE_BUILD_TYPE=Debug ..
+        cmake .. ${pmuopt} -DCMAKE_BUILD_TYPE=Release
     fi
     make_env
     make -j $(nproc)
@@ -87,12 +92,7 @@ do_build() {
 do_ut() {
     do_pmu_build
     cd build
-    if [ "${pmu}" == "enbale" ] ; then
-        cmake -DPMU_ENABLE=1 -DUT=1 ..
-    else
-        cmake .. -DUT=1
-        #cmake -DCMAKE_BUILD_TYPE=Debug .. -DUT=1
-    fi
+    cmake .. ${pmuopt} -DCMAKE_BUILD_TYPE=Debug -DUT=1
     make_env "ut"
     make -j $(nproc)
 
