@@ -7,12 +7,21 @@
 #ifndef TIMER_TEST_H_
 #define TIMER_TEST_H_
 #include "gtest/gtest.h"
+#include "hlc.h"
 #include "timer_mgr.h"
 class TimerTest : public ::testing::Test{
 public:
     TimerTest() {}
-    virtual ~TimerTest() {}
-
+    virtual ~TimerTest() {
+    }
+    static void SetUpTestCase()
+    {
+        HlcInit();
+    }
+    static void TearDownTestCase()
+    {
+        HlcFini();
+    }
 };
 
 void *TimerCallBack(void * args);

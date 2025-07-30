@@ -73,8 +73,7 @@ int TimerFdCreateMock(int clockId, int flag)
     return -1;
 }
 
-TEST(TimerTest, TEST_TIMER_INIT_FAIL) {
-    HlcConfigInit();
+TEST_F(TimerTest, TEST_TIMER_INIT_FAIL) {
     Stub stub;
     stub.set(epoll_create1, EpollCreateErrMock);
     TimerInit();
@@ -82,24 +81,24 @@ TEST(TimerTest, TEST_TIMER_INIT_FAIL) {
     stub.reset(epoll_create1);
 }
 
-TEST(TimerTest, TEST_TIMER_INIT_THREAD_CREATE_FAIL) {
+TEST_F(TimerTest, TEST_TIMER_INIT_THREAD_CREATE_FAIL) {
     Stub stub;
     stub.set(pthread_create, PThreadCreateMock);
     EXPECT_EQ(GetActiveTimerNum(), 0);
     stub.reset(pthread_create);
 }
 
-TEST(TimerTest, TEST_TIMER_CTX_VALIDATION_TEST) {
+TEST_F(TimerTest, TEST_TIMER_CTX_VALIDATION_TEST) {
     EXPECT_EQ(TimerFdCtxValidate(MAX_FD + 1), HLC_ERR);
     EXPECT_EQ(TimerFdCtxValidate(0), HLC_ERR);
 }
 
-TEST(TimerTest, TEST_TIMER_INIT) {
+TEST_F(TimerTest, TEST_TIMER_INIT) {
     TimerInit();
     EXPECT_EQ(GetActiveTimerNum(), 0);
 }
 
-TEST(TimerTest, TEST_TIMER_CALLBACK_TEST_EPOLL_CTL_FAIL) {
+TEST_F(TimerTest, TEST_TIMER_CALLBACK_TEST_EPOLL_CTL_FAIL) {
     struct itimerspec timeSpec = {
         .it_interval = {.tv_sec = 0, .tv_nsec = 0},
         .it_value = {.tv_sec = TIMER_SEC_VALUE, .tv_nsec = 0}
@@ -113,7 +112,7 @@ TEST(TimerTest, TEST_TIMER_CALLBACK_TEST_EPOLL_CTL_FAIL) {
     EXPECT_EQ(GetActiveTimerNum(), 0);
 }
 
-TEST(TimerTest, TEST_TIMER_CALLBACK_TEST_SET_TIME_FAIL) {
+TEST_F(TimerTest, TEST_TIMER_CALLBACK_TEST_SET_TIME_FAIL) {
     struct itimerspec timeSpec = {
         .it_interval = {.tv_sec = 0, .tv_nsec = 0},
         .it_value = {.tv_sec = TIMER_SEC_VALUE, .tv_nsec = 0}
@@ -127,7 +126,7 @@ TEST(TimerTest, TEST_TIMER_CALLBACK_TEST_SET_TIME_FAIL) {
     EXPECT_EQ(GetActiveTimerNum(), 0);
 }
 
-TEST(TimerTest, TEST_TIMER_FD_CREATE_FAIL) {
+TEST_F(TimerTest, TEST_TIMER_FD_CREATE_FAIL) {
     std::string args = "Timer create failed test case args";
     Stub stub;
     stub.set(timerfd_create, TimerFdCreateMock);
@@ -140,7 +139,7 @@ TEST(TimerTest, TEST_TIMER_FD_CREATE_FAIL) {
     EXPECT_EQ(GetActiveTimerNum(), 0);
 }
 
-TEST(TimerTest, TEST_TIMER_CALLBACK_TEST) {
+TEST_F(TimerTest, TEST_TIMER_CALLBACK_TEST) {
     struct itimerspec timeSpec = {
         .it_interval = {.tv_sec = 0, .tv_nsec = 500 * 1000 * 1000},
         .it_value = {.tv_sec = TIMER_SEC_VALUE, .tv_nsec = 0}

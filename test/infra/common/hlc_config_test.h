@@ -4,7 +4,10 @@
 
 #include <iostream>
 #include <stdio.h>
+#include <string>
 #include "gtest/gtest.h"
+#include "hlc_config.h"
+#include "hlc.h"
 #include "hlc_config.h"
  
 class HlcConfigTest : public ::testing::Test{
@@ -14,7 +17,15 @@ public:
  
     virtual ~HlcConfigTest() {
     }
-
+    static void SetUpTestCase()
+    {
+        HlcInit();
+    }
+    static void TearDownTestCase()
+    {
+        HlcConfigInit();
+        HlcFini();
+    }
 protected:
     void SetUp() override {
         // 生成测试配置文件

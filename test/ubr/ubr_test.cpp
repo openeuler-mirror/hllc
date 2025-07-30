@@ -7,6 +7,8 @@
 #include "stub.h"
 #include "ubr_mgr.h"
 #include "shm_mgr.h"
+#include "common.h"
+#include "hlc.h"
 #include "ubr_listener.h"
 #include "hlc_config.h"
 
@@ -21,13 +23,13 @@ public:
     }
 
     static void SetUpTestCase() {
-        HlcConfigInit();
-        UbrMgrFini();
-        UbrMgrInit();
+        HlcInit();
         SetShmType(SHM_TYPE_IPC);
     }
 
-    static void TearDownTestCase(){}
+    static void TearDownTestCase(){
+        HlcFini();
+    }
 };
 
 void Client(UbrTrx *trx, const char *buf) {

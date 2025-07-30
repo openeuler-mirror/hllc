@@ -29,7 +29,7 @@ HlcFunc g_hlcFunc[] = {
     {HlcConfigInit, HlcConfigFini, "HlcConfig"},
     {LatencyInit, LatencyDestroy, "Latency"},
     {HlcLogLevelInit, NULL, "HlcLogLevel"}, // HlcLogLevel设置依赖config信息读取完毕
-    {TimerInit, NULL, "Timer"},
+    {TimerInit, TimerModuleDestroy, "Timer"},
     {HlcStatInit, NULL, "HlcStat"},
     {ShmMgrInit, NULL, "ShmMgr"},
     {UbrMgrInit, UbrMgrFini, "UbrMgr"},

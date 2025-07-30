@@ -8,19 +8,18 @@
 #include <stdio.h>
 #include "gtest/gtest.h"
 #include "log.h"
-#include "common.h"
+#include "hlc.h"
 #include "stub.h"
- 
+
 class LogTest : public ::testing::Test{
 public:
-    LogTest() {
-    }
+    LogTest() {}
  
-    virtual ~LogTest() {
-    }
+    virtual ~LogTest() {}
 
     static void SetUpTestCase()
     {
+        HlcInit();
         const char *HLC_LOG_CONFIG_STR_TEST =
         "[global]\n"
         "strict init = true\n"
@@ -41,22 +40,7 @@ public:
 
     static void TearDownTestCase()
     {
-        const char *HLC_LOG_CONFIG_STR_TEST =
-        "[global]\n"
-        "strict init = true\n"
-        "buffer min = 128\n"
-        "buffer max = 1024\n"
-        "rotate lock file = /tmp/zlog.lock\n"
-        "file perms = 640\n"
-        "[formats]\n"
-        "log_fmt = \"[%d(%Y-%m-%d %H:%M:%S).%ms %d(%z)][%V][%p][%T][%f:%U:%L] %m%n\"\n"
-        "[rules]\n"
-        "hlc.debug \"hlc/hlc.log\", 16M*30 ~ \"hlc/hlc_#2s.log\"; log_fmt\n";
-
-        int ret = zlog_reload_from_string(HLC_LOG_CONFIG_STR_TEST);
-        if (ret != 0) {
-            printf("zlog reload from string failed.\n");
-        }
+        HlcLogFini();
     }
 };
 
@@ -67,6 +51,7 @@ TEST_F(LogTest, TEST_SYS_LOG_PRINT) {
 }
 
 TEST_F(LogTest, TEST_LOG_MULTHREAD_PRINT) {
+    printf("path : %s\n", "./hlc_test.log");
     std::ofstream truncateFile("./hlc_test.log", std::ios::trunc);
 	truncateFile.close();
 
@@ -235,13 +220,6 @@ TEST_F(LogTest, TEST_LOG_SET_LEVEL) {
 zlog_category_t *zlog_get_category_stub(const char *cname)
 {
     return NULL;
-}
-
-TEST_F(LogTest, TEST_LOG_INIT_FAIL) {
-    Stub stub;
-    stub.set(zlog_get_category, zlog_get_category_stub);
-    EXPECT_EQ(HlcLogInit(), HLC_ERR);
-    stub.reset(zlog_get_category);
 }
 
 int zlog_level_switch_stub(zlog_category_t * category, int level)

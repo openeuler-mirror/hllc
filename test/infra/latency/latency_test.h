@@ -6,11 +6,20 @@
 
 #ifndef LATENCY_TEST_H_
 #define LATENCY_TEST_H_
+#include "hlc.h"
 #include "latency_test.h"
 class LatencyTest : public ::testing::Test{
 public:
     LatencyTest() {}
     virtual ~LatencyTest() {}
+    static void SetUpTestCase()
+    {
+
+    }
+    static void TearDownTestCase()
+    {
+        HlcFini();
+    }
     static int32_t IsSorted(LatencyStatSlot *slots)
     {
         uint32_t maxStat = g_hlcConfig->latencyStatNum;
@@ -29,15 +38,5 @@ public:
         }
         return HLC_OK;
     }
-
-protected:
-    void SetUp() override {
-        HlcInit();
-    }
-
-    void TearDown() override {
-        HlcFini();
-    }
-
 };
 #endif // LATENCY_TEST_H_

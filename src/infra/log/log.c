@@ -4,6 +4,7 @@
 
 #include <syslog.h>
 #include <sys/stat.h>
+#include <stdint.h>
 #include <errno.h>
 #include "common.h"
 #include "hlc_config.h"
@@ -38,7 +39,7 @@ const char *LOG_DIR = "hlc/";
 #endif
 
 zlog_category_t* HLC_LOG_HANDLE;
-
+static uint8_t g_logInitialized = 0;
 void SyslogInit()
 {
     openlog("HLC", LOG_CONS | LOG_NDELAY | LOG_PID, LOG_USER);
@@ -71,6 +72,9 @@ static int CreateHlcLogPath(const char * hlcLogPath)
 
 int HlcLogInit()
 {
+    if (g_logInitialized) {
+        return HLC_OK;
+    }
     SyslogInit();
     int ret = CreateHlcLogPath(LOG_DIR);
     if (ret != HLC_OK) {
@@ -90,6 +94,7 @@ int HlcLogInit()
         HlcLogFini();
         return HLC_ERR;
     }
+    g_logInitialized = 1;
     return HLC_OK;
 }
 
@@ -97,6 +102,7 @@ void HlcLogFini()
 {
     zlog_fini();
     SyslogFini();
+    g_logInitialized = 0;
 }
 
 int SetLogLevel(const HlcLogLevel level)

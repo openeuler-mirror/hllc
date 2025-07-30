@@ -19,14 +19,30 @@
 int32_t g_epollFd = -1;
 atomic_uint g_totalTimerNum;
 
-TimerFdCtx g_fdStatusMap[MAX_FD] = {0};
+TimerFdCtx *g_fdStatusMap = NULL;
 RETURN_CODE TimerInit(void)
 {
+    if (g_epollFd > 0) {
+        return HLC_OK;
+    }
     atomic_init(&g_totalTimerNum, 0);
+    g_fdStatusMap = (TimerFdCtx *)malloc(sizeof(TimerFdCtx) * g_hlcConfig->maxSystemFd);
+    if (UNLIKELY(!g_fdStatusMap)) {
+        HLC_LOG_ERROR("Fail to malloc space for timer modules. errno=%d", errno);
+        return HLC_ERR;
+    }
+
+    errno_t err = memset_s(g_fdStatusMap, sizeof(TimerFdCtx) * g_hlcConfig->maxSystemFd, 0,
+        sizeof(TimerFdCtx) * g_hlcConfig->maxSystemFd);
+    if (UNLIKELY(err != EOK)) {
+        HLC_LOG_ERROR("Failed to memset status map. errno=%d", err);
+        return HLC_ERR;
+    }
 
     g_epollFd = epoll_create1(0);
     if (UNLIKELY(g_epollFd == -1)) {
         HLC_LOG_ERROR("Failed to create epoll. errno=%d", errno);
+        TimerModuleDestroy();
         return HLC_ERR;
     }
     pthread_t timerExecutorThread;
@@ -39,25 +55,22 @@ RETURN_CODE TimerInit(void)
 
     int ret = pthread_attr_setaffinity_np(&attr, sizeof(cpu_set_t), &cpuset);
     if (UNLIKELY(ret != 0)) {
-        close(g_epollFd);
-        g_epollFd = -1;
+        TimerModuleDestroy();
         HLC_LOG_ERROR("Failed to set thread affinity when init. errno=%d", errno);
         return HLC_ERR;
     }
 
     ret = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
     if (UNLIKELY(ret != 0)) {
-        close(g_epollFd);
-        g_epollFd = -1;
+        TimerModuleDestroy();
         HLC_LOG_ERROR("Failed to set thread detach status when init. errno=%d", errno);
         return HLC_ERR;
     }
 
-    error_t err = pthread_create(&timerExecutorThread, &attr, TimerEpoll, NULL);
-    if (UNLIKELY(err != 0)) {
-        close(g_epollFd);
-        g_epollFd = -1;
-        HLC_LOG_ERROR("Failed to create thread err=%d", err);
+    ret = pthread_create(&timerExecutorThread, &attr, TimerEpoll, NULL);
+    if (UNLIKELY(ret != 0)) {
+        TimerModuleDestroy();
+        HLC_LOG_ERROR("Failed to create thread err=%d", ret);
         return HLC_ERR;
     }
 
@@ -130,7 +143,7 @@ void DeleteTimer(uint32_t fd)
 int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args)
 {
     if (g_epollFd == -1) {
-        HLC_LOG_ERROR("Timer epoll encountered internal error, now re-init.");
+        HLC_LOG_ERROR("Timer epoll encountered internal error.");
         return HLC_ERR;
     }
 
@@ -193,6 +206,22 @@ void CloseTimerFd(uint32_t fd)
         HLC_LOG_ERROR("Failed to close timer fd=%d, errno=%d.", fd, errno);
         return;
     }
+}
+
+void TimerModuleDestroy(void)
+{
+    uint32_t maxFd = g_hlcConfig->maxSystemFd;
+    if (g_fdStatusMap) {
+        for (uint32_t fd = 0; fd < maxFd; fd++) {
+            if (g_fdStatusMap[fd].status) {
+                DeleteTimer(fd);
+            }
+        }
+    }
+    close(g_epollFd);
+    g_epollFd = -1;
+    g_totalTimerNum = 0;
+    g_fdStatusMap = NULL;
 }
 
 uint32_t TimerFdCtxValidate(uint32_t fd)
