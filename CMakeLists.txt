@@ -17,12 +17,16 @@ set(COMMON_LIBS
 
 add_subdirectory(third_party/rack_mem) # 编译libmemfabric_client.so
 
-add_subdirectory(src)
-add_subdirectory(util)
-
 if(PMU_ENABLE)
     add_definitions(-DPMU_ENABLE)
 endif()
+
+if(LATENCY_DISABLE)
+    add_definitions(-DLATENCY_DISABLE)
+endif()
+
+add_subdirectory(src)
+add_subdirectory(util)
 
 if(UT)
     add_definitions(
