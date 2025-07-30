@@ -29,6 +29,7 @@ UbrListener *UbrListenerCreate(const char *listenerName)
         return NULL;
     }
     listener->listenerShm.len = SHM_ALLOC_UNIT_SIZE;
+    listener->listenerShm.fd = 0;
 
     rc = ShmLocalCalloc(&listener->listenerShm);
     if (UNLIKELY(rc != HLC_OK)) {
@@ -110,6 +111,7 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, UbrTrx **ubrTrxPtr)
     }
     UbrListenerData *listenerData = (UbrListenerData *)listener->listenerShm.addr;
     SHM remoteTrxShm = listenerData->clientData;
+    remoteTrxShm.fd = 0;
     listenerData->flag = UBR_MSG_CHUNK_NONE;
     rc = ShmRemoteMalloc(&remoteTrxShm);    // 对端共享内存
     if (UNLIKELY(rc != HLC_OK)) {
