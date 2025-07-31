@@ -137,7 +137,7 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, UbrTr
     if (UNLIKELY(rc != HLC_OK)) {
         return rc;
     }
-    SHM listenerQShm = {NULL, SHM_ALLOC_UNIT_SIZE, 0, SERVER_LISTENER_NAME, 0};    // [tmp]listenQ的名称和长度是写死的
+    SHM listenerQShm = {NULL, SHM_ALLOC_SIZE, 0, SERVER_LISTENER_NAME, 0};    // [tmp]listenQ的名称和长度是写死的
     rc = ShmRemoteMalloc(&listenerQShm);    // 与listenerQ建立连接
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Trx apply listenerQ shared memory failed.");
@@ -150,7 +150,7 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, UbrTr
         return rc;
     }
     UbrTrx *trx = *ubrTrxPtr;
-    SHM localTrxShm = {NULL, SHM_ALLOC_UNIT_SIZE, 0, CLIENT_SHM_NAME, 0};  // [tmp]client端的名称和长度是写死的
+    SHM localTrxShm = {NULL, SHM_ALLOC_SIZE, 0, CLIENT_SHM_NAME, 0};  // [tmp]client端的名称和长度是写死的
     rc = ApplyAndMapLocalShm(trx, &localTrxShm);    // 本端共享内存
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Trx apply or map local shared memory failed.");
@@ -164,7 +164,7 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, UbrTr
         HLC_LOG_INFO_LIMIT("Wait for the peer to be ready.");
         usleep(10000);  // 10000us => 10ms
     }
-    SHM remoteTrxShm = {NULL, SHM_ALLOC_UNIT_SIZE, 0, SERVER_SHM_NAME, 0}; // [tmp]server端的名称和长度是写死的
+    SHM remoteTrxShm = {NULL, SHM_ALLOC_SIZE, 0, SERVER_SHM_NAME, 0}; // [tmp]server端的名称和长度是写死的
     rc = ApplyAndMapRemoteShm(trx, &remoteTrxShm);  // 映射对端共享内存
     if (UNLIKELY(rc != HLC_OK)) {
         ShmRemoteFree(&listenerQShm);
