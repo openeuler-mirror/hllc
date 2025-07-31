@@ -61,6 +61,10 @@ int HlcInit()
         }
         return HLC_ERR;
     }
+    HLC_LOG_DEBUG("This is a debug log for test.");
+    HLC_LOG_INFO("This is a info log for test.");
+    HLC_LOG_WARN("This is a warn log for test.");
+    HLC_LOG_ERROR("This is a error log for test.");
     return HLC_OK;
 }
 
