@@ -180,7 +180,8 @@ void ExcuteAccept(int argc, char *argv[])
         // 不退出
     }
 
-    RETURN_CODE rc = UbrListenerAccept(g_listener, &g_serverTrx);
+    RETURN_CODE rc = HLC_RETRY;
+    while ((rc = UbrListenerAccept(g_listener, &g_serverTrx)) == HLC_RETRY) {};
     if (rc == HLC_OK) {
         printf("Listener accept success.\n");
         printf("Server fd: %d\n", g_acceptFd);
