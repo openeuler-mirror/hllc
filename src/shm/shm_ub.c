@@ -26,9 +26,10 @@ RETURN_CODE UbShmLocalMalloc(SHM *shm)
 
     ret = RackMemShmCreate(shm->name, shm->len, baseNid, &regions.region[0]);
     if (ret == E_CODE_RESOURCE_EXIST) {
+        HLC_LOG_ERROR("Create Shm name=\"%s\" failed, shm exists, ret=%d.", shm->name, ret);
         return SHM_ERR_EXIST;
     } else if (ret != HOK) {
-        HLC_LOG_ERROR("Create Shm name=\"%s\" failed, shm exists, ret=%d.", shm->name, ret);
+        HLC_LOG_ERROR("Create Shm name=\"%s\" failed, ret=%d.", shm->name, ret);
         return SHM_ERR;
     }
 

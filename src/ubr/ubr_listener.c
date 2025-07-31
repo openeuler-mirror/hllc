@@ -28,7 +28,7 @@ UbrListener *UbrListenerCreate(const char *listenerName)
         ReleaseUbrListenerFromMgr(listener);
         return NULL;
     }
-    listener->listenerShm.len = SHM_ALLOC_UNIT_SIZE;
+    listener->listenerShm.len = SHM_ALLOC_SIZE;
     listener->listenerShm.fd = 0;
 
     rc = ShmLocalCalloc(&listener->listenerShm);
