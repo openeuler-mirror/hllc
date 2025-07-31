@@ -98,7 +98,7 @@ void *TimerEpoll(void *args)
             uint64_t exp = 0;
             read(timerFd, &exp, sizeof(exp));
             if (TimerFdCtxValidate(timerFd) != HLC_OK) {
-                HLC_LOG_ERROR("Timer ctx is not valid", timerFd);
+                HLC_LOG_ERROR("Timer ctx is not valid=%d", timerFd);
                 continue;
             }
             pthread_attr_t attr;
@@ -128,6 +128,7 @@ void *TimerEpoll(void *args)
             }
         }
     }
+    return NULL;
 }
 
 void DeleteTimer(uint32_t fd)

@@ -24,7 +24,7 @@ STATIC RETURN_CODE HlcStatPathCreate()
     return HLC_OK;
 }
 
-STATIC char* HlcGetTimeStr(char *timeStr, size_t size, char* format)
+STATIC char* HlcGetTimeStr(char *timeStr, size_t size, const char* format)
 {
     if (timeStr == NULL || size < MAX_TIME_STRING_SIZE) {
         return NULL;
@@ -148,7 +148,7 @@ RETURN_CODE HlcPrintfDelayStatInfo(FILE *delayFile)
         if (type == UBR_CONNECT_LATENCY || type == UBR_CLOSE_LATENCY) {
             continue;
         }
-        for (int fd = 0; fd < g_hlcConfig->maxSystemFd; fd++) {
+        for (int32_t fd = 0; fd < (int32_t)g_hlcConfig->maxSystemFd; fd++) {
             uint64_t delayDataP50 = LatencyFetchByPercentile(type, P50, fd);
             if (delayDataP50 == 0) {
                 continue;
@@ -158,7 +158,7 @@ RETURN_CODE HlcPrintfDelayStatInfo(FILE *delayFile)
             uint64_t delayDataP99 = LatencyFetchByPercentile(type, P99, fd);
             uint64_t delayDataAvg = LatencyFetchAvg(type, fd);
             const char* typeName = LATENCY_TYPE_ATTR[type].name;
-            if (fprintf(delayFile, "[%s][HLC][%d][%s]%s=%llu(ns), %s=%llu(ns), %s=%llu(ns), %s=%llu(ns), %s=%llu(ns)\n",
+            if (fprintf(delayFile, "[%s][HLC][%d][%s]%s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns)\n",
                 timeStr, fd, typeName, "P50", delayDataP50, "P90", delayDataP90, "P95", delayDataP95,
                 "P99", delayDataP99, "AVG", delayDataAvg) < 0) {
                 HLC_LOG_ERROR("Failed to write to delay file, errno=%d", errno);
@@ -172,11 +172,12 @@ RETURN_CODE HlcPrintfDelayStatInfo(FILE *delayFile)
 
 void *HlcPrintfDelayStatInfoCallBack(void *args)
 {
+    UNREFERENCE_PARAM(args);
     if (g_hlcConfig == NULL || g_hlcConfig->statPrintfSwitch != STAT_UP) {
         DeleteTimer(g_delayFd);
         return NULL;
     }
-    char *statFileName = HLC_DELAY_FILE_BASE_NAME;
+    const char *statFileName = HLC_DELAY_FILE_BASE_NAME;
     FILE *statFile = NULL;
     if (OpenAndLockFile(statFileName, &statFile, LOCK) != HLC_OK) {
         g_hlcConfig->statPrintfSwitch = STAT_OFF;
@@ -222,11 +223,12 @@ RETURN_CODE HlcPrintfLinkInfo(FILE *linkFile)
 
 void *HlcPrintfLinkInfoCallBack(void *args)
 {
+    UNREFERENCE_PARAM(args);
     if (g_hlcConfig == NULL || g_hlcConfig->statPrintfSwitch != STAT_UP) {
         DeleteTimer(g_linkFd);
         return NULL;
     }
-    char *statFileName = HLC_LINK_FILE_BASE_NAME;
+    const char *statFileName = HLC_LINK_FILE_BASE_NAME;
     FILE *statFile = NULL;
     if (OpenAndLockFile(statFileName, &statFile, UNLOCK) != HLC_OK) {
         g_hlcConfig->statPrintfSwitch = STAT_OFF;
@@ -344,7 +346,7 @@ RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskTy
 
     uint64_t latencyData = LatencyPeek(type, fd);
     const char* typeName = LATENCY_TYPE_ATTR[type].name;
-    if (fprintf(statFile, "[%s][HLC][%d][%s]%llu(ns)\n", timeStr, fd, typeName, latencyData) < 0) {
+    if (fprintf(statFile, "[%s][HLC][%d][%s]%lu(ns)\n", timeStr, fd, typeName, latencyData) < 0) {
         if (UnlockAndCloseFile(&statFile, LOCK) != HLC_OK) {
             HLC_LOG_ERROR("Failed to unlock or close delay file");
         }

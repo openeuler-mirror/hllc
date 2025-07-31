@@ -13,7 +13,6 @@
 #include "hlc_config.h"
 #include "statistics.h"
 #include "hlc.h"
-#define MODULES_NUM 10
 
 
 typedef struct {
@@ -38,7 +37,8 @@ HlcFunc g_hlcFunc[] = {
 
 int HlcInit()
 {
-    uint32_t step, rollback;
+    int32_t rollback;
+    uint32_t step;
     for (step = 0; step < (sizeof(g_hlcFunc) / sizeof(HlcFunc)); step++) {
         RETURN_CODE initRet = g_hlcFunc[step].init();
         if (initRet == HLC_OK) {
