@@ -48,7 +48,7 @@ typedef struct TagStatTimerPara {
 extern int g_delayFd;
 extern int g_linkFd;
 
-int HlcStatInit();
+int HlcStatInit(void);
 RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskType type, uint32_t fd);
 RETURN_CODE HlcStatTimerCreate(const char *fileBaseName);
 RETURN_CODE HlcPrintfDelayStatInfo(FILE *delayFile);
@@ -58,7 +58,7 @@ void *HlcPrintfDelayStatInfoCallBack(void *args);
 void *HlcPrintfLinkInfoCallBack(void *args);
 
 #ifdef UT
-STATIC RETURN_CODE HlcStatPathCreate();
+STATIC RETURN_CODE HlcStatPathCreate(void);
 STATIC char* HlcGetTimeStr(char *timeStr, size_t size, const char* format);
 STATIC RETURN_CODE BackupStatFile(const char* fileBaseName);
 STATIC RETURN_CODE OpenAndLockFile(const char *fileBaseName, FILE **filePtr, uint32_t isLock);

@@ -26,10 +26,10 @@ RETURN_CODE TimerInit(void);
 void TimerModuleDestroy(void);
 void *TimerEpoll(void *args);
 int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args);
-uint32_t GetActiveTimerNum();
+uint32_t GetActiveTimerNum(void);
 void CloseTimerFd(uint32_t fd);
 void DeleteTimer(uint32_t fd);
-uint32_t TimerFdCtxValidate(uint32_t fd);
+RETURN_CODE TimerFdCtxValidate(uint32_t fd);
 #ifdef __cplusplus
 }
 #endif

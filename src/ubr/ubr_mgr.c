@@ -36,7 +36,7 @@ RETURN_CODE GetHlcDealMsgMaxCnt(const uint32_t capacity, uint32_t *dealMsgMaxCnt
     return HLC_OK;
 }
 
-static RETURN_CODE UbrMgrDefault()
+static RETURN_CODE UbrMgrDefault(void)
 {
     if (UNLIKELY(g_hlcConfig == NULL)) {
         HLC_LOG_ERROR("Init ubr manager failed, hlc config is null.");
@@ -53,7 +53,7 @@ static RETURN_CODE UbrMgrDefault()
     return HLC_OK;
 }
 
-RETURN_CODE UbrMgrInit()
+RETURN_CODE UbrMgrInit(void)
 {
     RETURN_CODE rc = UbrMgrDefault();
     if (UNLIKELY(rc != HLC_OK)) {
@@ -103,7 +103,7 @@ RETURN_CODE UbrMgrInit()
     return HLC_OK;
 }
 
-void UbrMgrFini()
+void UbrMgrFini(void)
 {
     {
         LOCK_GUARD(g_ubrTrxMgrMtx);

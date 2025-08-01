@@ -108,7 +108,7 @@ extern HlcConfig* g_hlcConfig;
  * @brief 配置文件初始化
  * @details 用于解析配置文件，配置文件为JSON格式
  */
-RETURN_CODE HlcConfigInit();
+RETURN_CODE HlcConfigInit(void);
 
 /**
  * @brief 获取配置项
@@ -128,7 +128,7 @@ RETURN_CODE HlcConfigParse(cJSON **json);
  * @brief 主动释放申请的资源
  * @details
  */
-void HlcConfigFini();
+void HlcConfigFini(void);
 
 #ifdef __cplusplus
 }

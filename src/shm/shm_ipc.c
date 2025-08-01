@@ -54,7 +54,7 @@ RETURN_CODE IpcShmLocalMalloc(SHM *shm)
         return SHM_ERR;
     }
 
-    int ret = ftruncate(fd, shm->len);
+    int ret = ftruncate(fd, (off_t)shm->len); // 确保 shm->len 不超过 __off_t 的范围
     if (ret < 0) {
         HLC_LOG_ERROR("IPC Set shm=\"%s\" length=%ld ipc_shm_name=\"%s\" failed, ret(%d).",
             shm->name, shm->len, name, errno);

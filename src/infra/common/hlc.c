@@ -16,8 +16,8 @@
 
 
 typedef struct {
-    RETURN_CODE (* init)();
-    void (* fini)(); // 当前不是所有step都需要finish操作，所以注册时候通过NULL表示无需fini
+    RETURN_CODE (* init)(void);
+    void (* fini)(void); // 当前不是所有step都需要finish操作，所以注册时候通过NULL表示无需fini
     const char *stepName; // 当前处理的流程名称
 } HlcFunc;
 
@@ -35,11 +35,10 @@ HlcFunc g_hlcFunc[] = {
     {SocketMgrInit, NULL, "Socket"},
 };
 
-int HlcInit()
+int HlcInit(void)
 {
-    int32_t rollback;
-    uint32_t step;
-    for (step = 0; step < (sizeof(g_hlcFunc) / sizeof(HlcFunc)); step++) {
+    int32_t rollback, step;
+    for (step = 0; step < (int32_t)(sizeof(g_hlcFunc) / sizeof(HlcFunc)); step++) {
         RETURN_CODE initRet = g_hlcFunc[step].init();
         if (initRet == HLC_OK) {
             continue;
@@ -51,7 +50,7 @@ int HlcInit()
             return HLC_ERR;
         }
         for (rollback = step - 1; rollback >= 0; rollback--) {
-            void (* fini)() = g_hlcFunc[rollback].fini;
+            void (* fini)(void) = g_hlcFunc[rollback].fini;
             // 当前不是所有step都需要finish操作，所以注册时候通过NULL表示无需fini
             if (fini == NULL) {
                 continue;
@@ -68,11 +67,11 @@ int HlcInit()
     return HLC_OK;
 }
 
-void HlcFini()
+void HlcFini(void)
 {
     int32_t step;
     for (step = (sizeof(g_hlcFunc) / sizeof(HlcFunc)) - 1; step >= 0; step--) {
-        void (* fini)() = g_hlcFunc[step].fini;
+        void (* fini)(void) = g_hlcFunc[step].fini;
         if (fini == NULL) {
             continue;
         }

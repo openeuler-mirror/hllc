@@ -40,12 +40,12 @@ const char *LOG_DIR = "hlc/";
 
 zlog_category_t* HLC_LOG_HANDLE;
 static uint8_t g_logInitialized = 0;
-void SyslogInit()
+static void SyslogInit(void)
 {
     openlog("HLC", LOG_CONS | LOG_NDELAY | LOG_PID, LOG_USER);
 }
 
-void SyslogFini()
+static void SyslogFini(void)
 {
     closelog();
 }
@@ -70,7 +70,7 @@ static int CreateHlcLogPath(const char * hlcLogPath)
     return HLC_OK;
 }
 
-int HlcLogInit()
+int HlcLogInit(void)
 {
     if (g_logInitialized) {
         return HLC_OK;
@@ -98,7 +98,7 @@ int HlcLogInit()
     return HLC_OK;
 }
 
-void HlcLogFini()
+void HlcLogFini(void)
 {
     zlog_fini();
     SyslogFini();
@@ -131,7 +131,7 @@ int SetLogLevel(const HlcLogLevel level)
     return HLC_OK;
 }
 
-RETURN_CODE HlcLogLevelInit()
+RETURN_CODE HlcLogLevelInit(void)
 {
     SetLogLevel((HlcLogLevel)g_hlcConfig->hlcLogLevel); // 设置Hlc日志等级
     return HLC_OK;

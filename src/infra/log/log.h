@@ -33,11 +33,11 @@ extern zlog_category_t *HLC_LOG_HANDLE;
 #define HLC_LOG_INTERVAL 30  // limit日志时间间隔(s) => 30s
 #endif
 
-static inline uint64_t GetCurSeconds()
+static inline uint64_t GetCurSeconds(void)
 {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    uint64_t timestamp = ts.tv_sec;
+    uint64_t timestamp = (uint64_t)ts.tv_sec;
     return timestamp;
 }
 
@@ -60,11 +60,11 @@ static inline uint64_t GetCurSeconds()
 #define HLC_SYS_LOG_WARN(fmt, ...) syslog(LOG_WARNING, fmt, ##__VA_ARGS__)
 #define HLC_SYS_LOG_INFO(fmt, ...) syslog(LOG_INFO, fmt, ##__VA_ARGS__)
 
-RETURN_CODE HlcLogInit();
-void HlcLogFini();
+RETURN_CODE HlcLogInit(void);
+void HlcLogFini(void);
 
 int SetLogLevel(const HlcLogLevel level);
-RETURN_CODE HlcLogLevelInit();
+RETURN_CODE HlcLogLevelInit(void);
 
 #ifdef __cplusplus
 }

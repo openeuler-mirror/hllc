@@ -33,9 +33,9 @@ static uint32_t GetTotalSlotsNum(const LatencyStatSlot *slots)
 */
 STATIC uint32_t SortSlots(LatencyStatSlot *slots)
 {
-    uint32_t maxStat = g_hlcConfig->latencyStatNum;
+    int32_t maxStat = (int32_t)g_hlcConfig->latencyStatNum;
 
-    for (uint32_t i = 1; i < maxStat; i++) {
+    for (int32_t i = 1; i < maxStat; i++) {
         LatencyStatSlot tmp = {0};
         LatencySlotCopy(&tmp, slots + i);
         int32_t j = i - 1;
@@ -50,7 +50,7 @@ STATIC uint32_t SortSlots(LatencyStatSlot *slots)
     return HLC_OK;
 }
 
-STATIC void FreeStats()
+STATIC void FreeStats(void)
 {
     uint32_t maxFd = g_hlcConfig->maxSystemFd;
     
@@ -77,7 +77,7 @@ STATIC void FreeStats()
 
 int LatencyInit(void)
 {
-    int32_t maxFd = (int32_t)g_hlcConfig->maxSystemFd;
+    uint32_t maxFd = g_hlcConfig->maxSystemFd;
 
     if (g_latencyStats != NULL) {
         HLC_LOG_INFO("Latency module is already initialized.");
@@ -193,8 +193,8 @@ uint64_t LatencyFetchByPercentile(const LatencyTaskType type, const float percen
         HLC_LOG_ERROR("Sort task slots failed. fd(%d) task(%s)", fd, LATENCY_TYPE_ATTR[type].name);
         return 0;
     }
-
-    uint32_t position = (uint32_t)(GetTotalSlotsNum(g_latencyStats[fd].tasks[type].slots) * percentile);
+    uint32_t slots = GetTotalSlotsNum(g_latencyStats[fd].tasks[type].slots);
+    uint32_t position = (uint32_t)((double)slots * percentile);
     return g_latencyStats[fd].tasks[type].slots[position].latency;
 }
 

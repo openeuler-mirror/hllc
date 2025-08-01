@@ -9,8 +9,8 @@
 extern "C" {
 #endif
 // 对外接口头文件
-int HlcInit();
-void HlcFini();
+int HlcInit(void);
+void HlcFini(void);
 #ifdef __cplusplus
 }
 #endif

@@ -53,7 +53,7 @@ static inline void ShmLatencyEnd(SHM *shm, LatencyTaskType type, uint64_t start)
     LatencyEnd(shm->fd, type, start);
 }
 
-RETURN_CODE ShmMgrInit()
+RETURN_CODE ShmMgrInit(void)
 {
     if (UNLIKELY(g_hlcConfig == NULL)) {
         HLC_LOG_ERROR("Get Shm module's config failed, config is NULL.");
