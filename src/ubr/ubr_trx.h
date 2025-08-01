@@ -74,7 +74,7 @@ typedef struct TagUbrRx {
 typedef struct TagUbrTrx {
     UbrTx ubrTx;
     UbrRx ubrRx;
-    uint32_t ubrId;
+    uint64_t ubrId;
     uint32_t trxMgrIndex;
     SHM localShm;
     SHM remoteShm;

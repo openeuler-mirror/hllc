@@ -7,7 +7,7 @@
 #include "socket_mgr.h"
 
 
-RETURN_CODE SocketMgrInit()
+RETURN_CODE SocketMgrInit(void)
 {
     printf("socket mgr init success\n");
     return HLC_OK;

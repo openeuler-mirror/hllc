@@ -31,19 +31,19 @@ void LatencyDestroy(void);
 
 RETURN_CODE InitFdStats(int32_t fd);
 RETURN_CODE DestroyFdStats(int32_t fd);
-static inline uint64_t GetCurrentTimeValue()
+static inline uint64_t GetCurrentTimeValue(void)
 {
 #ifndef PMU_ENABLE
     struct timespec ts = {0};
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    uint64_t ret = ts.tv_sec * NANO_SEC_TO_SEC + ts.tv_nsec;
+    uint64_t ret = (uint64_t)ts.tv_sec * NANO_SEC_TO_SEC + (uint64_t)ts.tv_nsec;
     return ret;
 #else
     uint64_t clock;
     asm volatile ("mrs %0, PMCCNTR_EL0" : "=r" (clock));
     return clock / CPU_GHZ;
 #endif
-};
+}
 
 static inline uint64_t LatencyStart(void)
 {
@@ -52,7 +52,7 @@ static inline uint64_t LatencyStart(void)
 #else
     return 0;
 #endif
-};
+}
 
 static inline void LatencyEnd(const uint32_t fd, const LatencyTaskType type, uint64_t startVal)
 {
@@ -69,7 +69,7 @@ static inline void LatencyEnd(const uint32_t fd, const LatencyTaskType type, uin
         taskStat->cur++;
     }
 #endif
-};
+}
 
 uint64_t LatencyFetchByPercentile(const LatencyTaskType type, const float percentile, const uint32_t fd);
 uint64_t LatencyFetchAvg(const LatencyTaskType type, const uint32_t fd);

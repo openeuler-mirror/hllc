@@ -127,10 +127,9 @@ list(APPEND HLC_COMPILE_OPTIONS "-fno-zero-initialized-in-bss")                 
 list(APPEND HLC_COMPILE_OPTIONS "-fstack-protector-strong")                         # 启用增强的栈保护功能
 list(APPEND HLC_COMPILE_OPTIONS "-falign-functions=64")                             # 将函数对齐到64字节边界
 if(ENABLE_WARNING)
-    # list(APPEND HLC_COMPILE_OPTIONS "-Werror")                                    # 要求，把警告当错误处理
+    list(APPEND HLC_COMPILE_OPTIONS "-Werror")                                    # 要求，把警告当错误处理
     list(APPEND HLC_COMPILE_OPTIONS "-Wextra")                                      # 要求，检查除"-Wall"外附加的选项集
     list(APPEND HLC_COMPILE_OPTIONS "-Wwrite-strings")                              # 要求，用于控制对字符串字面量修改的警告，警告代码中尝试修改常量字符串
-    # list(APPEND HLC_COMPILE_OPTIONS "-Wpedantic")                                 # 建议，用于检查是否严格符合对应的ISO标准，对不符合标准的语法进行警告，GNU扩展语法也可能产生警告。
     list(APPEND HLC_COMPILE_OPTIONS "-Wcast-qual")                                  # 建议，指针类型强制转换时，避免目标类型丢失类型限定词
     list(APPEND HLC_COMPILE_OPTIONS "-Wcast-align")                                 # 建议，检查指针类型强制转换，避免目标所需的地址对齐字节数增加。
     list(APPEND HLC_COMPILE_OPTIONS "-Wunused-macros")                              # 要求，当定义在主文件中的宏未被使用时给出警告
@@ -140,7 +139,7 @@ if(ENABLE_WARNING)
     # list(APPEND HLC_COMPILE_OPTIONS "-Wredundant-decls")                          # 要求，如果变量、函数等在同一作用域声明了多次，即使这些声明都是有效且相同，在-Wredundant-decls选项下编译告警
     list(APPEND HLC_COMPILE_OPTIONS "-Wmissing-include-dirs")                       # 要求，当用户给定的包含目录不存在时给出警告
     list(APPEND HLC_COMPILE_OPTIONS "-Wlogical-op")                                 # 要求，在表达式中警告逻辑运算符的可疑用法。这包括在可能期望按位运算符的上下文中使用逻辑运算符。此外还警告逻辑运算符的操作数是否相同：
-    # list(APPEND HLC_COMPILE_OPTIONS "-Wconversion")                               # 建议，避免隐式转换改变数值
+    list(APPEND HLC_COMPILE_OPTIONS "-Wconversion")                               # 建议，避免隐式转换改变数值
     list(APPEND HLC_COMPILE_OPTIONS "-Wvla")                                        # 要求，定义数组时，如果数据长度是变量而非固定值，在-Wvla选项下编译警告
     list(APPEND HLC_COMPILE_OPTIONS "-Wmissing-format-attribute")                   # 要求，警告可能是format属性候选的函数指针
     list(APPEND HLC_COMPILE_OPTIONS "-Wsuggest-attribute=format")                   # 要求，警告可能是format属性候选的函数指针
@@ -149,16 +148,17 @@ if(ENABLE_WARNING)
     list(APPEND HLC_COMPILE_OPTIONS "-Wdate-time")                                  # 要求，避免代码使用__DATE__、__TIME__、__TIMESTAMP__，以确保二进制一致性。
     list(APPEND HLC_COMPILE_OPTIONS "-Wdisabled-optimization")                      # 建议，如果优化请求无法生效，则提示告警1
     list(APPEND HLC_COMPILE_OPTIONS "-Wduplicated-branches")                        # 要求，如果if和else有相同的分支，则提示告警。
-    # list(APPEND HLC_COMPILE_OPTIONS "-Wformat=2")                                   # 要求，检查格式化输入/输出函数的安全
+    list(APPEND HLC_COMPILE_OPTIONS "-Wformat=2")                                   # 要求，检查格式化输入/输出函数的安全
+    list(APPEND HLC_COMPILE_OPTIONS "-Wno-format-nonliteral")                                   # 不检查-Wformat-nonliteral
     list(APPEND HLC_COMPILE_OPTIONS "-Wpointer-arith")                              # 要求，对函数类型或者void *类型（GNU C会把这些类型分配长度为1）参与算术运算，则提示告警。在C++里面，算术运算涉及NULL也会产生告警。
     list(APPEND HLC_COMPILE_OPTIONS "-Wtrampolines")                                # 要求，避免内嵌函数生成trampoline
     list(APPEND HLC_COMPILE_OPTIONS "-Winline")                                     # 建议，如果函数声明为内联函数，但是函数无法被内联时，警告
-    # list(APPEND HLC_COMPILE_OPTIONS "-Wstrict-prototypes")                        # 要求，避免函数在声明或定义中没有指定参数类型
+    list(APPEND HLC_COMPILE_OPTIONS "-Wstrict-prototypes")                        # 要求，避免函数在声明或定义中没有指定参数类型
     list(APPEND HLC_COMPILE_OPTIONS "-Wnested-externs")                             # 要求，警告如果在函数中遇到extern声明。
     list(APPEND HLC_COMPILE_OPTIONS "-Wjump-misses-init")                           # 要求，如果goto语句或switch语句在变量的初始化过程中向前跳转，或者在变量初始化后向后跳转到标签，则发出警告
     list(APPEND HLC_COMPILE_OPTIONS "-Wbad-function-cast")                          # 要求，如果调用函数时，将返回值强制转换为不匹配的类型，开启该选项后编译告警1
-    # list(APPEND HLC_COMPILE_OPTIONS "-Wold-style-definition")                     # 要求，在C语言中，如果函数定义使用老式风格，在-Wold-style-definition选项下编译告警
-    # list(APPEND HLC_COMPILE_OPTIONS "-Wmissing-prototypes")                       # 建议，如果一个函数没有通过函数原型声明，即使其定义本身是一种声明，编译器也会告警
+    list(APPEND HLC_COMPILE_OPTIONS "-Wold-style-definition")                     # 要求，在C语言中，如果函数定义使用老式风格，在-Wold-style-definition选项下编译告警
+    list(APPEND HLC_COMPILE_OPTIONS "-Wmissing-prototypes")                       # 建议，如果一个函数没有通过函数原型声明，即使其定义本身是一种声明，编译器也会告警
     list(APPEND HLC_COMPILE_OPTIONS "-Wframe-larger-than=262144")                   # 要求，设置栈框架大小，避免栈溢出
     list(APPEND HLC_COMPILE_OPTIONS "-Wstack-usage=524288")                         # 要求，设置栈大小，避免栈溢出
  

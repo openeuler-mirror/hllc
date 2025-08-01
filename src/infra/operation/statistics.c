@@ -9,7 +9,7 @@ pthread_mutex_t g_fileWriteMutex = PTHREAD_MUTEX_INITIALIZER;
 int g_delayFd = 0;
 int g_linkFd = 0;
 
-STATIC RETURN_CODE HlcStatPathCreate()
+STATIC RETURN_CODE HlcStatPathCreate(void)
 {
     struct stat st;
     if (stat(HLC_STATISTICS_PATH, &st) == 0 && S_ISDIR(st.st_mode)) {
@@ -148,7 +148,7 @@ RETURN_CODE HlcPrintfDelayStatInfo(FILE *delayFile)
         if (type == UBR_CONNECT_LATENCY || type == UBR_CLOSE_LATENCY) {
             continue;
         }
-        for (int32_t fd = 0; fd < (int32_t)g_hlcConfig->maxSystemFd; fd++) {
+        for (uint32_t fd = 0; fd < g_hlcConfig->maxSystemFd; fd++) {
             uint64_t delayDataP50 = LatencyFetchByPercentile(type, P50, fd);
             if (delayDataP50 == 0) {
                 continue;
@@ -174,21 +174,21 @@ void *HlcPrintfDelayStatInfoCallBack(void *args)
 {
     UNREFERENCE_PARAM(args);
     if (g_hlcConfig == NULL || g_hlcConfig->statPrintfSwitch != STAT_UP) {
-        DeleteTimer(g_delayFd);
+        DeleteTimer((uint32_t)g_delayFd);
         return NULL;
     }
     const char *statFileName = HLC_DELAY_FILE_BASE_NAME;
     FILE *statFile = NULL;
     if (OpenAndLockFile(statFileName, &statFile, LOCK) != HLC_OK) {
         g_hlcConfig->statPrintfSwitch = STAT_OFF;
-        DeleteTimer(g_delayFd);
+        DeleteTimer((uint32_t)g_delayFd);
         HLC_LOG_ERROR("Failed to open to delay file");
         return NULL;
     }
 
     if (HlcPrintfDelayStatInfo(statFile) != HLC_OK) {
         g_hlcConfig->statPrintfSwitch = STAT_OFF;
-        DeleteTimer(g_delayFd);
+        DeleteTimer((uint32_t)g_delayFd);
         if (UnlockAndCloseFile(&statFile, LOCK) != HLC_OK) {
             HLC_LOG_ERROR("Failed to unlock or close delay file");
         }
@@ -198,7 +198,7 @@ void *HlcPrintfDelayStatInfoCallBack(void *args)
 
     if (UnlockAndCloseFile(&statFile, LOCK) != HLC_OK) {
         g_hlcConfig->statPrintfSwitch = STAT_OFF;
-        DeleteTimer(g_delayFd);
+        DeleteTimer((uint32_t)g_delayFd);
         HLC_LOG_ERROR("Failed to unlock or close delay file");
         return NULL;
     }
@@ -225,21 +225,21 @@ void *HlcPrintfLinkInfoCallBack(void *args)
 {
     UNREFERENCE_PARAM(args);
     if (g_hlcConfig == NULL || g_hlcConfig->statPrintfSwitch != STAT_UP) {
-        DeleteTimer(g_linkFd);
+        DeleteTimer((uint32_t)g_linkFd);
         return NULL;
     }
     const char *statFileName = HLC_LINK_FILE_BASE_NAME;
     FILE *statFile = NULL;
     if (OpenAndLockFile(statFileName, &statFile, UNLOCK) != HLC_OK) {
         g_hlcConfig->statPrintfSwitch = STAT_OFF;
-        DeleteTimer(g_linkFd);
+        DeleteTimer((uint32_t)g_linkFd);
         HLC_LOG_ERROR("Failed to open to link file");
         return NULL;
     }
 
     if (HlcPrintfLinkInfo(statFile) != HLC_OK) {
         g_hlcConfig->statPrintfSwitch = STAT_OFF;
-        DeleteTimer(g_linkFd);
+        DeleteTimer((uint32_t)g_linkFd);
         if (UnlockAndCloseFile(&statFile, UNLOCK) != HLC_OK) {
             HLC_LOG_ERROR("Failed to unlock or close link file");
         }
@@ -249,7 +249,7 @@ void *HlcPrintfLinkInfoCallBack(void *args)
 
     if (UnlockAndCloseFile(&statFile, UNLOCK) != HLC_OK) {
         g_hlcConfig->statPrintfSwitch = STAT_OFF;
-        DeleteTimer(g_linkFd);
+        DeleteTimer((uint32_t)g_linkFd);
         HLC_LOG_ERROR("Failed to unlock or close link file");
         return NULL;
     }
@@ -283,7 +283,7 @@ RETURN_CODE HlcStatTimerCreate(const char *fileBaseName)
     return HLC_OK;
 }
 
-int HlcStatInit()
+int HlcStatInit(void)
 {
     HLC_LOG_INFO("Hlc statistics init start.");
 
@@ -307,7 +307,7 @@ int HlcStatInit()
     }
 
     if (HlcStatTimerCreate(HLC_LINK_FILE_BASE_NAME) != HLC_OK) {
-        DeleteTimer(g_delayFd);
+        DeleteTimer((uint32_t)g_delayFd);
         HLC_LOG_ERROR("Hlc create link timer failed.");
         return HLC_ERR;
     }

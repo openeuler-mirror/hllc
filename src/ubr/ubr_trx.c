@@ -87,7 +87,7 @@ static RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm)
         ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
-    trx->ubrTx.capacity = (localTrxShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN - 1;
+    trx->ubrTx.capacity = (uint32_t)((localTrxShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN - 1);
     ((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->tail = 0;
     return HLC_OK;
 }
@@ -107,7 +107,7 @@ static RETURN_CODE ApplyAndMapRemoteShm(UbrTrx *trx, SHM *remoteTrxShm)
         ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
-    trx->ubrRx.capacity = (remoteTrxShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN - 1;
+    trx->ubrRx.capacity = (uint32_t)((remoteTrxShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN - 1);
     rc = GetHlcDealMsgMaxCnt(trx->ubrRx.capacity, &trx->ubrRx.dealMsgMaxCnt);
     if (rc != HLC_OK) {
         HLC_LOG_ERROR("Get hlc deal msg max cnt.");
@@ -215,7 +215,7 @@ int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
             msg.header[UBR_MSG_LEN_INDEX] = UBR_MSG_PAYLOAD_LEN;
         } else {
             msg.header[UBR_MSG_FLAG_INDEX] = UBR_MSG_CHUNK_EOF;
-            msg.header[UBR_MSG_LEN_INDEX] = remainBufLen;
+            msg.header[UBR_MSG_LEN_INDEX] = (uint8_t)remainBufLen;
         }
         int ret = memcpy_s(msg.payload.inner, UBR_MSG_PAYLOAD_LEN,
             (const uint8_t *)buf + totalSendLen, msg.header[UBR_MSG_LEN_INDEX]);
@@ -228,7 +228,7 @@ int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
         totalSendLen += msg.header[UBR_MSG_LEN_INDEX];
         remainBufLen -= msg.header[UBR_MSG_LEN_INDEX];
     }
-    return totalSendLen;
+    return (int)totalSendLen;
 }
 
 static RETURN_CODE CheckTrxRecvParam(UbrTrx *trx, void *buf, uint32_t bufLen)
@@ -275,12 +275,12 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
     while (trx->ubrRx.readPos != readPosEnd) {
         if (remainBufLen == 0) {
             HLC_LOG_INFO("Trx recv end, not enough space.");
-            return totalRecvLen;
+            return (int)totalRecvLen;
         }
         uint8_t chunkMsgLen = dataMsg[trx->ubrRx.readPos].header[UBR_MSG_LEN_INDEX];
         uint8_t curIndex = dataMsg[trx->ubrRx.readPos].header[UBR_MSG_CUR_INDEX];
-        uint8_t recvLen =
-            remainBufLen > (uint32_t)(chunkMsgLen - curIndex) ? (uint8_t)(chunkMsgLen - curIndex) : remainBufLen;
+        uint8_t recvLen = remainBufLen > (uint8_t)(chunkMsgLen - curIndex) ?
+            (uint8_t)(chunkMsgLen - curIndex) : (uint8_t)remainBufLen;
         int ret = memcpy_s((uint8_t *)buf + totalRecvLen, remainBufLen,
             dataMsg[trx->ubrRx.readPos].payload.inner + curIndex, recvLen);
         if (UNLIKELY(ret != EOK)) {
@@ -299,7 +299,7 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
             }
         }
     }
-    return totalRecvLen;
+    return (int)totalRecvLen;
 }
 
 RETURN_CODE UbrTrxClose(UbrTrx *trx)    // [tmp]临时方案，后续修改
@@ -318,7 +318,7 @@ RETURN_CODE UbrTrxClose(UbrTrx *trx)    // [tmp]临时方案，后续修改
     while (((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag == UBR_STATE_CLOSED) {  // 对端也不发了
         HLC_LOG_INFO_LIMIT("Wait for the peer to be closed.");
     }
-    DeleteTimer(trx->timerFd);
+    DeleteTimer((uint32_t)trx->timerFd);
     sleep(1); // 等待1s，回调函数执行完在释放本地共享内存
     ShmLocalFree(&trx->localShm);
     ReleaseUbrTrxFromMgr(trx);

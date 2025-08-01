@@ -43,13 +43,13 @@ RETURN_CODE GetHlcDealMsgMaxCnt(const uint32_t capacity, uint32_t *dealMsgMaxCnt
  * @description: 对ubrMgr进行初始化
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
-RETURN_CODE UbrMgrInit();
+RETURN_CODE UbrMgrInit(void);
 
 /**
  * @description: 释放ubrMgr的资源
  * @return
  */
-void UbrMgrFini();
+void UbrMgrFini(void);
 
 /**
  * @description: 尝试从trxMgr中获取一个可用的trx

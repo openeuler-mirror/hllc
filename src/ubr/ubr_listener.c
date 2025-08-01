@@ -80,8 +80,8 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
         HLC_LOG_ERROR("Trx map shared memory failed.");
         return rc;
     }
-    trx->ubrTx.capacity = (localShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN - 1;
-    trx->ubrRx.capacity = (remoteShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN - 1;
+    trx->ubrTx.capacity = (uint32_t)((localShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN - 1);
+    trx->ubrRx.capacity = (uint32_t)((remoteShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN - 1);
     // [tmp]当前对端与本端dataQ长度相等，后续修改
     rc = GetHlcDealMsgMaxCnt(trx->ubrRx.capacity, &trx->ubrRx.dealMsgMaxCnt);
     if (UNLIKELY(rc != HLC_OK)) {

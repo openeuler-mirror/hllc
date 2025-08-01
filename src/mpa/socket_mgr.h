@@ -7,6 +7,6 @@
 
 #include "common.h"
 
-RETURN_CODE SocketMgrInit();
+RETURN_CODE SocketMgrInit(void);
 
 #endif // SOCKET_MGR_H_

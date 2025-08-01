@@ -41,7 +41,7 @@ static RETURN_CODE ValidateConfig(const char *key)
     return HLC_OK;
 }
 
-RETURN_CODE ValidateIpMask(const char *key, const void *value, const int minValue, const int maxValue)
+static RETURN_CODE ValidateIpMask(const char *key, const void *value, const int minValue, const int maxValue)
 {
     UNREFERENCE_PARAM(minValue);
     UNREFERENCE_PARAM(maxValue);
@@ -53,7 +53,7 @@ RETURN_CODE ValidateIpMask(const char *key, const void *value, const int minValu
     return HLC_OK;
 }
 
-RETURN_CODE ValidateShmType(const char *key, const void *value, const int minValue, const int maxValue)
+static RETURN_CODE ValidateShmType(const char *key, const void *value, const int minValue, const int maxValue)
 {
     UNREFERENCE_PARAM(minValue);
     UNREFERENCE_PARAM(maxValue);
@@ -83,7 +83,7 @@ static RETURN_CODE ProcessConfigItem(ConfigItem *item, cJSON **json)
                 HLC_LOG_ERROR("HLC config item error=%s", item->key);
                 return HLC_ERR;
             }
-            *(uint32_t*)item->configValue = jsonValue->valueint;
+            *(uint32_t*)item->configValue = (uint32_t)jsonValue->valueint;
             break;
         }
         case HLC_CONFIG_TYPE_INT: {
@@ -185,7 +185,7 @@ RETURN_CODE HlcConfigLoad(const char *hlcConfigPath, cJSON **json)
         fclose(file);
         return HLC_ERR;
     }
-    long length = ftell(file);
+    size_t length = (size_t)ftell(file);
     if (fseek(file, 0, SEEK_SET) != 0) {
         HLC_LOG_ERROR("HLC config file seek to start failed, errno=%d", errno);
         fclose(file);
@@ -197,7 +197,7 @@ RETURN_CODE HlcConfigLoad(const char *hlcConfigPath, cJSON **json)
         fclose(file);
         return HLC_ERR;
     }
-    if (fread(buffer, 1, length, file) != (size_t)length) {
+    if (fread(buffer, 1, length, file) != length) {
         HLC_LOG_ERROR("HLC config file read failed, errno=%d", errno);
         free(buffer);
         buffer = NULL;
@@ -223,7 +223,7 @@ RETURN_CODE HlcConfigLoad(const char *hlcConfigPath, cJSON **json)
     return HLC_OK;
 }
 
-RETURN_CODE HlcConfigInit()
+RETURN_CODE HlcConfigInit(void)
 {
     HLC_LOG_INFO("HLC config init start");
     cJSON *json = NULL;
@@ -268,7 +268,7 @@ RETURN_CODE HlcConfigInit()
     return HLC_OK;
 }
 
-void HlcConfigFini()
+void HlcConfigFini(void)
 {
     if (g_hlcConfig != NULL) {
         g_hlcConfig->statPrintfSwitch = STAT_OFF;

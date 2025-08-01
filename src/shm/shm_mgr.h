@@ -25,7 +25,7 @@ void SetShmType(SHM_TYPE type);
  *
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
-RETURN_CODE ShmMgrInit();
+RETURN_CODE ShmMgrInit(void);
 
 /**
  * @brief 创建并映射由本端提供物理内存的共享内存，创建粒度为2MB
