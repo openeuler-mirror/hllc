@@ -6,11 +6,13 @@ set -e
 
 type=release
 pmu=disable
-
+rpm=norpm
 for arg in "$@"
 do
     if [ "${arg}" == "pmu" ] || [ "${arg}" == "PMU" ] ; then
         pmu="enable"
+    elif [ "${arg}" == "rpm" ] || [ "${arg}" == "RPM" ] ; then
+        rpm="rpm"
     else
         type=${arg}
     fi
@@ -24,7 +26,9 @@ rm -rf build
 mkdir -p build
 mkdir -p output
 
+cd `dirname $0`
 root_dir=$(pwd)
+echo "root dir: ${root_dir}"
 gtest_dir=${root_dir}/third_party/gtest/
 zlog_dir=${root_dir}/third_party/zlog/
 securec_dir=${root_dir}/third_party/securec/
@@ -75,18 +79,71 @@ do_pmu_build() {
     cd ${root_dir}
 }
 
+do_build_debug() {
+    cd ${root_dir}/build
+    cmake .. ${pmuopt} -DCMAKE_BUILD_TYPE=Debug
+    make_env
+    make -j $(nproc)
+    cd ../package
+    if [ "$1" == "rpm" ] ; then
+        sh hlc_pack.sh debug
+    fi
+}
+
+do_build_release() {
+    cd ${root_dir}/build
+    cmake .. ${pmuopt} -DCMAKE_BUILD_TYPE=Release
+    make_env
+    make -j $(nproc)
+    cd ../package
+    if [ "$1" == "rpm" ] ; then
+        sh hlc_pack.sh
+    fi
+}
+
+do_build_nolat() {
+    # build no-lat version rpm
+    cd ${root_dir}/build
+    cmake .. ${pmuopt} -DCMAKE_BUILD_TYPE=Release -DLATENCY_DISABLE=1
+    make_env
+    make -j $(nproc)
+    cd ../package
+    if [ "$1" == "rpm" ] ; then
+        sh hlc_pack.sh nolat
+    fi
+}
+
 do_build() {
     do_pmu_build
     cd build
-    if [ "${type}" == "debug" ] || [ "${type}" == "DEBUG" ] ; then
-        cmake .. ${pmuopt} -DCMAKE_BUILD_TYPE=Debug
+    if [ "${type}" == "all" ] || [ "${type}" == "ALL" ] ; then
+        echo "Building Debug Version"
+        cd ${root_dir}
+        rm -rf build
+        mkdir -p build
+        cd build
+        do_build_debug ${rpm}
+
+        echo "Building No-latency Version"
+        cd ${root_dir}
+        rm -rf build
+        mkdir -p build
+        cd build
+        do_build_nolat ${rpm}
+
+        echo "Building Release Version"
+        cd ${root_dir}
+        rm -rf build
+        mkdir -p build
+        cd build
+        do_build_release ${rpm}
+    elif [ "${type}" == "debug" ] || [ "${type}" == "DEBUG" ] ; then
+        do_build_debug
     elif [ "${type}" == "nolat" ] || [ "${type}" == "NOLAT" ] ; then
-        cmake .. ${pmuopt} -DCMAKE_BUILD_TYPE=Release -DLATENCY_DISABLE=1
+        do_build_nolat
     else
-        cmake .. ${pmuopt} -DCMAKE_BUILD_TYPE=Release
+        do_build_release
     fi
-    make_env
-    make -j $(nproc)
 }
 
 do_ut() {
