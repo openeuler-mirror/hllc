@@ -7,6 +7,16 @@ execsuccess=0
 execfailed=1
 
 curd=$(pwd)
+echo "curd : ${curd}"
+type=release
+for arg in "$@"
+do
+    if [ "${arg}" == "debug" ] || [ "${arg}" == "DEBUG" ] ; then
+        type="debug"
+    elif [ "${arg}" == "nolat" ] || [ "${arg}" == "NOLAT" ] ; then
+        type="nolat"
+    fi
+done
 hlc_dir=$curd/..
 VERSIONS=("1.0.0")  # 要生成RPM包版本
 packagename=$(cat ./hlc.spec | grep '%define name' | awk -F ' ' '{print $3}')
@@ -17,7 +27,7 @@ function initialize()
     if [[ -d "$curd/tmp" ]]; then
         rm -rf $curd/tmp
     fi
-    mkdir -p $hlc_dir/output
+    mkdir -p $hlc_dir/output/${type}
     mkdir -p $curd/tmp/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
     mkdir -p $curd/tmp/hlc_rpm/lib
     mkdir -p $curd/tmp/hlc_rpm/conf
@@ -62,7 +72,7 @@ function pack_binary()
             exit $execfailed
         fi
 
-        cp -R $curd/tmp/rpmbuild/RPMS/aarch64/${packagename}-${VERSION}*.aarch64.rpm $hlc_dir/output/
+        cp -R $curd/tmp/rpmbuild/RPMS/aarch64/${packagename}-${VERSION}*.aarch64.rpm $hlc_dir/output/${type}
     done
 
 }
@@ -78,7 +88,7 @@ function pack_binary_perf()
             exit $execfailed
         fi
 
-        cp -R $curd/tmp/rpmbuild/RPMS/aarch64/${hlcperfpackagename}-${VERSION}*.aarch64.rpm $hlc_dir/output/
+        cp -R $curd/tmp/rpmbuild/RPMS/aarch64/${hlcperfpackagename}-${VERSION}*.aarch64.rpm $hlc_dir/output/${type}
     done
 
 }

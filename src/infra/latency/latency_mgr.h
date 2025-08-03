@@ -22,7 +22,8 @@ extern "C"{
 #define STATIC static
 #endif
 #define NANO_SEC_TO_SEC 1000000000
-#define CPU_GHZ 2.6
+#define CPU_MHZ 2600
+#define MHZ_PER_GHZ 1000
 
 extern LatencyFdStat *g_latencyStats;
 
@@ -41,7 +42,7 @@ static inline uint64_t GetCurrentTimeValue(void)
 #else
     uint64_t clock;
     asm volatile ("mrs %0, PMCCNTR_EL0" : "=r" (clock));
-    return clock / CPU_GHZ;
+    return ((clock * MHZ_PER_GHZ) / CPU_MHZ);
 #endif
 }
 
@@ -68,6 +69,10 @@ static inline void LatencyEnd(const uint32_t fd, const LatencyTaskType type, uin
     } else {
         taskStat->cur++;
     }
+#else
+    UNREFERENCE_PARAM(fd);
+    UNREFERENCE_PARAM(type);
+    UNREFERENCE_PARAM(startVal);
 #endif
 }
 
