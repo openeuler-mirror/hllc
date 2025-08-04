@@ -19,20 +19,20 @@
 int32_t g_epollFd = -1;
 atomic_uint g_totalTimerNum;
 
-TimerFdCtx *g_fdStatusMap = NULL;
+TimerFdCtx *g_timerFdCtxMap = NULL;
 RETURN_CODE TimerInit(void)
 {
     if (g_epollFd > 0) {
         return HLC_OK;
     }
     atomic_init(&g_totalTimerNum, 0);
-    g_fdStatusMap = (TimerFdCtx *)malloc(sizeof(TimerFdCtx) * g_hlcConfig->maxSystemFd);
-    if (UNLIKELY(!g_fdStatusMap)) {
+    g_timerFdCtxMap = (TimerFdCtx *)malloc(sizeof(TimerFdCtx) * g_hlcConfig->maxSystemFd);
+    if (UNLIKELY(!g_timerFdCtxMap)) {
         HLC_LOG_ERROR("Fail to malloc space for timer modules. errno=%d", errno);
         return HLC_ERR;
     }
 
-    errno_t err = memset_s(g_fdStatusMap, sizeof(TimerFdCtx) * g_hlcConfig->maxSystemFd, 0,
+    errno_t err = memset_s(g_timerFdCtxMap, sizeof(TimerFdCtx) * g_hlcConfig->maxSystemFd, 0,
         sizeof(TimerFdCtx) * g_hlcConfig->maxSystemFd);
     if (UNLIKELY(err != EOK)) {
         HLC_LOG_ERROR("Failed to memset status map. errno=%d", err);
@@ -77,6 +77,25 @@ RETURN_CODE TimerInit(void)
     return HLC_OK;
 }
 
+void *UnifiedCallback(void *args) {
+    TimerFdCtx *ctx = (TimerFdCtx *)args;
+    if (pthread_spin_trylock(&ctx->spinLock) == 0) {
+        if (ctx->status == 0) {
+            pthread_spin_unlock(&ctx->spinLock);
+            return NULL;
+        }
+        ctx->cb(ctx->args);
+        pthread_spin_unlock(&ctx->spinLock);
+    } else {
+        HLC_LOG_WARN("The timer is deleted.");
+        return NULL;
+    }
+    if (UNLIKELY(!g_timerFdCtxMap[ctx->fd].periodical)) {
+        DeleteTimer((uint32_t)ctx->fd);
+    }
+    return NULL;
+}
+
 void *TimerEpoll(void *args)
 {
     UNREFERENCE_PARAM(args);
@@ -117,14 +136,11 @@ void *TimerEpoll(void *args)
             }
 
             pthread_t cbThread;
-            err = pthread_create(&cbThread, &attr, g_fdStatusMap[timerFd].cb, g_fdStatusMap[timerFd].args);
+            err = pthread_create(&cbThread, &attr, UnifiedCallback, (void *)(&g_timerFdCtxMap[timerFd]));
             if (err != 0) {
                 HLC_LOG_ERROR("Failed to create thread while executing callback due to errno=%d.", err);
                 DeleteTimer((uint32_t)timerFd);
                 continue;
-            }
-            if (UNLIKELY(!g_fdStatusMap[timerFd].periodical)) {
-                DeleteTimer((uint32_t)timerFd);
             }
         }
     }
@@ -133,34 +149,53 @@ void *TimerEpoll(void *args)
 
 void DeleteTimer(uint32_t fd)
 {
+    if (g_timerFdCtxMap == NULL || g_timerFdCtxMap[fd].status == 0) {
+        HLC_LOG_WARN("The timer is not using");
+        return;
+    }
+
     if (epoll_ctl(g_epollFd, EPOLL_CTL_DEL, (int)fd, NULL) != 0) {
         HLC_LOG_ERROR("Failed to delete the timer fd=%d with errno=%d.", fd, errno);
+    }
+    if (pthread_spin_lock(&g_timerFdCtxMap[fd].spinLock) != 0) {
+        HLC_LOG_ERROR("Failed to lock while deleting timer(%d). errno=%d", fd, errno);
+        return;
     }
     
     CloseTimerFd(fd);
     atomic_fetch_sub(&g_totalTimerNum, 1);
+
+    pthread_spin_unlock(&g_timerFdCtxMap[fd].spinLock);
+
+    pthread_spin_destroy(&g_timerFdCtxMap[fd].spinLock);
 }
 
 int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args)
 {
     if (g_epollFd == -1) {
         HLC_LOG_ERROR("Timer epoll encountered internal error.");
-        return HLC_ERR;
+        return -1;
     }
 
     int timerFd = timerfd_create(CLOCK_MONOTONIC, 0);
     if (UNLIKELY(timerFd >= MAX_FD || timerFd == -1)) {
         HLC_LOG_ERROR("Failed to create timerfd=%d. errno=%d", timerFd, errno);
-        return HLC_ERR;
+        return -1;
     }
 
-    g_fdStatusMap[timerFd].status = 1;
-    g_fdStatusMap[timerFd].cb = cb;
-    g_fdStatusMap[timerFd].args = args;
-    g_fdStatusMap[timerFd].fd = (uint32_t)timerFd;
+    g_timerFdCtxMap[timerFd].status = 1;
+    g_timerFdCtxMap[timerFd].cb = cb;
+    g_timerFdCtxMap[timerFd].args = args;
+    g_timerFdCtxMap[timerFd].fd = (uint32_t)timerFd;
     
     if (LIKELY(time->it_interval.tv_sec > 0 || time->it_interval.tv_nsec > 0)) {
-        g_fdStatusMap[timerFd].periodical = 1;
+        g_timerFdCtxMap[timerFd].periodical = 1;
+    }
+
+    int ret = pthread_spin_init(&g_timerFdCtxMap[timerFd].spinLock, PTHREAD_PROCESS_PRIVATE);
+    if (ret != EOK) {
+        HLC_LOG_ERROR("Failed to init spin lock in timer modules. errno=%d", errno);
+        return -1;
     }
 
     struct epoll_event event = {
@@ -168,11 +203,11 @@ int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *arg
         .data = {.fd = timerFd}
     };
 
-    int ret = epoll_ctl(g_epollFd, EPOLL_CTL_ADD, timerFd, &event);
+    ret = epoll_ctl(g_epollFd, EPOLL_CTL_ADD, timerFd, &event);
     if (UNLIKELY(ret != 0)) {
         CloseTimerFd((uint32_t)timerFd);
         HLC_LOG_ERROR("Failed to add event to epoll. errno=%d", errno);
-        return HLC_ERR;
+        return -1;
     }
 
     atomic_fetch_add(&g_totalTimerNum, 1);
@@ -185,7 +220,7 @@ int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *arg
         CloseTimerFd((uint32_t)timerFd);
         atomic_fetch_sub(&g_totalTimerNum, 1);
         HLC_LOG_ERROR("Failed to set timer");
-        return HLC_ERR;
+        return -1;
     }
 
     return timerFd;
@@ -198,11 +233,11 @@ uint32_t GetActiveTimerNum(void)
 
 void CloseTimerFd(uint32_t fd)
 {
-    g_fdStatusMap[fd].cb = NULL;
-    g_fdStatusMap[fd].args = NULL;
-    g_fdStatusMap[fd].status = 0;
-    g_fdStatusMap[fd].fd = 0;
-    g_fdStatusMap[fd].periodical = 0;
+    g_timerFdCtxMap[fd].cb = NULL;
+    g_timerFdCtxMap[fd].args = NULL;
+    g_timerFdCtxMap[fd].status = 0;
+    g_timerFdCtxMap[fd].fd = 0;
+    g_timerFdCtxMap[fd].periodical = 0;
     if (close((int)fd) != 0) {
         HLC_LOG_ERROR("Failed to close timer fd=%d, errno=%d.", fd, errno);
         return;
@@ -212,9 +247,9 @@ void CloseTimerFd(uint32_t fd)
 void TimerModuleDestroy(void)
 {
     uint32_t maxFd = g_hlcConfig->maxSystemFd;
-    if (g_fdStatusMap) {
+    if (g_timerFdCtxMap) {
         for (uint32_t fd = 0; fd < maxFd; fd++) {
-            if (g_fdStatusMap[fd].status) {
+            if (g_timerFdCtxMap[fd].status) {
                 DeleteTimer(fd);
             }
         }
@@ -222,7 +257,7 @@ void TimerModuleDestroy(void)
     close(g_epollFd);
     g_epollFd = -1;
     g_totalTimerNum = 0;
-    g_fdStatusMap = NULL;
+    g_timerFdCtxMap = NULL;
 }
 
 RETURN_CODE TimerFdCtxValidate(uint32_t fd)
@@ -231,11 +266,11 @@ RETURN_CODE TimerFdCtxValidate(uint32_t fd)
         HLC_LOG_ERROR("TimerFd=%d is out of range=%d.", fd, MAX_FD);
         return HLC_ERR;
     }
-    if (g_fdStatusMap[fd].status != 1) {
-        HLC_LOG_ERROR("TimerFd=%d has wrong status=%d.", fd, g_fdStatusMap[fd].status);
+    if (g_timerFdCtxMap[fd].status != 1) {
+        HLC_LOG_ERROR("TimerFd=%d has wrong status=%d.", fd, g_timerFdCtxMap[fd].status);
         return HLC_ERR;
     }
-    if (g_fdStatusMap[fd].cb == NULL) {
+    if (g_timerFdCtxMap[fd].cb == NULL) {
         HLC_LOG_ERROR("The callback is not set.");
         return HLC_ERR;
     }

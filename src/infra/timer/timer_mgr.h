@@ -7,6 +7,7 @@
 #define TIMER_MGR_H_
 #include <sys/epoll.h>
 #include <sys/timerfd.h>
+#include <pthread.h>
 #include "common.h"
 
 #ifdef __cplusplus
@@ -20,10 +21,12 @@ typedef struct {
     uint32_t fd;
     uint32_t status; // 1: the fd and ctx is using, 0: it is not using
     uint32_t periodical;
+    pthread_spinlock_t spinLock;    // callback 和删除资源之间的锁
 } TimerFdCtx;
 
 RETURN_CODE TimerInit(void);
 void TimerModuleDestroy(void);
+void *UnifiedCallback(void *args);
 void *TimerEpoll(void *args);
 int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args);
 uint32_t GetActiveTimerNum(void);
