@@ -73,8 +73,8 @@ make_env() {
 do_pmu_build() {
     cd ${root_dir}/driver
     make
-    mkdir -p ${root_dir}/build/driver
-    cp *.ko ${root_dir}/build/driver
+    mkdir -p ${root_dir}/output/driver
+    cp -f *.ko ${root_dir}/output/driver
     make clean
     cd ${root_dir}
 }
