@@ -6,6 +6,7 @@
 #define UBR_LISTENER_H_
 
 #include <stdint.h>
+#include <pthread.h>
 #include "ubr_trx.h"
 #include "shm_def.h"
 #include "ubr_msg.h"
@@ -14,7 +15,8 @@
 extern "C" {
 #endif
 
-#define SERVER_LISTENER_NAME "ubr_listener"
+#define UBR_LISTENER_DATA_LEN sizeof(UbrListenerData)
+#define SERVER_LISTENER_NAME_SUFFIX "LISTENER"
 
 typedef struct TagUbrListenerData {
     SHM clientData; // client端发送建链请求时，用于保存client端数据的共享内存
@@ -24,6 +26,7 @@ typedef struct TagUbrListenerData {
 typedef struct TagUbrListener {
     SHM listenerShm;
     uint32_t listenerMgrIndex;
+    uint32_t readListenCurPos;
 } UbrListener;
 
 /**
@@ -31,7 +34,7 @@ typedef struct TagUbrListener {
  * @param *listenerName [in] 创建ListenQ的共享内存
  * @return 创建成功返回UbrListener*，创建失败返回NULL
  */
-UbrListener *UbrListenerCreate(const char *listenerName);
+UbrListener *UbrListenerCreate(const char *listenerName, const uint32_t fd);
 
 /**
  * @description: 释放Listener申请的共享内存资源
@@ -46,7 +49,7 @@ RETURN_CODE UbrListenerDestroy(UbrListener *listener);
  * @param **ubrTrxPtr [out] 建链成功后，用于消息收发的trx
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
-RETURN_CODE UbrListenerAccept(UbrListener *listener, UbrTrx **ubrTrxPtr);
+RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr);
 
 #ifdef __cplusplus
 }

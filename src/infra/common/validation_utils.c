@@ -115,3 +115,35 @@ RETURN_CODE IsIpMaskStr(const char *ipMask)
 
     return HLC_OK;
 }
+
+RETURN_CODE HasTimedOut(const struct timespec* startTime, const uint32_t timeout)
+{
+    if (startTime == NULL) {
+        HLC_LOG_ERROR("start time is null.");
+        return HLC_ERR;
+    }
+
+    struct timespec currentTime;
+    if (clock_gettime(CLOCK_MONOTONIC, &currentTime) == -1) {
+        HLC_LOG_ERROR("Get current time failed.errno=%d", errno);
+        return HLC_ERR;
+    }
+    int64_t secDiff = currentTime.tv_sec - startTime->tv_sec;
+    int64_t nsecDiff = currentTime.tv_nsec - startTime->tv_nsec;
+
+    if (nsecDiff < 0) {
+        secDiff--;
+        nsecDiff += TIME_COVERSION * TIME_COVERSION * TIME_COVERSION;
+    }
+
+    if (secDiff < 0) {
+        HLC_LOG_ERROR("system time error.");
+        return HLC_ERR;
+    }
+    uint64_t elapsed = (uint64_t)secDiff * TIME_COVERSION * TIME_COVERSION + (uint64_t)nsecDiff / TIME_COVERSION;
+    if (elapsed > timeout) {  // 单位us
+        HLC_LOG_ERROR("task time out=%lu, timeout=%u", elapsed, timeout);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}

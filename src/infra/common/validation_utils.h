@@ -15,6 +15,7 @@
 #define IP_NUM_MAX 255
 #define IP_MASK_MAX_NUM 32
 #define IP_MAX_SIZE 32
+#define TIME_COVERSION 1000
 
 #ifdef __cplusplus
 extern "C"
@@ -38,6 +39,13 @@ RETURN_CODE IsMaskStr(const char *mask);
  * @details 用于ip+掩码格式
  */
 RETURN_CODE IsIpMaskStr(const char *ipMask);
+
+/**
+ * @brief 验证任务是否超时
+ * @param startTime 起始时间
+ * @param timeout 超时时间，时间格式（us）
+ */
+RETURN_CODE HasTimedOut(const struct timespec* startTime, const uint32_t timeout);
 
 #ifdef __cplusplus
 }
