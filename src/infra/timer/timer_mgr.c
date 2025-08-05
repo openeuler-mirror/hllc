@@ -20,11 +20,73 @@ int32_t g_epollFd = -1;
 atomic_uint g_totalTimerNum;
 
 TimerFdCtx *g_timerFdCtxMap = NULL;
+
+static RETURN_CODE StartTimeEpoll(void)
+{
+    g_epollFd = epoll_create1(0);
+    if (UNLIKELY(g_epollFd == -1)) {
+        HLC_LOG_ERROR("Failed to create epoll. errno=%d", errno);
+        return HLC_ERR;
+    }
+    pthread_t timerExecutorThread;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+
+    cpu_set_t cpuset;
+    CPU_ZERO(&cpuset);
+    if (g_hlcConfig == NULL) {
+        HLC_LOG_ERROR("Config Module is not initialized.");
+        return HLC_ERR;
+    }
+    CPU_SET(g_hlcConfig->timerCpuCore, &cpuset);
+
+    int ret = pthread_attr_setaffinity_np(&attr, sizeof(cpu_set_t), &cpuset);
+    if (UNLIKELY(ret != 0)) {
+        HLC_LOG_ERROR("Failed to set thread affinity when init. errno=%d", errno);
+        return HLC_ERR;
+    }
+
+    ret = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    if (UNLIKELY(ret != 0)) {
+        HLC_LOG_ERROR("Failed to set thread detach status when init. errno=%d", errno);
+        return HLC_ERR;
+    }
+
+    ret = pthread_create(&timerExecutorThread, &attr, TimerEpoll, NULL);
+    if (UNLIKELY(ret != 0)) {
+        HLC_LOG_ERROR("Failed to create thread err=%d", ret);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE TimerSpinLocksInit(void)
+{
+    if (g_timerFdCtxMap == NULL) {
+        HLC_LOG_ERROR("Timer module is not fully initialized.");
+        return HLC_ERR;
+    }
+    if (g_hlcConfig == NULL) {
+        HLC_LOG_ERROR("Config module is not initialized.");
+        return HLC_ERR;
+    }
+
+    for (uint32_t fd = 0; fd < g_hlcConfig->maxSystemFd; fd++) {
+        int ret = pthread_spin_init(&g_timerFdCtxMap[fd].spinLock, PTHREAD_PROCESS_PRIVATE);
+        if (ret != EOK) {
+            HLC_LOG_ERROR("Failed to initialize spin lock for fd(%d).", fd);
+            return HLC_ERR;
+        }
+    }
+    return HLC_OK;
+}
+
 RETURN_CODE TimerInit(void)
 {
     if (g_epollFd > 0) {
         return HLC_OK;
     }
+
     atomic_init(&g_totalTimerNum, 0);
     g_timerFdCtxMap = (TimerFdCtx *)malloc(sizeof(TimerFdCtx) * g_hlcConfig->maxSystemFd);
     if (UNLIKELY(!g_timerFdCtxMap)) {
@@ -36,48 +98,30 @@ RETURN_CODE TimerInit(void)
         sizeof(TimerFdCtx) * g_hlcConfig->maxSystemFd);
     if (UNLIKELY(err != EOK)) {
         HLC_LOG_ERROR("Failed to memset status map. errno=%d", err);
+        free(g_timerFdCtxMap);
+        g_timerFdCtxMap = NULL;
         return HLC_ERR;
     }
 
-    g_epollFd = epoll_create1(0);
-    if (UNLIKELY(g_epollFd == -1)) {
-        HLC_LOG_ERROR("Failed to create epoll. errno=%d", errno);
+    RETURN_CODE ret = TimerSpinLocksInit();
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Failed to init spin locks for timer module.");
         TimerModuleDestroy();
         return HLC_ERR;
     }
-    pthread_t timerExecutorThread;
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
 
-    cpu_set_t cpuset;
-    CPU_ZERO(&cpuset);
-    CPU_SET(g_hlcConfig->timerCpuCore, &cpuset);
-
-    int ret = pthread_attr_setaffinity_np(&attr, sizeof(cpu_set_t), &cpuset);
-    if (UNLIKELY(ret != 0)) {
+    ret = StartTimeEpoll();
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Failed to start Timer Epoll. ret=%d", ret);
         TimerModuleDestroy();
-        HLC_LOG_ERROR("Failed to set thread affinity when init. errno=%d", errno);
-        return HLC_ERR;
-    }
-
-    ret = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    if (UNLIKELY(ret != 0)) {
-        TimerModuleDestroy();
-        HLC_LOG_ERROR("Failed to set thread detach status when init. errno=%d", errno);
-        return HLC_ERR;
-    }
-
-    ret = pthread_create(&timerExecutorThread, &attr, TimerEpoll, NULL);
-    if (UNLIKELY(ret != 0)) {
-        TimerModuleDestroy();
-        HLC_LOG_ERROR("Failed to create thread err=%d", ret);
         return HLC_ERR;
     }
 
     return HLC_OK;
 }
 
-void *UnifiedCallback(void *args) {
+void *UnifiedCallback(void *args)
+{
     TimerFdCtx *ctx = (TimerFdCtx *)args;
     if (pthread_spin_trylock(&ctx->spinLock) == 0) {
         if (ctx->status == 0) {
@@ -166,8 +210,6 @@ void DeleteTimer(uint32_t fd)
     atomic_fetch_sub(&g_totalTimerNum, 1);
 
     pthread_spin_unlock(&g_timerFdCtxMap[fd].spinLock);
-
-    pthread_spin_destroy(&g_timerFdCtxMap[fd].spinLock);
 }
 
 int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args)
@@ -192,18 +234,12 @@ int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *arg
         g_timerFdCtxMap[timerFd].periodical = 1;
     }
 
-    int ret = pthread_spin_init(&g_timerFdCtxMap[timerFd].spinLock, PTHREAD_PROCESS_PRIVATE);
-    if (ret != EOK) {
-        HLC_LOG_ERROR("Failed to init spin lock in timer modules. errno=%d", errno);
-        return -1;
-    }
-
     struct epoll_event event = {
         .events = EPOLLIN,
         .data = {.fd = timerFd}
     };
 
-    ret = epoll_ctl(g_epollFd, EPOLL_CTL_ADD, timerFd, &event);
+    int32_t ret = epoll_ctl(g_epollFd, EPOLL_CTL_ADD, timerFd, &event);
     if (UNLIKELY(ret != 0)) {
         CloseTimerFd((uint32_t)timerFd);
         HLC_LOG_ERROR("Failed to add event to epoll. errno=%d", errno);
@@ -257,6 +293,7 @@ void TimerModuleDestroy(void)
     close(g_epollFd);
     g_epollFd = -1;
     g_totalTimerNum = 0;
+    free(g_timerFdCtxMap);
     g_timerFdCtxMap = NULL;
 }
 
