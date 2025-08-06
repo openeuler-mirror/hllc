@@ -40,7 +40,7 @@ public:
 
     static void TearDownTestCase()
     {
-        HlcLogFini();
+        HlcFini();
     }
 };
 

@@ -316,6 +316,19 @@ int HlcStatInit(void)
     return HLC_OK;
 }
 
+void HlcStatDeInit(void)
+{
+    if (g_linkFd >= 0) {
+        DeleteTimer((uint32_t)g_linkFd);
+        g_linkFd = -1;
+    }
+
+    if (g_delayFd >= 0) {
+        DeleteTimer((uint32_t)g_delayFd);
+        g_delayFd = -1;
+    }
+}
+
 RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskType type, uint32_t fd)
 {
     if (g_hlcConfig == NULL) {

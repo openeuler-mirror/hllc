@@ -14,7 +14,7 @@ public:
     virtual ~LatencyTest() {}
     static void SetUpTestCase()
     {
-
+        HlcInit();
     }
     static void TearDownTestCase()
     {

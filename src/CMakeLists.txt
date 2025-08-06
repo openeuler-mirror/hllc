@@ -71,6 +71,7 @@ file(GLOB_RECURSE third_party
 # 递归查找所有头文件
 file(GLOB_RECURSE HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/*.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/*.tmpl
     ${PROJECT_SOURCE_PATH}/include/*.h
     ${RACK_MEM_INCLUDE_PATH}/*.h
     ${PROJECT_SOURCE_PATH}/third_party/securec/include/securec.h
@@ -103,6 +104,7 @@ target_link_directories(hlc PRIVATE
 
 target_link_libraries(hlc PRIVATE
     ${COMMON_LIBS}
+    -ldl
     libzlog.a
     libsecurec.so
 )

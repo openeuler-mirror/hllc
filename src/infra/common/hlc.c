@@ -12,6 +12,8 @@
 #include "timer_mgr.h"
 #include "hlc_config.h"
 #include "statistics.h"
+#include "sock_unix.h"
+#include "hlc_startup.h"
 #include "hlc.h"
 
 
@@ -24,21 +26,22 @@ typedef struct {
 /* 当前系统初始化、退出时，会按照g_hlcFunc的注册流程顺序遍历完成
     请注意后续注册流程与前后继流程的配合关系 */
 HlcFunc g_hlcFunc[] = {
-    {HlcLogInit, HlcLogFini, "HlcLog"},
-    {HlcConfigInit, HlcConfigFini, "HlcConfig"},
-    {LatencyInit, LatencyDestroy, "Latency"},
-    {HlcLogLevelInit, NULL, "HlcLogLevel"}, // HlcLogLevel设置依赖config信息读取完毕
-    {TimerInit, TimerModuleDestroy, "Timer"},
-    {HlcStatInit, NULL, "HlcStat"},
-    {ShmMgrInit, NULL, "ShmMgr"},
-    {UbrMgrInit, UbrMgrFini, "UbrMgr"},
-    {SocketMgrInit, NULL, "Socket"},
+#define HLC_INIT_ITEM(label, initFn, finiFn, name) {initFn, finiFn, name}
+#include "hlc_startup_order.h.tmpl"
+#undef HLC_INIT_ITEM
 };
+
+HLC_INIT_LEVEL g_hlcInitLevel = HLC_INIT_NONE;
 
 int HlcInit(void)
 {
-    int32_t rollback, step;
-    for (step = 0; step < (int32_t)(sizeof(g_hlcFunc) / sizeof(HlcFunc)); step++) {
+    if (g_hlcInitLevel >= HLC_INIT_ALL) {
+        HLC_SYS_LOG_INFO("Hlc has been inited.");
+        return HLC_OK;
+    }
+
+    for (; g_hlcInitLevel < HLC_INIT_ALL; g_hlcInitLevel++) {
+        int32_t step = (int32_t)g_hlcInitLevel;
         RETURN_CODE initRet = g_hlcFunc[step].init();
         if (initRet == HLC_OK) {
             continue;
@@ -49,7 +52,7 @@ int HlcInit(void)
         if (step == 0) {
             return HLC_ERR;
         }
-        for (rollback = step - 1; rollback >= 0; rollback--) {
+        for (int32_t rollback = step - 1; rollback >= 0; rollback--) {
             void (* fini)(void) = g_hlcFunc[rollback].fini;
             // 当前不是所有step都需要finish操作，所以注册时候通过NULL表示无需fini
             if (fini == NULL) {
@@ -69,6 +72,11 @@ int HlcInit(void)
 
 void HlcFini(void)
 {
+    if (g_hlcInitLevel <= HLC_INIT_NONE) {
+        HLC_SYS_LOG_INFO("Hlc has been de-inited.");
+        return;
+    }
+
     int32_t step;
     for (step = (sizeof(g_hlcFunc) / sizeof(HlcFunc)) - 1; step >= 0; step--) {
         void (* fini)(void) = g_hlcFunc[step].fini;
@@ -78,4 +86,6 @@ void HlcFini(void)
         fini();
         HLC_SYS_LOG_ERROR("[%s] %s Fini  %d done.", __func__, g_hlcFunc[step].stepName, step);
     }
+
+    g_hlcInitLevel = HLC_INIT_NONE;
 }
