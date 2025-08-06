@@ -49,6 +49,7 @@ extern int g_delayFd;
 extern int g_linkFd;
 
 int HlcStatInit(void);
+void HlcStatDeInit(void);
 RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskType type, uint32_t fd);
 RETURN_CODE HlcStatTimerCreate(const char *fileBaseName);
 RETURN_CODE HlcPrintfDelayStatInfo(FILE *delayFile);
