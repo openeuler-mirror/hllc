@@ -11,7 +11,7 @@
 #include "latency_mgr.h"
 
 LatencyFdStat *g_latencyStats = NULL;
-
+uint64_t g_cntFrq = 0;
 static uint32_t GetTotalSlotsNum(const LatencyStatSlot *slots)
 {
     uint32_t latencyMaxNum = g_hlcConfig->latencyStatNum;
@@ -75,6 +75,13 @@ STATIC void FreeStats(void)
     g_latencyStats = NULL;
 }
 
+static inline uint64_t GetCntFrq(void)
+{
+    uint64_t frq;
+    asm volatile("mrs %0, cntfrq_el0" : "=r"(frq));
+    return frq;
+}
+
 int LatencyInit(void)
 {
     uint32_t maxFd = g_hlcConfig->maxSystemFd;
@@ -83,6 +90,8 @@ int LatencyInit(void)
         HLC_LOG_INFO("Latency module is already initialized.");
         return HLC_OK;
     }
+
+    g_cntFrq = GetCntFrq();
 
     g_latencyStats = (LatencyFdStat *)malloc(maxFd * sizeof(LatencyFdStat));
     if (g_latencyStats == NULL) {
@@ -102,6 +111,7 @@ int LatencyInit(void)
 void LatencyDestroy(void)
 {
     FreeStats();
+    g_cntFrq = 0;
 }
 
 RETURN_CODE InitFdStats(int32_t fd)

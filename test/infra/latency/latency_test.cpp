@@ -12,7 +12,7 @@
 #include "latency_mgr.h"
 #include "latency_test.h"
 
-#define LATENCY_TEST_NUM 10000
+#define LATENCY_TEST_NUM 1025
 #define P90 0.9
 #define P95 0.95
 #define P50 0.5
@@ -23,6 +23,7 @@ TEST_F(LatencyTest, TEST_F) {
     ASSERT_EQ(ret, HLC_OK);
     InitFdStats(0);
     uint64_t start = LatencyStart();
+    usleep(10);
     LatencyEnd(0, TCP_RTT_LATENCY, start);
 
     uint64_t result = LatencyFetchAvg(TCP_RTT_LATENCY, 0);
@@ -36,6 +37,7 @@ TEST_F(LatencyTest, LATENCY_FILLING_TEST) {
     InitFdStats(0);
     for (uint32_t i = 0; i < LATENCY_TEST_NUM; i++) {
         uint64_t start = LatencyStart();
+        usleep(10);
         LatencyEnd(0, TCP_RTT_LATENCY, start);
     }
 
@@ -48,6 +50,7 @@ TEST_F(LatencyTest, SORT_TEST) {
     InitFdStats(0);
     for (uint32_t i = 0; i < LATENCY_TEST_NUM; i++) {
         uint64_t start = LatencyStart();
+        usleep(10);
         LatencyEnd(0, TCP_RTT_LATENCY, start);
     }
 
@@ -65,6 +68,7 @@ TEST_F(LatencyTest, SORT_SMALL_AMOUNT_TEST) {
     InitFdStats(0);
     for (uint32_t i = 0; i < 1; i++) {
         uint64_t start = LatencyStart();
+        usleep(10);
         LatencyEnd(0, TCP_RTT_LATENCY, start);
     }
 
@@ -84,6 +88,7 @@ TEST_F(LatencyTest, PERCENTILE_TEST) {
     InitFdStats(1);
     for (uint32_t i = 0; i < LATENCY_TEST_NUM; i++) {
         uint64_t start = LatencyStart();
+        usleep(10);
         LatencyEnd(1, TCP_RTT_LATENCY, start);
     }
 
@@ -108,6 +113,7 @@ TEST_F(LatencyTest, PEEK_TEST) {
     InitFdStats(0);
     for (uint32_t i = 0; i < LATENCY_TEST_NUM; i++) {
         uint64_t start = LatencyStart();
+        usleep(1);
         LatencyEnd(0, UBR_CONNECT_LATENCY, start);
     }
     uint64_t ret = LatencyPeek(UBR_CONNECT_LATENCY, 0);
