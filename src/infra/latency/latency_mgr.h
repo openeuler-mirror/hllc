@@ -24,9 +24,10 @@ extern "C"{
 #define NANO_SEC_TO_SEC 1000000000
 #define CPU_MHZ 2600
 #define MHZ_PER_GHZ 1000
+#define HZ_PER_GHZ 1000000000
 
 extern LatencyFdStat *g_latencyStats;
-
+extern uint64_t g_cntFrq;
 int LatencyInit(void);
 void LatencyDestroy(void);
 
@@ -35,10 +36,9 @@ RETURN_CODE DestroyFdStats(int32_t fd);
 static inline uint64_t GetCurrentTimeValue(void)
 {
 #ifndef PMU_ENABLE
-    struct timespec ts = {0};
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    uint64_t ret = (uint64_t)ts.tv_sec * NANO_SEC_TO_SEC + (uint64_t)ts.tv_nsec;
-    return ret;
+    uint64_t clock;
+    asm volatile ("mrs %0, CNTVCT_EL0" : "=r" (clock));
+    return (clock * HZ_PER_GHZ / g_cntFrq);
 #else
     uint64_t clock;
     asm volatile ("mrs %0, PMCCNTR_EL0" : "=r" (clock));
