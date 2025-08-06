@@ -319,7 +319,6 @@ RETURN_CODE UbrTrxClose(UbrTrx *trx)    // [tmp]临时方案，后续修改
         HLC_LOG_INFO_LIMIT("Wait for the peer to be closed.");
     }
     DeleteTimer((uint32_t)trx->timerFd);
-    sleep(1); // 等待1s，回调函数执行完在释放本地共享内存
     ShmLocalFree(&trx->localShm);
     ReleaseUbrTrxFromMgr(trx);
     return HLC_OK;
