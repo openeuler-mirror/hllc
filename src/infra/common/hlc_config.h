@@ -50,6 +50,7 @@
 #define MIN_LATENCY_STAT_NUM_CONFIG 1
 #define MAX_LATENCY_STAT_NUM_CONFIG INT32_MAX
 #define TIMER_CPU_CORE_MAX 48
+#define ALL_NODE_NUM 16
 
 #ifdef __cplusplus
 extern "C"

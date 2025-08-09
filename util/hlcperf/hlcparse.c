@@ -125,7 +125,7 @@ void ExcuteConnect(int argc, char *argv[])
         // 不退出
     }
 
-    RETURN_CODE rc = UbrTrxConnect("listenerName", "localName", &g_clientTrx);
+    RETURN_CODE rc = UbrTrxConnect("listenerName", "localName", 0, &g_clientTrx);
     if (rc == HLC_OK) {
         printf("Connect to server [%s:%d] success.\n", serverIp, serverPort);
         printf("Client fd: %d\n", g_connectFd);
@@ -140,6 +140,7 @@ void ExcuteListen(int argc, char *argv[])
         printf("Invalid arg num.\n");
         return;
     }
+
     char serverIp[MAX_IP_LENGTH] = {0};
     uint32_t serverPort = 0;
     if (CheckIpport(argv[1], serverIp, &serverPort) != HLC_OK) {
@@ -153,7 +154,7 @@ void ExcuteListen(int argc, char *argv[])
         // 不退出
     }
 
-    g_listener = UbrListenerCreate(SERVER_LISTENER_NAME);
+    g_listener = UbrListenerCreate("listenerName", 0);
     if (g_listener != NULL) {
         printf("Create listener success.\n");
         printf("Listen fd: %d\n", g_listenFd);
@@ -181,7 +182,7 @@ void ExcuteAccept(int argc, char *argv[])
     }
 
     RETURN_CODE rc = HLC_RETRY;
-    while ((rc = UbrListenerAccept(g_listener, &g_serverTrx)) == HLC_RETRY) {};
+    while ((rc = UbrListenerAccept(g_listener, 0, &g_serverTrx)) == HLC_RETRY) {};
     if (rc == HLC_OK) {
         printf("Listener accept success.\n");
         printf("Server fd: %d\n", g_acceptFd);

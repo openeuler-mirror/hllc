@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include "shm_def.h"
 #include "common.h"
+#include "thread_lock.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -28,8 +29,8 @@ extern "C" {
 #define DATASTATUSQ_ADDR_OFFSET ((UBR_EVENTQ_LEN) << 1)
 #define DATAQ_ADDR_OFFSET (DATASTATUSQ_ADDR_OFFSET + UBR_DATASTATUSQ_LEN)
 
-#define SERVER_SHM_NAME "server_shm_name"
-#define CLIENT_SHM_NAME "client_shm_name"
+#define SERVER_SHM_NAME_SUFFIX "SERVER"
+#define CLIENT_SHM_NAME_SUFFIX "CLIENT"
 
 typedef enum {
     UBR_STATE_NONE,
@@ -97,7 +98,7 @@ RETURN_CODE UbrTrxMapShm(UbrTrx *trx, SHM *localShm, SHM *remoteShm);
  * @param **ubrTrx [in/out] 建链成功后，用于消息收发的trx
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
-RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, UbrTrx **ubrTrxPtr);
+RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const uint32_t fd, UbrTrx **ubrTrxPtr);
 
 /**
  * @description: 发起ubr断链，回收trx的资源

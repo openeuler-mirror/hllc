@@ -215,6 +215,7 @@ RETURN_CODE AcquireUbrListenerFromMgr(UbrListener **listener)
             g_ubrMgr.listenerMgrUnitStatus[i] = UBR_MGR_UNIT_USED;
             *listener = &g_ubrMgr.listenerMgr[i];
             (*listener)->listenerMgrIndex = i;
+            (*listener)->readListenCurPos = 0;
             ++g_ubrMgr.listenerNum;
             return HLC_OK;
         }

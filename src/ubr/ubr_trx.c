@@ -9,7 +9,10 @@
 #include "ubr_mgr.h"
 #include "timer_mgr.h"
 #include "hlc_config.h"
+#include "validation_utils.h"
 #include "ubr_trx.h"
+
+pthread_mutex_t g_listenerLock = PTHREAD_MUTEX_INITIALIZER;
 
 static RETURN_CODE UbrTrxMapLocalShm(UbrTrx *trx, SHM *localShm)
 {
@@ -87,8 +90,14 @@ static RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm)
         ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
-    trx->ubrTx.capacity = (uint32_t)((localTrxShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN - 1);
-    ((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->tail = 0;
+    trx->ubrRx.capacity = (uint32_t)((localTrxShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN - 1);
+    rc = GetHlcDealMsgMaxCnt(trx->ubrRx.capacity, &trx->ubrRx.dealMsgMaxCnt);
+    if (rc != HLC_OK) {
+        HLC_LOG_ERROR("Get hlc deal msg max cnt.");
+        ShmLocalFree(localTrxShm);
+        ReleaseUbrTrxFromMgr(trx);
+        return rc;
+    }
     return HLC_OK;
 }
 
@@ -107,14 +116,8 @@ static RETURN_CODE ApplyAndMapRemoteShm(UbrTrx *trx, SHM *remoteTrxShm)
         ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
-    trx->ubrRx.capacity = (uint32_t)((remoteTrxShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN - 1);
-    rc = GetHlcDealMsgMaxCnt(trx->ubrRx.capacity, &trx->ubrRx.dealMsgMaxCnt);
-    if (rc != HLC_OK) {
-        HLC_LOG_ERROR("Get hlc deal msg max cnt.");
-        ShmRemoteFree(remoteTrxShm);
-        ReleaseUbrTrxFromMgr(trx);
-        return rc;
-    }
+    trx->ubrTx.capacity = (uint32_t)((remoteTrxShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN - 1);
+    ((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->tail = 0;
     return HLC_OK;
 }
 
@@ -131,13 +134,68 @@ static RETURN_CODE CheckTrxConnectParam(const char *listenerName, const char *lo
     return HLC_OK;
 }
 
-RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, UbrTrx **ubrTrxPtr)
+static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx *trx, const char *localName)
+{
+    LOCK_GUARD(g_listenerLock);
+    UbrListenerData *writePosListenQ = (UbrListenerData *)listenerQShm->addr + g_hlcConfig->nodeLocation;
+    writePosListenQ->clientData = *localTrxShm;     // 将自己的信息写到listernQ中
+    writePosListenQ->flag = UBR_MSG_CHUNK_EXIST;
+
+    uint32_t connectTimeout = g_hlcConfig->connectTimeout;
+    struct timespec startTime;
+    if (UNLIKELY(clock_gettime(CLOCK_MONOTONIC, &startTime) == -1)) {
+        HLC_LOG_ERROR("Get start time failed.errno=%d", errno);
+        ShmRemoteFree(listenerQShm);
+        return HLC_ERR;
+    }
+    while (((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED) {
+        if (HasTimedOut(&startTime, connectTimeout) != HLC_OK) {
+            HLC_LOG_ERROR("Wait for the peer to connect failed.");
+            ShmRemoteFree(listenerQShm);
+            return HLC_ERR;
+        }
+    }
+    SHM remoteTrxShm = {NULL, SHM_ALLOC_SIZE, 0, {0}, 0};
+    int result = snprintf_s(remoteTrxShm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s",
+        localName, SERVER_SHM_NAME_SUFFIX);
+    if (UNLIKELY(result < 0)) {
+        HLC_LOG_ERROR("Copy server shared memory name failed, ret=%d.", result);
+        ShmRemoteFree(listenerQShm);
+        return HLC_ERR;
+    }
+
+    RETURN_CODE rc = ApplyAndMapRemoteShm(trx, &remoteTrxShm);  // 映射对端共享内存
+    if (UNLIKELY(rc != HLC_OK)) {
+        ShmRemoteFree(listenerQShm);
+        return rc;
+    }
+    ((UbrEventQMsg *)trx->ubrRx.remoteTxEventQ.addr)->flag = UBR_STATE_CONNECTED;   // 通知对端本端已经准备好
+    ShmRemoteFree(listenerQShm);   // 解除映射listenerQ
+
+    rc = UbrAddCloseTimer(trx);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Ubr add close timer failed.");
+        ShmRemoteFree(&remoteTrxShm);
+        return rc;
+    }
+    return HLC_OK;
+}
+
+RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const uint32_t fd, UbrTrx **ubrTrxPtr)
 {
     RETURN_CODE rc = CheckTrxConnectParam(listenerName, localName);
     if (UNLIKELY(rc != HLC_OK)) {
         return rc;
     }
-    SHM listenerQShm = {NULL, SHM_ALLOC_SIZE, 0, SERVER_LISTENER_NAME, 0};    // [tmp]listenQ的名称和长度是写死的
+
+    SHM listenerQShm = {NULL, SHM_ALLOC_SIZE, 0, {0}, fd};    // 获取listenerQ共享内存name
+    int result = snprintf_s(listenerQShm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s",
+        listenerName, SERVER_LISTENER_NAME_SUFFIX);
+    if (UNLIKELY(result < 0)) {
+        HLC_LOG_ERROR("Copy listener shared memory name failed, ret=%d.", result);
+        return HLC_ERR;
+    }
+
     rc = ShmRemoteMalloc(&listenerQShm);    // 与listenerQ建立连接
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Trx apply listenerQ shared memory failed.");
@@ -150,37 +208,30 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, UbrTr
         return rc;
     }
     UbrTrx *trx = *ubrTrxPtr;
-    SHM localTrxShm = {NULL, SHM_ALLOC_SIZE, 0, CLIENT_SHM_NAME, 0};  // [tmp]client端的名称和长度是写死的
+    SHM localTrxShm = {NULL, SHM_ALLOC_SIZE, 0, {0}, fd};  // 申请本端共享内存
+    result = snprintf_s(localTrxShm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s",
+        localName, CLIENT_SHM_NAME_SUFFIX);
+    if (UNLIKELY(result < 0)) {
+        HLC_LOG_ERROR("Copy client localTrx shared memory name failed, ret=%d.", result);
+        ShmRemoteFree(&listenerQShm);
+        return HLC_ERR;
+    }
+
     rc = ApplyAndMapLocalShm(trx, &localTrxShm);    // 本端共享内存
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Trx apply or map local shared memory failed.");
         ShmRemoteFree(&listenerQShm);
         return rc;
     }
-    ((UbrListenerData *)listenerQShm.addr)->clientData = localTrxShm;     // 将自己的信息写到listernQ中
-    ((UbrListenerData *)listenerQShm.addr)->flag = UBR_MSG_CHUNK_EXIST;
-    // [tmp]等待对端改写标志，后续改为超时等待
-    while (((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED) {
-        HLC_LOG_INFO_LIMIT("Wait for the peer to be ready.");
-        usleep(10000);  // 10000us => 10ms
-    }
-    SHM remoteTrxShm = {NULL, SHM_ALLOC_SIZE, 0, SERVER_SHM_NAME, 0}; // [tmp]server端的名称和长度是写死的
-    rc = ApplyAndMapRemoteShm(trx, &remoteTrxShm);  // 映射对端共享内存
+
+    rc = UbrTrxConnectReq(&listenerQShm, &localTrxShm, trx, localName);
     if (UNLIKELY(rc != HLC_OK)) {
-        ShmRemoteFree(&listenerQShm);
-        ShmLocalFree(&localTrxShm);
-        return rc;
-    }
-    ((UbrEventQMsg *)trx->ubrRx.remoteTxEventQ.addr)->flag = UBR_STATE_CONNECTED;   // 通知对端本端已经准备好
-    ShmRemoteFree(&listenerQShm);   // 释放listenerQ
-    rc = UbrAddCloseTimer(trx);
-    if (UNLIKELY(rc != HLC_OK)) {
-        HLC_LOG_ERROR("Ubr add close timer failed.");
-        ShmRemoteFree(&remoteTrxShm);
+        HLC_LOG_ERROR("Trx connect request failed.");
         ShmLocalFree(&localTrxShm);
         ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
+
     return HLC_OK;
 }
 
@@ -266,7 +317,7 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
     }
 
     if (!eof) {
-        HLC_LOG_WARN("Trx recv failed, not found eof.");
+        HLC_LOG_DEBUG_LIMIT("Trx recv failed, not found eof.");
         return HLC_RETRY;
     }
 
@@ -346,8 +397,19 @@ void *UbrTrxCloseCallback(void *args)
         HLC_LOG_ERROR("Trx close callback failed, trx is null.");
         return NULL;
     }
-    if (((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag == UBR_STATE_CLOSED) { // 感知到对端不发了
-        ((UbrEventQMsg *)trx->ubrRx.remoteTxEventQ.addr)->flag = UBR_STATE_CLOSED;  // 告诉对端，本端不发了
+    UbrEventQMsg* localRxEventQ = (UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr;
+    if (localRxEventQ == NULL) {
+        HLC_LOG_ERROR("localRxEventQ is NULL.");
+        return NULL;
+    }
+
+    UbrEventQMsg* remoteTxEventQ = (UbrEventQMsg *)trx->ubrRx.remoteTxEventQ.addr;
+    if (remoteTxEventQ == NULL) {
+        HLC_LOG_ERROR("remoteTxEventQ is NULL.");
+        return NULL;
+    }
+    if (localRxEventQ->flag == UBR_STATE_CLOSED) { // 感知到对端不发了
+        remoteTxEventQ->flag = UBR_STATE_CLOSED;  // 告诉对端，本端不发了
         ShmRemoteFree(&trx->remoteShm);
         return NULL;
     }
