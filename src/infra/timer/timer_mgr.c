@@ -220,7 +220,7 @@ int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *arg
     }
 
     int timerFd = timerfd_create(CLOCK_MONOTONIC, 0);
-    if (UNLIKELY(timerFd >= MAX_FD || timerFd == -1)) {
+    if (UNLIKELY(timerFd >= (int)g_hlcConfig->maxSystemFd || timerFd == -1)) {
         HLC_LOG_ERROR("Failed to create timerfd=%d. errno=%d", timerFd, errno);
         return -1;
     }
@@ -299,8 +299,8 @@ void TimerModuleDestroy(void)
 
 RETURN_CODE TimerFdCtxValidate(uint32_t fd)
 {
-    if (fd >= MAX_FD) {
-        HLC_LOG_ERROR("TimerFd=%d is out of range=%d.", fd, MAX_FD);
+    if (fd >= g_hlcConfig->maxSystemFd) {
+        HLC_LOG_ERROR("TimerFd=%d is out of range=%d.", fd, g_hlcConfig->maxSystemFd);
         return HLC_ERR;
     }
     if (g_timerFdCtxMap[fd].status != 1) {

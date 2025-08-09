@@ -87,7 +87,7 @@ RETURN_CODE IsIpMaskStr(const char *ipMask)
         HLC_LOG_ERROR("ipMask length exceeds limit: %zu", ipMaskLen);
         return HLC_ERR;
     }
-    if (strncpy_s(temp, IP_MAX_SIZE, ipMask, IP_MAX_SIZE - 1) != HLC_OK) {
+    if (strncpy_s(temp, IP_MAX_SIZE, ipMask, ipMaskLen) != HLC_OK) {
         HLC_LOG_ERROR("Error copying ipMask.");
         return HLC_ERR;
     }

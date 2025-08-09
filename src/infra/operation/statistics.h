@@ -16,6 +16,7 @@
 #include "latency.h"
 #include "latency_mgr.h"
 #include "timer_mgr.h"
+#include "ubr_mgr.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -54,6 +55,7 @@ RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskTy
 RETURN_CODE HlcStatTimerCreate(const char *fileBaseName);
 RETURN_CODE HlcPrintfDelayStatInfo(FILE *delayFile);
 RETURN_CODE HlcPrintfLinkInfo(FILE *delayFile);
+RETURN_CODE IsPrintPeekTypes(int type);
 
 void *HlcPrintfDelayStatInfoCallBack(void *args);
 void *HlcPrintfLinkInfoCallBack(void *args);

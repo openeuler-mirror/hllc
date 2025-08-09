@@ -9,6 +9,7 @@
 #include "ubr_mgr.h"
 #include "timer_mgr.h"
 #include "hlc_config.h"
+#include "statistics.h"
 #include "validation_utils.h"
 #include "ubr_trx.h"
 
@@ -151,6 +152,7 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
     while (((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED) {
         if (HasTimedOut(&startTime, connectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("Wait for the peer to connect failed.");
+            writePosListenQ->flag = UBR_MSG_CHUNK_NONE;
             ShmRemoteFree(listenerQShm);
             return HLC_ERR;
         }
@@ -178,6 +180,7 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
         ShmRemoteFree(&remoteTrxShm);
         return rc;
     }
+    AddLinkInfoToMgr(listenerQShm->name, trx);
     return HLC_OK;
 }
 
@@ -372,6 +375,7 @@ RETURN_CODE UbrTrxClose(UbrTrx *trx)    // [tmp]临时方案，后续修改
     DeleteTimer((uint32_t)trx->timerFd);
     ShmLocalFree(&trx->localShm);
     ReleaseUbrTrxFromMgr(trx);
+    ReleaseLinkInfoFromMgr(trx);
     return HLC_OK;
 }
 

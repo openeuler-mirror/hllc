@@ -16,11 +16,13 @@
 #include "ubr_trx.h"
 #include "ubr_listener.h"
 #include "latency_mgr.h"
+#include "statistics.h"
 
 #define SEC_TO_MICROSEC 1000000
 
 #define MAX_IP_LENGTH 16
 #define MAX_PORT_LENGTH 6
+#define MAX_FD 1024
 
 #define MAX_ARGS 10
 #define ARGS_NUM_2 2
@@ -47,14 +49,19 @@ typedef enum {
     RTTS
 } DATA_OPERATION;
 
-CliType g_cliType = INVALID;
-UbrTrx *g_clientTrx = NULL;
-UbrTrx *g_serverTrx = NULL;
-UbrListener *g_listener = NULL;
+typedef struct {
+    int valid;
+    int type; // 0:UbrTrx 1:UbrListener
+    UbrTrx *ubrTrx;
+    UbrListener *listener;
+} UbrTrxFdMapData;
 
-static uint32_t g_listenFd = 100;
-static uint32_t g_connectFd = 101;
-static uint32_t g_acceptFd = 102;
+CliType g_cliType = INVALID;
+
+static UbrTrxFdMapData g_ubrtrxFdMap[MAX_FD];
+static uint32_t g_listenInitFd = 100;
+static uint32_t g_connectInitFd = 120;
+static uint32_t g_acceptInitFd = 140;
 
 void ExcuteConnect(int argc, char *argv[]);
 void ExcuteListen(int argc, char *argv[]);
@@ -85,13 +92,27 @@ Command g_commands[] = {
 
 int CheckIpport(char *name, char *ip, uint32_t *port)
 {
-    char *ipStr = strtok(name, ":");
+    char ipPort[MAX_IP_LENGTH];
+    if (strncpy_s(ipPort, MAX_IP_LENGTH, name, strlen(name)) != HLC_OK) {
+        HLC_LOG_ERROR("Error copying ipMask.");
+        return HLC_ERR;
+    }
+    char *ipStr = strtok(ipPort, ":");
     char *portStr = strtok(NULL, ":");
     if (IsIpv4Str(ipStr) != HLC_OK) {
         return HLC_ERR;
     }
+    if (strncmp(ipStr, g_hlcConfig->ip, strlen(ipStr)) != 0) {
+        printf("Request ip not match hlc config ip,ipStr=%s,ipconfig=%s\n", ipStr, g_hlcConfig->ip);
+        return HLC_ERR;
+    }
+    if (portStr == NULL  || strlen(portStr) == 0) {
+        printf("Invalid ip:port format.\n");
+        return HLC_ERR;
+    }
     int portNUM = atoi(portStr);
     if (portNUM < MIN_PORT || portNUM > MAX_PORT) {
+        printf("Invalid port number.\n");
         return HLC_ERR;
     }
     int ret = memcpy_s(ip, MAX_IP_LENGTH, ipStr, strlen(ipStr) + 1);
@@ -101,6 +122,92 @@ int CheckIpport(char *name, char *ip, uint32_t *port)
     }
     *port = portNUM;
     return HLC_OK;
+}
+
+static void InitUbrTrxFdMap()
+{
+    for (int i = 0; i < MAX_FD; ++i) {
+        g_ubrtrxFdMap[i].valid = 0;
+        g_ubrtrxFdMap[i].type = -1;
+        g_ubrtrxFdMap[i].ubrTrx = NULL;
+        g_ubrtrxFdMap[i].listener = NULL;
+    }
+}
+
+static int AddUbrTrxFdToMap(UbrTrx* ubrTrx, UbrListener* listener, const int initFd, const int type)
+{
+    if (ubrTrx == NULL && listener == NULL) {
+        return -1;
+    }
+    for (int i = initFd; i < MAX_FD; ++i) {
+        if (g_ubrtrxFdMap[i].valid == 0) {
+            if (type == 0) {
+                g_ubrtrxFdMap[i].valid = 1;
+                g_ubrtrxFdMap[i].type = 0;
+                g_ubrtrxFdMap[i].ubrTrx = ubrTrx;
+            } else if (type == 1) {
+                g_ubrtrxFdMap[i].valid = 1;
+                g_ubrtrxFdMap[i].type = 1;
+                g_ubrtrxFdMap[i].listener = listener;
+            }
+            return i;
+        }
+    }
+    printf("ubrtrx fd map is full.\n");
+    return -1;
+}
+
+static UbrTrxFdMapData* GetUbrDataTrxByFd(int sockfd)
+{
+    if (sockfd < 0 || sockfd >= MAX_FD) {
+        printf("Invalid fd.\n");
+        return NULL;
+    }
+    
+    if (g_ubrtrxFdMap[sockfd].valid == 1) {
+        return &g_ubrtrxFdMap[sockfd];
+    }
+    printf("Can not find ubr data by fd.\n");
+    return NULL;
+}
+
+static int RemoveUbrTrxFdMap(int sockfd)
+{
+    if (sockfd < 0 || sockfd >= MAX_FD) {
+        printf("Invalid fd.\n");
+        return -1;
+    }
+
+    if (g_ubrtrxFdMap[sockfd].valid == 1) {
+        if (g_ubrtrxFdMap[sockfd].type == 0) {
+            g_ubrtrxFdMap[sockfd].ubrTrx = NULL;
+        } else if (g_ubrtrxFdMap[sockfd].type == 1) {
+            g_ubrtrxFdMap[sockfd].listener = NULL;
+        }
+        g_ubrtrxFdMap[sockfd].valid = 0;
+        g_ubrtrxFdMap[sockfd].type = -1;
+        return 0;
+    }
+    printf("Can not find ubrtrx by fd.\n");
+    return -1;
+}
+
+static void PrintfConnectDelay(uint32_t fd)
+{
+    if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, UBR_CONNECT_LATENCY, fd) != HLC_OK) {
+        HLC_LOG_WARN("Print connect UBR_CONNECT_LATENCY delay info failed.\n");
+        return;
+    }
+
+    if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, SHM_LOCAL_MALLOC_LATENCY, fd) != HLC_OK) {
+        HLC_LOG_WARN("Print connect SHM_LOCAL_MALLOC_LATENCY delay info failed.\n");
+        return;
+    }
+
+    if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, SHM_REMOTE_MALLOC_LATENCY, fd) != HLC_OK) {
+        HLC_LOG_WARN("Print connect SHM_REMOTE_MALLOC_LATENCY delay info failed.\n");
+    }
+    return;
 }
 
 void ExcuteConnect(int argc, char *argv[])
@@ -124,11 +231,17 @@ void ExcuteConnect(int argc, char *argv[])
         printf("Init fdstat 0 failed.\n");
         // 不退出
     }
-
-    RETURN_CODE rc = UbrTrxConnect("listenerName", "localName", 0, &g_clientTrx);
+    UbrTrx *clientTrx = NULL;
+    uint64_t connectStart = LatencyStart();
+    RETURN_CODE rc = UbrTrxConnect(argv[2], argv[1], 0, &clientTrx);
+    LatencyEnd(0, UBR_CONNECT_LATENCY, connectStart);
     if (rc == HLC_OK) {
+        PrintfConnectDelay(0);
         printf("Connect to server [%s:%d] success.\n", serverIp, serverPort);
-        printf("Client fd: %d\n", g_connectFd);
+        int connectFd = AddUbrTrxFdToMap(clientTrx, NULL, g_connectInitFd, 0);
+        printf("Client fd: %d\n", connectFd);
+    } else if (rc == SHM_ERR_EXIST) {
+        printf("Connect %s exist.\n", argv[1]);
     } else {
         printf("Connect to server [%s:%d] failed.\n", serverIp, serverPort);
     }
@@ -154,10 +267,12 @@ void ExcuteListen(int argc, char *argv[])
         // 不退出
     }
 
-    g_listener = UbrListenerCreate("listenerName", 0);
-    if (g_listener != NULL) {
+    UbrListener* listener = NULL;
+    listener = UbrListenerCreate(argv[1], 0);
+    if (listener != NULL) {
         printf("Create listener success.\n");
-        printf("Listen fd: %d\n", g_listenFd);
+        int listenFd = AddUbrTrxFdToMap(NULL, listener, g_listenInitFd, 1);
+        printf("Listen fd: %d\n", listenFd);
     } else {
         printf("Create listener failed.\n");
     }
@@ -170,47 +285,29 @@ void ExcuteAccept(int argc, char *argv[])
         return;
     }
     int listenFd = atoi(argv[1]);
-    if (listenFd != g_listenFd) {
-        printf("Error listen fd.\n");
+    UbrTrxFdMapData* ubrData = GetUbrDataTrxByFd(listenFd);
+    if (ubrData == NULL) {
+        printf("Error fd: %d.\n", listenFd);
         return;
     }
-
+    UbrListener* listener = ubrData->listener;
     RETURN_CODE initFdRc = InitFdStats(0);
     if (initFdRc != HLC_OK) {
         printf("Init fdstat 0 failed.\n");
         // 不退出
     }
 
+    UbrTrx *serverTrx = NULL;
     RETURN_CODE rc = HLC_RETRY;
-    while ((rc = UbrListenerAccept(g_listener, 0, &g_serverTrx)) == HLC_RETRY) {};
+    while ((rc = UbrListenerAccept(listener, 0, &serverTrx)) == HLC_RETRY) {};
     if (rc == HLC_OK) {
         printf("Listener accept success.\n");
-        printf("Server fd: %d\n", g_acceptFd);
+        int acceptFd = AddUbrTrxFdToMap(serverTrx, NULL, g_acceptInitFd, 0);
+        printf("Server fd: %d\n", acceptFd);
+    } else if (rc == SHM_ERR_EXIST) {
+        printf("Listener accept shm exist.\n");
     } else {
         printf("Listener accept failed.\n");
-    }
-}
-
-static void *GetTrxByFd(int fd)
-{
-    if (fd == g_connectFd) {
-        return g_clientTrx;
-    } else if (fd == g_acceptFd) {
-        return g_serverTrx;
-    } else if (fd == g_listenFd) {
-        return g_listener;
-    }
-    return NULL;
-}
-
-static void ResetTrxByFd(int fd)
-{
-    if (fd == g_connectFd) {
-        g_clientTrx = NULL;
-    } else if (fd == g_acceptFd) {
-        g_serverTrx = NULL;
-    } else if (fd == g_listenFd) {
-        g_listener = NULL;
     }
 }
 
@@ -221,19 +318,22 @@ void ExcuteClose(int argc, char *argv[])
         return;
     }
     int fd = atoi(argv[1]);
-    void *trx = GetTrxByFd(fd);
-    if (trx == NULL) {
-        printf("Error fd.\n");
+
+    UbrTrxFdMapData* ubrData = GetUbrDataTrxByFd(fd);
+    if (ubrData == NULL) {
+        printf("Error fd: %d.\n", fd);
         return;
     }
-    int ret = HLC_OK;
-    if (fd == g_listenFd) {
-        ret = UbrListenerDestroy((UbrListener*)trx);
+    void *trx = NULL;
+    if (ubrData->type == 0) {
+        UbrTrx* trx = ubrData->ubrTrx;
+        UbrTrxClose(trx);
     } else {
-        ret = UbrTrxClose((UbrTrx*)trx);
+        UbrListener* listener = ubrData->listener;
+        UbrListenerDestroy(listener);
     }
-    ResetTrxByFd(fd);
-    if (ret == HLC_OK) {
+
+    if (RemoveUbrTrxFdMap(fd) == 0) {
         printf("Close fd success.\n");
     } else {
         printf("Close fd failed.\n");
@@ -489,7 +589,12 @@ void *ExcuteDataExchange(void *p)
     if (operation == SEND || operation == RECV) {
         FREE_PTR(param);
     }
-    UbrTrx *trx = GetTrxByFd(fd);
+    UbrTrxFdMapData* ubrData = GetUbrDataTrxByFd(fd);
+    if (ubrData == NULL) {
+        printf("Error fd: %d.\n", fd);
+        return NULL;
+    }
+    UbrTrx *trx = ubrData->ubrTrx;
     if (trx == NULL) {
         printf("Error fd: %d.\n", fd);
         return NULL;

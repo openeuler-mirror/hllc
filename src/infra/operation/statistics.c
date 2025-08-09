@@ -9,6 +9,15 @@ pthread_mutex_t g_fileWriteMutex = PTHREAD_MUTEX_INITIALIZER;
 int g_delayFd = 0;
 int g_linkFd = 0;
 
+static const int PRINT_TYPES[] = {
+    UBR_CONNECT_LATENCY,
+    UBR_CLOSE_LATENCY,
+    SHM_LOCAL_MALLOC_LATENCY,
+    SHM_LOCAL_FREE_LATENCY,
+    SHM_REMOTE_MALLOC_LATENCY,
+    SHM_REMOTE_FREE_LATENCY
+};
+
 STATIC RETURN_CODE HlcStatPathCreate(void)
 {
     struct stat st;
@@ -130,6 +139,15 @@ STATIC RETURN_CODE OpenAndLockFile(const char *fileBaseName, FILE **filePtr, uin
     return HLC_OK;
 }
 
+RETURN_CODE IsPrintPeekTypes(int type)
+{
+    for (size_t i = 0; i < sizeof(PRINT_TYPES) / sizeof(PRINT_TYPES[0]); ++i) {
+        if (type == PRINT_TYPES[i]) {
+            return HLC_OK;
+        }
+    }
+    return HLC_ERR;
+}
 
 RETURN_CODE HlcPrintfDelayStatInfo(FILE *delayFile)
 {
@@ -145,7 +163,7 @@ RETURN_CODE HlcPrintfDelayStatInfo(FILE *delayFile)
     }
 
     for (LatencyTaskType type = 0; type < LATENCY_TASK_TYPE_NUM; type++) {
-        if (type == UBR_CONNECT_LATENCY || type == UBR_CLOSE_LATENCY) {
+        if (IsPrintPeekTypes(type) == HLC_OK) {
             continue;
         }
         for (uint32_t fd = 0; fd < g_hlcConfig->maxSystemFd; fd++) {
@@ -212,10 +230,27 @@ RETURN_CODE HlcPrintfLinkInfo(FILE *linkFile)
         HLC_LOG_ERROR("Failed to get time string");
         return HLC_ERR;
     }
-    
-    if (fprintf(linkFile, "[%s][HLC]%s\n", timeStr, "linkInfo") < 0) {
+    if (g_linkInfoMgr.linkNum == 0) {
+        return HLC_OK;
+    }
+    if (fprintf(linkFile, "[%s][HLC]current link total num =%d\n", timeStr, g_linkInfoMgr.linkNum) < 0) {
         HLC_LOG_ERROR("Failed to write to link file");
         return HLC_ERR;
+    }
+
+    if (g_linkInfoMgr.linkMgrUnitStatus == NULL) {
+        HLC_LOG_ERROR("linkMgrUnitStatus is null");
+        return HLC_ERR;
+    }
+
+    for (uint32_t i = 0; i < g_hlcConfig->ubrMaxManagedNum; i++) {
+        if (g_linkInfoMgr.linkMgrUnitStatus[i] == UBR_MGR_UNIT_USED) {
+            if (fprintf(linkFile, "[%s][HLC]Connect ip address=%s, Accept listener ip address=%s\n",
+                timeStr, g_linkInfoMgr.allLinkInfo[i].connectName, g_linkInfoMgr.allLinkInfo[i].listenerName) < 0) {
+                HLC_LOG_ERROR("Failed to write to link file");
+                return HLC_ERR;
+            }
+        }
     }
 
     return HLC_OK;
@@ -340,7 +375,7 @@ RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskTy
         return HLC_OK;
     }
 
-    if (type != UBR_CONNECT_LATENCY && type != UBR_CLOSE_LATENCY) {
+    if (IsPrintPeekTypes(type) != HLC_OK) {
         HLC_LOG_ERROR("Printf type error");
         return HLC_ERR;
     }
