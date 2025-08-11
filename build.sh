@@ -164,10 +164,10 @@ do_ut() {
     lcov --remove hlc.info "*/gtest/*" -o hlc.info --rc lcov_branch_coverage=1
     lcov --remove hlc.info "*/cjson/*" -o hlc.info --rc lcov_branch_coverage=1
     genhtml --branch-coverage -o result hlc.info --show-details
+    mv test_detail.xml result/
 }
 
 if [ "$type" == "ut" ] ; then
-    mkdir -p /opt/hlc/conf/
     do_ut
 else
     do_build
