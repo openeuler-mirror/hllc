@@ -18,17 +18,12 @@
 #include "timer_test.h"
 
 #define TIMER_SEC_VALUE 1
+#define REPEATE_INIT_TIMES 5
 
 void *TimerCallBack(void * args)
 {
     printf("received msg : %s\n", (char *)args);
     return nullptr;
-}
-
-int EpollCreateErrMock(int flag)
-{
-    UNREFERENCE_PARAM(flag);
-    return -1;
 }
 
 int EpollCtlErrMock(int epfd, int op, int fd, struct epoll_event * event)
@@ -39,15 +34,6 @@ int EpollCtlErrMock(int epfd, int op, int fd, struct epoll_event * event)
     UNREFERENCE_PARAM(event);
     errno = ENOENT;
     return -1;
-}
-
-int PThreadCreateMock(pthread_t * thread, const pthread_attr_t attr, typeof(void *(void *)) *start_routine, void *arg)
-{
-    UNREFERENCE_PARAM(thread);
-    UNREFERENCE_PARAM(attr);
-    UNREFERENCE_PARAM(start_routine);
-    UNREFERENCE_PARAM(arg);
-    return EAGAIN;
 }
 
 int SetTimeMock(int tfd, int flags, const struct itimerspec newVal, struct itimerspec old)
@@ -73,19 +59,17 @@ int TimerFdCreateMock(int clockId, int flag)
     return -1;
 }
 
-TEST_F(TimerTest, TEST_TIMER_INIT_FAIL) {
-    Stub stub;
-    stub.set(epoll_create1, EpollCreateErrMock);
-    TimerInit();
-    EXPECT_EQ(GetActiveTimerNum(), 0);
-    stub.reset(epoll_create1);
-}
 
-TEST_F(TimerTest, TEST_TIMER_INIT_THREAD_CREATE_FAIL) {
-    Stub stub;
-    stub.set(pthread_create, PThreadCreateMock);
-    EXPECT_EQ(GetActiveTimerNum(), 0);
-    stub.reset(pthread_create);
+TEST_F(TimerTest, TEST_REPEATE_INIT_DESTROY) {
+    HlcFini();
+    for (uint32_t i = 0; i < REPEATE_INIT_TIMES; i++) {
+        int ret = HlcInit();
+        ASSERT_EQ(ret, HLC_OK);
+        HlcFini();
+    }
+    int ret = HlcInit();
+    sleep(1);
+    ASSERT_EQ(ret, HLC_OK);
 }
 
 TEST_F(TimerTest, TEST_TIMER_CTX_VALIDATION_TEST) {

@@ -14,7 +14,7 @@
 extern "C"{
 #endif
 #define MAX_TIMER 1024
-
+#define TIMER_EPOLL_WAIT_TIMEOUT 1000
 typedef struct {
     void *(*cb)(void*);
     void *args;
