@@ -49,6 +49,9 @@ static RETURN_CODE StartTimeEpoll(void)
     ret = pthread_create(&g_epollExecuteThread, &attr, TimerEpoll, NULL);
     if (UNLIKELY(ret != 0)) {
         HLC_LOG_ERROR("Failed to create thread err=%d", ret);
+        if (ret == EINVAL) {
+            HLC_LOG_ERROR("Wrong Attribute when create thread. CPU Affinity: %d", g_hlcConfig->timerCpuCore);
+        }
         pthread_attr_destroy(&attr);
         return HLC_ERR;
     }
@@ -98,6 +101,9 @@ static RETURN_CODE ExecuteCallback(int32_t timerFd)
     if (err != 0) {
         pthread_attr_destroy(&attr);
         HLC_LOG_ERROR("Failed to create thread while executing callback due to errno=%d.", err);
+        if (err == EINVAL) {
+            HLC_LOG_ERROR("Wrong Attribute when create thread. CPU Affinity: %d", g_hlcConfig->timerCpuCore);
+        }
         return HLC_ERR;
     }
     pthread_attr_destroy(&attr);
