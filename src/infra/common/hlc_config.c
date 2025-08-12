@@ -35,7 +35,7 @@ static RETURN_CODE ValidateConfig(const char *key)
         return HLC_ERR;
     }
     if (strcmp(key, "disconnect_timeout") == 0 && g_hlcConfig->eventQTimerInterval >= g_hlcConfig->disconnectTimeout) {
-        HLC_LOG_ERROR("event_queue_timer_interval less than or equal disconnect_timeout");
+        HLC_LOG_ERROR("event_queue_timer_interval should less than disconnect_timeout");
         return HLC_ERR;
     }
     return HLC_OK;
