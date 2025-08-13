@@ -3,15 +3,84 @@
  */
 
 #include <stdio.h>
+#include <syslog.h>
+#include <sys/stat.h>
+#include <stdarg.h>
 #include "gtest/gtest.h"
 #include "common.h"
 #include "hlc.h"
-#include "log.h"
 #include "stub.h"
+
+FILE *g_testLogFile = NULL;
+
+static int CreateHlcLogPath(const char * hlcLogPath)
+{
+    if (hlcLogPath == NULL) {
+        printf("Hlc test log path is null.\n");
+        return HLC_ERR;
+    }
+ 
+    struct stat st;
+    if (stat(hlcLogPath, &st) == 0 && S_ISDIR(st.st_mode)) {  // 目录已存在
+        return HLC_OK;
+    }
+ 
+    int ret = mkdir(hlcLogPath, 0755);
+    if (ret != 0) {
+        printf("Create hlc test log directory failed, errno=%d.\n", errno);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static int HlcTestLogInit(void)
+{
+    int ret = CreateHlcLogPath("./hlc");
+    if (ret != HLC_OK) {
+        printf("Hlc create log path failed.\n");
+        return HLC_ERR;
+    }
+    g_testLogFile = fopen("hlc/hlc_test.log", "a");
+    if (g_testLogFile == NULL) {
+        printf("Hlc test log open failed.\n");
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static void HlcTestLogFini(void)
+{
+    if (fclose(g_testLogFile) == EOF) {
+        printf("Hlc test log close failed.\n");
+    }
+    g_testLogFile = NULL;
+}
+
+void syslog_stub(int __pri, const char *__fmt, ...)
+{
+    char buffer[2048];
+    va_list args;
+    va_start(args, __fmt);
+    vsnprintf(buffer, sizeof(buffer), __fmt, args);
+    va_end(args);
+    fprintf(g_testLogFile, "%s\n", buffer);
+    fflush(g_testLogFile);
+    va_end(args);
+}
 
 int main(int argc, char *argv[])
 {
+    int ret = HlcTestLogInit();
+    if (ret != HLC_OK) {
+        printf("Hlc test log init.\n");
+        return ret;
+    }
+    Stub stub;
+    stub.set(syslog, syslog_stub);
     testing::InitGoogleTest(&argc, argv);
-    return RUN_ALL_TESTS();
+    ret = RUN_ALL_TESTS();
+    stub.reset(syslog);
+    HlcTestLogFini();
+    return ret;
 }
 

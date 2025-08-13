@@ -37,16 +37,6 @@ mkdir -p ${gtest_dir}
 mkdir -p ${zlog_dir}
 mkdir -p ${cjson_dir}
 
-make_zlog() {
-    if [[ ! -e "${zlog_dir}/include" ]]; then
-        cd ${zlog_dir}/zlog-1.2.18
-        make -j $(nproc)
-        unset LIBRARY_PATH
-        make PREFIX=${zlog_dir} install
-        cd -
-    fi
-}
-
 make_gtest() {
     if [[ ! -e "${gtest_dir}/usr" ]]; then
         make gtest -j $(nproc)
@@ -63,7 +53,6 @@ make_securec() {
 }
 
 make_env() {
-    make_zlog
     make_securec
     if [ "$1" == "ut" ] ; then
         make_gtest

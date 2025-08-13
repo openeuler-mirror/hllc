@@ -1,26 +1,3 @@
-function(download_zlog)
-    set(ZLOG_DOWNLOAD_DIR ${PROJECT_SOURCE_PATH}/third_party/zlog)
-    set(ZLOG_URL https://cmc.cloudartifact.szv.dragon.tools.huawei.com/artifactory/opensource_general/zlog/1.2.18/package/zlog-1.2.18.tar.gz)
-    execute_process(COMMAND wget -q --no-check-certificate
-                    -O "${ZLOG_DOWNLOAD_DIR}/zlog.tar.gz"
-                    ${ZLOG_URL}
-                    RESULT_VARIABLE retcode)
-    if(NOT retcode EQUAL 0)
-        message(FATAL_ERROR "Failed to download zlog, code:${retcode}")
-    endif()
-
-    execute_process(COMMAND tar -zxvf "${ZLOG_DOWNLOAD_DIR}/zlog.tar.gz"
-                    WORKING_DIRECTORY ${ZLOG_DOWNLOAD_DIR}
-                    RESULT_VARIABLE retcode)
-    if(NOT retcode EQUAL 0)
-        message(FATAL_ERROR "Failed to extract zlog, code:${retcode}")
-    endif()
-endfunction()
-
-if(NOT EXISTS ${PROJECT_SOURCE_PATH}/third_party/zlog/zlog.tar.gz)
-    download_zlog()
-endif()
-
 function(download_securec)
     set(SECUREC_DOWNLOAD_DIR ${PROJECT_SOURCE_PATH}/third_party/)
     set(SECUREC_URL https://codehub-dg-y.huawei.com/hwsecurec_group/huawei_secure_c.git)
@@ -89,15 +66,12 @@ endforeach()
 list(REMOVE_DUPLICATES HEADER_DIRS)
 
 # 添加头文件路径到 include_directories
-include_directories(${HEADER_DIRS}
-    ${PROJECT_SOURCE_PATH}/third_party/zlog/include/
-)
+include_directories(${HEADER_DIRS})
 
 # 添加共享库
 add_library(hlc SHARED ${src} ${third_party})
 
 target_link_directories(hlc PRIVATE
-    ${PROJECT_SOURCE_PATH}/third_party/zlog/lib
     ${RACK_MEM_STUB_LIB_PATH}
     ${PROJECT_SOURCE_PATH}/third_party/securec/lib
 )
@@ -105,7 +79,6 @@ target_link_directories(hlc PRIVATE
 target_link_libraries(hlc PRIVATE
     ${COMMON_LIBS}
     -ldl
-    libzlog.a
     libsecurec.so
 )
 

@@ -21,8 +21,8 @@ static RETURN_CODE ValidateLogLevel(const char *key, const void *value, const in
     UNREFERENCE_PARAM(minValue);
     UNREFERENCE_PARAM(maxValue);
     int logLevel = *(const int*)value;
-    if (logLevel < HLC_LOG_DEBUG_LEVEL || logLevel > HLC_LOG_ERROR_LEVEL) {
-        HLC_LOG_ERROR("Config item %s error, check log level %d to %d", key, HLC_LOG_DEBUG_LEVEL, HLC_LOG_ERROR_LEVEL);
+    if (logLevel < HLC_LOG_INFO_LEVEL || logLevel > HLC_LOG_ERROR_LEVEL) {
+        HLC_LOG_ERROR("Config item %s error, check log level %d to %d", key, HLC_LOG_INFO_LEVEL, HLC_LOG_ERROR_LEVEL);
         return HLC_ERR;
     }
     return HLC_OK;

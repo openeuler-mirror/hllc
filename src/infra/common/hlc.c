@@ -36,7 +36,7 @@ HLC_INIT_LEVEL g_hlcInitLevel = HLC_INIT_NONE;
 int HlcInit(void)
 {
     if (g_hlcInitLevel >= HLC_INIT_ALL) {
-        HLC_SYS_LOG_INFO("Hlc has been inited.");
+        HLC_LOG_INFO("Hlc has been inited.");
         return HLC_OK;
     }
 
@@ -46,7 +46,7 @@ int HlcInit(void)
         if (initRet == HLC_OK) {
             continue;
         }
-        HLC_SYS_LOG_ERROR("[%s] %s init fail, step : %d, Errcode : %d.",
+        HLC_LOG_ERROR("[%s] %s init fail, step : %d, Errcode : %d.",
             __func__, g_hlcFunc[step].stepName, step, initRet);
         // 防止rollback初始化为超大值
         if (step == 0) {
@@ -59,11 +59,10 @@ int HlcInit(void)
                 continue;
             }
             fini();
-            HLC_SYS_LOG_ERROR("[%s] %s Rollback  %d done.", __func__, g_hlcFunc[rollback].stepName, rollback);
+            HLC_LOG_ERROR("[%s] %s Rollback  %d done.", __func__, g_hlcFunc[rollback].stepName, rollback);
         }
         return HLC_ERR;
     }
-    HLC_LOG_DEBUG("This is a debug log for test.");
     HLC_LOG_INFO("This is a info log for test.");
     HLC_LOG_WARN("This is a warn log for test.");
     HLC_LOG_ERROR("This is a error log for test.");
@@ -73,7 +72,7 @@ int HlcInit(void)
 void HlcFini(void)
 {
     if (g_hlcInitLevel <= HLC_INIT_NONE) {
-        HLC_SYS_LOG_INFO("Hlc has been de-inited.");
+        HLC_LOG_INFO("Hlc has been de-inited.");
         return;
     }
 
@@ -84,7 +83,7 @@ void HlcFini(void)
             continue;
         }
         fini();
-        HLC_SYS_LOG_ERROR("[%s] %s Fini  %d done.", __func__, g_hlcFunc[step].stepName, step);
+        HLC_LOG_ERROR("[%s] %s Fini  %d done.", __func__, g_hlcFunc[step].stepName, step);
     }
 
     g_hlcInitLevel = HLC_INIT_NONE;
