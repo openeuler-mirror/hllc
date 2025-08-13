@@ -59,7 +59,6 @@ list(REMOVE_DUPLICATES HEADER_DIRS)
 # 添加头文件路径到 include_directories
 include_directories(${HEADER_DIRS}
     ${PROJECT_SOURCE_PATH}/third_party/gtest/usr/local/include/
-    ${PROJECT_SOURCE_PATH}/third_party/zlog/include/
     ${PROJECT_SOURCE_PATH}/third_party/cjson/cJSON-1.7.18
     ${PROJECT_SOURCE_PATH}/third_party/securec/include/
 )

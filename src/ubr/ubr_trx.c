@@ -256,7 +256,6 @@ int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
         (tail - trx->ubrTx.writePos);
     uint32_t needMsgChunkNum = CalcUbrMsgChunkCnt(bufLen);
     if (remainChunkNum < needMsgChunkNum) {
-        HLC_LOG_WARN("Trx send failed, not enough space.");
         return HLC_RETRY;
     }
     UbrMsgFormat msg = {{{0}}, {0}};
@@ -320,7 +319,6 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
     }
 
     if (!eof) {
-        HLC_LOG_DEBUG_LIMIT("Trx recv failed, not found eof.");
         return HLC_RETRY;
     }
 
@@ -328,7 +326,6 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
     uint32_t remainBufLen = bufLen;
     while (trx->ubrRx.readPos != readPosEnd) {
         if (remainBufLen == 0) {
-            HLC_LOG_INFO("Trx recv end, not enough space.");
             return (int)totalRecvLen;
         }
         uint8_t chunkMsgLen = dataMsg[trx->ubrRx.readPos].header[UBR_MSG_LEN_INDEX];
