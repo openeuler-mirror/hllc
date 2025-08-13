@@ -31,6 +31,18 @@ typedef struct TagUbrMgr {
     UbrMgrUnitStatus *listenerMgrUnitStatus;
 } UbrMgr;
 
+typedef struct TagUbrLinkInfo {
+    char connectName[SHM_MAX_NAME_BUFF_LEN];
+    char listenerName[SHM_MAX_NAME_BUFF_LEN];
+} UbrLinkInfo;
+
+typedef struct TagUbrLinkInfoMgr {
+    uint32_t linkNum;
+    UbrLinkInfo* allLinkInfo;
+    UbrMgrUnitStatus *linkMgrUnitStatus;
+} UbrLinkInfoMgr;
+
+extern UbrLinkInfoMgr g_linkInfoMgr;
  /**
   * @description: 获取recv最大处理的数据块后，更新tail
   * @param capacity [in] trx的dataQ总容量
@@ -79,7 +91,10 @@ RETURN_CODE AcquireUbrListenerFromMgr(UbrListener **listener);
  */
 RETURN_CODE ReleaseUbrListenerFromMgr(UbrListener *listener);
 
-
+void LinkInfoInit(void);
+void LinkInfoFini(void);
+void AddLinkInfoToMgr(char* listenerName, UbrTrx *trx);
+void ReleaseLinkInfoFromMgr(UbrTrx* trx);
 #ifdef __cplusplus
 }
 #endif

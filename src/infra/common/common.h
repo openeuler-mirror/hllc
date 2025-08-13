@@ -13,8 +13,6 @@
 #define UNREFERENCE_PARAM(x) ((void)(x))
 #endif
 
-#define MAX_FD 1024
-
 #define FREE_PTR(ptr) \
     do {              \
         if ((ptr) != NULL) { \

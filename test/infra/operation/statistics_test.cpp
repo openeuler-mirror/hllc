@@ -178,7 +178,9 @@ TEST_F(StatisticsTest, PRINTF_FAIL) {
 
     stub.set(fprintf, FprintfMock);
     EXPECT_EQ(HlcPrintfDelayStatInfo(filePtr), HLC_ERR);
+    g_linkInfoMgr.linkNum = 1;
     EXPECT_EQ(HlcPrintfLinkInfo(filePtr), HLC_ERR);
+    g_linkInfoMgr.linkNum = 0;
     stub.reset(fprintf);
 }
 

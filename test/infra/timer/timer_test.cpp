@@ -73,7 +73,7 @@ TEST_F(TimerTest, TEST_REPEATE_INIT_DESTROY) {
 }
 
 TEST_F(TimerTest, TEST_TIMER_CTX_VALIDATION_TEST) {
-    EXPECT_EQ(TimerFdCtxValidate(MAX_FD + 1), HLC_ERR);
+    EXPECT_EQ(TimerFdCtxValidate(g_hlcConfig->maxSystemFd + 1), HLC_ERR);
     EXPECT_EQ(TimerFdCtxValidate(0), HLC_ERR);
 }
 

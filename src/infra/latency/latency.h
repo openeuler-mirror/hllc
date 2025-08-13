@@ -42,10 +42,10 @@ static const LatencyTaskTypeAttr LATENCY_TYPE_ATTR[] = {
     {"UBR_CONNECT_LATENCY", 1},
     {"UBR_CLOSE_LATENCY", 1},
     {"UBR_RTT_LATENCY", 0},
-    {"SHM_LOCAL_MALLOC_LATENCY", 0},
-    {"SHM_LOCAL_FREE_LATENCY", 0},
-    {"SHM_REMOTE_MALLOC_LATENCY", 0},
-    {"SHM_REMOTE_FREE_LATENCY", 0},
+    {"SHM_LOCAL_MALLOC_LATENCY", 1},
+    {"SHM_LOCAL_FREE_LATENCY", 1},
+    {"SHM_REMOTE_MALLOC_LATENCY", 1},
+    {"SHM_REMOTE_FREE_LATENCY", 1},
 };
 
 typedef struct {

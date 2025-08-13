@@ -9,6 +9,7 @@
 
 #include "gtest/gtest.h"
 #include "statistics.h"
+#include "ubr_mgr.h"
 #include "hlc.h"
 #include "stub.h"
 

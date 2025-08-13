@@ -160,22 +160,23 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
         return rc;
     }
 
-    if (UNLIKELY(AcquireUbrTrxFromMgr(ubrTrxPtr) != HLC_OK)) {
+    if ((rc = UNLIKELY(AcquireUbrTrxFromMgr(ubrTrxPtr)) != HLC_OK)) {
         HLC_LOG_ERROR("Acquire ubrtrx failed.");
         ShmLocalFree(&localTrxShm);
         ShmRemoteFree(&remoteTrxShm);
         return rc;
     }
     UbrTrx *trx = *ubrTrxPtr;
-    rc = UbrServerTrxInit(trx, &localTrxShm, &remoteTrxShm);
-    if (UNLIKELY(rc != HLC_OK)) {
+    if (UNLIKELY((rc = UbrServerTrxInit(trx, &localTrxShm, &remoteTrxShm)) != HLC_OK)) {
         HLC_LOG_ERROR("Server trx init failed.");
         ShmLocalFree(&localTrxShm);
         ShmRemoteFree(&remoteTrxShm);
         ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
+
     HLC_LOG_INFO("Server listener accpet a request.");
+    AddLinkInfoToMgr(listener->listenerShm.name, trx);
     return HLC_OK;
 }
 

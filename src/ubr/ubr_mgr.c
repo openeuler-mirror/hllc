@@ -4,6 +4,7 @@
 
 #include <stdlib.h>
 #include <pthread.h>
+#include <errno.h>
 #include "securec.h"
 #include "common.h"
 #include "log.h"
@@ -12,11 +13,13 @@
 #include "ubr_mgr.h"
 
 UbrMgr g_ubrMgr;
+UbrLinkInfoMgr g_linkInfoMgr;
 uint64_t g_ubrTrxNum = 0;
 uint64_t g_ubrListenerNum = 0;
 
 pthread_mutex_t g_ubrTrxMgrMtx = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t g_ubrListenerMgrMtx = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t g_linkInfoMgrMtx = PTHREAD_MUTEX_INITIALIZER;
 
 RETURN_CODE GetHlcDealMsgMaxCnt(const uint32_t capacity, uint32_t *dealMsgMaxCnt)
 {
@@ -100,6 +103,7 @@ RETURN_CODE UbrMgrInit(void)
         UbrMgrFini();
         return HLC_ERR;
     }
+    LinkInfoInit();
     return HLC_OK;
 }
 
@@ -119,6 +123,7 @@ void UbrMgrFini(void)
     g_ubrMgr.trxCap = 0;
     g_ubrMgr.listenerNum = 0;
     g_ubrMgr.listenerCap = 0;
+    LinkInfoFini();
 }
 
 RETURN_CODE AcquireUbrTrxFromMgr(UbrTrx **trx)
@@ -250,4 +255,101 @@ RETURN_CODE ReleaseUbrListenerFromMgr(UbrListener *listener)
     g_ubrMgr.listenerMgrUnitStatus[idx] = UBR_MGR_UNIT_FREE;
     --g_ubrMgr.listenerNum;
     return HLC_OK;
+}
+
+void LinkInfoInit(void)
+{
+    if (g_hlcConfig == NULL) {
+        HLC_LOG_INFO("g_hlcConfig is NULL");
+        return;
+    }
+
+    size_t linkInfoMgrSize = g_hlcConfig->ubrMaxManagedNum * sizeof(UbrLinkInfo);
+    g_linkInfoMgr.allLinkInfo = (UbrLinkInfo*) malloc(linkInfoMgrSize);
+    if (g_linkInfoMgr.allLinkInfo == NULL) {
+        HLC_LOG_INFO("allLinkInfo is NULL");
+        LinkInfoFini();
+        return;
+    }
+
+    g_linkInfoMgr.linkMgrUnitStatus = (UbrMgrUnitStatus*) malloc(linkInfoMgrSize);
+    if (g_linkInfoMgr.linkMgrUnitStatus == NULL) {
+        HLC_LOG_INFO("allLinkInfo is NULL");
+        LinkInfoFini();
+        return;
+    }
+
+    errno_t ret = memset_s(g_linkInfoMgr.allLinkInfo, linkInfoMgrSize, 0, linkInfoMgrSize);
+    if (UNLIKELY(ret != 0)) {
+        HLC_LOG_INFO("LinkInfo manager memset failed, ret=%d.", ret);
+        LinkInfoFini();
+        return;
+    }
+
+    ret = memset_s(g_linkInfoMgr.linkMgrUnitStatus, linkInfoMgrSize, 0, linkInfoMgrSize);
+    if (UNLIKELY(ret != 0)) {
+        HLC_LOG_INFO("LinkInfo manager memset failed, ret=%d.", ret);
+        LinkInfoFini();
+        return;
+    }
+}
+
+void LinkInfoFini(void)
+{
+    if (g_linkInfoMgr.linkMgrUnitStatus == NULL || g_linkInfoMgr.allLinkInfo == NULL) {
+        HLC_LOG_INFO("LinkInfo is NULL");
+        return;
+    }
+    {
+        LOCK_GUARD(g_linkInfoMgrMtx);
+        FREE_PTR(g_linkInfoMgr.allLinkInfo);
+        FREE_PTR(g_linkInfoMgr.linkMgrUnitStatus);
+    }
+
+    g_linkInfoMgr.linkNum = 0;
+}
+
+void AddLinkInfoToMgr(char* listenerName, UbrTrx *trx)
+{
+    if (listenerName == NULL || trx == NULL) {
+        HLC_LOG_ERROR("LinkInfo acquire fail.");
+        return;
+    }
+    
+    if (g_linkInfoMgr.linkMgrUnitStatus == NULL || g_linkInfoMgr.allLinkInfo == NULL) {
+        HLC_LOG_ERROR("LinkInfo is NULL.");
+        return;
+    }
+    uint32_t ubrIndex = trx->trxMgrIndex;
+    char* connectName = trx->localShm.name;
+    if (g_linkInfoMgr.linkMgrUnitStatus[ubrIndex] == UBR_MGR_UNIT_FREE) {
+        if (strncpy_s(g_linkInfoMgr.allLinkInfo[ubrIndex].connectName, SHM_MAX_NAME_BUFF_LEN,
+            connectName, SHM_MAX_NAME_BUFF_LEN - 1) != EOK) {
+            HLC_LOG_ERROR("LinkInfo strncpy_s fail.");
+            return;
+        }
+        if (strncpy_s(g_linkInfoMgr.allLinkInfo[ubrIndex].listenerName, SHM_MAX_NAME_BUFF_LEN,
+            listenerName, SHM_MAX_NAME_BUFF_LEN - 1) != EOK) {
+            HLC_LOG_ERROR("LinkInfo strncpy_s fail.");
+            return;
+        }
+        g_linkInfoMgr.linkMgrUnitStatus[ubrIndex] = UBR_MGR_UNIT_USED;
+        g_linkInfoMgr.linkNum++;
+    }
+}
+
+void ReleaseLinkInfoFromMgr(UbrTrx* trx)
+{
+    if (trx == NULL || g_linkInfoMgr.linkMgrUnitStatus == NULL) {
+        HLC_LOG_ERROR("LinkInfo release fail.");
+        return;
+    }
+
+    if (g_linkInfoMgr.linkMgrUnitStatus[trx->trxMgrIndex] == UBR_MGR_UNIT_FREE) {
+        HLC_LOG_ERROR("Release linkInfo failed, trx is not in manager.");
+        return;
+    }
+    g_linkInfoMgr.linkMgrUnitStatus[trx->trxMgrIndex] = UBR_MGR_UNIT_FREE;
+    g_linkInfoMgr.linkNum--;
+    return;
 }
