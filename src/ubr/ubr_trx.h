@@ -32,6 +32,16 @@ extern "C" {
 #define SERVER_SHM_NAME_SUFFIX "SERVER"
 #define CLIENT_SHM_NAME_SUFFIX "CLIENT"
 
+#ifdef UT
+#define LOCK_FILE_DIR_PATH ROOT_PATH "/hlc/tmp"
+#else
+#define LOCK_FILE_DIR_PATH "/opt/hlc/tmp"
+#endif
+#define LOCK_FILE_DIR_MODE 0755
+#define LOCK_FILE_MODE 0644
+#define LOCK_FILE_NAME_SUFFIX "link.lock"
+#define LOCK_FILE_PATH_LEN 128
+
 typedef enum {
     UBR_STATE_NONE,
     UBR_STATE_CONNECTED,
@@ -81,6 +91,16 @@ typedef struct TagUbrTrx {
     SHM remoteShm;
     int timerFd;
 } UbrTrx;
+
+typedef struct TagFileLock {
+    int lockFd;
+    char* lockPath;
+} FileLock;
+
+typedef struct TagUbrLinkLock {
+    int fileLockNum;
+    FileLock* fileLock;
+} UbrLinkLock;
 
 /**
  * @description: 为trx映射本端共享内存和对端共享内存

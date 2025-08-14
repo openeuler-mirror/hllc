@@ -309,7 +309,7 @@ void LinkInfoFini(void)
     g_linkInfoMgr.linkNum = 0;
 }
 
-void AddLinkInfoToMgr(char* listenerName, UbrTrx *trx)
+void AcquireLinkInfoToMgr(const char* listenerName, UbrTrx *trx)
 {
     if (listenerName == NULL || trx == NULL) {
         HLC_LOG_ERROR("LinkInfo acquire fail.");
