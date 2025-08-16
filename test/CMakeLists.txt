@@ -61,6 +61,7 @@ include_directories(${HEADER_DIRS}
     ${PROJECT_SOURCE_PATH}/third_party/gtest/usr/local/include/
     ${PROJECT_SOURCE_PATH}/third_party/cjson/cJSON-1.7.18
     ${PROJECT_SOURCE_PATH}/third_party/securec/include/
+    ${PROJECT_SOURCE_PATH}/third_party/uthash/uthash-2.3.0/include/
 )
 
 add_executable(hlc_test ${src})
