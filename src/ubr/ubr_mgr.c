@@ -171,6 +171,9 @@ RETURN_CODE ReleaseUbrTrxFromMgr(UbrTrx *trx)
         return HLC_ERR;
     }
 
+    trx->localShm.addr = NULL;
+    trx->ubrTx.localTxEventQ.addr = NULL;
+    trx->ubrRx.localRxEventQ.addr = NULL;
     if (UNLIKELY(g_ubrMgr.trxMgr == NULL)) {
         HLC_LOG_ERROR("Release trx failed, trxMgr is null.");
         return HLC_ERR;

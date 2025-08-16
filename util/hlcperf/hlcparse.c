@@ -208,6 +208,24 @@ static void PrintfConnectDelay(uint32_t fd)
     return;
 }
 
+static void PrintfCloseDelay(uint32_t fd)
+{
+    if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, UBR_CLOSE_LATENCY, fd) != HLC_OK) {
+        HLC_LOG_WARN("Print close UBR_CLOSE_LATENCY delay info failed.\n");
+        return;
+    }
+
+    if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, SHM_LOCAL_FREE_LATENCY, fd) != HLC_OK) {
+        HLC_LOG_WARN("Print connect SHM_LOCAL_FREE_LATENCY delay info failed.\n");
+        return;
+    }
+
+    if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, SHM_REMOTE_FREE_LATENCY, fd) != HLC_OK) {
+        HLC_LOG_WARN("Print connect SHM_REMOTE_FREE_LATENCY delay info failed.\n");
+    }
+    return;
+}
+
 void ExcuteConnect(int argc, char *argv[])
 {
     if (argc != ARGS_NUM_3) {
@@ -266,10 +284,12 @@ void ExcuteListen(int argc, char *argv[])
         printf("Invalid [ip:port] format\n");
         return;
     }
+
     if (strncmp(serverIp, g_hlcConfig->ip, MAX_IP_LENGTH) != 0) {
         printf("Request ip not match hlc config ip, ipStr=%s, ipconfig=%s\n", serverIp, g_hlcConfig->ip);
         return;
     }
+
     RETURN_CODE initFdRc = InitFdStats(0);
     if (initFdRc != HLC_OK) {
         printf("Init fdstat 0 failed.\n");
@@ -337,12 +357,25 @@ void ExcuteClose(int argc, char *argv[])
         return;
     }
     void *trx = NULL;
+    RETURN_CODE rc = HLC_OK;
     if (ubrData->type == 0) {
         UbrTrx* trx = ubrData->ubrTrx;
-        UbrTrxClose(trx);
+        uint64_t closeStart = LatencyStart();
+        rc = UbrTrxClose(trx);
+        LatencyEnd(0, UBR_CLOSE_LATENCY, closeStart);
+        PrintfCloseDelay(0);
+        if (rc != HLC_OK) {
+            printf("UbrTrx close failed.\n");
+            return;
+        }
     } else {
         UbrListener* listener = ubrData->listener;
-        UbrListenerDestroy(listener);
+        rc = UbrListenerDestroy(listener);
+        PrintfCloseDelay(0);
+        if (rc != HLC_OK) {
+            printf("UbrTrx close failed.\n");
+            return;
+        }
     }
 
     if (RemoveUbrTrxFdMap(fd) == 0) {

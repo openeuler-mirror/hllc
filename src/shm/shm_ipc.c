@@ -99,6 +99,9 @@ RETURN_CODE IpcShmLocalFree(SHM *shm)
     ret = shm_unlink(name);
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("IPC delete shm=\"%s\" ipc_shm_name=\"%s\" failed, ret=%d.", shm->name, name, errno);
+        if (errno == EBUSY) {
+            return SHM_ERR_RESOURCE_ATTACHED;
+        }
         return SHM_ERR;
     }
 

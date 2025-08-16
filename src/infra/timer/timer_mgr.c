@@ -176,7 +176,7 @@ void *UnifiedCallback(void *args)
         }
         pthread_spin_unlock(&ctx->spinLock);
     } else {
-        HLC_LOG_WARN("The context status is %d.", ctx->status);
+        HLC_LOG_WARN_LIMIT("The context status is %d.", ctx->status);
         return NULL;
     }
     return NULL;

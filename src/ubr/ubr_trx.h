@@ -45,7 +45,6 @@ extern "C" {
 typedef enum {
     UBR_STATE_NONE,
     UBR_STATE_CONNECTED,
-    UBR_STATE_CLOSING,
     UBR_STATE_CLOSED
 } EventQState;
 

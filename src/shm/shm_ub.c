@@ -81,6 +81,9 @@ RETURN_CODE UbShmLocalFree(SHM *shm)
     ret = RackMemShmDelete(shm->name);
     if (ret != HOK) {
         HLC_LOG_ERROR("Delete shm=\"%s\" failed, ret=%d.", shm->name, ret);
+        if (ret == E_CODE_RESOURCE_ATTACHED) {
+            return SHM_ERR_RESOURCE_ATTACHED;
+        }
         return SHM_ERR;
     }
 
