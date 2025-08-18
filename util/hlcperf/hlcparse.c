@@ -20,6 +20,7 @@
 
 #define SEC_TO_MICROSEC 1000000
 
+#define MIN_IP_PORT_LENGTH 32
 #define MAX_IP_LENGTH 16
 #define MAX_PORT_LENGTH 6
 #define MAX_FD 1024
@@ -92,8 +93,8 @@ Command g_commands[] = {
 
 int CheckIpport(char *name, char *ip, uint32_t *port)
 {
-    char ipPort[MAX_IP_LENGTH];
-    if (strncpy_s(ipPort, MAX_IP_LENGTH, name, strlen(name)) != HLC_OK) {
+    char ipPort[MIN_IP_PORT_LENGTH];
+    if (strncpy_s(ipPort, MIN_IP_PORT_LENGTH, name, strlen(name)) != HLC_OK) {
         HLC_LOG_ERROR("Error copying ipMask.");
         return HLC_ERR;
     }
@@ -110,8 +111,8 @@ int CheckIpport(char *name, char *ip, uint32_t *port)
         printf("Invalid ip:port format.\n");
         return HLC_ERR;
     }
-    int portNUM = atoi(portStr);
-    if (portNUM < MIN_PORT || portNUM > MAX_PORT) {
+    int portNum = atoi(portStr);
+    if (portNum < g_hlcConfig->hlcMinPort || portNum > g_hlcConfig->hlcMaxPort) {
         printf("Invalid port number.\n");
         return HLC_ERR;
     }
@@ -120,7 +121,7 @@ int CheckIpport(char *name, char *ip, uint32_t *port)
         printf("Ip memcpy failed.\n");
         return HLC_ERR;
     }
-    *port = portNUM;
+    *port = portNum;
     return HLC_OK;
 }
 
