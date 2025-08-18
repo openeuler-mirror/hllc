@@ -33,9 +33,11 @@ gtest_dir=${root_dir}/third_party/gtest/
 zlog_dir=${root_dir}/third_party/zlog/
 securec_dir=${root_dir}/third_party/securec/
 cjson_dir=${root_dir}/third_party/cjson/
+uthash_dir=${root_dir}/third_party/uthash
 mkdir -p ${gtest_dir}
 mkdir -p ${zlog_dir}
 mkdir -p ${cjson_dir}
+mkdir -p ${uthash_dir}
 
 make_gtest() {
     if [[ ! -e "${gtest_dir}/usr" ]]; then

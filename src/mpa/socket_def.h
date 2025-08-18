@@ -64,9 +64,4 @@ typedef struct {
     TcpComSocket socket;
 } TcpClientSocket; // unused
 
-typedef struct {
-    Socket sock;
-    // other fields
-} UdpSocket;
-
 #endif // SOCKET_DEF_H_

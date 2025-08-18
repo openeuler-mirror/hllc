@@ -31,9 +31,29 @@ function(download_cjson)
         message(FATAL_ERROR "Failed to extract cjson, code:${retcode}")
     endif()
 endfunction()
- 
 if(NOT EXISTS ${PROJECT_SOURCE_PATH}/third_party/cjson/cjson.tar.gz)
     download_cjson()
+endif()
+function(download_uthash)
+    set(UTHASH_DOWNLOAD_DIR ${PROJECT_SOURCE_PATH}/third_party/uthash)
+    set(UTHASH_URL https://cmc.cloudartifact.szv.dragon.tools.huawei.com/artifactory/opensource_general/uthash/2.3.0/package/uthash-2.3.0.tar.gz)
+    execute_process(COMMAND wget -q --no-check-certificate
+                    -O "${UTHASH_DOWNLOAD_DIR}/uthash.tar.gz"
+                    ${UTHASH_URL}
+                    RESULT_VARIABLE retcode)
+    if(NOT retcode EQUAL 0)
+        message(FATAL_ERROR "Failed to download uthash, code:${retcode}")
+    endif()
+ 
+    execute_process(COMMAND tar -zxvf "${UTHASH_DOWNLOAD_DIR}/uthash.tar.gz"
+                    WORKING_DIRECTORY ${UTHASH_DOWNLOAD_DIR}
+                    RESULT_VARIABLE retcode)
+    if(NOT retcode EQUAL 0)
+        message(FATAL_ERROR "Failed to extract uthash, code:${retcode}")
+    endif()
+endfunction()
+if(NOT EXISTS ${PROJECT_SOURCE_PATH}/third_party/uthash/uthash.tar.gz)
+    download_uthash()
 endif()
 
 # 递归查找所有源文件
@@ -53,6 +73,7 @@ file(GLOB_RECURSE HEADERS
     ${RACK_MEM_INCLUDE_PATH}/*.h
     ${PROJECT_SOURCE_PATH}/third_party/securec/include/securec.h
     ${PROJECT_SOURCE_PATH}/third_party/cjson/cJSON-1.7.18/cJSON.h
+    ${PROJECT_SOURCE_PATH}/third_party/uthash/uthash-2.3.0/include/*.h
 )
 
 # 提取头文件所在的目录
