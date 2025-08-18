@@ -6,6 +6,8 @@
 #include <syslog.h>
 #include <sys/stat.h>
 #include <stdarg.h>
+#include <ctime>
+#include <sstream>
 #include "gtest/gtest.h"
 #include "common.h"
 #include "hlc.h"
@@ -63,7 +65,11 @@ void syslog_stub(int __pri, const char *__fmt, ...)
     va_start(args, __fmt);
     vsnprintf(buffer, sizeof(buffer), __fmt, args);
     va_end(args);
-    fprintf(g_testLogFile, "%s\n", buffer);
+    time_t nowTime = time(nullptr);
+    std::tm* local = localtime(&nowTime);
+    std::stringstream ss;
+    ss << std::put_time(local, "%Y-%m-%d %H:%M:%S");
+    fprintf(g_testLogFile, "[%s]%s\n", ss.str().c_str(), buffer);
     fflush(g_testLogFile);
     va_end(args);
 }
