@@ -179,6 +179,7 @@ if(ENABLE_WARNING)
 endif()
  
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    add_definitions(-DDEBUG)
     list(APPEND HLC_COMPILE_OPTIONS "-g")
     list(APPEND HLC_COMPILE_OPTIONS "-ggdb")
 else()
