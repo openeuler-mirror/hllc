@@ -19,10 +19,19 @@
 
 #define TIMER_SEC_VALUE 1
 #define REPEATE_INIT_TIMES 5
-
+static int g_timerFd = 0;
 void *TimerCallBack(void * args)
 {
     printf("received msg : %s\n", (char *)args);
+    return nullptr;
+}
+
+void *DeleteTimerCallBack(void * args)
+{
+    printf("delete %d\n", g_timerFd);
+    if (g_timerFd > 0) {
+        DeleteTimer(g_timerFd);
+    }
     return nullptr;
 }
 
@@ -122,18 +131,46 @@ TEST_F(TimerTest, TEST_TIMER_FD_CREATE_FAIL) {
     stub.reset(timerfd_settime);
     EXPECT_EQ(GetActiveTimerNum(), 0);
 }
+TEST_F(TimerTest, TEST_TIMER_SINGLE_CALLBACK_TEST) {
+    struct itimerspec timeSpec = {
+        .it_interval = {.tv_sec = 0, .tv_nsec = 0},
+        .it_value = {.tv_sec = TIMER_SEC_VALUE, .tv_nsec = 0}
+    };
 
-TEST_F(TimerTest, TEST_TIMER_CALLBACK_TEST) {
+    std::string args = "This is a single callback args";
+    int32_t fd = TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str());
+    EXPECT_EQ(GetActiveTimerNum(), 1);
+    sleep(TIMER_SEC_VALUE + 1);
+    EXPECT_EQ(GetActiveTimerNum(), 0);
+    DeleteTimerSafe(fd);
+    EXPECT_EQ(GetActiveTimerNum(), 0);
+}
+
+TEST_F(TimerTest, TEST_TIMER_PERIODICAL_CALLBACK_TEST) {
     struct itimerspec timeSpec = {
         .it_interval = {.tv_sec = 0, .tv_nsec = 500 * 1000 * 1000},
         .it_value = {.tv_sec = TIMER_SEC_VALUE, .tv_nsec = 0}
     };
 
-    std::string args = "This is a callback args";
-    int32_t fd =TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str());
+    std::string args = "This is a periodical callback args";
+    int32_t fd = TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str());
     EXPECT_EQ(GetActiveTimerNum(), 1);
     sleep(TIMER_SEC_VALUE + 1);
     EXPECT_EQ(GetActiveTimerNum(), 1);
-    DeleteTimer(fd);
+    DeleteTimerSafe(fd);
     EXPECT_EQ(GetActiveTimerNum(), 0);
+}
+
+TEST_F(TimerTest, TEST_TIMER_DELETE_IN_CALLBACK_TEST) {
+    struct itimerspec timeSpec = {
+        .it_interval = {.tv_sec = 0, .tv_nsec = 500},
+        .it_value = {.tv_sec = TIMER_SEC_VALUE, .tv_nsec = 0}
+    };
+
+    g_timerFd = TimerStart(&timeSpec, DeleteTimerCallBack, NULL);
+    printf("g_timerFd = %d\n", g_timerFd);
+    sleep(TIMER_SEC_VALUE + 1);
+    DeleteTimerSafe(g_timerFd);
+    EXPECT_EQ(GetActiveTimerNum(), 0);
+    g_timerFd = 0;
 }

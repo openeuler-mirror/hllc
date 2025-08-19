@@ -15,11 +15,18 @@ extern "C"{
 #endif
 #define MAX_TIMER 1024
 #define TIMER_EPOLL_WAIT_TIMEOUT 1000
+
+typedef enum {
+    TIMER_CONTEXT_NOT_USING,
+    TIMER_CONTEXT_EPOLL_WAITING,
+    TIMER_CONTEXT_CALLBACK_ONGOING
+} TimerFdCtxStatus;
+
 typedef struct {
     void *(*cb)(void*);
     void *args;
     uint32_t fd;
-    uint32_t status; // 1: the fd and ctx is using, 0: it is not using
+    TimerFdCtxStatus status;
     uint32_t periodical;
     pthread_spinlock_t spinLock;    // callback 和删除资源之间的锁
 } TimerFdCtx;
@@ -31,6 +38,8 @@ void *TimerEpoll(void *args);
 int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args);
 uint32_t GetActiveTimerNum(void);
 void CloseTimerFd(uint32_t fd);
+
+void DeleteTimerSafe(uint32_t fd);
 void DeleteTimer(uint32_t fd);
 RETURN_CODE TimerFdCtxValidate(uint32_t fd);
 #ifdef __cplusplus
