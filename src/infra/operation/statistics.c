@@ -115,8 +115,9 @@ STATIC RETURN_CODE BackupStatFile(const char* fileBaseName)
 STATIC RETURN_CODE OpenAndLockFile(const char *fileBaseName, FILE **filePtr, uint32_t isLock)
 {
     char statFilePath[MAX_FILE_PATH_SIZE] = {0};
-    int result = snprintf_s(statFilePath, sizeof(statFilePath), sizeof(statFilePath) - 1, "%s/%s%s",
-        HLC_STATISTICS_PATH, fileBaseName, HLC_STAT_FILE_EXTENSION);
+    pid_t pid = getpid();
+    int result = snprintf_s(statFilePath, sizeof(statFilePath), sizeof(statFilePath) - 1, "%s/%s_%d%s",
+        HLC_STATISTICS_PATH, fileBaseName, pid, HLC_STAT_FILE_EXTENSION);
     if (result < 0) {
         HLC_LOG_ERROR("Failed to format file path. Buffer overflow.");
         return HLC_ERR;
@@ -223,6 +224,30 @@ void *HlcPrintfDelayStatInfoCallBack(void *args)
     return NULL;
 }
 
+static RETURN_CODE PrintfListenerInfo(FILE *linkFile, char* timeStr)
+{
+    if (g_ubrMgr.listenerNum == 0) {
+        return HLC_OK;
+    }
+
+    if (fprintf(linkFile, "[%s][HLC]current listener total num =%d\n", timeStr, g_ubrMgr.listenerNum) < 0) {
+        HLC_LOG_ERROR("Failed to write to link file");
+        return HLC_ERR;
+    }
+
+    for (uint32_t i = 0; i < g_hlcConfig->ubrMaxListenerNum; i++) {
+        if (g_ubrMgr.listenerMgrUnitStatus[i] == UBR_MGR_UNIT_USED) {
+            if (fprintf(linkFile, "[%s][HLC]listenername=%s\n", timeStr,
+                g_ubrMgr.listenerMgr[i].listenerShm.name) < 0) {
+                HLC_LOG_ERROR("Failed to write to link file");
+                return HLC_ERR;
+            }
+        }
+    }
+
+    return HLC_OK;
+}
+
 RETURN_CODE HlcPrintfLinkInfo(FILE *linkFile)
 {
     char timeStr[MAX_TIME_STRING_SIZE] = {0};
@@ -230,6 +255,12 @@ RETURN_CODE HlcPrintfLinkInfo(FILE *linkFile)
         HLC_LOG_ERROR("Failed to get time string");
         return HLC_ERR;
     }
+
+    if (PrintfListenerInfo(linkFile, timeStr) != HLC_OK) {
+        HLC_LOG_ERROR("ListenerInfo failed to write to link file");
+        return HLC_ERR;
+    }
+
     if (g_linkInfoMgr.linkNum == 0) {
         return HLC_OK;
     }
@@ -380,6 +411,11 @@ RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskTy
         return HLC_ERR;
     }
 
+    uint64_t latencyData = LatencyPeek(type, fd);
+    if (latencyData == 0) {
+        return HLC_OK;
+    }
+
     FILE *statFile = NULL;
     char timeStr[MAX_TIME_STRING_SIZE] = {0};
     if (HlcGetTimeStr(timeStr, sizeof(timeStr), "%Y-%m-%d %H:%M:%S") == NULL) {
@@ -392,7 +428,6 @@ RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskTy
         return HLC_ERR;
     }
 
-    uint64_t latencyData = LatencyPeek(type, fd);
     const char* typeName = LATENCY_TYPE_ATTR[type].name;
     if (fprintf(statFile, "[%s][HLC][%d][%s]%lu(ns)\n", timeStr, fd, typeName, latencyData) < 0) {
         if (UnlockAndCloseFile(&statFile, LOCK) != HLC_OK) {

@@ -17,6 +17,7 @@ int main(int argc, char *argv[])
         return HLC_ERR;
     } else {
         printf("HlcInit success.\n");
+        printf("Current PID=%d\n", getpid());
     }
     ret = ParseArgument(argc, argv);
     if (ret == HLC_ERR) {

@@ -145,6 +145,10 @@ TEST_F(StatisticsTest, MKDIR_MOCK) {
 
 TEST_F(StatisticsTest, PRINTF_LINK_DELAY_INFO_FAIL) {
     const char *delayBaseName = HLC_DELAY_FILE_BASE_NAME;
+    InitFdStats(1);
+    uint64_t start = LatencyStart();
+    usleep(1);
+    LatencyEnd(1, UBR_CONNECT_LATENCY, start);
     g_hlcConfig->statPrintfSwitch = STAT_OFF;
     EXPECT_EQ(HlcPrintfLinkDelayInfo(delayBaseName, UBR_CONNECT_LATENCY, 1), HLC_OK);
     g_hlcConfig->statPrintfSwitch = STAT_UP;

@@ -114,7 +114,7 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
     while (((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED) {
         if (HasTimedOut(&startTime, connectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("Wait for the peer to accept failed.");
-            return HLC_ERR;
+            return HLC_RETRY;
         }
     }
     rc = UbrAddCloseTimer(trx);
@@ -176,7 +176,7 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
     }
 
     HLC_LOG_INFO("Server listener accpet a request.");
-    AddLinkInfoToMgr(listener->listenerShm.name, trx);
+    AcquireLinkInfoToMgr(listener->listenerShm.name, trx);
     return HLC_OK;
 }
 

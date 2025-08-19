@@ -76,8 +76,19 @@ RETURN_CODE UbrTrxMapShm(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
     return HLC_OK;
 }
 
-static RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm)
+static RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm, const char *localName)
 {
+    if (UNLIKELY(trx == NULL || localTrxShm == NULL)) {
+        HLC_LOG_ERROR("Trx map Shared memory failed, trx is null.");
+        return HLC_ERR;
+    }
+    int result = snprintf_s(localTrxShm->name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s",
+        localName, CLIENT_SHM_NAME_SUFFIX);
+    if (UNLIKELY(result < 0)) {
+        HLC_LOG_ERROR("Copy client localTrx shared memory name failed, ret=%d.", result);
+        return HLC_ERR;
+    }
+
     RETURN_CODE rc = ShmLocalCalloc(localTrxShm);
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Trx apply local shared memory failed.");
@@ -135,6 +146,80 @@ static RETURN_CODE CheckTrxConnectParam(const char *listenerName, const char *lo
     return HLC_OK;
 }
 
+static RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t mode)
+{
+    struct stat st;
+    if (stat(LOCK_FILE_DIR_PATH, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        if (mkdir(LOCK_FILE_DIR_PATH, LOCK_FILE_DIR_MODE) == -1) {
+            HLC_LOG_ERROR("Failed to create directory.path=%s, errno= %d", LOCK_FILE_DIR_PATH, errno);
+            return HLC_ERR;
+        }
+    }
+
+    char lockFilePath[LOCK_FILE_PATH_LEN] = {0};
+    int result = snprintf_s(lockFilePath, LOCK_FILE_PATH_LEN, LOCK_FILE_PATH_LEN - 1, "%s/%s_%s",
+        LOCK_FILE_DIR_PATH, listenerName, LOCK_FILE_NAME_SUFFIX);
+    if (UNLIKELY(result < 0)) {
+        HLC_LOG_ERROR("Failed to generate lock file path. Path: %s, Ret: %d", lockFilePath, result);
+        return HLC_ERR;
+    }
+
+    struct timespec startTime;
+    if (UNLIKELY(clock_gettime(CLOCK_MONOTONIC, &startTime) == -1)) {
+        HLC_LOG_ERROR("Get start time failed.errno=%d", errno);
+        return HLC_ERR;
+    }
+
+    *lockFd = open(lockFilePath, O_RDWR | O_CREAT | O_NONBLOCK, mode);
+    if (*lockFd == -1) {
+        if (errno == EACCES || errno == EPERM) {
+            if (unlink(lockFilePath) == 0) {
+                HLC_LOG_ERROR("Removed lock file due to permission issues. Path: %s", lockFilePath);
+            } else {
+                HLC_LOG_ERROR("Failed to remove lock file. Path: %s, Errno: %d", lockFilePath, errno);
+            }
+        }
+        HLC_LOG_ERROR("Failed to open lock file. Path: %s, Errno: %d", lockFilePath, errno);
+        return HLC_ERR;
+    }
+
+    while (flock(*lockFd, LOCK_EX | LOCK_NB) != 0) {
+        if (errno != EWOULDBLOCK) {
+            HLC_LOG_ERROR("Failed to acquire lock. Errno: %d", errno);
+            close(*lockFd);
+            *lockFd = -1;
+            return HLC_ERR;
+        }
+        HLC_LOG_INFO_LIMIT("Resource locked by another process. Try again later.");
+        if (HasTimedOut(&startTime, g_hlcConfig->connectTimeout) != HLC_OK) {
+            HLC_LOG_ERROR("Aquire Lock failed, task time out.");
+            close(*lockFd);
+            *lockFd = -1;
+            return HLC_RETRY;
+        }
+        usleep(1);
+    }
+
+    return HLC_OK;
+}
+ 
+static void ReleaseFileLock(int lockFd)
+{
+    if (lockFd == -1) {
+        HLC_LOG_WARN("Invalid file descriptor.");
+        return;
+    }
+
+    if (flock(lockFd, LOCK_UN) == -1) {
+        HLC_LOG_ERROR("Failed to release lock. Errno: %d", errno);
+    }
+
+    if (close(lockFd) == -1) {
+        HLC_LOG_ERROR("Failed to close lock file. Errno: %d", errno);
+    }
+    return;
+}
+
 static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx *trx, const char *localName)
 {
     LOCK_GUARD(g_listenerLock);
@@ -146,33 +231,28 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
     struct timespec startTime;
     if (UNLIKELY(clock_gettime(CLOCK_MONOTONIC, &startTime) == -1)) {
         HLC_LOG_ERROR("Get start time failed.errno=%d", errno);
-        ShmRemoteFree(listenerQShm);
         return HLC_ERR;
     }
     while (((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED) {
         if (HasTimedOut(&startTime, connectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("Wait for the peer to connect failed.");
             writePosListenQ->flag = UBR_MSG_CHUNK_NONE;
-            ShmRemoteFree(listenerQShm);
-            return HLC_ERR;
+            return HLC_RETRY;
         }
+        usleep(1);
     }
     SHM remoteTrxShm = {NULL, SHM_ALLOC_SIZE, 0, {0}, 0};
     int result = snprintf_s(remoteTrxShm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s",
         localName, SERVER_SHM_NAME_SUFFIX);
     if (UNLIKELY(result < 0)) {
         HLC_LOG_ERROR("Copy server shared memory name failed, ret=%d.", result);
-        ShmRemoteFree(listenerQShm);
         return HLC_ERR;
     }
 
     RETURN_CODE rc = ApplyAndMapRemoteShm(trx, &remoteTrxShm);  // 映射对端共享内存
     if (UNLIKELY(rc != HLC_OK)) {
-        ShmRemoteFree(listenerQShm);
         return rc;
     }
-    ((UbrEventQMsg *)trx->ubrRx.remoteTxEventQ.addr)->flag = UBR_STATE_CONNECTED;   // 通知对端本端已经准备好
-    ShmRemoteFree(listenerQShm);   // 解除映射listenerQ
 
     rc = UbrAddCloseTimer(trx);
     if (UNLIKELY(rc != HLC_OK)) {
@@ -180,7 +260,10 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
         ShmRemoteFree(&remoteTrxShm);
         return rc;
     }
-    AddLinkInfoToMgr(listenerQShm->name, trx);
+
+    ((UbrEventQMsg *)trx->ubrRx.remoteTxEventQ.addr)->flag = UBR_STATE_CONNECTED;   // 通知对端本端已经准备好
+    ShmRemoteFree(listenerQShm);   // 解除映射listenerQ
+    AcquireLinkInfoToMgr(listenerQShm->name, trx);
     return HLC_OK;
 }
 
@@ -202,39 +285,44 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const
     rc = ShmRemoteMalloc(&listenerQShm);    // 与listenerQ建立连接
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Trx apply listenerQ shared memory failed.");
-        return HLC_ERR;
+        return rc;
     }
-    rc = AcquireUbrTrxFromMgr(ubrTrxPtr);   // 申请ubrtrx
-    if (UNLIKELY(rc != HLC_OK)) {
+
+    if (UNLIKELY((rc = AcquireUbrTrxFromMgr(ubrTrxPtr)) != HLC_OK)) {   // 申请ubrtrx
         HLC_LOG_ERROR("Acquire ubrtrx failed.");
         ShmRemoteFree(&listenerQShm);
         return rc;
     }
+
     UbrTrx *trx = *ubrTrxPtr;
     SHM localTrxShm = {NULL, SHM_ALLOC_SIZE, 0, {0}, fd};  // 申请本端共享内存
-    result = snprintf_s(localTrxShm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s",
-        localName, CLIENT_SHM_NAME_SUFFIX);
-    if (UNLIKELY(result < 0)) {
-        HLC_LOG_ERROR("Copy client localTrx shared memory name failed, ret=%d.", result);
-        ShmRemoteFree(&listenerQShm);
-        return HLC_ERR;
-    }
-
-    rc = ApplyAndMapLocalShm(trx, &localTrxShm);    // 本端共享内存
+    rc = ApplyAndMapLocalShm(trx, &localTrxShm, localName);    // 本端共享内存
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Trx apply or map local shared memory failed.");
         ShmRemoteFree(&listenerQShm);
         return rc;
     }
 
-    rc = UbrTrxConnectReq(&listenerQShm, &localTrxShm, trx, localName);
+    int lockfd = -1;
+    rc = AcquireFileLock(listenerName, &lockfd, LOCK_FILE_MODE);
     if (UNLIKELY(rc != HLC_OK)) {
-        HLC_LOG_ERROR("Trx connect request failed.");
         ShmLocalFree(&localTrxShm);
+        ShmRemoteFree(&listenerQShm);
         ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
 
+    rc = UbrTrxConnectReq(&listenerQShm, &localTrxShm, trx, localName);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Trx connect request failed.");
+        ShmRemoteFree(&listenerQShm);
+        ShmLocalFree(&localTrxShm);
+        ReleaseUbrTrxFromMgr(trx);
+        ReleaseFileLock(lockfd);
+        return rc;
+    }
+
+    ReleaseFileLock(lockfd);
     return HLC_OK;
 }
 

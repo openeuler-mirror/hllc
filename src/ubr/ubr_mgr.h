@@ -42,6 +42,7 @@ typedef struct TagUbrLinkInfoMgr {
     UbrMgrUnitStatus *linkMgrUnitStatus;
 } UbrLinkInfoMgr;
 
+extern UbrMgr g_ubrMgr;
 extern UbrLinkInfoMgr g_linkInfoMgr;
  /**
   * @description: 获取recv最大处理的数据块后，更新tail
@@ -93,7 +94,7 @@ RETURN_CODE ReleaseUbrListenerFromMgr(UbrListener *listener);
 
 void LinkInfoInit(void);
 void LinkInfoFini(void);
-void AddLinkInfoToMgr(char* listenerName, UbrTrx *trx);
+void AcquireLinkInfoToMgr(const char* listenerName, UbrTrx *trx);
 void ReleaseLinkInfoFromMgr(UbrTrx* trx);
 #ifdef __cplusplus
 }

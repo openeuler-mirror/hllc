@@ -104,7 +104,7 @@ int CheckIpport(char *name, char *ip, uint32_t *port)
         return HLC_ERR;
     }
     if (strncmp(ipStr, g_hlcConfig->ip, strlen(ipStr)) != 0) {
-        printf("Request ip not match hlc config ip,ipStr=%s,ipconfig=%s\n", ipStr, g_hlcConfig->ip);
+        printf("Request ip not match hlc config ip, ipStr=%s, ipconfig=%s\n", ipStr, g_hlcConfig->ip);
         return HLC_ERR;
     }
     if (portStr == NULL  || strlen(portStr) == 0) {
@@ -241,6 +241,10 @@ void ExcuteConnect(int argc, char *argv[])
         printf("Connect to server [%s:%d] success.\n", serverIp, serverPort);
         int connectFd = AddUbrTrxFdToMap(clientTrx, NULL, g_connectInitFd, 0);
         printf("Client fd: %d\n", connectFd);
+    } else if (rc == HLC_RETRY) {
+        printf("Connect time out.\n");
+    } else if (rc == SHM_ERR) {
+        printf("ERROR Listener ip:port=%s.\n", argv[ARGS_NUM_2]);
     } else if (rc == SHM_ERR_EXIST) {
         printf("Connect %s exist.\n", argv[1]);
     } else {
@@ -303,8 +307,11 @@ void ExcuteAccept(int argc, char *argv[])
     while ((rc = UbrListenerAccept(listener, 0, &serverTrx)) == HLC_RETRY) {};
     if (rc == HLC_OK) {
         printf("Listener accept success.\n");
+        PrintfConnectDelay(0);
         int acceptFd = AddUbrTrxFdToMap(serverTrx, NULL, g_acceptInitFd, 0);
         printf("Server fd: %d\n", acceptFd);
+    } else if (rc == HLC_RETRY) {
+        printf("Accept time out.\n");
     } else if (rc == SHM_ERR_EXIST) {
         printf("Listener accept shm exist.\n");
     } else {
