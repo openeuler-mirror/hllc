@@ -39,6 +39,13 @@ void HlcInfoLog(const char *fileName, const char *funcName, int lineNum, const c
 #define HLC_LOG_WARN(fmt, ...) HlcWarnLog(FILENAME, __func__, __LINE__, fmt, ##__VA_ARGS__)
 #define HLC_LOG_INFO(fmt, ...) HlcInfoLog(FILENAME, __func__, __LINE__, fmt, ##__VA_ARGS__)
 
+// HLC_DEBUG_LOG只在debug包输出，不是debug级别的日志
+#ifdef DEBUG
+#define HLC_DEBUG_LOG(fmt, ...) HLC_LOG_INFO(fmt, ##__VA_ARGS__)
+#else
+#define HLC_DEBUG_LOG(fmt, ...)  // 空实现
+#endif
+
 #ifndef HLC_LOG_INTERVAL
 #define HLC_LOG_INTERVAL 30  // limit日志时间间隔(s) => 30s
 #endif
