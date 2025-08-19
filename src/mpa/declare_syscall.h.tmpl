@@ -18,6 +18,8 @@ HLC_MK_DECL(int, accept, (int fd, __SOCKADDR_ARG addr, socklen_t *__restrict add
 HLC_MK_DECL(ssize_t, send, (int fd, const void *buf, size_t n, int flags));
 HLC_MK_DECL(ssize_t, recv, (int fd, void *buf, size_t n, int flags));
 HLC_MK_DECL(int, close, (int fd));
+HLC_MK_DECL(int, setsockopt, (int fd, int level, int optname, const void *optval, socklen_t optlen));
+HLC_MK_DECL(int, getsockopt, (int fd, int level, int optname, void *optval, socklen_t *optlen));
 
 #undef HLC_MK_DECL
 #undef HLC_MK_DECL_OPTIONAL

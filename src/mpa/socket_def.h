@@ -13,10 +13,11 @@
 #include "ubr_trx.h"
 
 typedef enum {
-    SOCKET_TYPE_DEFAULT = 0,
+    SOCKET_TYPE_TCP = 0,
     SOCKET_TYPE_TCP_LISTEN,
     SOCKET_TYPE_TCP_SERVER,
     SOCKET_TYPE_TCP_CLIENT,
+    SOCKET_TYPE_UDP,
 } SOCKET_TYPE;
 
 typedef enum {
@@ -41,27 +42,4 @@ typedef struct {
     struct sockaddr localAddr;
     struct sockaddr remoteAddr;
 } Socket; // socket的父类
-
-typedef struct {
-    Socket sock;
-} TcpSocket;
-
-typedef struct {
-    TcpSocket sock;
-    UbrListener *listener;
-} TcpListenSocket;
-
-typedef struct {
-    TcpSocket sock;
-    UbrTrx *trx;
-} TcpComSocket;
-
-typedef struct {
-    TcpComSocket socket;
-} TcpServerSocket; // unused
-
-typedef struct {
-    TcpComSocket socket;
-} TcpClientSocket; // unused
-
 #endif // SOCKET_DEF_H_
