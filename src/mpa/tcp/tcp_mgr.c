@@ -42,7 +42,11 @@ static inline RETURN_CODE CheckTcpSocketStatusForSendRecv(Socket *innerSock, int
         usleep(1); // 暂时以usleep释放cpu
     }
 
-    if (innerSock->bgErrno != 0) {
+    if (innerSock->status != SOCKET_STATUS_CONNECTED) {
+        errno = EPIPE;
+        HLC_LOG_ERROR("Socket connect failed, err=%d", errno);
+        return HLC_ERR;
+    } else if (innerSock->bgErrno != 0) {
         errno = innerSock->bgErrno;
         HLC_LOG_ERROR("Socket connect failed, err=%d.", errno);
         return HLC_ERR;
