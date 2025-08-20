@@ -20,6 +20,7 @@
 #include "udp_mgr.h"
 #include "mpa_epoll.h"
 #include "socket_mgr.h"
+#include "mpa_select.h"
 
 #define strong_alias(name, aliasname) \
     extern typeof (name) aliasname __attribute__ ((alias (#name), visibility("default")))
@@ -489,4 +490,36 @@ HLC_INTERCEPT(int, epoll_wait, (int epfd, struct epoll_event *events, int maxeve
         return sys_epoll_wait(epfd, events, maxevents, timeout);
     }
     return EpollWait(epfd, events, maxevents, timeout);
+}
+
+HLC_INTERCEPT(int, select, (int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exset, struct timeval *timeout))
+{
+    int rc = -1;
+    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
+        rc = HlcInit();
+        if (rc != HLC_OK) {
+            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
+            return HLC_ERR;
+        }
+    }
+    HLC_LOG_INFO("Hlc intercepts 'select' api successfully.");
+
+    if (ValidateSelectArgs(maxfd, timeout) != HLC_OK) {
+        return HLC_ERR;
+    }
+    HLC_FD_SET hlcFdset = {0};
+    SYS_SELECT_PARAMS selectArgs = {0};
+    int readyFd = 0;
+    InitSelectArgs(maxfd, rdset, wrset, exset, timeout, &selectArgs);
+
+    // hlc select, 包括阻塞与非阻塞模式
+    rc = HlcSelect(&selectArgs, &hlcFdset);
+    if (rc >= 0) {
+        readyFd += rc;
+    } else {
+        HLC_LOG_ERROR("select() error, ret=%d.", rc);
+        return rc;
+    }
+
+    return readyFd;
 }
