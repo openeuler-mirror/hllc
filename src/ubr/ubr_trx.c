@@ -457,7 +457,7 @@ RETURN_CODE UbrTrxClose(UbrTrx *trx)    // [tmp]临时方案，后续修改
     while (((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag == UBR_STATE_CLOSED) {  // 对端也不发了
         HLC_LOG_INFO_LIMIT("Wait for the peer to be closed.");
     }
-    DeleteTimer((uint32_t)trx->timerFd);
+    DeleteTimerSafe((uint32_t)trx->timerFd);
     ShmLocalFree(&trx->localShm);
     ReleaseUbrTrxFromMgr(trx);
     ReleaseLinkInfoFromMgr(trx);
