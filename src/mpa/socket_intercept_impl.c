@@ -29,9 +29,9 @@
 #define HLC_MK_DECL(ret, fn, args) strong_alias(hlc_##fn, fn)
 #include "declare_syscall.h.tmpl"
 
-const int g_supportedDomain = AF_INET; // 当前仅考虑ipv4, 且不考虑AF_LOCAL
-const int g_supporteType[] = {SOCK_STREAM, SOCK_DGRAM}; // SOCK_NONBLOCK
-const int g_supportedProtocol = 0; // 仅支持protocol为0
+int g_supportedDomain = AF_INET; // 当前仅考虑ipv4, 且不考虑AF_LOCAL
+int g_supporteType[] = {SOCK_STREAM, SOCK_DGRAM}; // SOCK_NONBLOCK
+int g_supportedProtocol = 0; // 仅支持protocol为0
 
 static int IsSupportedSocket(int domain, int type, int protocol)
 {

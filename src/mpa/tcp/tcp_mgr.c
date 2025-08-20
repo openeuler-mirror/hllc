@@ -50,16 +50,18 @@ int TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
     int lastErrno = errno;
     Socket *innerSock = &sock->sock.sock;
     int isNonBlock = IsSocketNonBlock(flags, (int)(innerSock->sflag));
-    if (UNLIKELY(innerSock->status >= SOCKET_STATUS_CLOSING)) {
-        
+    if (UNLIKELY(innerSock->status >= SOCKET_STATUS_CLOSING)) { // 错误使用情况，正在close或close后调用
         HLC_LOG_ERROR("Tcp connection has been closed normally, fd=%d.", innerSock->fd);
-    } else if (UNLIKELY(innerSock->status < SOCKET_STATUS_CONNECTING)) {
+        // errno = ?
+        errno = EPIPE;
+        return HLC_ERR;
+    } else if (UNLIKELY(innerSock->status < SOCKET_STATUS_CONNECTING)) { // 错误使用情况，未建链时调用
         HLC_LOG_ERROR("Tcp connection has not been connected, fd=%d.", innerSock->fd);
         errno = ENOTCONN; // 确认是否有errno
         return HLC_ERR;
     }
 
-    if (UNLIKELY(innerSock->status == SOCKET_STATUS_CONNECTING)) {
+    if (UNLIKELY(innerSock->status == SOCKET_STATUS_CONNECTING)) { // 异常调用情况，正在建链时调用
         if (isNonBlock) { // 阻塞模式
             errno = innerSock->bgErrno == 0 ? innerSock->bgErrno : EAGAIN; // 重试，正在建立连接
             HLC_LOG_ERROR("Tcp socket has not been connected, err=%d.", errno);
@@ -95,7 +97,7 @@ int TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
     }
 
     // Block mode
-    while ((rc = UbrTrxSend(sock->trx, buf, (uint32_t)buflen)) == HLC_RETRY);
+    while ((rc = UbrTrxSend(sock->trx, buf, (uint32_t)buflen)) == HLC_RETRY) {};
     if (UNLIKELY(rc < 0)) {
         HLC_LOG_ERROR("Send msg failed, connection has been closed.");
         errno = EPIPE;
@@ -118,16 +120,17 @@ int TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags)
     Socket *innerSock = &sock->sock.sock;
     int isNonBlock = IsSocketNonBlock(flags, (int)(innerSock->sflag));
 
-    if (UNLIKELY(innerSock->status >= SOCKET_STATUS_CLOSED)) {
+    if (UNLIKELY(innerSock->status >= SOCKET_STATUS_CLOSED)) { // 错误使用情况，close后调用
         HLC_LOG_ERROR("Tcp connection has been closed normally, fd=%d.", innerSock->fd);
+        errno = EPIPE;
         return 0; // 被正常关闭
-    } else if (UNLIKELY(innerSock->status < SOCKET_STATUS_CONNECTING)) {
+    } else if (UNLIKELY(innerSock->status < SOCKET_STATUS_CONNECTING)) { // 错误使用情况，未建链调用
         HLC_LOG_ERROR("Tcp connection has not been connected, fd=%d.", innerSock->fd);
         errno = EPIPE; // 需要确认是否是这个errno
         return HLC_ERR;
     }
 
-    if (UNLIKELY(innerSock->status == SOCKET_STATUS_CONNECTING)) {
+    if (UNLIKELY(innerSock->status == SOCKET_STATUS_CONNECTING)) { // 异常调用情况，正在建链过程中调用
         if (isNonBlock) {
             errno = innerSock->bgErrno == 0 ? innerSock->bgErrno : EAGAIN;
             HLC_LOG_ERROR("Tcp socket has not been connected, err=%d.", errno);
@@ -165,7 +168,7 @@ int TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags)
     }
 
     // Block mode
-    while ((rc = UbrTrxRecv(sock->trx, buf, (uint32_t)buflen)) == HLC_RETRY);
+    while ((rc = UbrTrxRecv(sock->trx, buf, (uint32_t)buflen)) == HLC_RETRY) {};
     if (UNLIKELY(rc < 0)) {
         HLC_LOG_ERROR("Send msg failed, connection has been closed.");
         errno = EPIPE;

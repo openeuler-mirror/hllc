@@ -21,8 +21,8 @@ typedef struct {
     UbrTrx *trx;
 } TcpComSocket;
 // assert sock != NULL
-#define GET_TCP_SOCKET(sock) (TcpSocket *)((uint8_t *)sock - __builtin_offsetof(TcpSocket, sock))
+#define GET_TCP_SOCKET(sockPtr) (TcpSocket *)((uint8_t *)(sockPtr) - __builtin_offsetof(TcpSocket, sock))
 // assert sock != NULL
-#define GET_TCP_COM_SOCKET(sock) \
-    (TcpComSocket *)((uint8_t *)GET_TCP_SOCKET(sock) - __builtin_offsetof(TcpComSocket, sock))
+#define GET_TCP_COM_SOCKET(sockPtr) \
+    (TcpComSocket *)((uint8_t *)GET_TCP_SOCKET(sockPtr) - __builtin_offsetof(TcpComSocket, sock))
 #endif // TCP_SOCKET_DEF_H_
