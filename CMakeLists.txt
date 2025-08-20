@@ -13,6 +13,7 @@ set(COMMON_LIBS
     memfabric_client # rack_mem_lib
     -lpthread # pthead
     -lrt # ipc shm
+    ubsm_sdk #ubshmem_lib
 )
 
 add_subdirectory(third_party/rack_mem) # 编译libmemfabric_client.so

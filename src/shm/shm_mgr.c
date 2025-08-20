@@ -13,6 +13,7 @@
 #include "latency_mgr.h"
 #include "shm_ub.h"
 #include "shm_ipc.h"
+#include "shm_ubs.h"
 #include "shm_mgr.h"
 
 static SHM_TYPE g_shmType;
@@ -93,6 +94,9 @@ RETURN_CODE ShmLocalMalloc(SHM *shm)
         case SHM_TYPE_IPC:
             rc = IpcShmLocalMalloc(shm);
             break;
+        case SHM_TYPE_UBS:
+            rc = UbsShmLocalMalloc(shm);
+            break;
         default:
             rc = SHM_ERR;
             HLC_LOG_ERROR("Unsupported shm type."); // can not run here
@@ -135,6 +139,9 @@ RETURN_CODE ShmLocalFree(SHM *shm)
         case SHM_TYPE_IPC:
             rc = IpcShmLocalFree(shm);
             break;
+        case SHM_TYPE_UBS:
+            rc = UbsShmLocalFree(shm);
+            break;
         default:
             rc = SHM_ERR;
             HLC_LOG_ERROR("Unsupported shm type."); // can not run here
@@ -161,6 +168,9 @@ RETURN_CODE ShmRemoteMalloc(SHM *shm)
         case SHM_TYPE_IPC:
             rc = IpcShmRemoteMalloc(shm);
             break;
+        case SHM_TYPE_UBS:
+            rc = UbsShmRemoteMalloc(shm);
+            break;
         default:
             rc = SHM_ERR;
             HLC_LOG_ERROR("Unsupported shm type."); // can not run here
@@ -186,6 +196,9 @@ RETURN_CODE ShmRemoteFree(SHM *shm)
             break;
         case SHM_TYPE_IPC:
             rc = IpcShmRemoteFree(shm);
+            break;
+        case SHM_TYPE_UBS:
+            rc = UbsShmRemoteFree(shm);
             break;
         default:
             rc = SHM_ERR;

@@ -58,7 +58,7 @@ static RETURN_CODE ValidateShmType(const char *key, const void *value, const int
     UNREFERENCE_PARAM(minValue);
     UNREFERENCE_PARAM(maxValue);
     const int shmType = *(const int*)value;
-    if (shmType != SHM_TYPE_UB && shmType != SHM_TYPE_IPC) {
+    if (shmType != SHM_TYPE_UB && shmType != SHM_TYPE_IPC && shmType != SHM_TYPE_UBS) {
         HLC_LOG_WARN("HLC config item %s validate error, default 0", key);
         g_hlcConfig->shmType = SHM_TYPE_UB;
     }
