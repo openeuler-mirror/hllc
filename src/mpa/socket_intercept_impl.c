@@ -30,7 +30,7 @@
 #include "declare_syscall.h.tmpl"
 
 int g_supportedDomain = AF_INET; // 当前仅考虑ipv4, 且不考虑AF_LOCAL
-int g_supporteType[] = {SOCK_STREAM, SOCK_DGRAM}; // SOCK_NONBLOCK
+int g_supportedType[] = {SOCK_STREAM, SOCK_DGRAM}; // SOCK_NONBLOCK
 int g_supportedProtocol = 0; // 仅支持protocol为0
 
 static int IsSupportedSocket(int domain, int type, int protocol)
@@ -40,8 +40,8 @@ static int IsSupportedSocket(int domain, int type, int protocol)
     }
 
     int isTypeSupported = 0;
-    for (size_t i = 0; i < sizeof(g_supportedDomain); i++) {
-        int stype = g_supporteType[i];
+    for (size_t i = 0; i < sizeof(g_supportedType); i++) {
+        int stype = g_supportedType[i];
         int checkType = (stype | SOCK_NONBLOCK);
         int checkedType = type & checkType;
         if (checkedType == stype || checkedType == checkType) {
@@ -150,7 +150,7 @@ HLC_INTERCEPT(int, bind, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
         // debug: unsupported fd or socket is clearified.
         return sys_bind(fd, addr, len);
     }
-
+    // 判断状态再做分流
     const struct sockaddr_in *iaddr = (const struct sockaddr_in*)(addr);
     uint16_t port = ntohs(iaddr->sin_port);
     if (port < g_hlcConfig->hlcMinPort || port > g_hlcConfig->hlcMaxPort) {
@@ -177,6 +177,7 @@ HLC_INTERCEPT(int, connect, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
         return sys_connect(fd, addr, len);
     }
 
+    // 先判断状态再做分流
     const struct sockaddr_in *iaddr = (const struct sockaddr_in*)(addr);
     uint16_t port = ntohs(iaddr->sin_port);
     if (port < g_hlcConfig->hlcMinPort || port > g_hlcConfig->hlcMaxPort) {

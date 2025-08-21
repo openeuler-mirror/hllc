@@ -25,4 +25,6 @@ typedef struct {
 // assert sock != NULL
 #define GET_TCP_COM_SOCKET(sockPtr) \
     (TcpComSocket *)((uint8_t *)GET_TCP_SOCKET(sockPtr) - __builtin_offsetof(TcpComSocket, sock))
+#define GET_TCP_LISTEN_SOCKET(sockPtr) \
+    (TcpListenSocket *)((uint8_t *)GET_TCP_SOCKET(sockPtr) - __builtin_offsetof(TcpListenSocket, sock))
 #endif // TCP_SOCKET_DEF_H_
