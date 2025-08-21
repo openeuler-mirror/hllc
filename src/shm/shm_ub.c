@@ -42,7 +42,7 @@ RETURN_CODE UbShmLocalMalloc(SHM *shm)
     }
 #ifdef NEW_RACK_SHM
     shm->addr = (uint8_t*)RackMemShmMmap(NULL, shm->len, PROT_READ | PROT_WRITE, MAP_SHARED,
-        MEM_FLAG_ONLY_IMPORT_NONCACHE | MEM_FLAG_WR_DELAY_COMP, shm->name, 0);
+        MEM_FLAG_WR_DELAY_COMP, shm->name, 0);
 #else
     shm->addr = (uint8_t*)RackMemShmMmap(NULL, shm->len, PROT_READ | PROT_WRITE, MAP_SHARED, shm->name, 0);
 #endif
@@ -91,10 +91,10 @@ RETURN_CODE UbShmLocalFree(SHM *shm)
 RETURN_CODE UbShmRemoteMalloc(SHM *shm)
 {
 #ifdef NEW_RACK_SHM
-    shm->addr = (uint8_t*)RackMemShmMmap(NULL, shm->len, PROT_READ | PROT_WRITE, MAP_SHARED,
-        MEM_FLAG_WR_DELAY_COMP, shm->name, 0); // 此处是否要接力读写
+    shm->addr = (uint8_t*)RackMemShmMmap(NULL, shm->len, PROT_WRITE, MAP_SHARED,
+        MEM_FLAG_ONLY_IMPORT_NONCACHE | MEM_FLAG_WR_DELAY_COMP, shm->name, 0); // 此处是否要接力读写
 #else
-    shm->addr = (uint8_t*)RackMemShmMmap(NULL, shm->len, PROT_READ | PROT_WRITE, MAP_SHARED, shm->name, 0);
+    shm->addr = (uint8_t*)RackMemShmMmap(NULL, shm->len, PROT_WRITE, MAP_SHARED, shm->name, 0);
 #endif
     if (shm->addr == NULL) {
         HLC_LOG_ERROR("Map Shm=\"%s\" failed, ret=%d.", shm->name, errno);
