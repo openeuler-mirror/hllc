@@ -80,6 +80,11 @@ int shm_unlink_Stub(const char *__name)
     return -1;
 }
 
+int shm_unlink_succ_Stub(const char *__name)
+{
+    return 0;
+}
+
 TEST_F(ShmTestIpc, SHM_TEST_IPC_UNSUPPORT) {
     SetShmType(SHM_TYPE_UNSUPPORT);
     SHM shm;
@@ -161,10 +166,12 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_LOCAL_FREE) {
 
     Stub stub;
     stub.set(munmap, munmap_Stub);
-    EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR);
+    stub.set(shm_unlink, shm_unlink_succ_Stub);
+    EXPECT_EQ(ShmLocalFree(&shm), HLC_OK); // unmap失败, unlink成功
+    stub.reset(shm_unlink);
     stub.reset(munmap);
 
-    EXPECT_EQ(ShmLocalFree(&shm), HLC_OK);
+    EXPECT_EQ(ShmLocalFree(&shm), HLC_OK); // unmap成功, unlink成功
 
     DeleteIpcShm(shm.name);
     SetShmType(SHM_TYPE_UB);

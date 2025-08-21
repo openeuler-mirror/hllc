@@ -53,8 +53,7 @@ RETURN_CODE UbsShmLocalFree(SHM *shm)
 
     int ret = ubsmem_shmem_unmap(shm->addr, shm->len);
     if (ret != UBSM_OK) {
-        HLC_LOG_ERROR("Ubs unmap shm=\"%s\" length=%ld failed, ret=%d.", shm->name, shm->len, ret);
-        return SHM_ERR;
+        HLC_LOG_ERROR("Ubs unmap shm=\"%s\" length=%ld failed, ret=%d.", shm->name, shm->len, ret); // 不返回
     }
 
     // free

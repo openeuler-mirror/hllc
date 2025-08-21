@@ -224,18 +224,20 @@ TEST_F(ShmTest, SHM_TEST_UB_SHM_LOCAL_FREE) {
     Stub stub;
     // unmap fail
     stub.set(RackMemShmUnmmap, RackMemShmUnmmapStubErr);
-    EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR);
+    stub.set(RackMemShmDelete, RackMemShmDeleteStub);
+    EXPECT_EQ(ShmLocalFree(&shm), HLC_OK); // unmap失败，delete成功
+    stub.reset(RackMemShmDelete);
     stub.reset(RackMemShmUnmmap);
 
     // delete fail
     stub.set(RackMemShmUnmmap, RackMemShmUnmmapStub); // toreset
     stub.set(RackMemShmDelete, RackMemShmDeleteStubErr);
-    EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR);
+    EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR); // unmap成功, delete失败
     stub.reset(RackMemShmDelete);
 
     // success
     stub.set(RackMemShmDelete, RackMemShmDeleteStub); // toreset
-    EXPECT_EQ(ShmLocalFree(&shm), HLC_OK);
+    EXPECT_EQ(ShmLocalFree(&shm), HLC_OK); // unmap成功, delete成功
     stub.reset(RackMemShmDelete);
     stub.reset(RackMemShmUnmmap);
 

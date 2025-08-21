@@ -74,8 +74,7 @@ RETURN_CODE UbShmLocalFree(SHM *shm)
 
     int ret = RackMemShmUnmmap(shm->addr, shm->len);
     if (ret != HOK) {
-        HLC_LOG_ERROR("Unmap shm=\"%s\" length=%ld failed, ret=%d.", shm->name, shm->len, ret);
-        return SHM_ERR;
+        HLC_LOG_ERROR("Unmap shm=\"%s\" length=%ld failed, ret=%d.", shm->name, shm->len, ret); // 不返回
     }
 
     // free

@@ -93,8 +93,7 @@ RETURN_CODE IpcShmLocalFree(SHM *shm)
 
     int ret = munmap(shm->addr, shm->len);
     if (ret != HLC_OK) {
-        HLC_LOG_ERROR("IPC unmap shm=\"%s\" ipc_shm_name=\"%s\" failed, ret=%d.", shm->name, name, ret);
-        return SHM_ERR;
+        HLC_LOG_ERROR("IPC unmap shm=\"%s\" ipc_shm_name=\"%s\" failed, ret=%d.", shm->name, name, ret); // 不返回
     }
 
     ret = shm_unlink(name);

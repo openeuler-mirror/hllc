@@ -141,14 +141,16 @@ TEST_F(ShmTestUbs, SHM_TEST_UBS_SHM_LOCAL_FREE) {
     shm.addr = (uint8_t*)1;
     Stub stub;
     stub.set(ubsmem_shmem_unmap, ubsmem_shmem_unmap_fail);
-    EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR);
+    stub.set(ubsmem_shmem_deallocate, ubsmem_shmem_deallocate_success);
+    EXPECT_EQ(ShmLocalFree(&shm), HLC_OK); // unmap失败，deallocate成功
+    stub.reset(ubsmem_shmem_deallocate);
     stub.reset(ubsmem_shmem_unmap);
     stub.set(ubsmem_shmem_unmap, ubsmem_shmem_unmap_success);
     stub.set(ubsmem_shmem_deallocate, ubsmem_shmem_deallocate_fail);
-    EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR);
+    EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR); // unmap成功，deallocate失败
     stub.reset(ubsmem_shmem_deallocate);
     stub.set(ubsmem_shmem_deallocate, ubsmem_shmem_deallocate_success);
-    EXPECT_EQ(ShmLocalFree(&shm), HLC_OK);
+    EXPECT_EQ(ShmLocalFree(&shm), HLC_OK); // unmap成功，deallocate成功
     stub.reset(ubsmem_shmem_deallocate);
     stub.reset(ubsmem_shmem_unmap);
 }
