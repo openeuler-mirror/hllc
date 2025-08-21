@@ -441,3 +441,52 @@ TEST_F(UbrTest, TEST_UBR_MULTILINK_SHORT_MSG) {
     UbrTrxClose(serverTrx1);
     UbrListenerDestroy(listener);
 }
+
+void DataCheckFailedClient(UbrTrx *&trx) {
+    RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, 0, &trx);
+    ASSERT_EQ(rc, HLC_OK);
+}
+
+TEST_F(UbrTest, TEST_UBR_DATA_CHECK_FAILED) {
+    UbrListener *listener = UbrListenerCreate(g_listenName, 0);
+    ASSERT_NE(listener, nullptr);
+
+    char sendBuf[SEND_BUF_LEN] = {0};
+    for (uint32_t i = 0; i < SEND_BUF_LEN; ++i) {
+        sendBuf[i] = i;
+    }
+    UbrTrx *clientTrx = nullptr;
+    std::thread clientTh(DataCheckFailedClient, std::ref(clientTrx));
+
+    UbrTrx *serverTrx = nullptr;
+    RETURN_CODE rc = HLC_RETRY;
+    while ((rc = UbrListenerAccept(listener, 0, &serverTrx)) == HLC_RETRY) {};
+    ASSERT_EQ(rc, HLC_OK);
+
+    // 发送数据
+    int sendLen = UbrTrxSend(clientTrx, sendBuf, SEND_BUF_LEN);
+    ASSERT_EQ(sendLen, SEND_BUF_LEN);
+    // 篡改数据
+    uint8_t errNum = 250;
+    UbrMsgFormat *dataMsg = (UbrMsgFormat *)clientTrx->ubrTx.remoteDataQ.addr;
+    for (uint i = 0; i < UBR_MSG_PAYLOAD_LEN; ++i) {
+        if (i % 10 == 0) {
+            dataMsg[0].payload.inner[i] = errNum;
+        }
+    }
+    // 接收数据
+    char recvBuf[1024] = {0};
+    int recvLen = HLC_RETRY;
+    while ((recvLen = UbrTrxRecv(serverTrx, recvBuf, 1024)) == HLC_RETRY) {};
+    EXPECT_EQ(recvLen, SEND_BUF_LEN);
+    // 数据校验
+    for (uint32_t i = 0; i < SEND_BUF_LEN; ++i) {
+        if (recvBuf[i] != sendBuf[i]) {
+            printf("Data check failed: idx=%d, recvValue=%d, realValue=%d\n", i, recvBuf[i], sendBuf[i]);
+        }
+    }
+    UbrTrxClose(clientTrx);
+    UbrTrxClose(serverTrx);
+    UbrListenerDestroy(listener);
+    clientTh.join();
+}
