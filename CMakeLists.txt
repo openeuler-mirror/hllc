@@ -26,6 +26,10 @@ if(LATENCY_DISABLE)
     add_definitions(-DLATENCY_DISABLE)
 endif()
 
+if(NEW_RACK_SHM)
+    add_definitions(-DNEW_RACK_SHM)
+endif()
+
 add_subdirectory(src)
 add_subdirectory(util)
 

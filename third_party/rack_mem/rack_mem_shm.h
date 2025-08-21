@@ -20,6 +20,9 @@ typedef enum RackMemShmOwnStatus {
     WRITE,
     READ,
     READWRITE,
+#ifdef NEW_RACK_SHM
+    OWNBUFF,
+#endif
 } ShmOwnStatus;
 
 /**
@@ -48,9 +51,15 @@ int RackMemShmLookupRegionInfo(const SHMRegionDesc* region, SHMRegionInfo* info)
  * @param size      [IN] 共享内存大小，长度单位是以字节为单位，不足一内存页按一内存页处理
  * @param baseNid   [IN] 共享域指定参考节点，表示共享域包含此节点。-1默认为接口调用节点自身
  * @param shmRegion [IN] 基于查询接口获取的共享域中选择的一个域
+ * @param affinity  [IN] 共享内存的亲和性表，定长数组中的值为1表示创建的SHM与该node亲和
  * @return int      0：操作成功；非0：操作失败
  */
+#ifdef NEW_RACK_SHM
+int RackMemShmCreate(const char* name, uint64_t size, const char* baseNid, const SHMRegionDesc* shmRegion,
+    int affinity[MEM_TOPOLOGY_MAX_HOSTS]);
+#else
 int RackMemShmCreate(const char* name, uint64_t size, const char* baseNid, const SHMRegionDesc* shmRegion);
+#endif
 
 /**
  * @brief   映射SHM，获取到操作指针
@@ -65,12 +74,20 @@ int RackMemShmCreate(const char* name, uint64_t size, const char* baseNid, const
  * PROT_WRITE //页可以被写入
  * PROT_NONE //页不可访问
  * @param flags     [IN] 指定映射对象的类型，映射选项和映射页是否可以共享。它的值参考标准mmap函数定义
+ * @param open_flag [IN] 指定共享内存的映射属性支持以下组合(默认传0)：
+ * MEM_FLAG_NONCACHE // NC模式
+ * MEM_FLAG_ONLY_IMPORT_NONCACHE // 证券场景的NC模式
+ * MEM_FLAG_WR_DELAY_COMP // 接力模式
+ *
  * @param name      [IN] 需要映射的全局内存名称标识
  * @param offset    [IN] 被映射对象内容的起点
  * @return void*    非NULL：操作成功；NULL：操作失败,同时设置errno
  */
+#ifdef NEW_RACK_SHM
+void* RackMemShmMmap(void* start, size_t length, int prot, int flags, int open_flag, const char* name, off_t offset);
+#else
 void* RackMemShmMmap(void* start, size_t length, int prot, int flags, const char* name, off_t offset);
-
+#endif
 /**
  * @brief   解除SHM映射
  * 约束：操作基于SHM为NAME标识的一个整体大小，不支持操作NAME标识内分段地址

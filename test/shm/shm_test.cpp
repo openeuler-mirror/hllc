@@ -53,27 +53,51 @@ int RackMemShmLookupShareRegionsStubErr(const char *baseNid, ShmRegionType type,
     return E_CODE_INVALID_PAR;
 }
 
+#ifdef NEW_RACK_SHM
+int RackMemShmCreateStub(const char *name, uint64_t size, const char *baseNid, const SHMRegionDesc *shmRegion,
+    int affinity[MEM_TOPOLOGY_MAX_HOSTS])
+#else
 int RackMemShmCreateStub(const char *name, uint64_t size, const char *baseNid, const SHMRegionDesc *shmRegion)
+#endif
 {
     return 0;
 }
 
+#ifdef NEW_RACK_SHM
+int RackMemShmCreateStubExist(const char *name, uint64_t size, const char *baseNid, const SHMRegionDesc *shmRegion,
+    int affinity[MEM_TOPOLOGY_MAX_HOSTS])
+#else
 int RackMemShmCreateStubExist(const char *name, uint64_t size, const char *baseNid, const SHMRegionDesc *shmRegion)
+#endif
 {
     return E_CODE_RESOURCE_EXIST;
 }
 
+#ifdef NEW_RACK_SHM
+int RackMemShmCreateStubErr(const char *name, uint64_t size, const char *baseNid, const SHMRegionDesc *shmRegion,
+    int affinity[MEM_TOPOLOGY_MAX_HOSTS])
+#else
 int RackMemShmCreateStubErr(const char *name, uint64_t size, const char *baseNid, const SHMRegionDesc *shmRegion)
+#endif
 {
     return E_CODE_INVALID_PAR;
 }
 
-void *RackMemShmMmapStub(void *start, size_t length, int prot, int flags, const char *name, off_t offset)
+#ifdef NEW_RACK_SHM
+void* RackMemShmMmapStub(void* start, size_t length, int prot, int flags, int open_flag, const char* name, off_t offset)
+#else
+void* RackMemShmMmapStub(void *start, size_t length, int prot, int flags, const char *name, off_t offset)
+#endif
 {
     return g_stubShm;
 }
 
-void *RackMemShmMmapStubErr(void *start, size_t length, int prot, int flags, const char *name, off_t offset)
+#ifdef NEW_RACK_SHM
+void* RackMemShmMmapStubErr(void* start, size_t length, int prot, int flags, int open_flag, const char* name,
+    off_t offset)
+#else
+void* RackMemShmMmapStubErr(void *start, size_t length, int prot, int flags, const char *name, off_t offset)
+#endif
 {
     errno = E_CODE_INVALID_PAR;
     return NULL;
