@@ -11,6 +11,10 @@
 extern "C" {
 #endif
 
+#define MEM_FLAG_NONCACHE  0x2UL // NC模式
+#define MEM_FLAG_WR_DELAY_COMP 0x4UL // 接力模式
+#define MEM_FLAG_ONLY_IMPORT_NONCACHE 0x8UL // 证券场景的NC模式
+
 RETURN_CODE UbShmLocalMalloc(SHM *shm);
 RETURN_CODE UbShmLocalFree(SHM *shm);
 RETURN_CODE UbShmRemoteMalloc(SHM *shm);

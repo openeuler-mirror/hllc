@@ -13,6 +13,7 @@ set(COMMON_LIBS
     memfabric_client # rack_mem_lib
     -lpthread # pthead
     -lrt # ipc shm
+    ubsm_sdk #ubshmem_lib
 )
 
 add_subdirectory(third_party/rack_mem) # 编译libmemfabric_client.so
@@ -23,6 +24,10 @@ endif()
 
 if(LATENCY_DISABLE)
     add_definitions(-DLATENCY_DISABLE)
+endif()
+
+if(NEW_RACK_SHM)
+    add_definitions(-DNEW_RACK_SHM)
 endif()
 
 add_subdirectory(src)

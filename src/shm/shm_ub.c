@@ -24,7 +24,15 @@ RETURN_CODE UbShmLocalMalloc(SHM *shm)
         return SHM_ERR;
     }
 
+#ifdef NEW_RACK_SHM
+    int affinity[MEM_TOPOLOGY_MAX_HOSTS] = {0}; // 当前为全域共享，后续按需修改
+    for (int i = 0; i < MEM_TOPOLOGY_MAX_HOSTS; i++) {
+        affinity[i] = 1;
+    }
+    ret = RackMemShmCreate(shm->name, shm->len, baseNid, &regions.region[0], affinity);
+#else
     ret = RackMemShmCreate(shm->name, shm->len, baseNid, &regions.region[0]);
+#endif
     if (ret == E_CODE_RESOURCE_EXIST) {
         HLC_LOG_ERROR("Create Shm name=\"%s\" failed, shm exists, ret=%d.", shm->name, ret);
         return SHM_ERR_EXIST;
@@ -32,8 +40,12 @@ RETURN_CODE UbShmLocalMalloc(SHM *shm)
         HLC_LOG_ERROR("Create Shm name=\"%s\" failed, ret=%d.", shm->name, ret);
         return SHM_ERR;
     }
-
+#ifdef NEW_RACK_SHM
+    shm->addr = (uint8_t*)RackMemShmMmap(NULL, shm->len, PROT_READ | PROT_WRITE, MAP_SHARED,
+        MEM_FLAG_WR_DELAY_COMP, shm->name, 0);
+#else
     shm->addr = (uint8_t*)RackMemShmMmap(NULL, shm->len, PROT_READ | PROT_WRITE, MAP_SHARED, shm->name, 0);
+#endif
     if (shm->addr == NULL) {
         ret = errno;
         HLC_LOG_ERROR("Map Shm=\"%s\" failed, ret=%d.", shm->name, ret);
@@ -62,8 +74,7 @@ RETURN_CODE UbShmLocalFree(SHM *shm)
 
     int ret = RackMemShmUnmmap(shm->addr, shm->len);
     if (ret != HOK) {
-        HLC_LOG_ERROR("Unmap shm=\"%s\" length=%ld failed, ret=%d.", shm->name, shm->len, ret);
-        return SHM_ERR;
+        HLC_LOG_ERROR("Unmap shm=\"%s\" length=%ld failed, ret=%d.", shm->name, shm->len, ret); // 不返回
     }
 
     // free
@@ -79,8 +90,12 @@ RETURN_CODE UbShmLocalFree(SHM *shm)
 
 RETURN_CODE UbShmRemoteMalloc(SHM *shm)
 {
-    // map, 不给读权限
+#ifdef NEW_RACK_SHM
+    shm->addr = (uint8_t*)RackMemShmMmap(NULL, shm->len, PROT_WRITE, MAP_SHARED,
+        MEM_FLAG_ONLY_IMPORT_NONCACHE | MEM_FLAG_WR_DELAY_COMP, shm->name, 0); // 此处是否要接力读写
+#else
     shm->addr = (uint8_t*)RackMemShmMmap(NULL, shm->len, PROT_WRITE, MAP_SHARED, shm->name, 0);
+#endif
     if (shm->addr == NULL) {
         HLC_LOG_ERROR("Map Shm=\"%s\" failed, ret=%d.", shm->name, errno);
         return SHM_ERR;

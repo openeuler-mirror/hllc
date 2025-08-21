@@ -53,27 +53,51 @@ int RackMemShmLookupShareRegionsStubErr(const char *baseNid, ShmRegionType type,
     return E_CODE_INVALID_PAR;
 }
 
+#ifdef NEW_RACK_SHM
+int RackMemShmCreateStub(const char *name, uint64_t size, const char *baseNid, const SHMRegionDesc *shmRegion,
+    int affinity[MEM_TOPOLOGY_MAX_HOSTS])
+#else
 int RackMemShmCreateStub(const char *name, uint64_t size, const char *baseNid, const SHMRegionDesc *shmRegion)
+#endif
 {
     return 0;
 }
 
+#ifdef NEW_RACK_SHM
+int RackMemShmCreateStubExist(const char *name, uint64_t size, const char *baseNid, const SHMRegionDesc *shmRegion,
+    int affinity[MEM_TOPOLOGY_MAX_HOSTS])
+#else
 int RackMemShmCreateStubExist(const char *name, uint64_t size, const char *baseNid, const SHMRegionDesc *shmRegion)
+#endif
 {
     return E_CODE_RESOURCE_EXIST;
 }
 
+#ifdef NEW_RACK_SHM
+int RackMemShmCreateStubErr(const char *name, uint64_t size, const char *baseNid, const SHMRegionDesc *shmRegion,
+    int affinity[MEM_TOPOLOGY_MAX_HOSTS])
+#else
 int RackMemShmCreateStubErr(const char *name, uint64_t size, const char *baseNid, const SHMRegionDesc *shmRegion)
+#endif
 {
     return E_CODE_INVALID_PAR;
 }
 
-void *RackMemShmMmapStub(void *start, size_t length, int prot, int flags, const char *name, off_t offset)
+#ifdef NEW_RACK_SHM
+void* RackMemShmMmapStub(void* start, size_t length, int prot, int flags, int open_flag, const char* name, off_t offset)
+#else
+void* RackMemShmMmapStub(void *start, size_t length, int prot, int flags, const char *name, off_t offset)
+#endif
 {
     return g_stubShm;
 }
 
-void *RackMemShmMmapStubErr(void *start, size_t length, int prot, int flags, const char *name, off_t offset)
+#ifdef NEW_RACK_SHM
+void* RackMemShmMmapStubErr(void* start, size_t length, int prot, int flags, int open_flag, const char* name,
+    off_t offset)
+#else
+void* RackMemShmMmapStubErr(void *start, size_t length, int prot, int flags, const char *name, off_t offset)
+#endif
 {
     errno = E_CODE_INVALID_PAR;
     return NULL;
@@ -200,18 +224,20 @@ TEST_F(ShmTest, SHM_TEST_UB_SHM_LOCAL_FREE) {
     Stub stub;
     // unmap fail
     stub.set(RackMemShmUnmmap, RackMemShmUnmmapStubErr);
-    EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR);
+    stub.set(RackMemShmDelete, RackMemShmDeleteStub);
+    EXPECT_EQ(ShmLocalFree(&shm), HLC_OK); // unmap失败，delete成功
+    stub.reset(RackMemShmDelete);
     stub.reset(RackMemShmUnmmap);
 
     // delete fail
     stub.set(RackMemShmUnmmap, RackMemShmUnmmapStub); // toreset
     stub.set(RackMemShmDelete, RackMemShmDeleteStubErr);
-    EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR);
+    EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR); // unmap成功, delete失败
     stub.reset(RackMemShmDelete);
 
     // success
     stub.set(RackMemShmDelete, RackMemShmDeleteStub); // toreset
-    EXPECT_EQ(ShmLocalFree(&shm), HLC_OK);
+    EXPECT_EQ(ShmLocalFree(&shm), HLC_OK); // unmap成功, delete成功
     stub.reset(RackMemShmDelete);
     stub.reset(RackMemShmUnmmap);
 
