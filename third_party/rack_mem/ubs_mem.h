@@ -100,7 +100,8 @@ SHMEM_API int ubsmem_destroy_region(const char *region_name);
  * @param flags - Special marking for this object, MXMEM_FLAG_WITH_LOCK etc.
  * @return - 0 on success and other on failure
  */
-SHMEM_API int ubsmem_shmem_allocate(const char *region_name, const char *name, size_t size, mode_t mode, uint64_t flags);
+SHMEM_API int ubsmem_shmem_allocate(const char *region_name, const char *name, size_t size, mode_t mode,
+    uint64_t flags);
 
 /**
  * Deallocate allocated space in memory

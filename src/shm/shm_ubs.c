@@ -32,11 +32,7 @@ RETURN_CODE UbsShmLocalMalloc(SHM *shm)
 
     ret = ubsmem_shmem_map(NULL, shm->len, PROT_READ | PROT_WRITE, MAP_SHARED, shm->name, 0, (void**)&(shm->addr));
     if (ret != UBSM_OK) {
-        ret = errno;
         HLC_LOG_ERROR("Ubs map shm=\"%s\" failed, ret=%d.", shm->name, ret);
-
-        // 调用free
-        // 要保证能够强制删除
         ubsmem_shmem_deallocate(shm->name);
         return SHM_ERR;
     }
@@ -76,7 +72,7 @@ RETURN_CODE UbsShmRemoteMalloc(SHM *shm)
 {
     int ret = ubsmem_shmem_map(NULL, shm->len, PROT_READ | PROT_WRITE, MAP_SHARED, shm->name, 0, (void**)&(shm->addr));
     if (ret != UBSM_OK) {
-        HLC_LOG_ERROR("Ubs map Shm=\"%s\" failed, ret=%d.", shm->name, errno);
+        HLC_LOG_ERROR("Ubs map Shm=\"%s\" failed, ret=%d.", shm->name, ret);
         return SHM_ERR;
     }
 
