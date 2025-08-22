@@ -29,7 +29,7 @@ typedef struct TagUbrMsgPayload {
     uint8_t inner[UBR_MSG_PAYLOAD_LEN];
 } UbrMsgPayload;
 
-typedef struct TagUbrMsgFormat {
+typedef struct __attribute__((aligned(64))) TagUbrMsgFormat {
     UbrMsgPayload payload;
     /*
     0: flag 表示该消息块的状态 UbrMsgHdrFlag

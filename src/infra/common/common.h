@@ -4,7 +4,9 @@
 #ifndef COMMON_H_
 #define COMMON_H_
 #include <unistd.h>
+#include <stdint.h>
 #include <stdlib.h>
+#include "securec.h"
 
 #define LIKELY(x) __builtin_expect(!!(x), 1)
 #define UNLIKELY(x) __builtin_expect(!!(x), 0)
@@ -12,6 +14,32 @@
 #ifndef UNREFERENCE_PARAM
 #define UNREFERENCE_PARAM(x) ((void)(x))
 #endif
+
+static inline int Copy64Byte(int8_t *dst, int8_t *src)
+{
+#ifdef LS64
+    asm volatile (
+        "mov x12, %0\n"
+        "mov x13, %1\n"
+        "ldr x4, [x12]\n"
+        "ldr x5, [x12, #8]\n"
+        "ldr x6, [x12, #16]\n"
+        "ldr x7, [x12, #24]\n"
+        "ldr x8, [x12, #32]\n"
+        "ldr x9, [x12, #40]\n"
+        "ldr x10, [x12, #48]\n"
+        "ldr x11, [x12, #56]\n"
+        "ST64B x4, [x13]\n"
+        :
+        : "r" (dst), "r" (src)
+        : "memory", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13"
+    );
+    return EOK;
+#else
+    const uint8_t copyLen = 64;
+    return memcpy_s(dst, copyLen, src, copyLen);
+#endif
+}
 
 #define FREE_PTR(ptr) \
     do {              \

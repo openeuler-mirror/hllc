@@ -22,6 +22,12 @@ if(PMU_ENABLE)
     add_definitions(-DPMU_ENABLE)
 endif()
 
+if(LS64)
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -march=armv8.7-a")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -march=armv8.7-a")
+    add_definitions(-DLS64)
+endif()
+
 if(LATENCY_DISABLE)
     add_definitions(-DLATENCY_DISABLE)
 endif()
