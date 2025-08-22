@@ -6,6 +6,7 @@ set -e
 
 type=release
 pmu=disable
+ls64=no
 rpm=norpm
 rack_type=old
 for arg in "$@"
@@ -16,18 +17,22 @@ do
         rpm="rpm"
     elif [ "${arg^^}" == "NEWRACK" ] ; then
         rack_type="new"
+    elif [ "${arg}" == "ls64" ] || [ "${arg}" == "LS64" ] ; then
+        ls64="yes"
     else
         type=${arg}
     fi
 done
 
+opt=""
 if [ ${pmu} == "enable" ] ; then
-    pmuopt="-DPMU_ENABLE=1"
+    opt="${opt} -DPMU_ENABLE=1"
 fi
-
-rack_shm_opt=""
+if [ ${ls64} == "yes" ] ; then
+    opt="${opt} -DLS64=1"
+fi
 if [ ${rack_type} == "new" ] ; then
-    rack_shm_opt="-DNEW_RACK_SHM=1"
+    opt="${opt} -DNEW_RACK_SHM=1"
 fi
 
 rm -rf build
@@ -80,7 +85,7 @@ do_pmu_build() {
 
 do_build_debug() {
     cd ${root_dir}/build
-    cmake .. ${rack_shm_opt} ${pmuopt} -DCMAKE_BUILD_TYPE=Debug
+    cmake .. ${opt} -DCMAKE_BUILD_TYPE=Debug
     make_env
     make -j $(nproc)
     cd ../package
@@ -91,7 +96,7 @@ do_build_debug() {
 
 do_build_release() {
     cd ${root_dir}/build
-    cmake .. ${rack_shm_opt} ${pmuopt} -DCMAKE_BUILD_TYPE=Release
+    cmake .. ${opt} -DCMAKE_BUILD_TYPE=Release
     make_env
     make -j $(nproc)
     cd ../package
@@ -103,7 +108,7 @@ do_build_release() {
 do_build_nolat() {
     # build no-lat version rpm
     cd ${root_dir}/build
-    cmake .. ${rack_shm_opt} ${pmuopt} -DCMAKE_BUILD_TYPE=Release -DLATENCY_DISABLE=1
+    cmake .. ${opt} -DCMAKE_BUILD_TYPE=Release -DLATENCY_DISABLE=1
     make_env
     make -j $(nproc)
     cd ../package
@@ -148,7 +153,7 @@ do_build() {
 do_ut() {
     do_pmu_build
     cd build
-    cmake .. ${rack_shm_opt} ${pmuopt} -DCMAKE_BUILD_TYPE=Debug -DUT=1
+    cmake .. ${opt} -DCMAKE_BUILD_TYPE=Debug -DUT=1
     make_env "ut"
     make -j $(nproc)
 

@@ -364,7 +364,7 @@ int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
             HLC_LOG_ERROR("Trx send failed, memcpy failed, ret=%d.", ret);
             return HLC_ERR;
         }
-        dataMsg[trx->ubrTx.writePos] = msg; // [tmp]保证原子性
+        Copy64Byte((int8_t *)&dataMsg[trx->ubrTx.writePos], (int8_t *)&msg);
         trx->ubrTx.writePos = (trx->ubrTx.writePos + 1) % cap;
         totalSendLen += msg.header[UBR_MSG_LEN_INDEX];
         remainBufLen -= msg.header[UBR_MSG_LEN_INDEX];
