@@ -40,6 +40,8 @@ typedef struct {
     struct timeval sntTimeout;
     struct timeval rcvTimeout;
     struct sockaddr localAddr;
+    socklen_t localAddrLen;
     struct sockaddr remoteAddr;
+    socklen_t remoteAddrLen;
 } Socket; // socket的父类
 #endif // SOCKET_DEF_H_

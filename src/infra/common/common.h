@@ -15,6 +15,16 @@
 #define UNREFERENCE_PARAM(x) ((void)(x))
 #endif
 
+#ifdef UT
+#define STATIC
+#define INLINE
+#define HLC_STATISTICS_PATH ROOT_PATH "/hlc/run"
+#else
+#define STATIC static
+#define INLINE inline
+#define HLC_STATISTICS_PATH "/opt/hlc/run"
+#endif
+
 static inline int Copy64Byte(int8_t *dst, int8_t *src)
 {
 #ifdef LS64
@@ -60,6 +70,10 @@ typedef enum {
     SHM_ERR_INPUT_INVALID = -101,
     SHM_ERR_EXIST = -102,  // 从-100开始
     SHM_ERR_RESOURCE_ATTACHED = -103,
+
+    // MPA模块
+    MPA_UDP_ERR = -200,
+    MPA_UDP_NO_TRX = -201,
 } RETURN_CODE;
 
 #endif  // COMMON_H_

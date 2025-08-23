@@ -10,20 +10,20 @@
 #include "socket_def.h"
 #include "ubr_trx.h"
 #include "ubr_listener.h"
-typedef struct {
-    char name[SHM_MAX_NAME_BUFF_LEN];   /* key */
+typedef struct UbrTrxLinkNode {
+    struct sockaddr remoteAddr;
     UbrTrx *ubr;
-    UT_hash_handle hh;
-} UbrTrxHashNode;
+    struct UbrTrxLinkNode *next;
+} UbrTrxLinkNode;
 
 typedef struct {
     Socket sock;
-    UbrListener *listeners;
-    UbrTrxHashNode *trxHashTable;
-    UbrTrx *recvQueue;
-    uint32_t qHead;
-    uint32_t qTail;
-    uint32_t isOneToOne;
+    UbrListener *listener;
+    UbrTrxLinkNode *trxList;
+    UbrTrxLinkNode *tail;
+    UbrTrxLinkNode *firstQueryNode;
+    uint64_t listSize;
+    uint32_t connectedAddrSet; // whether connected addr is set
     // other fields
 } UdpSocket;
 

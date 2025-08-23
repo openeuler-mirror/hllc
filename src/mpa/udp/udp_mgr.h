@@ -9,13 +9,20 @@
 #include <sys/socket.h>
 #include "udp_sock_def.h"
 #include "common.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+#define CONNECT_RETRY 10
+#define ACCEPT_RETRY 5
 RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag);
-RETURN_CODE UdpSocketConnect(const UdpSocket *udpSock, const struct sockaddr *addr, socklen_t addrLen);
-ssize_t UdpSocketSend(const UdpSocket *udpSock, const uint8_t *buf, const size_t size, int flags);
-ssize_t UdpSocketSendTo(const UdpSocket *udpSock, const uint8_t *buf, const size_t size, int flags,
+RETURN_CODE UdpSocketConnect(UdpSocket *udpSock, const struct sockaddr *addr, socklen_t addrLen);
+ssize_t UdpSocketSend(UdpSocket * const udpSock, const uint8_t *buf, const size_t size, int flags);
+ssize_t UdpSocketSendTo(UdpSocket * const udpSock, const uint8_t *buf, const size_t size, int flags,
     const struct sockaddr *destAddr, socklen_t addrLen);
-ssize_t UdpSocketRecv(const UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag);
-ssize_t UdpSocketRecvfrom(const UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag,
+ssize_t UdpSocketRecv(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag);
+ssize_t UdpSocketRecvfrom(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag,
     struct sockaddr *srcAddr, socklen_t *addrLen);
-
+#ifdef __cplusplus
+}
+#endif
 #endif // UDP_MGR_H_
