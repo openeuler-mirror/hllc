@@ -6,10 +6,9 @@
 #include <stdio.h>
 #include <string>
 #include "gtest/gtest.h"
-#include "hlc_config.h"
 #include "hlc.h"
 #include "hlc_config.h"
- 
+
 class HlcConfigTest : public ::testing::Test{
 public:
     HlcConfigTest() {

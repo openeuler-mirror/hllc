@@ -141,3 +141,71 @@ TEST_F(HlcConfigTest, TEST_SHM_TYPE_VALIDATE) {
     cJSON_Delete(json);
     HlcConfigInit();
 }
+
+TEST_F(HlcConfigTest, TEST_ARRAY_ITEM_VALIDATE) {
+    int *intArray = NULL;
+    ConfigItem configItem = {"test_array", "infra", HLC_CONFIG_TYPE_INT_ARRAY, &intArray, 0, 128, 0, NULL};
+    const char *jsonString = "{\"infra\": {\"test_array\":[1,2,3]}}";
+    cJSON *json = cJSON_Parse(jsonString);
+    EXPECT_EQ(ProcessConfigItem(&configItem, &json), HLC_OK);
+    EXPECT_NE(intArray, nullptr);
+    EXPECT_EQ(intArray[0], 1);
+    EXPECT_EQ(intArray[1], 2);
+    EXPECT_EQ(intArray[2], 3);
+    const char *jsonString1 = "{\"infra\": {\"test_array\":[]}}";
+    json = cJSON_Parse(jsonString1);
+    EXPECT_EQ(ProcessConfigItem(&configItem, &json), HLC_OK);
+
+    ConfigItem configItem1 = {"test_array", "infra", HLC_CONFIG_TYPE_INT_ARRAY, &intArray, 0, 0, 0, NULL};
+    const char *jsonString2 = "{\"infra\": {\"test_array\":[-1,2,129]}}";
+    json = cJSON_Parse(jsonString2);
+    EXPECT_EQ(ProcessConfigItem(&configItem1, &json), HLC_OK);
+    EXPECT_NE(intArray, nullptr);
+    EXPECT_EQ(intArray[0], -1);
+    EXPECT_EQ(intArray[1], 2);
+    EXPECT_EQ(intArray[2], 129);
+
+    FREE_PTR(intArray);
+    cJSON_Delete(json);
+}
+
+TEST_F(HlcConfigTest, TEST_ARRAY_ITEM_VALIDATE_FAIL) {
+    int *intArray = NULL;
+    ConfigItem configItem = {"test_array", "infra", HLC_CONFIG_TYPE_INT_ARRAY, &intArray, 0, 128, 0, NULL};
+    const char *jsonString = "{\"infra\": {\"test_array\":[1,2,\"ss\"]}}";
+    cJSON *json = cJSON_Parse(jsonString);
+    EXPECT_EQ(ProcessConfigItem(&configItem, &json), HLC_ERR);
+    const char *jsonString1 = "{\"infra\": {\"test_array\":[129,2,3]}}";
+    json = cJSON_Parse(jsonString1);
+    EXPECT_EQ(ProcessConfigItem(&configItem, &json), HLC_ERR);
+    const char *jsonString2 = "{\"infra\": {\"test_array\":[-1,2,3]}}";
+    json = cJSON_Parse(jsonString2);
+    EXPECT_EQ(ProcessConfigItem(&configItem, &json), HLC_ERR);
+    FREE_PTR(intArray);
+    cJSON_Delete(json);
+}
+
+TEST_F(HlcConfigTest, TEST_CONFIG_TYPE_ERROR) {
+    int *intArray = NULL;
+    ConfigItem configItem = {"test_array", "infra", HLC_CONFIG_TYPE_UINT32, &intArray, 0, 128, 0, NULL};
+    const char *jsonString = "{\"infra\": {\"test_array\":[1,2,\"ss\"]}}";
+    cJSON *json = cJSON_Parse(jsonString);
+    EXPECT_EQ(ProcessConfigItem(&configItem, &json), HLC_ERR);
+
+    ConfigItem configItem1 = {"test_array", "infra", HLC_CONFIG_TYPE_INT, &intArray, 0, 128, 0, NULL};
+    EXPECT_EQ(ProcessConfigItem(&configItem1, &json), HLC_ERR);
+
+    ConfigItem configItem2 = {"test_array", "infra", HLC_CONFIG_TYPE_STRING, &intArray, 0, 128, 0, NULL};
+    EXPECT_EQ(ProcessConfigItem(&configItem2, &json), HLC_ERR);
+
+    ConfigItem configItem3 = {"test_array", "infra", HLC_CONFIG_TYPE_INT_ARRAY, &intArray, 0, 128, 0, NULL};
+    const char *jsonString1 = "{\"infra\": {\"test_array\": 1}}";
+    json = cJSON_Parse(jsonString1);
+    EXPECT_EQ(ProcessConfigItem(&configItem3, &json), HLC_ERR);
+
+    ConfigItem configItem4 = {"test_array", "infr", HLC_CONFIG_TYPE_INT_ARRAY, &intArray, 0, 128, 0, NULL};
+    EXPECT_EQ(ProcessConfigItem(&configItem4, &json), HLC_ERR);
+
+    FREE_PTR(intArray);
+    cJSON_Delete(json);
+}

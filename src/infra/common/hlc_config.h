@@ -19,8 +19,10 @@
 #include "shm_def.h"
 
 #ifdef UT
+#define STATIC
 #define HLC_CONFIG_PATH ROOT_PATH "/conf/hlc_config.json"
 #else
+#define STATIC static
 #define HLC_CONFIG_PATH "/opt/hlc/conf/hlc_config.json"
 #endif
 
@@ -51,6 +53,7 @@
 #define MAX_LATENCY_STAT_NUM_CONFIG 1048576
 #define TIMER_CPU_CORE_MAX INT32_MAX
 #define ALL_NODE_NUM 16
+#define UNDEFINE_NUM 0
 
 #ifdef __cplusplus
 extern "C"
@@ -87,7 +90,8 @@ typedef struct TagHlcConfig {
 typedef enum TagHlcConfigType {
     HLC_CONFIG_TYPE_UINT32,
     HLC_CONFIG_TYPE_INT,
-    HLC_CONFIG_TYPE_STRING
+    HLC_CONFIG_TYPE_STRING,
+    HLC_CONFIG_TYPE_INT_ARRAY
 } HlcConfigType;
 
 typedef RETURN_CODE (*ConfigValidator)(const char *key, const void *value, const int minValue, const int maxValue);
@@ -130,6 +134,11 @@ RETURN_CODE HlcConfigParse(cJSON **json);
  * @details
  */
 void HlcConfigFini(void);
+
+
+#ifdef UT
+STATIC RETURN_CODE ProcessConfigItem(ConfigItem *item, cJSON **json);
+#endif
 
 #ifdef __cplusplus
 }

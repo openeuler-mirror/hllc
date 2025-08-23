@@ -65,18 +65,46 @@ static RETURN_CODE ValidateShmType(const char *key, const void *value, const int
     return HLC_OK;
 }
 
-static RETURN_CODE ProcessConfigItem(ConfigItem *item, cJSON **json)
+static RETURN_CODE CheckArrayItem(ConfigItem *item, cJSON *jsonValue)
 {
-    cJSON *parent = cJSON_GetObjectItem(*json, item->parentKey);
-    if (!parent) {
-        HLC_LOG_ERROR("HLC config parent object not found=%s", item->parentKey);
+    int arraySize = cJSON_GetArraySize(jsonValue);
+    if (arraySize == 0) {
+        HLC_LOG_INFO("Empty array for config item=%s", item->key);
+        return HLC_OK;
+    }
+
+    int *intArray = (int*)malloc((size_t)arraySize * sizeof(int));
+    if (intArray == NULL) {
+        HLC_LOG_ERROR("Memory allocation failed for config item=%s", item->key);
         return HLC_ERR;
     }
-    cJSON *jsonValue = cJSON_GetObjectItem(parent, item->key);
-    if (!jsonValue) {
-        HLC_LOG_ERROR("HLC config item not found=%s", item->key);
-        return HLC_ERR;
+
+    for (int i = 0; i < arraySize; i++) {
+        cJSON *arrayItem = cJSON_GetArrayItem(jsonValue, i);
+        if (arrayItem == NULL || arrayItem->type != cJSON_Number) {
+            HLC_LOG_ERROR("Failed to get array item for config item=%s", item->key);
+            FREE_PTR(intArray);
+            return HLC_ERR;
+        }
+
+        intArray[i] = arrayItem->valueint;
+        int minValue = item->minValue;
+        int maxValue = item->maxValue;
+        if (minValue == UNDEFINE_NUM && maxValue == UNDEFINE_NUM) {
+            continue;
+        }
+        if (minValue > maxValue || intArray[i] < minValue || intArray[i] > maxValue) {
+            HLC_LOG_ERROR("Config %s error, values range from %d to %d", item->key, minValue, maxValue);
+            FREE_PTR(intArray);
+            return HLC_ERR;
+        }
     }
+    *(int **)item->configValue = intArray;
+    return HLC_OK;
+}
+
+static RETURN_CODE CheckConfigType(ConfigItem *item, cJSON *jsonValue)
+{
     switch (item->type) {
         case HLC_CONFIG_TYPE_UINT32: {
             if (jsonValue->type != cJSON_Number || jsonValue->valueint < 0) {
@@ -105,10 +133,42 @@ static RETURN_CODE ProcessConfigItem(ConfigItem *item, cJSON **json)
             }
             break;
         }
+        case HLC_CONFIG_TYPE_INT_ARRAY: {
+            if (jsonValue->type != cJSON_Array) {
+                HLC_LOG_ERROR("HLC config item error=%s", item->key);
+                return HLC_ERR;
+            }
+            if (CheckArrayItem(item, jsonValue) != HLC_OK) {
+                HLC_LOG_ERROR("HLC config item=%s array check error", item->key);
+                return HLC_ERR;
+            }
+            break;
+        }
         default: {
             HLC_LOG_ERROR("Unknown type for %s", item->key);
             return HLC_ERR;
         }
+    }
+
+    return HLC_OK;
+}
+
+STATIC RETURN_CODE ProcessConfigItem(ConfigItem *item, cJSON **json)
+{
+    cJSON *parent = cJSON_GetObjectItem(*json, item->parentKey);
+    if (!parent) {
+        HLC_LOG_ERROR("HLC config parent object not found=%s", item->parentKey);
+        return HLC_ERR;
+    }
+    cJSON *jsonValue = cJSON_GetObjectItem(parent, item->key);
+    if (!jsonValue) {
+        HLC_LOG_ERROR("HLC config item not found=%s", item->key);
+        return HLC_ERR;
+    }
+
+    if (CheckConfigType(item, jsonValue) != HLC_OK) {
+        HLC_LOG_ERROR("HLC config json type error=%s", item->key);
+        return HLC_ERR;
     }
 
     if ((item->validator && item->validator(item->key, item->configValue, item->minValue, item->maxValue) != HLC_OK) ||
@@ -128,7 +188,7 @@ RETURN_CODE HlcConfigParse(cJSON **json)
             &g_hlcConfig->latencyStatNum, MIN_LATENCY_STAT_NUM_CONFIG,
             MAX_LATENCY_STAT_NUM_CONFIG, 0, ValidateNumberRange},
         {"timer_cpu_core", "infra", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->timerCpuCore,
-            0, TIMER_CPU_CORE_MAX, 0, ValidateNumberRange},
+            0, TIMER_CPU_CORE_MAX, 0, NULL},
         {"hlc_log_level", "infra", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->hlcLogLevel, 0, 0, 0, ValidateLogLevel},
         {"stat_printf_switch", "infra", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->statPrintfSwitch,
             STAT_OFF, STAT_UP, 0, ValidateNumberRange},
@@ -235,16 +295,14 @@ RETURN_CODE HlcConfigInit(void)
     errno_t result = memset_s(g_hlcConfig, sizeof(HlcConfig), 0, sizeof(HlcConfig));
     if (result != HLC_OK) {
         HLC_LOG_ERROR("Failed to initialize configuration");
-        free(g_hlcConfig);
-        g_hlcConfig = NULL;
+        HlcConfigFini();
         return HLC_ERR;
     }
 
     struct rlimit rlim;
     if (getrlimit(RLIMIT_NOFILE, &rlim) != HLC_OK) {
         HLC_LOG_ERROR("Failed to get fd");
-        free(g_hlcConfig);
-        g_hlcConfig = NULL;
+        HlcConfigFini();
         return HLC_ERR;
     }
     g_hlcConfig->maxSystemFd = (uint32_t)rlim.rlim_cur;
@@ -252,16 +310,14 @@ RETURN_CODE HlcConfigInit(void)
     RETURN_CODE ret = HlcConfigLoad(HLC_CONFIG_PATH, &json);
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("HLC config load failed");
-        free(g_hlcConfig);
-        g_hlcConfig = NULL;
+        HlcConfigFini();
         return HLC_ERR;
     }
     ret = HlcConfigParse(&json);
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("HLC config parse failed");
         cJSON_Delete(json);
-        free(g_hlcConfig);
-        g_hlcConfig = NULL;
+        HlcConfigFini();
         return HLC_ERR;
     }
     cJSON_Delete(json);
@@ -272,7 +328,6 @@ void HlcConfigFini(void)
 {
     if (g_hlcConfig != NULL) {
         g_hlcConfig->statPrintfSwitch = STAT_OFF;
-        free(g_hlcConfig);
-        g_hlcConfig = NULL;
+        FREE_PTR(g_hlcConfig);
     }
 }
