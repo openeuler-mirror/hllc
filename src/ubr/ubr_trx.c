@@ -241,7 +241,7 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
         }
         usleep(1);
     }
-    SHM remoteTrxShm = {NULL, SHM_ALLOC_SIZE, 0, {0}, 0};
+    SHM remoteTrxShm = {NULL, SHM_ALLOC_SIZE, 0, {0}, localTrxShm->fd};
     int result = snprintf_s(remoteTrxShm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s",
         localName, SERVER_SHM_NAME_SUFFIX);
     if (UNLIKELY(result < 0)) {

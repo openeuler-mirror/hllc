@@ -11,11 +11,11 @@
 #include "common.h"
 RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag);
 RETURN_CODE UdpSocketConnect(const UdpSocket *udpSock, const struct sockaddr *addr, socklen_t addrLen);
-size_t UdpSocketSend(const UdpSocket *udpSock, const uint8_t *buf, const size_t size, int flags);
-size_t UdpSocketSendTo(const UdpSocket *udpSock, const uint8_t *buf, const size_t size, int flags,
+ssize_t UdpSocketSend(const UdpSocket *udpSock, const uint8_t *buf, const size_t size, int flags);
+ssize_t UdpSocketSendTo(const UdpSocket *udpSock, const uint8_t *buf, const size_t size, int flags,
     const struct sockaddr *destAddr, socklen_t addrLen);
-size_t UdpSocketRecv(const UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag);
-size_t UdpSocketRecvfrom(const UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag,
+ssize_t UdpSocketRecv(const UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag);
+ssize_t UdpSocketRecvfrom(const UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag,
     struct sockaddr *srcAddr, socklen_t *addrLen);
 
 #endif // UDP_MGR_H_

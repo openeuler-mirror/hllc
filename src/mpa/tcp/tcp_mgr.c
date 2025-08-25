@@ -65,6 +65,7 @@ RETURN_CODE TcpSocketCreate(Socket **out, int fd, int domain, int sflag)
     TcpSocket *sock = (TcpSocket*)calloc(1, sizeof(TcpSocket));
     if (sock == NULL) {
         HLC_LOG_ERROR("Allocate tcp socket failed, errno=%d.", errno);
+        return HLC_ERR;
     }
 
     sock->sock.status = SOCKET_STATUS_CREATED;
@@ -76,14 +77,9 @@ RETURN_CODE TcpSocketCreate(Socket **out, int fd, int domain, int sflag)
     return HLC_OK;
 }
 
-int TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
+ssize_t TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
 {
-    if (UNLIKELY(sock == NULL)) {
-        // 正常不会跑到这个分支
-        HLC_LOG_ERROR("Tcp com socket is null");
-        return HLC_ERR;
-    }
-
+    // 不判断指针是否为空
     int lastErrno = errno;
     Socket *innerSock = &sock->sock.sock;
     int isNonBlock = IsSocketNonBlock(flags, (int)(innerSock->sflag));
@@ -126,14 +122,9 @@ int TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
     return rc;
 }
 
-int TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags)
+ssize_t TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags)
 {
-    if (UNLIKELY(sock == NULL)) {
-        // 正常不会跑到这个分支
-        HLC_LOG_ERROR("Tcp com socket is null");
-        return HLC_ERR;
-    }
-
+    // 不判断指针是否为空
     int lastErrno = errno;
     Socket *innerSock = &sock->sock.sock;
     int isNonBlock = IsSocketNonBlock(flags, (int)(innerSock->sflag));
@@ -155,7 +146,7 @@ int TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags)
     if (isNonBlock) {
         rc = UbrTrxRecv(sock->trx, buf, (uint32_t)buflen);
         if (UNLIKELY(rc == HLC_ERR)) {
-            HLC_LOG_ERROR("Non-blocking send msg in failed, connection has been closed.");
+            HLC_LOG_ERROR("Non-blocking recv msg in failed, connection has been closed.");
             errno = EPIPE;
             return HLC_ERR; // 被关闭
         } else if (UNLIKELY(rc == HLC_RETRY)) {
@@ -170,11 +161,11 @@ int TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags)
     // Block mode
     while ((rc = UbrTrxRecv(sock->trx, buf, (uint32_t)buflen)) == HLC_RETRY) {};
     if (UNLIKELY(rc < 0)) {
-        HLC_LOG_ERROR("Send msg failed, connection has been closed.");
+        HLC_LOG_ERROR("Recv msg failed, connection has been closed.");
         errno = EPIPE;
         return HLC_ERR;
     }
 
     errno = lastErrno;
-    return 0;
+    return rc; // 返回发送的字节数
 }

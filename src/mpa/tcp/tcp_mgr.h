@@ -16,8 +16,9 @@ RETURN_CODE TcpConnect(TcpComSocket *sock, __CONST_SOCKADDR_ARG addr, socklen_t 
 RETURN_CODE TcpListen(TcpSocket *sock);
 RETURN_CODE TcpBind(TcpSocket *sock, __CONST_SOCKADDR_ARG addr, socklen_t len);
 RETURN_CODE TcpAccept(TcpListenSocket *sock, __SOCKADDR_ARG addr, socklen_t *addrLen);
-int TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags);
-int TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags);
+ssize_t TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags);
+ssize_t TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags);
+
 RETURN_CODE TcpSetsockopt(TcpSocket *sock, int level, int optname, const void *optval, socklen_t *optlen);
 RETURN_CODE TcpGetsockopt(TcpSocket *sock, int level, int optname, void *optval, socklen_t *optlen);
 RETURN_CODE TcpClose(TcpSocket *sock);
