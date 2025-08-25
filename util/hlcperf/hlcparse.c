@@ -103,10 +103,7 @@ int CheckIpport(char *name, char *ip, uint32_t *port)
     if (IsIpv4Str(ipStr) != HLC_OK) {
         return HLC_ERR;
     }
-    if (strncmp(ipStr, g_hlcConfig->ip, strlen(ipStr)) != 0) {
-        printf("Request ip not match hlc config ip, ipStr=%s, ipconfig=%s\n", ipStr, g_hlcConfig->ip);
-        return HLC_ERR;
-    }
+
     if (portStr == NULL  || strlen(portStr) == 0) {
         printf("Invalid ip:port format.\n");
         return HLC_ERR;
@@ -226,6 +223,10 @@ void ExcuteConnect(int argc, char *argv[])
         printf("Invalid [ip:port] format.\n");
         return;
     }
+    if (strncmp(clientIp, g_hlcConfig->ip, MAX_IP_LENGTH) != 0) {
+        printf("Request ip not match hlc config ip, ipStr=%s, ipconfig=%s\n", clientIp, g_hlcConfig->ip);
+        return;
+    }
     // 初始化FdStat
     RETURN_CODE initFdRc = InitFdStats(0); // 当前默认为0
     if (initFdRc != HLC_OK) {
@@ -265,7 +266,10 @@ void ExcuteListen(int argc, char *argv[])
         printf("Invalid [ip:port] format\n");
         return;
     }
-
+    if (strncmp(serverIp, g_hlcConfig->ip, MAX_IP_LENGTH) != 0) {
+        printf("Request ip not match hlc config ip, ipStr=%s, ipconfig=%s\n", serverIp, g_hlcConfig->ip);
+        return;
+    }
     RETURN_CODE initFdRc = InitFdStats(0);
     if (initFdRc != HLC_OK) {
         printf("Init fdstat 0 failed.\n");
