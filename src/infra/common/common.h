@@ -59,6 +59,7 @@ typedef enum {
     SHM_ERR = -100,
     SHM_ERR_INPUT_INVALID = -101,
     SHM_ERR_EXIST = -102,  // 从-100开始
+    SHM_ERR_RESOURCE_ATTACHED = -103,
 } RETURN_CODE;
 
 #endif  // COMMON_H_

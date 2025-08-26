@@ -51,7 +51,11 @@ RETURN_CODE UbrListenerDestroy(UbrListener *listener)
         HLC_LOG_ERROR("The listener is null.");
         return HLC_ERR;
     }
-    ShmLocalFree(&listener->listenerShm);
+    RETURN_CODE rc = HLC_OK;
+    if (UNLIKELY((rc = ShmLocalFree(&listener->listenerShm)) != HLC_OK)) {
+        HLC_LOG_ERROR("Free listener shared memory failed, ret=%d.", rc);
+        return rc;
+    }
     ReleaseUbrListenerFromMgr(listener);
     return HLC_OK;
 }
@@ -113,10 +117,12 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
     }
     while (((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED) {
         if (HasTimedOut(&startTime, connectTimeout) != HLC_OK) {
-            HLC_LOG_ERROR("Wait for the peer to accept failed.");
+            HLC_LOG_ERROR("Wait for the peer to connnect failed.");
             return HLC_RETRY;
         }
+        usleep(1);
     }
+    ((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag = UBR_STATE_CONNECTED;
     rc = UbrAddCloseTimer(trx);
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Ubr add close timer failed.");

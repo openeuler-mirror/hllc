@@ -3,6 +3,9 @@
  */
 
 #include <thread>
+#include <filesystem>
+#include <mutex>
+#include <condition_variable>
 #include "gtest/gtest.h"
 #include "stub.h"
 #include "ubr_mgr.h"
@@ -66,7 +69,6 @@ void Client(UbrTrx *trx, const char *buf) {
     ASSERT_NE(recvLen, HLC_ERR);
     EXPECT_EQ(recvLen, strlen(buf) + 1);
     printf("Client recv: %s\n", recvBuf);
-    UbrTrxClose(trx);
     printf("Client End.\n");
 }
 
@@ -93,8 +95,10 @@ void Server(UbrTrx *trx, UbrListener *listener)
     printf("Server recv: %s\n", recvBuf);
     int sendLen = UbrTrxSend(trx, recvBuf, strlen(recvBuf) + 1);
     EXPECT_EQ(sendLen, recvLen);
-    UbrListenerDestroy(listener);
+    int ret = UbrListenerDestroy(listener);
+    printf("UbrListenerDestroy: %d\n", ret);
     UbrTrxClose(trx);
+    sleep(1);
     printf("Server End.\n");
 }
 
@@ -104,10 +108,11 @@ TEST_F(UbrTest, TEST_UBR_CONNECT_SHORT_MSG) {
         printf("UbrListenerCreate failed\n");
         return;
     }
-    UbrTrx *clientTrx = nullptr;
-    std::thread clientT(Client, clientTrx, "TEST_UBR_CONNECT test");
     UbrTrx *serverTrx = nullptr;
     std::thread serverT(Server, serverTrx, listener);
+    UbrTrx *clientTrx = nullptr;
+    std::thread clientT(Client, clientTrx, "TEST_UBR_CONNECT test");
+
     clientT.join();
     serverT.join();
 }
@@ -164,6 +169,7 @@ void ServerShortBuf(UbrTrx *trx, UbrListener *listener) {
     EXPECT_EQ(sendLen, totalRecvLen);
     UbrListenerDestroy(listener);
     UbrTrxClose(trx);
+    sleep(1);
     printf("Server End.\n");
 }
 
@@ -208,7 +214,6 @@ void ClientIO(UbrTrx *trx, const char *buf, int ioNum) {
             EXPECT_EQ(*(uint8_t*)(buf + j), *(uint8_t*)(recvBuf + j));
         }
     }
-    UbrTrxClose(trx);
     printf("Client End.\n");
 }
 
@@ -237,6 +242,7 @@ void ServerIO(UbrTrx *trx, UbrListener *listener, int ioNum)
     }
     UbrListenerDestroy(listener);
     UbrTrxClose(trx);
+    sleep(1);
     printf("Server End.\n");
 }
 
@@ -435,8 +441,6 @@ TEST_F(UbrTest, TEST_UBR_MULTILINK_SHORT_MSG) {
     sendT.join();
     recvT.join();
     recvT1.join();
-    UbrTrxClose(clientTrx);
-    UbrTrxClose(clientTrx1);
     UbrTrxClose(serverTrx);
     UbrTrxClose(serverTrx1);
     UbrListenerDestroy(listener);
@@ -486,7 +490,123 @@ TEST_F(UbrTest, TEST_UBR_DATA_CHECK_FAILED) {
         }
     }
     UbrTrxClose(clientTrx);
-    UbrTrxClose(serverTrx);
     UbrListenerDestroy(listener);
     clientTh.join();
+}
+
+void CloseMsg(UbrTrx *trx)
+{
+    UbrTrxClose(trx);
+}
+
+void SendMsg(UbrTrx *trx, const char *buf, const int sendCount)
+{
+    int totalSendLen = sendCount;
+    std::vector<std::thread> threads;
+    while (totalSendLen > 0) {
+        int sendLen = UbrTrxSend(trx, buf, strlen(buf) + 1);
+        if (sendLen == HLC_ERR) {
+            printf("UbrTrxSend failed\n");
+            break;
+        }
+        EXPECT_EQ(sendLen, strlen(buf) + 1);
+        --totalSendLen;
+        if(totalSendLen == (sendCount / 2)) {
+            std::thread CloseT(CloseMsg, trx);
+            threads.push_back(std::move(CloseT));
+        }
+    }
+    for (auto &t : threads) {
+        if (t.joinable()) {
+            t.join();
+        }
+    }
+    printf("sendCount=%d", totalSendLen);
+    printf("Send end\n");
+}
+
+void RecvMsg(UbrTrx *trx, const int recvCount)
+{
+    int totalRecvLen = recvCount;
+    char recvBuf[1024];
+    int recvLen = 0;
+    while (totalRecvLen > 0) {
+        while (1) {
+            recvLen = UbrTrxRecv(trx, recvBuf, 1024);
+            if (recvLen != HLC_RETRY){
+                break;
+            }
+        }
+        if (recvLen == HLC_ERR) {
+            printf("UbrTrxRecv failed\n");
+            break;
+        }
+        --totalRecvLen;
+    }
+
+    printf("Recv End.\n");
+}
+
+TEST_F(UbrTest, TEST_UBR_CLOSE) {
+    HLC_LOG_ERROR("TEST_UBR_CLOSE start.\n");
+    UbrTrx *clientTrx = nullptr;
+    UbrTrx *serverTrx = nullptr;
+    UbrListener *listener = UbrListenerCreate(g_listenName, 0);
+    if (listener == NULL) {
+        printf("UbrListenerCreate failed\n");
+        return;
+    }
+    char clientName[SHM_MAX_NAME_BUFF_LEN] = {0};
+    pid_t pid = getpid();
+    snprintf_s(clientName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%d_%s", pid, "127.0.0.1:24");
+    std::thread clientT(CreateLinkClient, std::ref(clientTrx), "TEST_UBR_CONNECT test", clientName);
+
+    RETURN_CODE rc = HLC_RETRY;
+    while ((rc = UbrListenerAccept(listener, 0, &serverTrx)) == HLC_RETRY) {};
+    if (rc == HLC_OK) {
+        printf("Listener accept success.\n");
+    } else {
+        printf("Listener accept failed.\n");
+    }
+
+    std::thread sendT(SendMsg, clientTrx, "TEST_UBR_CONNECT test", 10000);
+    std::thread recvT(RecvMsg, serverTrx, 10000);
+
+    clientT.join();
+    sendT.join();
+    recvT.join();
+    sleep(2);
+    UbrListenerDestroy(listener);
+}
+
+TEST_F(UbrTest, TEST_UBR_MUL_CLOSE) {
+    HLC_LOG_ERROR("TEST_UBR_MULTILINK_SHORT_MSG start.\n");
+    UbrTrx *clientTrx = nullptr;
+    UbrTrx *serverTrx = nullptr;
+    UbrListener *listener = UbrListenerCreate(g_listenName, 0);
+    if (listener == NULL) {
+        printf("UbrListenerCreate failed\n");
+        return;
+    }
+    char clientName[SHM_MAX_NAME_BUFF_LEN] = {0};
+    pid_t pid = getpid();
+    snprintf_s(clientName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%d_%s", pid, "127.0.0.1:25");
+    std::thread clientT(CreateLinkClient, std::ref(clientTrx), "TEST_UBR_CONNECT test", clientName);
+
+    RETURN_CODE rc = HLC_RETRY;
+    while ((rc = UbrListenerAccept(listener, 0, &serverTrx)) == HLC_RETRY) {};
+    if (rc == HLC_OK) {
+        printf("Listener accept success.\n");
+    } else {
+        printf("Listener accept failed.\n");
+    }
+
+    std::thread sendT(SendLinkMsg, clientTrx, "TEST_UBR_CONNECT test");
+    std::thread recvT(RecvLinkMsg, serverTrx);
+    clientT.join();
+    sendT.join();
+    recvT.join();
+    UbrTrxClose(clientTrx);
+    UbrTrxClose(clientTrx);
+    UbrListenerDestroy(listener);
 }
