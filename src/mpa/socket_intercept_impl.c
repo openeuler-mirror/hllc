@@ -14,6 +14,9 @@
 #include "log.h"
 #include "hlc_startup.h"
 #include "hlc.h"
+#include "hlc_config.h"
+#include "tcp_mgr.h"
+#include "udp_mgr.h"
 #include "socket_mgr.h"
 
 #define strong_alias(name, aliasname) \
@@ -26,6 +29,67 @@
 #define HLC_MK_DECL(ret, fn, args) strong_alias(hlc_##fn, fn)
 #include "declare_syscall.h.tmpl"
 
+int g_supportedDomain = AF_INET; // 当前仅考虑ipv4, 且不考虑AF_LOCAL
+int g_supportedType[] = {SOCK_STREAM, SOCK_DGRAM}; // SOCK_NONBLOCK
+int g_supportedProtocol = 0; // 仅支持protocol为0
+
+static int IsSupportedSocket(int domain, int type, int protocol)
+{
+    if (domain != g_supportedDomain) {
+        return 0;
+    }
+
+    int isTypeSupported = 0;
+    for (size_t i = 0; i < sizeof(g_supportedType) / sizeof(g_supportedType[0]); i++) {
+        int stype = g_supportedType[i];
+        int checkType = (stype | SOCK_NONBLOCK);
+        int checkedType = type & checkType;
+        if (checkedType == stype || checkedType == checkType) {
+            isTypeSupported = 1;
+            break;
+        }
+    }
+
+    if (isTypeSupported == 0) {
+        return 0;
+    }
+
+    if (protocol != g_supportedProtocol) {
+        return 0;
+    }
+
+    return 1;
+}
+
+static inline int IsFdOutOfCapacity(int fd)
+{
+    return fd < 0 || fd >= (int)g_socketMgr.capacity;
+}
+
+static void FreeRealSocketPtr(Socket **sockPtr)
+{
+    if (sockPtr == NULL || *sockPtr == NULL) {
+        // dont need to be free
+        return;
+    }
+
+    Socket *sock = *sockPtr;
+    switch (sock->type) {
+        case SOCKET_TYPE_TCP:
+            free(GET_TCP_SOCKET(sock));
+            break;
+        case SOCKET_TYPE_TCP_SERVER:
+        case SOCKET_TYPE_TCP_CLIENT:
+            free(GET_TCP_COM_SOCKET(sock));
+            break;
+        default:
+            HLC_LOG_WARN("Can't run here, don't allocate 'Socket' directly.");
+            free(sock);
+    }
+
+    *sockPtr = NULL;
+}
+
 HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
 {
     if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
@@ -36,8 +100,34 @@ HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
         }
     }
 
-    HLC_LOG_INFO("Hlc intercepts 'socket' api successfully.");
-    return sys_socket(domain, type, protocol); // 临时实现
+    if (IsSupportedSocket(domain, type, protocol) == 0) {
+        // debug: unsupported socket.
+        return sys_socket(domain, type, protocol);
+    }
+
+    int fd = sys_socket(domain, type, protocol); // 创建占位符
+    if (IsFdOutOfCapacity(fd)) {
+        // debug: unsupported fd num.
+        return fd;
+    }
+
+    Socket *sock = NULL;
+    RETURN_CODE ret = HLC_OK;
+    if (type & SOCK_STREAM) {
+        ret = TcpSocketCreate(&sock, fd, domain, type & ~SOCK_STREAM);
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Create tcp socket failed, ret=%d.", ret);
+        }
+    } // 补充udp
+
+    // add udp's branch
+    if (sock == NULL) {
+        sys_close(fd);
+        return -1;
+    }
+
+    g_socketMgr.table[fd] = sock;
+    return fd;
 }
 
 HLC_INTERCEPT(int, bind, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
@@ -50,8 +140,27 @@ HLC_INTERCEPT(int, bind, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
         }
     }
 
-    HLC_LOG_INFO("Hlc intercepts 'bind' api successfully.");
-    return sys_bind(fd, addr, len);
+    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
+        // debug: unsupported fd or socket is clearified.
+        return sys_bind(fd, addr, len);
+    }
+
+    if (UNLIKELY(g_socketMgr.table[fd]->status >= SOCKET_STATUS_BIND)) {
+        // 不允许重复bind
+        HLC_LOG_ERROR("Socket has been binded."); // 需要添加errno
+        return HLC_ERR;
+    }
+
+    const struct sockaddr_in *iaddr = (const struct sockaddr_in*)(addr);
+    uint16_t port = ntohs(iaddr->sin_port);
+    if (port < g_hlcConfig->hlcMinPort || port > g_hlcConfig->hlcMaxPort) {
+        // debug: unsupported port.
+        FreeRealSocketPtr(&g_socketMgr.table[fd]);
+        return sys_bind(fd, addr, len);
+    }
+    // 设置localaddr.
+
+    return HLC_OK;
 }
 
 HLC_INTERCEPT(int, connect, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
@@ -64,7 +173,25 @@ HLC_INTERCEPT(int, connect, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
         }
     }
 
-    HLC_LOG_INFO("Hlc intercepts 'connect' api successfully.");
+    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
+        // debug: unsupported fd or socket is clearified.
+        return sys_connect(fd, addr, len);
+    }
+
+    if (UNLIKELY(g_socketMgr.table[fd]->status >= SOCKET_STATUS_CONNECTED)) {
+        // 不允许重复connect, connect失败以后需要closed掉重新创建
+        HLC_LOG_ERROR("Socket has been connected."); // 需要添加errno
+        return HLC_ERR;
+    }
+
+    const struct sockaddr_in *iaddr = (const struct sockaddr_in*)(addr);
+    uint16_t port = ntohs(iaddr->sin_port);
+    if (port < g_hlcConfig->hlcMinPort || port > g_hlcConfig->hlcMaxPort) {
+        // debug: unsupported port.
+        FreeRealSocketPtr(&g_socketMgr.table[fd]);
+        return sys_connect(fd, addr, len);
+    }
+
     return sys_connect(fd, addr, len);
 }
 
@@ -78,7 +205,11 @@ HLC_INTERCEPT(int, listen, (int fd, int n))
         }
     }
 
-    HLC_LOG_INFO("Hlc intercepts 'listen' api successfully.");
+    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
+        // debug: unsupported fd or socket is clearified.
+        return sys_listen(fd, n);
+    }
+
     return sys_listen(fd, n);
 }
 
@@ -92,8 +223,49 @@ HLC_INTERCEPT(int, accept, (int fd, __SOCKADDR_ARG addr, socklen_t * addrLen))
         }
     }
 
-    HLC_LOG_INFO("Hlc intercepts 'accept' api successfully.");
+    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
+        // debug: unsupported fd or socket is clearified.
+        return sys_accept(fd, addr, addrLen);
+    }
+
     return sys_accept(fd, addr, addrLen);
+}
+
+HLC_INTERCEPT(ssize_t, sendto,
+    (int fd, const void *buf, size_t n, int flags, __CONST_SOCKADDR_ARG addr, socklen_t addrLen))
+{
+    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
+        int rc = HlcInit();
+        if (rc != HLC_OK) {
+            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
+            return HLC_ERR;
+        }
+    }
+
+    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
+        // debug: unsupported fd or socket is clearified.
+        return sys_sendto(fd, buf, n, flags, addr, addrLen);
+    }
+
+    // check param
+    if (UNLIKELY(buf == NULL)) {
+        HLC_LOG_ERROR("Tcp send failed, input buf is invalid.");
+        errno = EFAULT;
+        return HLC_ERR;
+    }
+
+    Socket *sock = g_socketMgr.table[fd];
+    if (UNLIKELY(sock->type < SOCKET_TYPE_TCP_SERVER)) {
+        HLC_LOG_ERROR("Send failed, socket type=%d, which is invalid.", sock->type);
+        errno = EFAULT;
+        return HLC_ERR;
+    }
+
+    if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
+        return TcpSend(GET_TCP_COM_SOCKET(sock), buf, n, flags);
+    }
+
+    return sys_sendto(fd, buf, n, flags, addr, addrLen);
 }
 
 HLC_INTERCEPT(ssize_t, send, (int fd, const void *buf, size_t n, int flags))
@@ -106,8 +278,73 @@ HLC_INTERCEPT(ssize_t, send, (int fd, const void *buf, size_t n, int flags))
         }
     }
 
-    HLC_LOG_INFO("Hlc intercepts 'send' api successfully.");
+    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
+        // debug: unsupported fd or socket is clearified.
+        return sys_send(fd, buf, n, flags);
+    }
+
+    // check param
+    if (UNLIKELY(buf == NULL)) {
+        HLC_LOG_ERROR("Tcp send failed, input buf is invalid.");
+        errno = EFAULT;
+        return HLC_ERR;
+    }
+
+    Socket *sock = g_socketMgr.table[fd];
+    if (UNLIKELY(sock->type < SOCKET_TYPE_TCP_SERVER)) {
+        HLC_LOG_ERROR("Send failed, socket type=%d, which is invalid.", sock->type);
+        errno = EFAULT;
+        return HLC_ERR;
+    }
+
+    if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
+        return TcpSend(GET_TCP_COM_SOCKET(sock), buf, n, flags);
+    }
+
     return sys_send(fd, buf, n, flags);
+}
+
+HLC_INTERCEPT(ssize_t, recvfrom,
+    (int fd, void *buf, size_t n, int flags, __SOCKADDR_ARG addr, socklen_t *addrLen))
+{
+    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
+        int rc = HlcInit();
+        if (rc != HLC_OK) {
+            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
+            return HLC_ERR;
+        }
+    }
+
+    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
+        // debug: unsupported fd or socket is clearified.
+        return sys_recvfrom(fd, buf, n, flags, addr, addrLen);
+    }
+
+    Socket *sock = g_socketMgr.table[fd];
+    if (UNLIKELY(buf == NULL)) {
+        HLC_LOG_ERROR("Input buf is invalid.");
+        errno = EFAULT;
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY(sock->type < SOCKET_TYPE_TCP_SERVER)) {
+        HLC_LOG_ERROR("Socket type=%d, which is invalid.", sock->type);
+        errno = EFAULT;
+        return HLC_ERR;
+    }
+
+    if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
+        if (UNLIKELY(addr != NULL && addrLen != NULL)) { // 内核中addr异常仍会填充，可能会导致core
+            // 填充地址, 按照AF_INET填充
+            if (memcpy_s(addr, sizeof(struct sockaddr_in), &sock->remoteAddr, sizeof(struct sockaddr_in))) {
+                HLC_LOG_ERROR("Fill recvfrom's socket addr failed.");
+            }
+            *addrLen = sizeof(struct sockaddr_in);
+        }
+        return TcpRecv(GET_TCP_COM_SOCKET(sock), buf, n, flags); // 是否要拆开打印日志
+    } // 添加其他类型socket的逻辑
+
+    return sys_recvfrom(fd, buf, n, flags, addr, addrLen);
 }
 
 HLC_INTERCEPT(ssize_t, recv, (int fd, void *buf, size_t n, int flags))
@@ -120,7 +357,28 @@ HLC_INTERCEPT(ssize_t, recv, (int fd, void *buf, size_t n, int flags))
         }
     }
 
-    HLC_LOG_INFO("Hlc intercepts 'recv' api successfully.");
+    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
+        // debug: unsupported fd or socket is clearified.
+        return sys_recv(fd, buf, n, flags);
+    }
+
+    Socket *sock = g_socketMgr.table[fd];
+    if (UNLIKELY(buf == NULL)) {
+        HLC_LOG_ERROR("Input buf is invalid.");
+        errno = EFAULT;
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY(sock->type < SOCKET_TYPE_TCP_SERVER)) {
+        HLC_LOG_ERROR("Socket type=%d, which is invalid.", sock->type);
+        errno = EFAULT;
+        return HLC_ERR;
+    }
+
+    if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
+        return TcpRecv(GET_TCP_COM_SOCKET(sock), buf, n, flags); // 是否要拆开打印日志
+    } // 添加其他类型socket的逻辑
+
     return sys_recv(fd, buf, n, flags);
 }
 
@@ -136,6 +394,10 @@ HLC_INTERCEPT(int, close, (int fd))
         return sys_close(fd);
     }
 
-    HLC_LOG_INFO("Hlc intercepts 'close' api successfully.");
+    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) { // 需要添加epollMgr's check
+        // debug: unsupported fd or socket is clearified.
+        return sys_close(fd);
+    }
+
     return sys_close(fd);
 }

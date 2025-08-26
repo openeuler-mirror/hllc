@@ -1,0 +1,248 @@
+/*
+* Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+*/
+
+#include <stdint.h>
+#include <string.h>
+#include <string>
+#include <errno.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <pthread.h>
+#include <unistd.h>
+#include "gtest/gtest.h"
+#include "securec.h"
+#include "log.h"
+#include "hlc.h"
+#include "common.h"
+#include "stub.h"
+#include "hlc_config.h"
+#include "latency_mgr.h"
+#include "shm_mgr.h"
+#include "ubr_mgr.h"
+#include "tcp_mgr.h"
+
+class TcpMgrTest : public ::testing::Test {
+public:
+    TcpMgrTest() {}
+
+    virtual ~TcpMgrTest() {}
+
+    static void SetUpTestCase()
+    {
+        HlcInit();
+        InitFdStats(9);
+        InitFdStats(10);
+        InitFdStats(11);
+    }
+    static void TearDownTestCase()
+    {
+        HlcFini();
+    }
+};
+
+void* TestSendConnectingFailed(void *arg)
+{
+    TcpComSocket *sock = (TcpComSocket*)arg;
+    sock->sock.sock.bgErrno = ENOTCONN;
+    usleep(1); // 模拟建链时延
+    sock->sock.sock.status = SOCKET_STATUS_CONNECTED;
+    return NULL;
+}
+
+void* TestSendConnectingClosed(void *arg)
+{
+    TcpComSocket *sock = (TcpComSocket*)arg;
+    sock->sock.sock.bgErrno = 0;
+    usleep(1); // 模拟建链时延
+    sock->sock.sock.status = SOCKET_STATUS_CLOSED;
+    return NULL;
+}
+
+TEST_F(TcpMgrTest, TCP_MGR_TEST_OFFSET) {
+    EXPECT_EQ(__builtin_offsetof(TcpSocket, sock), 0);
+    EXPECT_EQ(__builtin_offsetof(TcpComSocket, sock), 0);
+    EXPECT_EQ(__builtin_offsetof(TcpComSocket, trx), sizeof(TcpSocket));
+    EXPECT_EQ(__builtin_offsetof(TcpListenSocket, sock), 0);
+    EXPECT_EQ(__builtin_offsetof(TcpListenSocket, listener), sizeof(TcpSocket));
+    TcpSocket ts;
+    EXPECT_EQ(GET_TCP_SOCKET(&ts.sock), &ts);
+    TcpComSocket tcs;
+    EXPECT_EQ(GET_TCP_COM_SOCKET(&tcs.sock.sock), &tcs);
+    TcpListenSocket tls;
+    EXPECT_EQ(GET_TCP_LISTEN_SOCKET(&tls.sock.sock), &tls);
+}
+
+TEST_F(TcpMgrTest, TCP_MGR_TEST_TCP_SOCKET_CREATE) {
+    Socket *sock = NULL;
+    EXPECT_EQ(TcpSocketCreate(NULL, 0, 0, 0), HLC_ERR);
+
+    EXPECT_EQ(TcpSocketCreate(&sock, 1, AF_INET, SOCK_NONBLOCK), HLC_OK);
+    EXPECT_EQ(sock->status, SOCKET_STATUS_CREATED);
+    EXPECT_EQ(sock->sflag, SOCK_NONBLOCK);
+    EXPECT_EQ(sock->fd, 1);
+    EXPECT_EQ(sock->domain, AF_INET);
+    free(GET_TCP_SOCKET(sock));
+}
+
+TEST_F(TcpMgrTest, TCP_MGR_TEST_SEND_FAILED) {
+    TcpComSocket sock;
+    sock.sock.sock.fd = 1;
+    sock.sock.sock.sflag = 0;
+    sock.sock.sock.status = SOCKET_STATUS_CLOSING;
+    EXPECT_EQ(TcpSend(&sock, NULL, 0, 0), HLC_ERR); // closing，不允许发送
+    EXPECT_EQ(errno, EPIPE);
+    sock.sock.sock.status = SOCKET_STATUS_CREATED;
+    EXPECT_EQ(TcpSend(&sock, NULL, 0, 0), HLC_ERR); // non-connect
+    EXPECT_EQ(errno, ENOTCONN);
+    sock.sock.sock.sflag = SOCK_NONBLOCK;
+    sock.sock.sock.status = SOCKET_STATUS_CONNECTING;
+    sock.sock.sock.bgErrno = 0;
+    EXPECT_EQ(TcpSend(&sock, NULL, 0, MSG_DONTWAIT), HLC_ERR); // non-blocking connecting
+    EXPECT_EQ(errno, EAGAIN);
+    sock.sock.sock.bgErrno = EINPROGRESS;
+    EXPECT_EQ(TcpSend(&sock, NULL, 0, 0), HLC_ERR); // non-blocking connecting
+    EXPECT_EQ(errno, EINPROGRESS);
+
+    sock.sock.sock.sflag = 0;
+    sock.sock.sock.status = SOCKET_STATUS_CONNECTING;
+    sock.sock.sock.bgErrno = 0;
+    pthread_t tid;
+    pthread_create(&tid, NULL, TestSendConnectingFailed, &sock);
+    EXPECT_EQ(TcpSend(&sock, NULL, 0, 0), HLC_ERR); // blocking wait
+    EXPECT_EQ(errno, ENOTCONN); // 连接失败
+
+    sock.sock.sock.sflag = 0;
+    sock.sock.sock.status = SOCKET_STATUS_CONNECTING;
+    sock.sock.sock.bgErrno = 0;
+    pthread_t tid2;
+    pthread_create(&tid2, NULL, TestSendConnectingClosed, &sock);
+    EXPECT_EQ(TcpSend(&sock, NULL, 0, 0), HLC_ERR); // blocking wait
+    EXPECT_EQ(errno, EPIPE); // 连接失败
+}
+
+TEST_F(TcpMgrTest, TCP_MGR_TEST_RECV_FAIL) {
+    TcpComSocket sock;
+    sock.sock.sock.fd = 1;
+    sock.sock.sock.sflag = 0;
+    sock.sock.sock.status = SOCKET_STATUS_CLOSED;
+    EXPECT_EQ(TcpRecv(&sock, NULL, 0, 0), 0); // 值为0
+    sock.sock.sock.status = SOCKET_STATUS_CREATED;
+    EXPECT_EQ(TcpRecv(&sock, NULL, 0, 0), HLC_ERR);
+}
+
+int UbrTrxSendFail(UbrTrx *trx, const void *buf, uint32_t bufLen)
+{
+    return HLC_ERR;
+}
+
+int UbrTrxSendRetry(UbrTrx *trx, const void *buf, uint32_t bufLen)
+{
+    return HLC_RETRY;
+}
+
+int UbrTrxSendSuccess(UbrTrx *trx, const void *buf, uint32_t bufLen)
+{
+    return bufLen;
+}
+
+TEST_F(TcpMgrTest, TCP_MGR_TEST_TCP_SEND) {
+    TcpComSocket sock;
+    sock.sock.sock.fd = 11;
+    sock.sock.sock.domain = AF_INET;
+    sock.sock.sock.sflag = 0;
+    sock.sock.sock.type = SOCKET_TYPE_TCP_CLIENT;
+    sock.sock.sock.status = SOCKET_STATUS_CONNECTED;
+    UbrTrx trx;
+    sock.trx = &trx;
+
+    uint8_t sntf[256];
+    Stub stub;
+    stub.set(UbrTrxSend, UbrTrxSendFail);
+    EXPECT_EQ(TcpSend(&sock, sntf, 256, 0), HLC_ERR); // 阻塞失败
+    EXPECT_EQ(errno, EPIPE);
+    stub.reset(UbrTrxSend);
+
+    errno = 0;
+    stub.set(UbrTrxSend, UbrTrxSendSuccess);
+    EXPECT_EQ(TcpSend(&sock, sntf, 256, 0), 256); // 阻塞成功
+    EXPECT_EQ(errno, 0);
+    stub.reset(UbrTrxSend);
+
+    errno = 0;
+    stub.set(UbrTrxSend, UbrTrxSendFail);
+    EXPECT_EQ(TcpSend(&sock, sntf, 256, MSG_DONTWAIT), -1); // 非阻塞失败
+    EXPECT_EQ(errno, EPIPE);
+    stub.reset(UbrTrxSend);
+
+    errno = 0;
+    stub.set(UbrTrxSend, UbrTrxSendRetry);
+    EXPECT_EQ(TcpSend(&sock, sntf, 256, MSG_DONTWAIT), -1); // 非阻塞重试
+    EXPECT_EQ(errno, EAGAIN);
+    stub.reset(UbrTrxSend);
+
+    errno = 0;
+    stub.set(UbrTrxSend, UbrTrxSendSuccess);
+    EXPECT_EQ(TcpSend(&sock, sntf, 256, MSG_DONTWAIT), 256); // 非阻塞成功
+    EXPECT_EQ(errno, 0);
+    stub.reset(UbrTrxSend);
+}
+
+int UbrTrxRecvFail(UbrTrx *trx, void *buf, uint32_t bufLen)
+{
+    return HLC_ERR;
+}
+
+int UbrTrxRecvRetry(UbrTrx *trx, void *buf, uint32_t bufLen)
+{
+    return HLC_RETRY;
+}
+
+int UbrTrxRecvSuccess(UbrTrx *trx, void *buf, uint32_t bufLen)
+{
+    return bufLen;
+}
+
+TEST_F(TcpMgrTest, TCP_MGR_TEST_TCP_RECV) {
+    TcpComSocket sock;
+    sock.sock.sock.fd = 11;
+    sock.sock.sock.domain = AF_INET;
+    sock.sock.sock.sflag = 0;
+    sock.sock.sock.type = SOCKET_TYPE_TCP_CLIENT;
+    sock.sock.sock.status = SOCKET_STATUS_CONNECTED;
+    UbrTrx trx;
+    sock.trx = &trx;
+
+    uint8_t rcvf[256];
+    Stub stub;
+    stub.set(UbrTrxRecv, UbrTrxRecvFail);
+    EXPECT_EQ(TcpRecv(&sock, rcvf, 256, 0), HLC_ERR); // 阻塞失败
+    EXPECT_EQ(errno, EPIPE);
+    stub.reset(UbrTrxRecv);
+
+    errno = 0;
+    stub.set(UbrTrxRecv, UbrTrxRecvSuccess);
+    EXPECT_EQ(TcpRecv(&sock, rcvf, 256, 0), 256); // 阻塞成功
+    EXPECT_EQ(errno, 0);
+    stub.reset(UbrTrxRecv);
+
+    errno = 0;
+    stub.set(UbrTrxRecv, UbrTrxRecvFail);
+    EXPECT_EQ(TcpRecv(&sock, rcvf, 256, MSG_DONTWAIT), -1); // 非阻塞失败
+    EXPECT_EQ(errno, EPIPE);
+    stub.reset(UbrTrxRecv);
+
+    errno = 0;
+    stub.set(UbrTrxRecv, UbrTrxRecvRetry);
+    EXPECT_EQ(TcpRecv(&sock, rcvf, 256, MSG_DONTWAIT), -1); // 非阻塞重试
+    EXPECT_EQ(errno, EAGAIN);
+    stub.reset(UbrTrxRecv);
+
+    errno = 0;
+    stub.set(UbrTrxRecv, UbrTrxRecvSuccess);
+    EXPECT_EQ(TcpRecv(&sock, rcvf, 256, MSG_DONTWAIT), 256); // 非阻塞成功
+    EXPECT_EQ(errno, 0);
+    stub.reset(UbrTrxRecv);
+}
