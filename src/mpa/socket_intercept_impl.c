@@ -61,7 +61,7 @@ static int IsSupportedSocket(int domain, int type, int protocol)
     return 1;
 }
 
-static int IsFdOutOfCapacity(int fd)
+static inline int IsFdOutOfCapacity(int fd)
 {
     return fd < 0 || fd >= (int)g_socketMgr.capacity;
 }
@@ -118,15 +118,9 @@ HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Create tcp socket failed, ret=%d.", ret);
         }
-    } else {
-        ret = UdpSocketCreate(&sock, fd, domain, type & ~SOCK_DGRAM);
-        if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Create udp socket failed, ret=%d.", ret);
-        }
-    }
+    } // 补充udp
 
     // add udp's branch
-    // handle ret
     if (sock == NULL) {
         sys_close(fd);
         return -1;
@@ -184,7 +178,7 @@ HLC_INTERCEPT(int, connect, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
         return sys_connect(fd, addr, len);
     }
 
-    if (UNLIKELY(g_socketMgr.table[fd]->status >= SOCKET_STATUS_CONNECTING)) {
+    if (UNLIKELY(g_socketMgr.table[fd]->status >= SOCKET_STATUS_CONNECTED)) {
         // 不允许重复connect, connect失败以后需要closed掉重新创建
         HLC_LOG_ERROR("Socket has been connected."); // 需要添加errno
         return HLC_ERR;
@@ -261,11 +255,14 @@ HLC_INTERCEPT(ssize_t, sendto,
     }
 
     Socket *sock = g_socketMgr.table[fd];
-    if (UNLIKELY(sock->type != SOCKET_TYPE_TCP_SERVER && sock->type != SOCKET_TYPE_TCP_CLIENT &&
-        sock->type != SOCKET_TYPE_UDP)) {
+    if (UNLIKELY(sock->type < SOCKET_TYPE_TCP_SERVER)) {
         HLC_LOG_ERROR("Send failed, socket type=%d, which is invalid.", sock->type);
         errno = EFAULT;
         return HLC_ERR;
+    }
+
+    if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
+        return TcpSend(GET_TCP_COM_SOCKET(sock), buf, n, flags);
     }
 
     return sys_sendto(fd, buf, n, flags, addr, addrLen);
@@ -294,11 +291,14 @@ HLC_INTERCEPT(ssize_t, send, (int fd, const void *buf, size_t n, int flags))
     }
 
     Socket *sock = g_socketMgr.table[fd];
-    if (UNLIKELY(sock->type != SOCKET_TYPE_TCP_SERVER && sock->type != SOCKET_TYPE_TCP_CLIENT &&
-        sock->type != SOCKET_TYPE_UDP)) {
+    if (UNLIKELY(sock->type < SOCKET_TYPE_TCP_SERVER)) {
         HLC_LOG_ERROR("Send failed, socket type=%d, which is invalid.", sock->type);
         errno = EFAULT;
         return HLC_ERR;
+    }
+
+    if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
+        return TcpSend(GET_TCP_COM_SOCKET(sock), buf, n, flags);
     }
 
     return sys_send(fd, buf, n, flags);
@@ -327,8 +327,7 @@ HLC_INTERCEPT(ssize_t, recvfrom,
         return HLC_ERR;
     }
 
-    if (UNLIKELY(sock->type != SOCKET_TYPE_TCP_SERVER && sock->type != SOCKET_TYPE_TCP_CLIENT &&
-        sock->type != SOCKET_TYPE_UDP)) {
+    if (UNLIKELY(sock->type < SOCKET_TYPE_TCP_SERVER)) {
         HLC_LOG_ERROR("Socket type=%d, which is invalid.", sock->type);
         errno = EFAULT;
         return HLC_ERR;
@@ -370,8 +369,7 @@ HLC_INTERCEPT(ssize_t, recv, (int fd, void *buf, size_t n, int flags))
         return HLC_ERR;
     }
 
-    if (UNLIKELY(sock->type != SOCKET_TYPE_TCP_SERVER && sock->type != SOCKET_TYPE_TCP_CLIENT &&
-        sock->type != SOCKET_TYPE_UDP)) {
+    if (UNLIKELY(sock->type < SOCKET_TYPE_TCP_SERVER)) {
         HLC_LOG_ERROR("Socket type=%d, which is invalid.", sock->type);
         errno = EFAULT;
         return HLC_ERR;

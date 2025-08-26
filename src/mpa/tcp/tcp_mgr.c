@@ -114,7 +114,7 @@ ssize_t TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
 
     // Block mode
     while ((rc = UbrTrxSend(sock->trx, buf, (uint32_t)buflen)) == HLC_RETRY) {};
-    if (UNLIKELY(rc < 0)) {
+    if (UNLIKELY(rc == HLC_ERR)) {
         HLC_LOG_ERROR("Send msg failed, connection has been closed.");
         errno = EPIPE;
         return HLC_ERR;
@@ -161,7 +161,7 @@ ssize_t TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags)
 
     // Block mode
     while ((rc = UbrTrxRecv(sock->trx, buf, (uint32_t)buflen)) == HLC_RETRY) {};
-    if (UNLIKELY(rc < 0)) {
+    if (UNLIKELY(rc == HLC_ERR)) {
         HLC_LOG_ERROR("Recv msg failed, connection has been closed.");
         errno = EPIPE;
         return HLC_ERR;

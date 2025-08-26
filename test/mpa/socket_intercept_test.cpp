@@ -90,8 +90,8 @@ TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_TEST_FD_OUT_OF_CAP) {
     EXPECT_EQ(listen(-1, 0), -1);
     EXPECT_EQ(send(-1, NULL, 0, 0), -1);
     EXPECT_EQ(recv(-1, NULL, 0, 0), -1);
-    EXPECT_EQ(setsockopt(-1, 0, 0, NULL, 0), -1);
-    EXPECT_EQ(getsockopt(-1, 0, 0, NULL, 0), -1);
+    EXPECT_EQ(sendto(-1, NULL, 0, 0, NULL, 0), -1);
+    EXPECT_EQ(recvfrom(-1, NULL, 0, 0, NULL, NULL), -1);
 }
 
 TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_TEST_REMOVE_SOCKET_BY_BIND) {
@@ -119,6 +119,22 @@ TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_TEST_SEND_RECV_PARAM_FAIL) {
     EXPECT_EQ(send(fd, NULL, 0, 0), -1);
     EXPECT_EQ(errno, EFAULT);
     EXPECT_EQ(recv(fd, NULL, 0, 0), -1);
+    EXPECT_EQ(errno, EFAULT);
+    EXPECT_EQ(sendto(fd, NULL, 0, 0, NULL, 0), -1);
+    EXPECT_EQ(errno, EFAULT);
+    EXPECT_EQ(recvfrom(fd, NULL, 0, 0, NULL, NULL), -1);
+    EXPECT_EQ(errno, EFAULT);
+
+    uint8_t data[1];
+    EXPECT_EQ(send(fd, data, 1, 0), -1);
+    EXPECT_EQ(errno, EFAULT);
+    EXPECT_EQ(recv(fd, data, 1, 0), -1);
+    EXPECT_EQ(errno, EFAULT);
+    EXPECT_EQ(sendto(fd, data, 1, 0, NULL, 0), -1);
+    EXPECT_EQ(errno, EFAULT);
+    EXPECT_EQ(recvfrom(fd, data, 1, 0, NULL, NULL), -1);
+    EXPECT_EQ(errno, EFAULT);
+
     EXPECT_EQ(errno, EFAULT);
     CloseSocketFd(fd);
 }
