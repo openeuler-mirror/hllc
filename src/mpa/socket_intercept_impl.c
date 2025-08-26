@@ -40,7 +40,7 @@ static int IsSupportedSocket(int domain, int type, int protocol)
     }
 
     int isTypeSupported = 0;
-    for (size_t i = 0; i < sizeof(g_supportedType); i++) {
+    for (size_t i = 0; i < sizeof(g_supportedType) / sizeof(g_supportedType[0]); i++) {
         int stype = g_supportedType[i];
         int checkType = (stype | SOCK_NONBLOCK);
         int checkedType = type & checkType;
@@ -273,7 +273,35 @@ HLC_INTERCEPT(ssize_t, sendto,
 
 HLC_INTERCEPT(ssize_t, send, (int fd, const void *buf, size_t n, int flags))
 {
-    return hlc_sendto(fd, buf, n, flags, NULL, 0);
+    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
+        int rc = HlcInit();
+        if (rc != HLC_OK) {
+            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
+            return HLC_ERR;
+        }
+    }
+
+    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
+        // debug: unsupported fd or socket is clearified.
+        return sys_send(fd, buf, n, flags);
+    }
+
+    // check param
+    if (UNLIKELY(buf == NULL)) {
+        HLC_LOG_ERROR("Tcp send failed, input buf is invalid.");
+        errno = EFAULT;
+        return HLC_ERR;
+    }
+
+    Socket *sock = g_socketMgr.table[fd];
+    if (UNLIKELY(sock->type != SOCKET_TYPE_TCP_SERVER && sock->type != SOCKET_TYPE_TCP_CLIENT &&
+        sock->type != SOCKET_TYPE_UDP)) {
+        HLC_LOG_ERROR("Send failed, socket type=%d, which is invalid.", sock->type);
+        errno = EFAULT;
+        return HLC_ERR;
+    }
+
+    return sys_send(fd, buf, n, flags);
 }
 
 HLC_INTERCEPT(ssize_t, recvfrom,
@@ -307,6 +335,13 @@ HLC_INTERCEPT(ssize_t, recvfrom,
     }
 
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
+        if (UNLIKELY(addr != NULL && addrLen != NULL)) { // 内核中addr异常仍会填充，可能会导致core
+            // 填充地址, 按照AF_INET填充
+            if (memcpy_s(addr, sizeof(struct sockaddr_in), &sock->remoteAddr, sizeof(struct sockaddr_in))) {
+                HLC_LOG_ERROR("Fill recvfrom's socket addr failed.");
+            }
+            *addrLen = sizeof(struct sockaddr_in);
+        }
         return TcpRecv(GET_TCP_COM_SOCKET(sock), buf, n, flags); // 是否要拆开打印日志
     } // 添加其他类型socket的逻辑
 
@@ -315,7 +350,38 @@ HLC_INTERCEPT(ssize_t, recvfrom,
 
 HLC_INTERCEPT(ssize_t, recv, (int fd, void *buf, size_t n, int flags))
 {
-    return hlc_recvfrom(fd, buf, n, flags, NULL, NULL);
+    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
+        int rc = HlcInit();
+        if (rc != HLC_OK) {
+            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
+            return HLC_ERR;
+        }
+    }
+
+    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
+        // debug: unsupported fd or socket is clearified.
+        return sys_recv(fd, buf, n, flags);
+    }
+
+    Socket *sock = g_socketMgr.table[fd];
+    if (UNLIKELY(buf == NULL)) {
+        HLC_LOG_ERROR("Input buf is invalid.");
+        errno = EFAULT;
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY(sock->type != SOCKET_TYPE_TCP_SERVER && sock->type != SOCKET_TYPE_TCP_CLIENT &&
+        sock->type != SOCKET_TYPE_UDP)) {
+        HLC_LOG_ERROR("Socket type=%d, which is invalid.", sock->type);
+        errno = EFAULT;
+        return HLC_ERR;
+    }
+
+    if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
+        return TcpRecv(GET_TCP_COM_SOCKET(sock), buf, n, flags); // 是否要拆开打印日志
+    } // 添加其他类型socket的逻辑
+
+    return sys_recv(fd, buf, n, flags);
 }
 
 HLC_INTERCEPT(int, close, (int fd))
@@ -336,42 +402,4 @@ HLC_INTERCEPT(int, close, (int fd))
     }
 
     return sys_close(fd);
-}
-
-HLC_INTERCEPT(int, setsockopt,
-    (int fd, int level, int optname, const void *optval, socklen_t optlen))
-{
-    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
-        int rc = HlcInit();
-        if (rc != HLC_OK) {
-            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
-            return HLC_ERR;
-        }
-    }
-
-    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
-        // debug: unsupported fd or socket is clearified.
-        return sys_setsockopt(fd, level, optname, optval, optlen);
-    }
-
-    return sys_setsockopt(fd, level, optname, optval, optlen);
-}
-
-HLC_INTERCEPT(int, getsockopt,
-    (int fd, int level, int optname, void *optval, socklen_t *optlen))
-{
-    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
-        int rc = HlcInit();
-        if (rc != HLC_OK) {
-            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
-            return HLC_ERR;
-        }
-    }
-
-    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
-        // debug: unsupported fd or socket is clearified.
-        return sys_getsockopt(fd, level, optname, optval, optlen);
-    }
-
-    return sys_getsockopt(fd, level, optname, optval, optlen);
 }

@@ -18,7 +18,30 @@ static inline int IsSocketNonBlock(int interfaceFlag, int socketFlag)
     return (interfaceFlag & MSG_DONTWAIT) ? 1 : (socketFlag & SOCK_NONBLOCK);
 }
 
-static inline RETURN_CODE CheckTcpSocketStatusForSendRecv(Socket *innerSock, int isNonBlock)
+// 此处不内联，均为异常场景
+static RETURN_CODE WaitConnectingForSendRecv(Socket *innerSock, int isNonBlock)
+{
+    if (isNonBlock) { // 非阻塞模式
+        errno = innerSock->bgErrno ? innerSock->bgErrno : EAGAIN; // 重试，正在建立连接
+        HLC_LOG_ERROR("Tcp socket has not been connected, err=%d.", errno);
+        return HLC_ERR;
+    }
+    while (innerSock->status == SOCKET_STATUS_CONNECTING) { // 等待建链完成
+        usleep(1); // 暂时以usleep释放cpu
+    }
+    if (innerSock->status != SOCKET_STATUS_CONNECTED) {
+        errno = EPIPE;
+        HLC_LOG_ERROR("Socket connect failed, err=%d", errno);
+        return HLC_ERR;
+    } else if (innerSock->bgErrno != 0) {
+        errno = innerSock->bgErrno;
+        HLC_LOG_ERROR("Socket connect failed, err=%d.", errno);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static inline RETURN_CODE CheckTcpConnectForSendRecv(Socket *innerSock, int isNonBlock)
 {
     if (LIKELY(innerSock->status > SOCKET_STATUS_CONNECTING)) {
         return HLC_OK;
@@ -31,28 +54,7 @@ static inline RETURN_CODE CheckTcpSocketStatusForSendRecv(Socket *innerSock, int
     }
 
     // 异常调用情况，正在建链时调用
-    if (isNonBlock) { // 非阻塞模式
-        errno = innerSock->bgErrno ? innerSock->bgErrno : EAGAIN; // 重试，正在建立连接
-        HLC_LOG_ERROR("Tcp socket has not been connected, err=%d.", errno);
-        return HLC_ERR;
-    }
-
-    // 阻塞模式
-    while (innerSock->status == SOCKET_STATUS_CONNECTING) { // 等待建链完成
-        usleep(1); // 暂时以usleep释放cpu
-    }
-
-    if (innerSock->status != SOCKET_STATUS_CONNECTED) {
-        errno = EPIPE;
-        HLC_LOG_ERROR("Socket connect failed, err=%d", errno);
-        return HLC_ERR;
-    } else if (innerSock->bgErrno != 0) {
-        errno = innerSock->bgErrno;
-        HLC_LOG_ERROR("Socket connect failed, err=%d.", errno);
-        return HLC_ERR;
-    }
-
-    return HLC_OK;
+    return WaitConnectingForSendRecv(innerSock, isNonBlock);
 }
 
 RETURN_CODE TcpSocketCreate(Socket **out, int fd, int domain, int sflag)
@@ -89,7 +91,7 @@ ssize_t TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
         return HLC_ERR;
     }
 
-    RETURN_CODE ret = CheckTcpSocketStatusForSendRecv(innerSock, isNonBlock);
+    RETURN_CODE ret = CheckTcpConnectForSendRecv(innerSock, isNonBlock);
     if (UNLIKELY(ret != HLC_OK)) {
         HLC_LOG_ERROR("Tcp socket has not connected, fd=%d.", innerSock->fd);
         return ret;
@@ -131,11 +133,10 @@ ssize_t TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags)
 
     if (UNLIKELY(innerSock->status >= SOCKET_STATUS_CLOSED)) { // close后调用, 链接被关闭
         HLC_LOG_ERROR("Tcp connection has been closed normally, fd=%d.", innerSock->fd);
-        errno = EPIPE;
         return 0; // 被正常关闭
     }
 
-    RETURN_CODE ret = CheckTcpSocketStatusForSendRecv(innerSock, isNonBlock);
+    RETURN_CODE ret = CheckTcpConnectForSendRecv(innerSock, isNonBlock);
     if (UNLIKELY(ret != HLC_OK)) {
         HLC_LOG_ERROR("Tcp socket has not connected, fd=%d.", innerSock->fd);
         return ret;

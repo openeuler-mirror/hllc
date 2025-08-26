@@ -1,0 +1,124 @@
+/*
+* Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+*/
+
+#include <stdint.h>
+#include <string.h>
+#include <string>
+#include <errno.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <pthread.h>
+#include <unistd.h>
+#include "gtest/gtest.h"
+#include "securec.h"
+#include "log.h"
+#include "hlc.h"
+#include "common.h"
+#include "stub.h"
+#include "hlc_config.h"
+#include "latency_mgr.h"
+#include "socket_mgr.h"
+#include "tcp_socket_def.h"
+
+class SocketInterceptTest : public ::testing::Test {
+public:
+    SocketInterceptTest() {}
+
+    virtual ~SocketInterceptTest() {}
+
+    static void SetUpTestCase()
+    {
+        HlcInit();
+    }
+    static void TearDownTestCase()
+    {
+        HlcFini();
+    }
+};
+
+void CloseSocketFd(int fd)
+{
+    sys_close(fd);
+    if (fd < 0 || fd >= g_socketMgr.capacity) {
+        return;
+    }
+    Socket * sock = g_socketMgr.table[fd];
+    g_socketMgr.table[fd] = NULL;
+    if (sock == NULL) {
+        return;
+    }
+
+    switch (sock->type) {
+        case SOCKET_TYPE_TCP:
+            free(GET_TCP_SOCKET(sock));
+            break;
+        case SOCKET_TYPE_TCP_CLIENT:
+        case SOCKET_TYPE_TCP_SERVER:
+            free(GET_TCP_COM_SOCKET(sock));
+            break;
+        default:
+            printf("unsupported socket type\n");
+    }
+}
+
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_TEST_SOCKET) {
+    int fd = socket(AF_LOCAL, SOCK_STREAM, 0);
+    EXPECT_GT(fd, 0);
+    CloseSocketFd(fd);
+
+    fd = socket(AF_INET, 0, 0);
+    EXPECT_EQ(fd, -1);
+    CloseSocketFd(fd);
+
+    fd = socket(AF_INET, SOCK_STREAM, -1);
+    EXPECT_EQ(fd, -1);
+    CloseSocketFd(fd);
+
+    fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    EXPECT_GE(fd, 0);
+    CloseSocketFd(fd);
+}
+
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_TEST_FD_OUT_OF_CAP) {
+    EXPECT_EQ(bind(-1, NULL, 0), -1);
+    EXPECT_EQ(connect(-1, NULL, 0), -1);
+    EXPECT_EQ(accept(-1, NULL, NULL), -1);
+    EXPECT_EQ(listen(-1, 0), -1);
+    EXPECT_EQ(send(-1, NULL, 0, 0), -1);
+    EXPECT_EQ(recv(-1, NULL, 0, 0), -1);
+    EXPECT_EQ(setsockopt(-1, 0, 0, NULL, 0), -1);
+    EXPECT_EQ(getsockopt(-1, 0, 0, NULL, 0), -1);
+}
+
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_TEST_REMOVE_SOCKET_BY_BIND) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (g_socketMgr.table[fd] == nullptr) {
+        printf("Socket fd is out of bound: fd=%d, cap=%u\n", fd, g_socketMgr.capacity);
+        return;
+    }
+    EXPECT_NE(g_socketMgr.table[fd], nullptr);
+    struct sockaddr_in socket;
+    socket.sin_family = AF_INET;
+    socket.sin_port = htons(1); // 需要确保不在默认的配置范围内
+    socket.sin_addr.s_addr = inet_addr("127.0.0.1");
+    bind(fd, (struct sockaddr*)&socket, sizeof(struct sockaddr_in));
+    EXPECT_EQ(g_socketMgr.table[fd], nullptr);
+    CloseSocketFd(fd);
+}
+
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_TEST_SEND_RECV_PARAM_FAIL) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (g_socketMgr.table[fd] == nullptr) {
+        printf("Socket fd is out of bound: fd=%d, cap=%u\n", fd, g_socketMgr.capacity);
+        return;
+    }
+    EXPECT_EQ(send(fd, NULL, 0, 0), -1);
+    EXPECT_EQ(errno, EFAULT);
+    EXPECT_EQ(recv(fd, NULL, 0, 0), -1);
+    EXPECT_EQ(errno, EFAULT);
+    CloseSocketFd(fd);
+}

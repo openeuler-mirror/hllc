@@ -129,8 +129,6 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST_RECV_FAIL) {
     sock.sock.sock.sflag = 0;
     sock.sock.sock.status = SOCKET_STATUS_CLOSED;
     EXPECT_EQ(TcpRecv(&sock, NULL, 0, 0), 0); // 值为0
-    EXPECT_EQ(errno, EPIPE);
-
     sock.sock.sock.status = SOCKET_STATUS_CREATED;
     EXPECT_EQ(TcpRecv(&sock, NULL, 0, 0), HLC_ERR);
 }
