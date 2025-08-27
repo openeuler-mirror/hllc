@@ -175,12 +175,12 @@ HLC_INTERCEPT(int, bind, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
         return HLC_ERR;
     }
 
-    g_socketMgr.table[fd]->status = SOCKET_STATUS_BIND;
     errno_t err = memcpy_s(&g_socketMgr.table[fd]->localAddr, sizeof(g_socketMgr.table[fd]->localAddr), addr, len);
     if (UNLIKELY(err != EOK)) {
         HLC_LOG_ERROR("Failed to copy addr");
         return HLC_ERR;
     }
+    g_socketMgr.table[fd]->status = SOCKET_STATUS_BIND;
     g_socketMgr.table[fd]->localAddrLen = len;
     g_portMap.map[(port - g_hlcConfig->hlcMinPort)] = 1;
     return HLC_OK;

@@ -52,6 +52,8 @@ RETURN_CODE SocketMgrInit(void)
     g_portMap.map = (uint8_t*)malloc(portCap);
     if (g_portMap.map == NULL) {
         HLC_LOG_ERROR("PortMap: init portMap failed, malloc map memory failed.");
+        free(g_socketMgr.table);
+        g_socketMgr.table = NULL;
         return HLC_ERR;
     }
 

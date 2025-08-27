@@ -38,6 +38,10 @@ static inline int InsertSocket(Socket *sock)
 
 static char* FormatIPv4Address(const struct sockaddr *addr)
 {
+    if (addr == NULL) {
+        HLC_LOG_ERROR("FormatIPv4Address : Address is NULL");
+        return NULL;
+    }
     if (addr->sa_family != AF_INET) {
         HLC_LOG_ERROR("Invalid address family: expected AF_INET(%d), got %d (%s)",
             AF_INET,
@@ -76,6 +80,10 @@ static char* FormatIPv4Address(const struct sockaddr *addr)
 
 RETURN_CODE TcpListenSocketCreate(TcpSocket *tcpSock)
 {
+    if (tcpSock == NULL) {
+        HLC_LOG_ERROR("TcpListenSocketCreate Input tcp socket is NULL.");
+        return HLC_ERR;
+    }
     if (tcpSock->sock.status != SOCKET_STATUS_BIND) {
         HLC_LOG_ERROR("Invalid socket state: expected BIND(%d), current status=%d (fd=%d)",
             SOCKET_STATUS_BIND,
@@ -187,6 +195,7 @@ int TcpListenSocketAccept(TcpSocket *tcpSock, struct sockaddr *addr)
         if (status == HLC_RETRY) {
             if (tcpSock->sock.sflag & SOCK_NONBLOCK) {
                 errno = EAGAIN;
+                sys_close(fd);
                 return -1;
             } else {
                 usleep(SLEEP_TIME);
@@ -199,9 +208,17 @@ int TcpListenSocketAccept(TcpSocket *tcpSock, struct sockaddr *addr)
                 status,
                 errno,
                 strerror(errno));
+            sys_close(fd);
             return -1;
         }
-        TcpComSocketCreate(tcpSock, fd, ubrTrxPtr, SOCKET_TYPE_TCP_SERVER);
+        if (TcpComSocketCreate(tcpSock, fd, ubrTrxPtr, SOCKET_TYPE_TCP_SERVER) != HLC_OK) {
+            HLC_LOG_ERROR("Accept failed to create new socket (fd=%d, errno=%d %s)",
+                fd,
+                errno,
+                strerror(errno));
+            sys_close(fd);
+            return -1;
+        }
         return fd;
     }
 }
@@ -256,6 +273,14 @@ static RETURN_CODE TcpSocketPthreadCreate(TcpSocket *tcpSock, const struct socka
     tcpSock->sock.bgErrno = EINPROGRESS;
     
     params = (ConnectThreadArg*)calloc(1, sizeof(ConnectThreadArg));
+    if (params == NULL) {
+        tcpSock->sock.bgErrno = EAGAIN;
+        HLC_LOG_ERROR("Failed to allocate memory for ConnectThreadArg (fd=%d)",
+            tcpSock->sock.fd,
+            errno,
+            strerror(errno));
+        return HLC_ERR;
+    }
     memset_s(params, sizeof(ConnectThreadArg), 0, sizeof(ConnectThreadArg));
     memcpy_s(&params->addr, addrLen, addr, addrLen);
     params->addrLen = addrLen;
