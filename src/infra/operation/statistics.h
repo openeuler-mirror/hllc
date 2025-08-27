@@ -22,14 +22,6 @@
 extern "C" {
 #endif
 
-#ifdef UT
-#define STATIC
-#define HLC_STATISTICS_PATH ROOT_PATH "/hlc/run"
-#else
-#define STATIC static
-#define HLC_STATISTICS_PATH "/opt/hlc/run"
-#endif
-
 #define HLC_DELAY_FILE_BASE_NAME "delay_info"
 #define HLC_LINK_FILE_BASE_NAME  "link_info"
 #define HLC_STAT_FILE_EXTENSION ".txt"

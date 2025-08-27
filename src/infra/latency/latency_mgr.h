@@ -15,12 +15,6 @@
 #ifdef __cplusplus
 extern "C"{
 #endif
-
-#ifdef UT
-#define STATIC
-#else
-#define STATIC static
-#endif
 #define NANO_SEC_TO_SEC 1000000000
 #define CPU_MHZ 2600
 #define MHZ_PER_GHZ 1000
