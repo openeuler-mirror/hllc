@@ -6,6 +6,7 @@
 #include <unistd.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <time.h>
 #include "securec.h"
 
 #define LIKELY(x) __builtin_expect(!!(x), 1)
@@ -49,6 +50,15 @@ static inline int Copy64Byte(int8_t *dst, int8_t *src)
     const uint8_t copyLen = 64;
     return memcpy_s(dst, copyLen, src, copyLen);
 #endif
+}
+
+#define SEC_TO_NSEC 1000000000
+static inline uint64_t GetCurNanoSeconds(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t timestamp = (uint64_t)ts.tv_sec * SEC_TO_NSEC + (uint64_t)ts.tv_nsec;
+    return timestamp;
 }
 
 #define FREE_PTR(ptr) \

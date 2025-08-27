@@ -186,3 +186,21 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
     return HLC_OK;
 }
 
+RETURN_CODE IsUbrListenerNeedProcess(UbrListener *listener)
+{
+    if (UNLIKELY(listener == NULL)) {
+        HLC_LOG_ERROR("The listen to be checked is NULL.");
+        return HLC_ERR;
+    }
+
+    UbrListenerData *listenerData = NULL;
+    uint32_t readListenCurPos = listener->readListenCurPos;
+    for (uint32_t i = 0; i < ALL_NODE_NUM; i++) {
+        listenerData = (UbrListenerData *)listener->listenerShm.addr + (readListenCurPos + i) % ALL_NODE_NUM;
+        if (listenerData->flag != UBR_MSG_CHUNK_NONE) {
+            return HLC_OK;
+        }
+    }
+    return HLC_ERR;
+}
+

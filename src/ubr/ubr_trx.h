@@ -148,6 +148,13 @@ int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen);
  */
 int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen);
 
+/**
+ * @description: 判断当前trx是否有可读数据
+ * @param *trx [in] 通信的trx
+ * @return RETURN_CODE 成功返回0，失败返回对应错误码
+ */
+RETURN_CODE IsUbrTrxNeedProcess(UbrTrx *trx);
+
 #ifdef __cplusplus
 }
 #endif

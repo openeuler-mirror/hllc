@@ -239,7 +239,6 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
             writePosListenQ->flag = UBR_MSG_CHUNK_NONE;
             return HLC_RETRY;
         }
-        usleep(1);
     }
     SHM remoteTrxShm = {NULL, SHM_ALLOC_SIZE, 0, {0}, localTrxShm->fd};
     int result = snprintf_s(remoteTrxShm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s",
@@ -654,4 +653,19 @@ void *UbrTrxCloseCallback(void *args)
     remoteTxEventQ->flag = UBR_STATE_CLOSED;  // 告诉对端，本端不发了
     ClearTrxResource(trx, startTime);
     return NULL;
+}
+
+RETURN_CODE IsUbrTrxNeedProcess(UbrTrx *trx)
+{
+    if (UNLIKELY(trx == NULL)) {
+        HLC_LOG_ERROR("The trx to be checked is NULL.");
+        return HLC_ERR;
+    }
+
+    UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localDataQ.addr;
+    uint8_t flag = dataMsg[trx->ubrRx.readPos].header[UBR_MSG_FLAG_INDEX];
+    if (flag != UBR_MSG_CHUNK_NONE) {
+        return HLC_OK;
+    }
+    return HLC_ERR;
 }

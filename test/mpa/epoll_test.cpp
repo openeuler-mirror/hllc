@@ -1,0 +1,335 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+ */
+
+#include <sys/epoll.h>
+#include <sys/socket.h>
+#include <thread>
+#include <cstdint>
+#include <errno.h>
+#include <netinet/in.h>
+#include <fcntl.h>
+#include "stub.h"
+#include "gtest/gtest.h"
+#include "hlc.h"
+#include "socket_mgr.h"
+#include "shm_mgr.h"
+#include "latency_mgr.h"
+#include "tcp_socket_def.h"
+#include "mpa_epoll.h"
+
+extern char g_listenName[SHM_MAX_NAME_BUFF_LEN];
+extern char g_clientName[SHM_MAX_NAME_BUFF_LEN];
+extern char g_serverName[SHM_MAX_NAME_BUFF_LEN];
+
+class EpollTest : public ::testing::Test{
+public:
+    EpollTest() {}
+ 
+    virtual ~EpollTest() {}
+
+    static void SetUpTestCase()
+    {
+        HlcInit();
+        InitFdStats(0);
+        SetShmType(SHM_TYPE_IPC);
+        pid_t pid = getpid();
+        snprintf_s(g_listenName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1,
+            "%d_%s", pid, SERVER_LISTENER_NAME_SUFFIX);
+        snprintf_s(g_clientName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1,
+            "%d_%s", pid, CLIENT_SHM_NAME_SUFFIX);
+        snprintf_s(g_serverName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1,
+            "%d_%s", pid, SERVER_SHM_NAME_SUFFIX);
+        g_hlcConfig->connectTimeout = 10000000;
+    }
+
+    static void TearDownTestCase()
+    {
+        HlcFini();
+    }
+};
+
+#define BUFFER_SIZE 256
+#define SERVER_LISTEN_PORT 34256
+#define SYS_IO_NUM 3
+
+void SysServer(int listenFd, int epTimeout)
+{
+    int epfd = epoll_create(1);
+    ASSERT_NE(epfd, -1);
+    struct sockaddr_in remoteAddr;
+    socklen_t addrLen = (socklen_t)sizeof(struct sockaddr_in);
+    struct epoll_event event;
+    event.events = EPOLLIN;
+    event.data.fd = listenFd;
+    ASSERT_NE(epoll_ctl(epfd, EPOLL_CTL_ADD, listenFd, &event), -1);
+    struct epoll_event events[1024];
+    int ioNum = 0;
+    while (1) {
+        int rdCnt = epoll_wait(epfd, events, 1024, epTimeout);
+        ASSERT_NE(rdCnt, -1);
+        for (uint32_t i = 0; i < rdCnt; ++i) {
+            int fd = events[i].data.fd;
+            if (fd == listenFd) {
+                printf("[Server] start accept. listenFd=%d\n", listenFd);
+                int cfd = accept(listenFd, (struct sockaddr*)&remoteAddr, &addrLen);
+                ASSERT_NE(cfd, -1);
+                printf("[Server] accept succ. cfd: %d\n", cfd);
+
+                // 将通信的fd添加到epoll实例中
+                int flags = fcntl(cfd, F_GETFL);
+                flags |= O_NONBLOCK;
+                fcntl(cfd, F_SETFL, flags);
+                event.events = EPOLLIN | EPOLLET; // 边缘触发模式
+                event.data.fd = cfd;
+                if (epoll_ctl(epfd, EPOLL_CTL_ADD, cfd, &event) == -1) {
+                    printf("[Server] epoll_ctl add client failed. errno=%d\n", errno);
+                    close(cfd);
+                    ASSERT_EQ(0, -1);
+                }
+            } else {
+                char recvBuf[BUFFER_SIZE] = {0};
+                int recvLen = recv(fd, recvBuf, BUFFER_SIZE, 0);
+                // 数据校验
+                for (uint32_t i = 0; i < BUFFER_SIZE - 1; ++i) {
+                    if (recvBuf[i] != i) {
+                        printf("[Server] Data check failed. recvBuf[%d]=%d, realvalue=%d\n", i, recvBuf[i], i);
+                        close(fd);
+                        ASSERT_EQ(0, -1);
+                    }
+                }
+                printf("[Server] Data check success.\n");
+                ++ioNum;
+                if (ioNum >= SYS_IO_NUM) {
+                    printf("[Server] recv total end.\n");
+                    return;
+                }
+            }
+        }
+    }
+}
+
+void SysClient()
+{
+    int cfd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_NE(cfd, -1);
+    struct sockaddr_in serverAddr;
+    serverAddr.sin_family = AF_INET;
+    serverAddr.sin_port = htons(SERVER_LISTEN_PORT);
+    serverAddr.sin_addr.s_addr = INADDR_ANY;
+    ASSERT_NE(connect(cfd, (struct sockaddr*)&serverAddr, sizeof(struct sockaddr_in)), -1);
+    char sendBuf[BUFFER_SIZE] = {0};
+    for (uint32_t i = 0; i < BUFFER_SIZE - 1; ++i) {
+        sendBuf[i] = i;
+    }
+    for (uint32_t i = 0; i < SYS_IO_NUM; ++i) {
+        int sendLen = send(cfd, sendBuf, BUFFER_SIZE, 0);
+        printf("[Client] send end. sendLen=%d, errno=%d\n", sendLen, errno);
+        ASSERT_EQ(sendLen, BUFFER_SIZE);
+        usleep(1);
+    }
+}
+
+
+TEST_F(EpollTest, TEST_SYS_EPOLL) {
+    // server
+    int listenFd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_NE(listenFd, -1);
+    int opt = 1;
+    setsockopt(listenFd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));  // 设置地址重用
+    struct sockaddr_in localAddr;
+    localAddr.sin_family = AF_INET;
+    localAddr.sin_port = htons(SERVER_LISTEN_PORT);
+    localAddr.sin_addr.s_addr = INADDR_ANY;
+    socklen_t addrLen = (socklen_t)sizeof(struct sockaddr_in);
+    ASSERT_EQ(bind(listenFd, (struct sockaddr*)&localAddr, sizeof(struct sockaddr_in)), 0);
+    ASSERT_EQ(listen(listenFd, 10), 0);
+
+    std::thread serverTh1(SysServer, listenFd, 0);   // 非阻塞模式
+    std::thread clientTh1(SysClient);
+    clientTh1.join();
+    serverTh1.join();
+    printf("======== sysepoll non-block mode end ========\n");
+
+    std::thread serverTh2(SysServer, listenFd, 50);   // timeout模式
+    std::thread clientTh2(SysClient);
+    clientTh2.join();
+    serverTh2.join();
+    printf("======== sysepoll timeout mode end ========\n");
+
+    std::thread serverTh3(SysServer, listenFd, -1);   // 阻塞模式
+    std::thread clientTh3(SysClient);
+    clientTh3.join();
+    serverTh3.join();
+    printf("======== sysepoll block mode end ========\n");
+    close(listenFd);
+}
+
+TEST_F(EpollTest, TEST_EPOLL_PARAMS_CHECK) {
+    ASSERT_EQ(epoll_create(-1), -1);
+    ASSERT_EQ(epoll_ctl(-1, EPOLL_CTL_ADD, -1, nullptr), -1);
+    ASSERT_EQ(epoll_ctl(0, EPOLL_CTL_ADD, -1, nullptr), -1);
+    ASSERT_EQ(epoll_ctl(0, EPOLL_CTL_ADD, 0, nullptr), -1);
+    ASSERT_EQ(epoll_wait(-1, nullptr, 0, -2), -1);
+    ASSERT_EQ(epoll_wait(0, nullptr, 0, -2), -1);
+    struct epoll_event events;
+    ASSERT_EQ(epoll_wait(0, &events, 0, -2), -1);
+    ASSERT_EQ(epoll_wait(0, &events, 1, -2), -1);
+}
+
+void* ReturnNullptr() {
+    return nullptr;
+}
+
+RETURN_CODE ReturnError() {
+    return HLC_ERR;
+}
+
+TEST_F(EpollTest, TEST_EPOLL_CREATE_FAILED) {
+    Stub stub;
+    stub.set(malloc, ReturnNullptr);
+    ASSERT_EQ(epoll_create(1), -1);
+    stub.reset(malloc);
+
+    stub.set(pthread_mutex_init, ReturnError);
+    ASSERT_EQ(epoll_create(1), -1);
+    stub.reset(pthread_mutex_init);
+
+    stub.set(EpollListInit, ReturnNullptr);
+    ASSERT_EQ(epoll_create(1), -1);
+    stub.reset(EpollListInit);
+}
+
+TEST_F(EpollTest, TEST_EPOLL_CTL) {
+    int epfd = epoll_create(1);
+    ASSERT_NE(epfd, -1);
+    g_socketMgr.table[epfd]->type = SOCKET_TYPE_TCP_LISTEN;
+    int testFd = 1000;
+    TcpComSocket *commSock = (TcpComSocket *)malloc(sizeof(TcpComSocket));
+    g_socketMgr.table[testFd] = (Socket *)commSock;
+    struct epoll_event event;
+    event.events = EPOLLIN;
+    event.data.fd = testFd;
+    ASSERT_EQ(epoll_ctl(epfd, EPOLL_CTL_ADD, testFd, &event), -1);
+    g_socketMgr.table[epfd]->type = SOCKET_TYPE_EPOLL;
+    ASSERT_EQ(epoll_ctl(epfd, EPOLL_CTL_ADD, testFd, &event), 0);
+    ASSERT_EQ(epoll_ctl(epfd, EPOLL_CTL_MOD, testFd, &event), 0);
+    ASSERT_EQ(epoll_ctl(epfd, EPOLL_CTL_DEL, testFd, &event), 0);
+
+    Stub stub;
+    stub.set(EpollListInsert, ReturnError);
+    ASSERT_EQ(epoll_ctl(epfd, EPOLL_CTL_ADD, testFd, &event), -1);
+    stub.reset(EpollListInsert);
+
+    stub.set(EpollListReplace, ReturnError);
+    ASSERT_EQ(epoll_ctl(epfd, EPOLL_CTL_MOD, testFd, &event), -1);
+    stub.reset(EpollListReplace);
+    ASSERT_EQ(epoll_ctl(epfd, -1, testFd, &event), -1);
+}
+
+/**************** hlc epoll test ****************/
+void HlcServer(int listenFd, int epTimeout)
+{
+    int epfd = epoll_create(1);
+    ASSERT_NE(epfd, -1);
+    printf("Hlc epoll test, epfd: %d\n", epfd);
+    struct epoll_event event;
+    event.events = EPOLLIN;
+    event.data.fd = listenFd;
+    ASSERT_NE(epoll_ctl(epfd, EPOLL_CTL_ADD, listenFd, &event), -1);
+    struct epoll_event events[1024];
+    int ioNum = 0;
+    while (1) {
+        int rdCnt = epoll_wait(epfd, events, 1024, epTimeout);
+        ASSERT_NE(rdCnt, -1);
+        for (uint32_t i = 0; i < rdCnt; ++i) {
+            int fd = events[i].data.fd;
+            if (fd == listenFd) {
+                printf("[Server] start accept. listenFd=%d\n", listenFd);
+                Socket *sock = g_socketMgr.table[listenFd];
+                if (sock->type != SOCKET_TYPE_TCP_LISTEN) {
+                    printf("[Server] get socket is not SOCKET_TYPE_TCP_LISTEN.\n");
+                    return;
+                }
+                TcpListenSocket *lisSock = (TcpListenSocket *)sock;
+                TcpComSocket *commSock = (TcpComSocket *)malloc(sizeof(TcpComSocket));
+                commSock->sock.sock.type = SOCKET_TYPE_TCP_SERVER;
+                commSock->sock.sock.fd = 2;
+                RETURN_CODE rc = UbrListenerAccept(lisSock->listener, commSock->sock.sock.fd, &commSock->trx);
+                ASSERT_EQ(rc, HLC_OK);
+                g_socketMgr.table[2] = (Socket *)commSock;
+                // 将通信的fd添加到epoll实例中
+                int flags = fcntl(commSock->sock.sock.fd, F_GETFL);
+                flags |= O_NONBLOCK;
+                fcntl(commSock->sock.sock.fd, F_SETFL, flags);
+                event.events = EPOLLIN;     // 默认为水平触发模式
+                event.data.fd = commSock->sock.sock.fd;
+                if (epoll_ctl(epfd, EPOLL_CTL_ADD, commSock->sock.sock.fd, &event) == -1) {
+                    printf("[Server] epoll_ctl add client failed. errno=%d\n", errno);
+                    ASSERT_EQ(0, -1);
+                }
+            } else {
+                Socket *sock = g_socketMgr.table[fd];
+                if (sock->type != SOCKET_TYPE_TCP_SERVER) {
+                    printf("[Server] get socket is not SOCKET_TYPE_TCP_SERVER.\n");
+                    return;
+                }
+                TcpComSocket *commSock = (TcpComSocket *)sock;
+                char recvBuf[BUFFER_SIZE] = {0};
+                int recvLen = UbrTrxRecv(commSock->trx, recvBuf, BUFFER_SIZE);
+                // 数据校验
+                for (uint32_t i = 0; i < BUFFER_SIZE - 1; ++i) {
+                    if (recvBuf[i] != i) {
+                        printf("[Server] Data check failed. recvBuf[%d]=%d, realvalue=%d\n", i, recvBuf[i], i);
+                        ASSERT_EQ(0, -1);
+                    }
+                }
+                printf("[Server] Data check success.\n");
+                ++ioNum;
+                if (ioNum >= SYS_IO_NUM) {
+                    printf("[Server] recv total end.\n");
+                    UbrTrxClose(commSock->trx);
+                    return;
+                }
+            }
+        }
+    }
+}
+
+void HlcClient()
+{
+    UbrTrx *trx = nullptr;
+    RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, 0, &trx);
+    ASSERT_EQ(rc, HLC_OK);
+    char sendBuf[BUFFER_SIZE] = {0};
+    for (uint32_t i = 0; i < BUFFER_SIZE - 1; ++i) {
+        sendBuf[i] = i;
+    }
+    for (uint32_t i = 0; i < SYS_IO_NUM; ++i) {
+        int sendLen = UbrTrxSend(trx, sendBuf, BUFFER_SIZE);
+        printf("[Client] send end. sendLen=%d\n", sendLen);
+        ASSERT_EQ(sendLen, BUFFER_SIZE);
+        usleep(1);
+    }
+}
+
+
+TEST_F(EpollTest, TEST_HLC_EPOLL) {
+    InitFdStats(0);
+    InitFdStats(1);
+    InitFdStats(2);
+    UbrListener *listener = UbrListenerCreate(g_listenName, 0);
+    ASSERT_NE(listener, nullptr);
+    TcpListenSocket *lisSock = (TcpListenSocket *)malloc(sizeof(TcpListenSocket));
+    lisSock->listener = listener;
+    lisSock->sock.sock.type = SOCKET_TYPE_TCP_LISTEN;
+    lisSock->sock.sock.fd = 0;
+    g_socketMgr.table[0] = (Socket *)lisSock;
+
+    std::thread serverTh1(HlcServer, 0, 0);   // 非阻塞模式
+    std::thread clientTh1(HlcClient);
+    clientTh1.join();
+    serverTh1.join();
+    printf("======== hlcepoll non-block mode end ========\n");
+    UbrListenerDestroy(listener);
+}
