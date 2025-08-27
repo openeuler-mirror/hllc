@@ -10,6 +10,7 @@
 #include <string.h>
 #include <errno.h>
 #include <netinet/in.h>
+#include <sys/epoll.h>
 #include "common.h"
 #include "log.h"
 #include "hlc_startup.h"
@@ -17,6 +18,7 @@
 #include "hlc_config.h"
 #include "tcp_mgr.h"
 #include "udp_mgr.h"
+#include "mpa_epoll.h"
 #include "socket_mgr.h"
 
 #define strong_alias(name, aliasname) \
@@ -89,6 +91,19 @@ static void FreeRealSocketPtr(Socket **sockPtr)
 
     *sockPtr = NULL;
 }
+
+#define ENSURE_HLC_INIT(sys_call, ...)                                \
+do {                                                                  \
+    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_BASE)) {                   \
+        int rc = HlcInit();                                           \
+        if (rc != HLC_OK) {                                           \
+            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);    \
+            return HLC_ERR;                                           \
+        }                                                             \
+    } else if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {             \
+        return sys_call(__VA_ARGS__);                                 \
+    }                                                                 \
+} while (0)
 
 HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
 {
@@ -400,4 +415,78 @@ HLC_INTERCEPT(int, close, (int fd))
     }
 
     return sys_close(fd);
+}
+
+HLC_INTERCEPT(int, epoll_create, (int size))
+{
+    ENSURE_HLC_INIT(sys_epoll_create, size);
+
+    int sysEpollFd = sys_epoll_create(size);
+    if (UNLIKELY(sysEpollFd == -1)) {
+        HLC_LOG_ERROR("Epoll create system call failed. errno=%d", errno);
+        return HLC_ERR;
+    }
+
+    int rc = EpollCreate(sysEpollFd);
+    if (UNLIKELY(rc == HLC_ERR)) {
+        HLC_LOG_ERROR("Hlc epoll create failed.");
+        sys_close(sysEpollFd);
+        return HLC_ERR;
+    }
+    return sysEpollFd;
+}
+
+HLC_INTERCEPT(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *event))
+{
+    ENSURE_HLC_INIT(sys_epoll_ctl, epfd, op, fd, event);
+
+    if (UNLIKELY(epfd < 0 || (uint32_t)epfd >= g_socketMgr.capacity)) {
+        HLC_LOG_ERROR("The input epfd is invalid. epfd=%d", epfd);
+        errno = EBADF;
+        return HLC_ERR;
+    }
+    if (UNLIKELY(fd < 0 || (uint32_t)fd >= g_socketMgr.capacity)) {
+        HLC_LOG_ERROR("The input fd is invalid. fd=%d", fd);
+        errno = EBADF;
+        return HLC_ERR;
+    }
+    if (UNLIKELY(event == NULL)) {
+        HLC_LOG_ERROR("The input event is NULL.");
+        errno = EFAULT;
+        return HLC_ERR;
+    }
+    if (g_socketMgr.table[epfd] == NULL || g_socketMgr.table[fd] == NULL) {    // 需要操作的fd不是hlc管理的fd
+        return sys_epoll_ctl(epfd, op, fd, event);
+    }
+    return EpollCtl(epfd, op, fd, event);
+}
+
+HLC_INTERCEPT(int, epoll_wait, (int epfd, struct epoll_event *events, int maxevents, int timeout))
+{
+    ENSURE_HLC_INIT(sys_epoll_wait, epfd, events, maxevents, timeout);
+
+    if (UNLIKELY(epfd < 0 || (uint32_t)epfd >= g_socketMgr.capacity)) {
+        HLC_LOG_ERROR("The input epfd is invalid. epfd=%d", epfd);
+        errno = EBADF;
+        return HLC_ERR;
+    }
+    if (UNLIKELY(events == NULL)) {
+        HLC_LOG_ERROR("The input events is NULL.");
+        errno = EFAULT;
+        return HLC_ERR;
+    }
+    if (UNLIKELY(maxevents <= 0)) {
+        HLC_LOG_ERROR("The input maxevents is invalid. maxevents=%d", maxevents);
+        errno = EINVAL;
+        return HLC_ERR;
+    }
+    if (UNLIKELY(timeout < -1)) {
+        HLC_LOG_ERROR("The input timeout is invalid. timeout=%d", timeout);
+        errno = EINVAL;
+        return HLC_ERR;
+    }
+    if (g_socketMgr.table[epfd] == NULL) {    // 需要操作的fd不是hlc管理的fd
+        return sys_epoll_wait(epfd, events, maxevents, timeout);
+    }
+    return EpollWait(epfd, events, maxevents, timeout);
 }

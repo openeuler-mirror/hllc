@@ -6,9 +6,11 @@
 #include <string.h>
 #include <unistd.h>
 #include <stdint.h>
+#include <sys/epoll.h>
 #include "common.h"
 #include "hlc_config.h"
 #include "log.h"
+#include "mpa_epoll.h"
 #include "socket_mgr.h"
 
 SocketMgr g_socketMgr = {NULL, 0};

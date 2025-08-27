@@ -78,6 +78,7 @@ void HlcFini(void)
 
     int32_t step;
     for (step = (sizeof(g_hlcFunc) / sizeof(HlcFunc)) - 1; step >= 0; step--) {
+        g_hlcInitLevel--;
         void (* fini)(void) = g_hlcFunc[step].fini;
         if (fini == NULL) {
             continue;

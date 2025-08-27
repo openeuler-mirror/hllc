@@ -13,7 +13,8 @@
 #include "ubr_trx.h"
 
 typedef enum {
-    SOCKET_TYPE_TCP = 0,
+    SOCKET_TYPE_EPOLL = 0,
+    SOCKET_TYPE_TCP,
     SOCKET_TYPE_TCP_LISTEN,
     SOCKET_TYPE_TCP_SERVER,
     SOCKET_TYPE_TCP_CLIENT,

@@ -14,6 +14,7 @@
 #include "common.h"
 #include "hlc_config.h"
 #include "log.h"
+#include "sock_unix.h"
 #include "timer_mgr.h"
 
 int32_t g_epollFd = -1;
@@ -192,7 +193,7 @@ void *TimerEpoll(void *args)
             break;
         }
         
-        int32_t readyNum = epoll_wait(g_epollFd, readyEvents, MAX_TIMER, TIMER_EPOLL_WAIT_TIMEOUT);
+        int32_t readyNum = sys_epoll_wait(g_epollFd, readyEvents, MAX_TIMER, TIMER_EPOLL_WAIT_TIMEOUT);
         if (UNLIKELY(readyNum == -1)) {
             error_t err = errno;
             if (err == EINTR) {
