@@ -57,8 +57,12 @@ void SocketMgrDeInit(void)
         }
 
         // 调用断链方法如：close(i)，最好使用内部的断链方法
-        free(g_socketMgr.table[i]);
-        g_socketMgr.table[i] = NULL;
+        if (g_socketMgr.table[i]->type == SOCKET_TYPE_EPOLL) {
+            close((int)i);
+        } else {
+            free(g_socketMgr.table[i]);
+            g_socketMgr.table[i] = NULL;
+        }
     }
 
     free(g_socketMgr.table);

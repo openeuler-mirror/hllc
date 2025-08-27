@@ -413,6 +413,17 @@ HLC_INTERCEPT(int, close, (int fd))
         // debug: unsupported fd or socket is clearified.
         return sys_close(fd);
     }
+    Socket *socket = g_socketMgr.table[fd];
+    if (socket->type == SOCKET_TYPE_EPOLL) {
+        EpollSocket *epSocket = (EpollSocket*)g_socketMgr.table[fd];
+        EpollMtxDestroy(&epSocket->ep.mtx);
+        g_socketMgr.table[fd] = NULL;
+        EpollListDestroy(epSocket->ep.rdllist);
+        EpollListDestroy(epSocket->ep.waitList);
+        FREE_PTR(epSocket);
+        sys_close(fd);
+        return HLC_OK;
+    }
 
     return sys_close(fd);
 }
@@ -458,7 +469,21 @@ HLC_INTERCEPT(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *eve
     if (g_socketMgr.table[epfd] == NULL || g_socketMgr.table[fd] == NULL) {    // 需要操作的fd不是hlc管理的fd
         return sys_epoll_ctl(epfd, op, fd, event);
     }
-    return EpollCtl(epfd, op, fd, event);
+    Socket *socket = g_socketMgr.table[epfd];
+    if (socket->type != SOCKET_TYPE_EPOLL) {
+        HLC_LOG_ERROR("This epfd is not epoll fd. epfd=%d, type=%d", epfd, socket->type);
+        errno = EPERM;
+        return HLC_ERR;
+    }
+    EpollSocket *epSocket = (EpollSocket *)socket;
+    if (UNLIKELY(EpollMtxLock(&epSocket->ep.mtx) != HLC_OK)) {
+        HLC_LOG_ERROR("Epoll ctl acquire lock failed. epfd=%d.");
+        errno = EBADF;
+        return HLC_ERR;
+    }
+    int rc = EpollCtl(epfd, op, fd, event);
+    EpollMtxUnLock(&epSocket->ep.mtx);
+    return rc;
 }
 
 HLC_INTERCEPT(int, epoll_wait, (int epfd, struct epoll_event *events, int maxevents, int timeout))
@@ -488,5 +513,19 @@ HLC_INTERCEPT(int, epoll_wait, (int epfd, struct epoll_event *events, int maxeve
     if (g_socketMgr.table[epfd] == NULL) {    // 需要操作的fd不是hlc管理的fd
         return sys_epoll_wait(epfd, events, maxevents, timeout);
     }
-    return EpollWait(epfd, events, maxevents, timeout);
+    Socket *socket = g_socketMgr.table[epfd];
+    if (socket->type != SOCKET_TYPE_EPOLL) {
+        HLC_LOG_ERROR("This epfd is not epoll fd. epfd=%d, type=%d", epfd, socket->type);
+        errno = EPERM;
+        return HLC_ERR;
+    }
+    EpollSocket *epSocket = (EpollSocket *)socket;
+    if (UNLIKELY(EpollMtxLock(&epSocket->ep.mtx) != HLC_OK)) {
+        HLC_LOG_ERROR("Epoll wait acquire lock failed. epfd=%d.");
+        errno = EBADF;
+        return HLC_ERR;
+    }
+    int rc = EpollWait(epfd, events, maxevents, timeout);
+    EpollMtxUnLock(&epSocket->ep.mtx);
+    return rc;
 }

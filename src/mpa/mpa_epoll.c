@@ -17,6 +17,7 @@
 #include "mpa_epoll.h"
 
 #define MSEC_TO_NSEC 1000000
+#define WAIT_UNLOCK_TIME_US 10
 
 int EpollCreate(int epfd)
 {
@@ -40,8 +41,8 @@ int EpollCreate(int epfd)
         errno = ENOMEM;
         return HLC_ERR;
     }
-    int rc = pthread_mutex_init(&epSocket->ep.mtx, NULL);
-    if (UNLIKELY(rc != 0)) {
+    int rc = EpollMtxInit(&epSocket->ep.mtx);
+    if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Init mutex failed, epoll fd=%d.", epfd);
         EpollListDestroy(epSocket->ep.waitList);
         epSocket->ep.waitList = NULL;
@@ -56,17 +57,10 @@ int EpollCreate(int epfd)
 
 int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
 {
-    Socket *socket = g_socketMgr.table[epfd];
-    if (socket->type != SOCKET_TYPE_EPOLL) {
-        HLC_LOG_ERROR("This epfd is not epoll fd. epfd=%d, type=%d", epfd, socket->type);
-        errno = EPERM;
-        return HLC_ERR;
-    }
-    EpollSocket *epSocket = (EpollSocket *)socket;
+    EpollSocket *epSocket = (EpollSocket *)g_socketMgr.table[epfd];
     EventPoll *eventPoll = &epSocket->ep;
     EpItem epItem = {.fd = fd, .event = *event};
 
-    LOCK_GUARD(eventPoll->mtx);
     switch (op) {
         case EPOLL_CTL_ADD: {
             if (IsExistInEpollList(eventPoll->waitList, epItem.fd) == HLC_OK) {
@@ -186,16 +180,10 @@ static void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, 
 
 int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout)
 {
-    Socket *socket = g_socketMgr.table[epfd];
-    if (socket->type != SOCKET_TYPE_EPOLL) {
-        HLC_LOG_ERROR("This epfd is not epoll fd. epfd=%d, type=%d", epfd, socket->type);
-        return HLC_ERR;
-    }
-    EpollSocket *epSocket = (EpollSocket *)socket;
+    EpollSocket *epSocket = (EpollSocket *)g_socketMgr.table[epfd];
     EventPoll *eventPoll = &epSocket->ep;
     int rdCnt = 0;
     if (timeout == -1) {  // 阻塞模式epoll_wait
-        LOCK_GUARD(eventPoll->mtx);
         while (rdCnt == 0) {
             EpollEventProcess(eventPoll, events, maxevents, &rdCnt);
             if (rdCnt != 0) {
@@ -205,12 +193,54 @@ int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout)
         }
     } else {  // 非阻塞模式epoll_wait
         uint64_t timeoutStamp = GetCurNanoSeconds() + (uint64_t)timeout * MSEC_TO_NSEC;
-        LOCK_GUARD(eventPoll->mtx);
         do {
             EpollEventProcess(eventPoll, events, maxevents, &rdCnt);
         } while (rdCnt == 0 && timeoutStamp > GetCurNanoSeconds());
     }
     return rdCnt;
+}
+
+RETURN_CODE EpollMtxInit(EpollMtx *epMtx)
+{
+    if (UNLIKELY(pthread_mutex_init(&epMtx->mtx, NULL) != 0)) {
+        HLC_LOG_ERROR("Epoll mutex init failed.");
+        return HLC_ERR;
+    }
+    epMtx->quit = 0;
+    AtomicStore(epMtx->cnt, 0);
+    return HLC_OK;
+}
+
+void EpollMtxDestroy(EpollMtx *epMtx)
+{
+    // 1. 置位 quit=1
+    pthread_mutex_lock(&epMtx->mtx);
+    epMtx->quit = 1;
+    pthread_mutex_unlock(&epMtx->mtx);
+    // 2. 等待所有尝试获取锁的操作退出
+    while (AtomicLoad(epMtx->cnt) > 0) {
+        usleep(WAIT_UNLOCK_TIME_US);
+    }
+    // 3. 现在保证没人再等待这把锁
+    pthread_mutex_destroy(&epMtx->mtx);
+}
+
+int EpollMtxLock(EpollMtx *epMtx)
+{
+    AtomicAdd(epMtx->cnt, 1);
+    pthread_mutex_lock(&epMtx->mtx);
+    if (epMtx->quit) {                       // 主线程要求退出
+        pthread_mutex_unlock(&epMtx->mtx);
+        AtomicSub(epMtx->cnt, 1);
+        return HLC_ERR;                      // 通知调用者退出
+    }
+    return HLC_OK;
+}
+
+void EpollMtxUnLock(EpollMtx *epMtx)
+{
+    pthread_mutex_unlock(&epMtx->mtx);
+    AtomicSub(epMtx->cnt, 1);
 }
 
 EpList *EpollListInit(void)
