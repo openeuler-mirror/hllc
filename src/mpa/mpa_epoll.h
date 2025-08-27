@@ -12,6 +12,22 @@
 #include "socket_def.h"
 
 #ifdef __cplusplus
+#include <atomic>
+using AtomicInt = std::atomic<int>;
+#define ATOMIC_STORE(var, value) var.store(value)
+#define ATOMIC_LOAD(var) var.load()
+#define ATOMIC_ADD(var, value) var.fetch_add(value)
+#define ATOMIC_SUB(var, value) var.fetch_sub(value)
+#else
+#include <stdatomic.h>
+typedef atomic_int AtomicInt;
+#define ATOMIC_STORE(var, value) atomic_init(&(var), value)
+#define ATOMIC_LOAD(var) atomic_load(&(var))
+#define ATOMIC_ADD(var, value) atomic_fetch_add(&(var), value)
+#define ATOMIC_SUB(var, value) atomic_fetch_sub(&(var), value)
+#endif
+
+#ifdef __cplusplus
 extern "C" {
 #endif
 
@@ -30,22 +46,6 @@ typedef struct {
     EpListNode *head;   // 头哨兵节点 (不存储数据)
     EpListNode *tail;   // 尾哨兵节点 (不存储数据)
 } EpList;
-
-#ifdef __cplusplus
-#include <atomic>
-using AtomicInt = std::atomic<int>;
-#define AtomicStore(var, value) var.store(value)
-#define AtomicLoad(var) var.load()
-#define AtomicAdd(var, value) var.fetch_add(value)
-#define AtomicSub(var, value) var.fetch_sub(value)
-#else
-#include <stdatomic.h>
-typedef atomic_int AtomicInt;
-#define AtomicStore(var, value) atomic_init(&var, value)
-#define AtomicLoad(var) atomic_load(&var)
-#define AtomicAdd(var, value) atomic_fetch_add(&var, value)
-#define AtomicSub(var, value) atomic_fetch_sub(&var, value)
-#endif
 
 typedef struct {
     pthread_mutex_t mtx;    // 业务互斥量

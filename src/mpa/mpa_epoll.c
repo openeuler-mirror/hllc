@@ -207,7 +207,7 @@ RETURN_CODE EpollMtxInit(EpollMtx *epMtx)
         return HLC_ERR;
     }
     epMtx->quit = 0;
-    AtomicStore(epMtx->cnt, 0);
+    ATOMIC_STORE(epMtx->cnt, 0);
     return HLC_OK;
 }
 
@@ -218,7 +218,7 @@ void EpollMtxDestroy(EpollMtx *epMtx)
     epMtx->quit = 1;
     pthread_mutex_unlock(&epMtx->mtx);
     // 2. 等待所有尝试获取锁的操作退出
-    while (AtomicLoad(epMtx->cnt) > 0) {
+    while (ATOMIC_LOAD(epMtx->cnt) > 0) {
         usleep(WAIT_UNLOCK_TIME_US);
     }
     // 3. 现在保证没人再等待这把锁
@@ -227,11 +227,11 @@ void EpollMtxDestroy(EpollMtx *epMtx)
 
 int EpollMtxLock(EpollMtx *epMtx)
 {
-    AtomicAdd(epMtx->cnt, 1);
+    ATOMIC_ADD(epMtx->cnt, 1);
     pthread_mutex_lock(&epMtx->mtx);
     if (epMtx->quit) {                       // 主线程要求退出
         pthread_mutex_unlock(&epMtx->mtx);
-        AtomicSub(epMtx->cnt, 1);
+        ATOMIC_SUB(epMtx->cnt, 1);
         return HLC_ERR;                      // 通知调用者退出
     }
     return HLC_OK;
@@ -240,7 +240,7 @@ int EpollMtxLock(EpollMtx *epMtx)
 void EpollMtxUnLock(EpollMtx *epMtx)
 {
     pthread_mutex_unlock(&epMtx->mtx);
-    AtomicSub(epMtx->cnt, 1);
+    ATOMIC_SUB(epMtx->cnt, 1);
 }
 
 EpList *EpollListInit(void)
