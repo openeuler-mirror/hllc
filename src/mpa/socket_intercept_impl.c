@@ -15,6 +15,7 @@
 #include "log.h"
 #include "hlc_startup.h"
 #include "hlc.h"
+#include "udp_mgr.h"
 #include "hlc_config.h"
 #include "tcp_mgr.h"
 #include "udp_mgr.h"
@@ -133,9 +134,13 @@ HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Create tcp socket failed, ret=%d.", ret);
         }
-    } // 补充udp
+    } else if (type & SOCK_DGRAM) {
+        ret = UdpSocketCreate(&sock, fd, domain, 0); /* udp中flag暂时用不到，皆为非阻塞 */
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Create udp socket failed, ret=%d.", ret);
+        }
+    }
 
-    // add udp's branch
     if (sock == NULL) {
         sys_close(fd);
         return -1;
@@ -160,12 +165,6 @@ HLC_INTERCEPT(int, bind, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
         return sys_bind(fd, addr, len);
     }
 
-    if (UNLIKELY(g_socketMgr.table[fd]->status >= SOCKET_STATUS_BIND)) {
-        // 不允许重复bind
-        HLC_LOG_ERROR("Socket has been binded."); // 需要添加errno
-        return HLC_ERR;
-    }
-
     const struct sockaddr_in *iaddr = (const struct sockaddr_in*)(addr);
     uint16_t port = ntohs(iaddr->sin_port);
     if (port < g_hlcConfig->hlcMinPort || port > g_hlcConfig->hlcMaxPort) {
@@ -174,7 +173,20 @@ HLC_INTERCEPT(int, bind, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
         return sys_bind(fd, addr, len);
     }
     // 设置localaddr.
+    if (UNLIKELY(g_socketMgr.table[fd]->status >= SOCKET_STATUS_BIND)) {
+        // 不允许重复bind
+        errno = EINVAL;
+        HLC_LOG_ERROR("Socket has been bound."); // 需要添加errno
+        return HLC_ERR;
+    }
 
+    g_socketMgr.table[fd]->status = SOCKET_STATUS_BIND;
+    errno_t err = memcpy_s(&g_socketMgr.table[fd]->localAddr, sizeof(g_socketMgr.table[fd]->localAddr), addr, len);
+    if (UNLIKELY(err != EOK)) {
+        HLC_LOG_ERROR("Failed to copy addr");
+        return HLC_ERR;
+    }
+    g_socketMgr.table[fd]->localAddrLen = len;
     return HLC_OK;
 }
 
@@ -207,7 +219,19 @@ HLC_INTERCEPT(int, connect, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
         return sys_connect(fd, addr, len);
     }
 
-    return sys_connect(fd, addr, len);
+    Socket *sock = g_socketMgr.table[fd];
+    if (sock->type == SOCKET_TYPE_UDP) {
+        RETURN_CODE ret = UdpSocketConnect((UdpSocket *)sock, addr, len);
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Udp Socket failed to connect.");
+        }
+        return ret;
+    } else if (sock->type == SOCKET_TYPE_TCP) {
+        ;
+    }
+
+    HLC_LOG_ERROR("Socket type not supported yet.");
+    return HLC_ERR;
 }
 
 HLC_INTERCEPT(int, listen, (int fd, int n))
@@ -278,9 +302,12 @@ HLC_INTERCEPT(ssize_t, sendto,
 
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
         return TcpSend(GET_TCP_COM_SOCKET(sock), buf, n, flags);
+    } else if (sock->type == SOCKET_TYPE_UDP) {
+        return UdpSocketSendTo((UdpSocket *)sock, (const uint8_t *)buf, n, flags, addr, addrLen);
     }
 
-    return sys_sendto(fd, buf, n, flags, addr, addrLen);
+    HLC_LOG_ERROR("Protocal not supported yet");
+    return HLC_ERR;
 }
 
 HLC_INTERCEPT(ssize_t, send, (int fd, const void *buf, size_t n, int flags))
@@ -314,9 +341,12 @@ HLC_INTERCEPT(ssize_t, send, (int fd, const void *buf, size_t n, int flags))
 
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
         return TcpSend(GET_TCP_COM_SOCKET(sock), buf, n, flags);
+    } else if (sock->type == SOCKET_TYPE_UDP) {
+        return UdpSocketSend((UdpSocket *)sock, (const uint8_t *)buf, n, flags);
     }
 
-    return sys_send(fd, buf, n, flags);
+    HLC_LOG_ERROR("Protocal not supported yet");
+    return HLC_ERR;
 }
 
 HLC_INTERCEPT(ssize_t, recvfrom,
@@ -357,9 +387,12 @@ HLC_INTERCEPT(ssize_t, recvfrom,
             *addrLen = sizeof(struct sockaddr_in);
         }
         return TcpRecv(GET_TCP_COM_SOCKET(sock), buf, n, flags); // 是否要拆开打印日志
-    } // 添加其他类型socket的逻辑
+    } else if (sock->type == SOCKET_TYPE_UDP) {
+        return UdpSocketRecvfrom((UdpSocket *)sock, (uint8_t *)buf, n, flags, addr, addrLen);
+    }
 
-    return sys_recvfrom(fd, buf, n, flags, addr, addrLen);
+    HLC_LOG_ERROR("Protocal not supported yet");
+    return HLC_ERR;
 }
 
 HLC_INTERCEPT(ssize_t, recv, (int fd, void *buf, size_t n, int flags))
@@ -392,9 +425,12 @@ HLC_INTERCEPT(ssize_t, recv, (int fd, void *buf, size_t n, int flags))
 
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
         return TcpRecv(GET_TCP_COM_SOCKET(sock), buf, n, flags); // 是否要拆开打印日志
-    } // 添加其他类型socket的逻辑
+    } else if (sock->type == SOCKET_TYPE_UDP) {
+        return UdpSocketRecv((UdpSocket *)sock, (uint8_t *)buf, n, flags);
+    }
 
-    return sys_recv(fd, buf, n, flags);
+    HLC_LOG_ERROR("Protocal not supported yet");
+    return HLC_ERR;
 }
 
 HLC_INTERCEPT(int, close, (int fd))
@@ -414,6 +450,16 @@ HLC_INTERCEPT(int, close, (int fd))
         return sys_close(fd);
     }
 
+    Socket *sock = g_socketMgr.table[fd];
+    if (sock->type == SOCKET_TYPE_UDP) {
+        RETURN_CODE ret = UdpClose((UdpSocket *)sock);
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Failed to close udp socket.");
+        }
+        free(sock);
+        g_socketMgr.table[fd] = NULL;
+        return ret;
+    }
     return sys_close(fd);
 }
 
