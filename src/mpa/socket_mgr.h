@@ -21,8 +21,14 @@ typedef struct {
     uint32_t capacity;
 } SocketMgr;
 
+typedef struct {
+    uint8_t *map;
+    uint32_t capacity;
+} PortMap;
+
 // 对外暴露socket table
 extern SocketMgr g_socketMgr;
+extern PortMap g_portMap;
 
 RETURN_CODE SocketMgrInit(void);
 void SocketMgrDeInit(void);

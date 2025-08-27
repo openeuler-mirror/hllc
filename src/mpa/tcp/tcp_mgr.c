@@ -2,20 +2,354 @@
 * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
 */
 
-#include <stddef.h>
-#include <stdint.h>
-#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
 #include <unistd.h>
-#include <errno.h>
+#include <stdint.h>
 #include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <errno.h>
 #include "common.h"
+#include "hlc_config.h"
 #include "log.h"
+#include "socket_mgr.h"
+#include "tcp_socket_def.h"
 #include "ubr_trx.h"
+#include "ubr_listener.h"
 #include "tcp_mgr.h"
+
+#define PORT_MAX_LEN 6
+#define SLEEP_TIME   10
 
 static inline int IsSocketNonBlock(int interfaceFlag, int socketFlag)
 {
     return (interfaceFlag & MSG_DONTWAIT) ? 1 : (socketFlag & SOCK_NONBLOCK);
+}
+
+static inline int InsertSocket(Socket *sock)
+{
+    if (sock->fd >= (int) g_socketMgr.capacity || sock->fd < 0) {
+        return HLC_ERR;
+    }
+    g_socketMgr.table[sock->fd] = sock;
+    return HLC_OK;
+}
+
+static char* FormatIPv4Address(const struct sockaddr *addr)
+{
+    if (addr->sa_family != AF_INET) {
+        HLC_LOG_ERROR("Invalid address family: expected AF_INET(%d), got %d (%s)",
+            AF_INET,
+            addr->sa_family,
+            (addr->sa_family == AF_INET6) ? "AF_INET6" :
+            (addr->sa_family == AF_UNSPEC) ? "AF_UNSPEC" : "Unknown");
+        return NULL;
+    }
+    const struct sockaddr_in *addrIn = (const struct sockaddr_in *)addr;
+
+    char ipStr[INET_ADDRSTRLEN] = {0};
+    uint16_t port = ntohs(addrIn->sin_port);
+
+    if (!inet_ntop(AF_INET, &addrIn->sin_addr, ipStr, INET_ADDRSTRLEN)) {
+        HLC_LOG_ERROR("inet_ntop failed for binary address: [0x%08X] (errno=%d %s)",
+            addrIn->sin_addr.s_addr,
+            errno,
+            strerror(errno));
+        return NULL;
+    }
+
+    char *result = calloc(1, INET_ADDRSTRLEN + PORT_MAX_LEN);
+    if (result) {
+        int status = snprintf_s(result, INET_ADDRSTRLEN + PORT_MAX_LEN, INET_ADDRSTRLEN + PORT_MAX_LEN - 1,
+            "%s:%hu", ipStr, port);
+        if (status < 0) {
+            free(result);
+            result = NULL;
+            HLC_LOG_ERROR("Tcp Socket: FormatIPv4Address: snprintf_s failed.");
+            return NULL;
+        }
+    }
+
+    return result;
+}
+
+RETURN_CODE TcpListenSocketCreate(TcpSocket *tcpSock)
+{
+    if (tcpSock->sock.status != SOCKET_STATUS_BIND) {
+        HLC_LOG_ERROR("Invalid socket state: expected BIND(%d), current status=%d (fd=%d)",
+            SOCKET_STATUS_BIND,
+            tcpSock->sock.status,
+            tcpSock->sock.fd);
+        return HLC_ERR;
+    }
+    char *lisenterName = FormatIPv4Address(&tcpSock->sock.localAddr);
+    if (lisenterName == NULL) {
+        HLC_LOG_ERROR("Failed to format bind address (fd=%d, family=%d)",
+            tcpSock->sock.fd,
+            tcpSock->sock.localAddr.sa_family);
+        return HLC_ERR;
+    }
+    UbrListener *listener = UbrListenerCreate(lisenterName, (const uint32_t)tcpSock->sock.fd);
+    free(lisenterName);
+    if (listener == NULL) {
+        HLC_LOG_ERROR("Failed to create listener on fd=%d", tcpSock->sock.fd);
+        return HLC_ERR;
+    }
+    TcpListenSocket *tcpListenSock = (TcpListenSocket*)calloc(1, sizeof(TcpListenSocket));
+    if (tcpListenSock == NULL) {
+        errno = ENOMEM;
+        HLC_LOG_ERROR("Failed to allocate memory for TcpListenSocket (fd=%d, errno=%d %s)",
+            tcpSock->sock.fd,
+            errno,
+            strerror(errno));
+        return HLC_ERR;
+    }
+    tcpListenSock->listener = listener;
+    tcpListenSock->sock = *tcpSock;
+    free(tcpSock);
+    tcpSock = NULL;
+    tcpListenSock->sock.sock.type = SOCKET_TYPE_TCP_LISTEN;
+    tcpListenSock->sock.sock.status = SOCKET_STATUS_LISTENED;
+    InsertSocket(&tcpListenSock->sock.sock);
+    return HLC_OK;
+}
+
+RETURN_CODE TcpComSocketCreate(TcpSocket *tcpSock, int fd, UbrTrx *ubrTrx, SOCKET_TYPE type)
+{
+    TcpComSocket *tcpComSock = (TcpComSocket*)calloc(1, sizeof(TcpComSocket));
+    if (tcpComSock == NULL) {
+        errno = ENOMEM;
+        HLC_LOG_ERROR("Failed to allocate memory for TcpComSocket (fd=%d, errno=%d %s)",
+            fd,
+            errno,
+            strerror(errno));
+        return HLC_ERR;
+    }
+    tcpComSock->sock = *tcpSock;
+    tcpComSock->sock.sock.fd = fd;
+    tcpComSock->trx = ubrTrx;
+    tcpComSock->sock.sock.type = type;
+    InsertSocket(&tcpComSock->sock.sock);
+    return HLC_OK;
+}
+
+int AllocateSocketFd(void)
+{
+    int domain = AF_INET;
+    int type = SOCK_STREAM;
+    int protocol = IPPROTO_TCP;
+
+    int fd = socket(domain, type, protocol);
+    if (fd < 0) {
+        HLC_LOG_ERROR("socket() failed [domain=AF_INET type=SOCK_STREAM protocol=IPPROTO_TCP] "
+            "(errno=%d %s)",
+            errno,
+            strerror(errno));
+        return -1;
+    }
+    
+    if ((unsigned int)fd >= g_socketMgr.capacity) {
+        HLC_LOG_ERROR("FD %d exceeds socket manager capacity %u (max allowed %u), closing...",
+            fd,
+            g_socketMgr.capacity,
+            g_socketMgr.capacity - 1);
+        sys_close(fd);
+        errno = EMFILE;
+        return -1;
+    }
+    return fd;
+}
+
+int TcpListenSocketAccept(TcpSocket *tcpSock, struct sockaddr *addr)
+{
+    TcpListenSocket *tcpListenSock = GET_TCP_LISTEN_SOCKET(&(tcpSock->sock));
+    if (tcpSock->sock.status != SOCKET_STATUS_LISTENED) {
+        HLC_LOG_ERROR("Invalid socket state: expected LISTENED(%d), current=%d (fd=%d)0",
+            SOCKET_STATUS_LISTENED,
+            tcpSock->sock.status,
+            tcpSock->sock.fd);
+        return -1;
+    }
+    tcpSock->sock.remoteAddr = *addr;
+    UbrTrx *ubrTrxPtr = NULL;
+    // todo 创建accept的文件描述符fd
+    int fd = AllocateSocketFd();
+    if (fd == -1) {
+        HLC_LOG_ERROR("Failed to allocate new socket (parent_fd=%d, errno=%d %s)",
+            tcpSock->sock.fd,
+            errno,
+            strerror(errno));
+        return -1;
+    }
+    while (1) {
+        int status = UbrListenerAccept(tcpListenSock->listener, (uint32_t)fd, &ubrTrxPtr);
+        if (status == HLC_RETRY) {
+            if (tcpSock->sock.sflag & SOCK_NONBLOCK) {
+                errno = EAGAIN;
+                return -1;
+            } else {
+                usleep(SLEEP_TIME);
+                continue;
+            }
+        }
+        if (status != HLC_OK || ubrTrxPtr == NULL) {
+            errno = ECONNABORTED;
+            HLC_LOG_ERROR("Accept failed with status=%d (system_errno=%d %s)",
+                status,
+                errno,
+                strerror(errno));
+            return -1;
+        }
+        TcpComSocketCreate(tcpSock, fd, ubrTrxPtr, SOCKET_TYPE_TCP_SERVER);
+        return fd;
+    }
+}
+
+typedef struct {
+    TcpSocket* tcpSock;
+    struct sockaddr_storage addr;
+    socklen_t addrLen;
+    int fd;
+} ConnectThreadArg;
+
+static void *ConnectThreadFunc(void* arg)
+{
+    ConnectThreadArg* params = (ConnectThreadArg*)arg;
+    TcpSocket* tcpSock = params->tcpSock;
+
+    UbrTrx *trx = NULL;
+    while (1) {
+        int status = UbrTrxConnect(
+            FormatIPv4Address((struct sockaddr*)&params->addr),
+            FormatIPv4Address((struct sockaddr*)&tcpSock->sock.localAddr),
+            (uint32_t)params->fd,
+            &trx);
+        if (status == HLC_OK && trx != NULL) {
+            tcpSock->sock.status = SOCKET_STATUS_CONNECTED;
+            tcpSock->sock.bgErrno = 0;
+            TcpComSocketCreate(tcpSock, tcpSock->sock.fd, trx, SOCKET_TYPE_TCP_CLIENT);
+            free(tcpSock);
+            break;
+        }
+        if (status == HLC_RETRY) {
+            tcpSock->sock.bgErrno = EAGAIN;
+            continue;
+        }
+        HLC_LOG_ERROR("UbrTrx Connect failed (fd=%d, status=%d, errno=%d %s)",
+            tcpSock->sock.fd,
+            status,
+            ECONNREFUSED,
+            strerror(ECONNREFUSED));
+        tcpSock->sock.bgErrno = ECONNREFUSED;
+        break;
+    }
+    free(params);
+    return NULL;
+}
+
+static RETURN_CODE TcpSocketPthreadCreate(TcpSocket *tcpSock, const struct sockaddr *addr, socklen_t addrLen)
+{
+    pthread_t tid;
+    ConnectThreadArg* params = NULL;
+    tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
+    tcpSock->sock.bgErrno = EINPROGRESS;
+    
+    params = (ConnectThreadArg*)calloc(1, sizeof(ConnectThreadArg));
+    memset_s(params, sizeof(ConnectThreadArg), 0, sizeof(ConnectThreadArg));
+    memcpy_s(&params->addr, addrLen, addr, addrLen);
+    params->addrLen = addrLen;
+    params->tcpSock = tcpSock;
+    params->fd = tcpSock->sock.fd;
+    
+    int pthreadRet = pthread_create(&tid, NULL, ConnectThreadFunc, params);
+    if (pthreadRet != 0) {
+        HLC_LOG_ERROR("Thread creation failed (fd=%d, err=%d %s)",
+            tcpSock->sock.fd,
+            pthreadRet,
+            strerror(pthreadRet));
+        free(params);
+        tcpSock->sock.bgErrno = EAGAIN;
+        return HLC_ERR;
+    }
+    pthread_detach(tid);
+    return HLC_ERR;
+}
+
+static RETURN_CODE TcpSocketBindBeforeConnect(TcpSocket *tcpSock)
+{
+    struct sockaddr_in addrIn;
+    // port分配需要避开已使用过的，在公共bind函数处实现记录
+    char *configIP = g_hlcConfig->ip;
+    addrIn.sin_family = AF_INET;
+    uint32_t port = 0;
+    for (port = 0; port < g_portMap.capacity; port++) {
+        if (g_portMap.map[port] == 0) {
+            addrIn.sin_port = (short unsigned int)(port + g_hlcConfig->hlcMinPort);
+            break;
+        }
+    }
+    if (port == g_portMap.capacity) {
+        HLC_LOG_ERROR("No available port for binding (fd=%d)", tcpSock->sock.fd);
+        errno = EADDRINUSE;
+        return HLC_ERR;
+    }
+    inet_pton(AF_INET, configIP, &addrIn.sin_addr); // ip从配置文件中获取
+    memcpy_s(&tcpSock->sock.localAddr, sizeof(struct sockaddr_in), &addrIn, sizeof(struct sockaddr_in));
+    tcpSock->sock.status = SOCKET_STATUS_BIND;
+    return HLC_OK;
+}
+
+RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, socklen_t addrLen)
+{
+    if (tcpSock->sock.status >= SOCKET_STATUS_CONNECTED) {
+        HLC_LOG_ERROR("Socket already connected (fd=%d, status=%d)",
+            tcpSock->sock.fd,
+            tcpSock->sock.status);
+        errno = EISCONN;
+        return HLC_ERR;
+    }
+    if (tcpSock->sock.status != SOCKET_STATUS_CREATED && tcpSock->sock.status != SOCKET_STATUS_BIND) {
+        HLC_LOG_ERROR("Invalid socket state for connect: %d (expected CREATED(%d) or BIND(%d))",
+            tcpSock->sock.status,
+            SOCKET_STATUS_CREATED,
+            SOCKET_STATUS_BIND);
+        errno = EBADF;
+        return HLC_ERR;
+    }
+    if (tcpSock->sock.status == SOCKET_STATUS_CREATED) {
+        HLC_LOG_WARN("Socket not bound, auto-binding (fd=%d)", tcpSock->sock.fd);
+        if (TcpSocketBindBeforeConnect(tcpSock)) {
+            return HLC_ERR;
+        }
+    }
+    if (!(tcpSock->sock.sflag & SOCK_NONBLOCK)) {
+        UbrTrx *trx = NULL;
+        while (1) {
+            tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
+            int status = UbrTrxConnect(FormatIPv4Address(addr),
+                FormatIPv4Address((const struct sockaddr*)&tcpSock->sock.localAddr),
+                (uint32_t)tcpSock->sock.fd,
+                &trx);
+            if (status == HLC_RETRY) {
+                usleep(SLEEP_TIME);
+                continue;
+            }
+            if (status != HLC_OK || trx == NULL) {
+                errno = ECONNREFUSED;
+                HLC_LOG_ERROR("Connect failed with status=%d (system_errno=%d %s)",
+                    status,
+                    errno,
+                    strerror(errno));
+                return HLC_ERR;
+            }
+            tcpSock->sock.status = SOCKET_STATUS_CONNECTED;
+            TcpComSocketCreate(tcpSock, tcpSock->sock.fd, trx, SOCKET_TYPE_TCP_CLIENT);
+            free(tcpSock);
+            return HLC_OK;
+        }
+    }
+    return TcpSocketPthreadCreate(tcpSock, addr, addrLen);
 }
 
 // 此处不内联，均为异常场景

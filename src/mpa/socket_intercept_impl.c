@@ -160,12 +160,6 @@ HLC_INTERCEPT(int, bind, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
         return sys_bind(fd, addr, len);
     }
 
-    if (UNLIKELY(g_socketMgr.table[fd]->status >= SOCKET_STATUS_BIND)) {
-        // 不允许重复bind
-        HLC_LOG_ERROR("Socket has been binded."); // 需要添加errno
-        return HLC_ERR;
-    }
-
     const struct sockaddr_in *iaddr = (const struct sockaddr_in*)(addr);
     uint16_t port = ntohs(iaddr->sin_port);
     if (port < g_hlcConfig->hlcMinPort || port > g_hlcConfig->hlcMaxPort) {
@@ -174,7 +168,21 @@ HLC_INTERCEPT(int, bind, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
         return sys_bind(fd, addr, len);
     }
     // 设置localaddr.
+    if (UNLIKELY(g_socketMgr.table[fd]->status >= SOCKET_STATUS_BIND)) {
+        // 不允许重复bind
+        errno = EINVAL;
+        HLC_LOG_ERROR("Socket has been bound."); // 需要添加errno
+        return HLC_ERR;
+    }
 
+    g_socketMgr.table[fd]->status = SOCKET_STATUS_BIND;
+    errno_t err = memcpy_s(&g_socketMgr.table[fd]->localAddr, sizeof(g_socketMgr.table[fd]->localAddr), addr, len);
+    if (UNLIKELY(err != EOK)) {
+        HLC_LOG_ERROR("Failed to copy addr");
+        return HLC_ERR;
+    }
+    g_socketMgr.table[fd]->localAddrLen = len;
+    g_portMap.map[(port - g_hlcConfig->hlcMinPort)] = 1;
     return HLC_OK;
 }
 

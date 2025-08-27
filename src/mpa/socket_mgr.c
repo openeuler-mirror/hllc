@@ -14,6 +14,7 @@
 #include "socket_mgr.h"
 
 SocketMgr g_socketMgr = {NULL, 0};
+PortMap g_portMap = {NULL, 0};
 
 RETURN_CODE SocketMgrInit(void)
 {
@@ -40,6 +41,26 @@ RETURN_CODE SocketMgrInit(void)
     }
 
     HLC_LOG_INFO("SocketMgr: init socketTable success.");
+
+    uint32_t portCap = g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1;
+    if (g_portMap.map != NULL) {
+        HLC_LOG_INFO("PortMap: portMap has been inited, skip.");
+        return HLC_OK;
+    }
+
+    g_portMap.capacity = portCap;
+    g_portMap.map = (uint8_t*)malloc(portCap);
+    if (g_portMap.map == NULL) {
+        HLC_LOG_ERROR("PortMap: init portMap failed, malloc map memory failed.");
+        return HLC_ERR;
+    }
+
+    for (uint32_t i = 0; i < portCap; i++) {
+        g_portMap.map[i] = 0;
+    }
+
+    HLC_LOG_INFO("SocketMgr: init portMap success.");
+
     return HLC_OK;
 }
 
@@ -64,4 +85,13 @@ void SocketMgrDeInit(void)
     free(g_socketMgr.table);
     g_socketMgr.capacity = 0;
     g_socketMgr.table = NULL;
+
+    if (g_portMap.map == NULL) {
+        HLC_LOG_INFO("PortMap: portMap had been destroyed.");
+        return;
+    }
+
+    free(g_portMap.map);
+    g_portMap.capacity = 0;
+    g_portMap.map = NULL;
 }
