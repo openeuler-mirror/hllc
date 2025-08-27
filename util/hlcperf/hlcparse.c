@@ -520,7 +520,6 @@ static int DataCheck(char *sendBuf, uint32_t buflen, char *recvBuf, int recvLen)
 
 void RttC(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
 {
-    uint32_t usleepTime = SEC_TO_MICROSEC / iops;
     char *sendBuf = NULL;
     char *recvBuf = NULL;
     if (RttCInit(&sendBuf, &recvBuf, buflen) != HLC_OK) {
@@ -559,7 +558,6 @@ void RttC(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
             break;
         }
         ++cnt;
-        usleep(usleepTime);
     }
     FREE_PTR(sendBuf);
     FREE_PTR(recvBuf);
@@ -573,7 +571,6 @@ void RttC(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
 
 void RttS(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
 {
-    uint32_t usleepTime = SEC_TO_MICROSEC / iops;
     char *recvBuf = (char *)calloc(buflen, sizeof(char));
     if (recvBuf == NULL) {
         printf("Apply recv memory failed.\n");
@@ -604,7 +601,6 @@ void RttS(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
             break;
         }
         ++cnt;
-        usleep(usleepTime);
     }
     FREE_PTR(recvBuf);
     if (failFlag) {

@@ -35,8 +35,8 @@
 #define MAX_PORT 65535
 #define MIN_TIMEOUT (-1)
 #define MAX_TIMEOUT INT_MAX
-#define DATA_QUEUE_MIN_SIZE 2
-#define DATA_QUEUE_MAX_SIZE 4
+#define DATA_QUEUE_MIN_SIZE 4
+#define DATA_QUEUE_MAX_SIZE 128
 #define UPDATE_TAIL_MIN_PRO 1
 #define UPDATE_TAIL_MAX_PRO 1024
 #define TIMER_MIN_INTERVAL 100
@@ -82,7 +82,6 @@ typedef struct TagHlcConfig {
     uint32_t disconnectTimeout;
     uint32_t ubrMaxManagedNum;
     uint32_t ubrMaxListenerNum;
-    uint32_t maxConnectNumServerPort;
     uint32_t shmType; // shm类型 0: ub, 1:ipc, 其他是unsupport
     char ip[IP_MAX_SIZE];
 } HlcConfig;

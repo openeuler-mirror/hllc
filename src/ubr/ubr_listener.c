@@ -100,14 +100,19 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
         HLC_LOG_ERROR("Trx map shared memory failed.");
         return rc;
     }
-    trx->ubrRx.capacity = (uint32_t)((localShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN - 1);
-    trx->ubrTx.capacity = (uint32_t)((remoteShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN - 1);
+
+    uint32_t localDataMsgCap = (uint32_t)((localShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN);
+    uint32_t remoteDataMsgCap = (uint32_t)((remoteShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN);
+    trx->ubrRx.capacity = localDataMsgCap;
+    trx->ubrTx.capacity = remoteDataMsgCap;
     rc = GetHlcDealMsgMaxCnt(trx->ubrRx.capacity, &trx->ubrRx.dealMsgMaxCnt);
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Get hlc deal msg max cnt.");
         return rc;
     }
-    ((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->tail = 0;
+
+    ((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->tail = remoteDataMsgCap - 1;
+    ((UbrDataStatusQMsg *)(trx->ubrRx.remoteDataStatusQ.addr))->tail = localDataMsgCap - 1;
     ((UbrEventQMsg *)(trx->ubrRx.remoteTxEventQ.addr))->flag = UBR_STATE_CONNECTED;
     uint32_t connectTimeout = g_hlcConfig->connectTimeout;
     struct timespec startTime;
@@ -116,12 +121,13 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
         return HLC_ERR;
     }
     while (((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED) {
-        if (HasTimedOut(&startTime, connectTimeout) != HLC_OK) {
+        if (connectTimeout != 0 && HasTimedOut(&startTime, connectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("Wait for the peer to connnect failed.");
             return HLC_RETRY;
         }
         usleep(1);
     }
+
     ((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag = UBR_STATE_CONNECTED;
     rc = UbrAddCloseTimer(trx);
     if (UNLIKELY(rc != HLC_OK)) {
@@ -147,7 +153,8 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
         return rc;
     }
 
-    SHM localTrxShm = {NULL, listenerData->clientData.len, 0, {0}, fd}; // server端共享内存名称
+    size_t localServerShmLen = (size_t)(g_hlcConfig->dataQueueSize) * MB_TO_BYTE;
+    SHM localTrxShm = {NULL, localServerShmLen, 0, {0}, fd}; // server端共享内存名称
     char *clientIpPort = strrchr(listenerData->clientData.name, '_');
     if (clientIpPort != NULL) {
         *clientIpPort = '\0';
@@ -159,8 +166,8 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
         ShmRemoteFree(&remoteTrxShm);
         return HLC_ERR;
     }
-    rc = ShmLocalCalloc(&localTrxShm);  // 本端共享内存
-    if (UNLIKELY(rc != HLC_OK)) {
+
+    if (UNLIKELY((rc = ShmLocalCalloc(&localTrxShm)) != HLC_OK)) {  // 本端共享内存
         HLC_LOG_ERROR("Trx apply local shared memory failed.");
         ShmRemoteFree(&remoteTrxShm);
         return rc;
