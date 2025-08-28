@@ -13,6 +13,7 @@
 #include "common.h"
 #include "hlc_config.h"
 #include "log.h"
+#include "latency_mgr.h"
 #include "socket_mgr.h"
 #include "tcp_socket_def.h"
 #include "ubr_trx.h"
