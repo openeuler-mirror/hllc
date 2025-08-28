@@ -343,6 +343,19 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST) {
     free(tcpComSocket->trx);    // trx资源释放
     tcpComSocket->trx = NULL;
     EXPECT_EQ(tcpComSocket->sock.sock.status, SOCKET_STATUS_CONNECTED); // connect成功
+    
+    tcpComSocket->sock.sock.sflag = SOCK_NONBLOCK;
+    tcpComSocket->sock.sock.status = SOCKET_STATUS_BIND;
+    tcpComSocket->sock.sock.bgErrno = 0
+    EXPECT_EQ(TcpSocketConnect(&tcpComSocket->sock, (const struct sockaddr*)&client_addr, sizeof(client_addr)), HLC_OK);
+    tcpComSocket = GET_TCP_COM_SOCKET(g_socketMgr.table[fdClient]);
+    free(tcpComSocket->trx);    // trx资源释放
+    tcpComSocket->trx = NULL;
+    while (tcpComSocket->sock.sock.status != SOCKET_STATUS_CONNECTED) {
+        if (tcpComSocket->sock.sock.bgErrno != 0) {
+            EXPECT_EQ(tcpComSocket->sock.sock.status, SOCKET_STATUS_CONNECTING);
+        }
+    } // 等待建链完成
     stub.reset(UbrTrxConnect);
 
     free(GET_TCP_SOCKET(g_socketMgr.table[fdClient]));  // socket资源释放
