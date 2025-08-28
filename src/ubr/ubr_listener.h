@@ -27,6 +27,7 @@ typedef struct TagUbrListener {
     SHM listenerShm;
     uint32_t listenerMgrIndex;
     uint32_t readListenCurPos;
+    uint32_t epListenerBits;
 } UbrListener;
 
 /**
@@ -56,7 +57,7 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
  * @param *listener [in] 待检查的listener
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
-RETURN_CODE IsUbrListenerNeedProcess(UbrListener *listener);
+RETURN_CODE IsUbrListenerNeedProcess(UbrListener *listener, uint32_t epEvent);
 
 #ifdef __cplusplus
 }

@@ -80,6 +80,7 @@ typedef struct TagUbrRx {
     uint32_t capacity;
     uint32_t dealMsgNum;
     uint32_t dealMsgMaxCnt;
+    uint32_t epEofPos;  // epoll ET模式下指向当前未读数据, 最后一个eof位置的后一个位置
 } UbrRx;
 
 typedef struct TagUbrTrx {
@@ -152,9 +153,10 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen);
 /**
  * @description: 判断当前trx是否有可读数据
  * @param *trx [in] 通信的trx
+ * @param epEvent [in] epoll事件信息
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
-RETURN_CODE IsUbrTrxNeedProcess(UbrTrx *trx);
+RETURN_CODE IsUbrTrxNeedProcess(UbrTrx *trx, uint32_t epEvent);
 
 #ifdef __cplusplus
 }

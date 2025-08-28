@@ -371,7 +371,7 @@ int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrTx.remoteDataQ.addr;
     uint32_t cap = trx->ubrTx.capacity;
     uint32_t tail = dataStatusMsg->tail;
-    uint32_t remainChunkNum = (trx->ubrTx.writePos >= tail) ? (tail + cap - trx->ubrTx.writePos) :
+    uint32_t remainChunkNum = (trx->ubrTx.writePos > tail) ? (tail + cap - trx->ubrTx.writePos) :
         (tail - trx->ubrTx.writePos);
     uint32_t needMsgChunkNum = CalcUbrMsgChunkCnt(bufLen);
     if (remainChunkNum < needMsgChunkNum) {
@@ -657,7 +657,7 @@ void *UbrTrxCloseCallback(void *args)
     return NULL;
 }
 
-RETURN_CODE IsUbrTrxNeedProcess(UbrTrx *trx)
+RETURN_CODE IsUbrTrxNeedProcess(UbrTrx *trx, uint32_t epEvent)
 {
     if (UNLIKELY(trx == NULL)) {
         HLC_LOG_ERROR("The trx to be checked is NULL.");
@@ -668,8 +668,12 @@ RETURN_CODE IsUbrTrxNeedProcess(UbrTrx *trx)
         return HLC_ERR;
     }
 
-    UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localDataQ.addr;
     uint32_t readPosEnd = trx->ubrRx.readPos;
+    if (epEvent & EPOLLET) {
+        readPosEnd = trx->ubrRx.epEofPos;
+    }
+
+    UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localDataQ.addr;
     uint8_t eof = 0;
     for (uint8_t flag; (flag = dataMsg[readPosEnd].header[UBR_MSG_FLAG_INDEX]) != UBR_MSG_CHUNK_NONE;) {
         readPosEnd = (readPosEnd + 1) % trx->ubrRx.capacity;
@@ -681,6 +685,8 @@ RETURN_CODE IsUbrTrxNeedProcess(UbrTrx *trx)
     if (!eof) {
         return HLC_ERR;
     }
-
+    if (epEvent & EPOLLET) {
+        trx->ubrRx.epEofPos = readPosEnd;
+    }
     return HLC_OK;
 }
