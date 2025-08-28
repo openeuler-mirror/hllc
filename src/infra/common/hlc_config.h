@@ -65,7 +65,8 @@ typedef struct TagHlcConfig {
     uint32_t nodeLocation;          // 节点在集群中的位置
     uint32_t latencyStatNum;        // 每条任务统计的时延最大数
 
-    uint32_t timerCpuCore;          // Timer模块绑核核心
+    uint32_t *timerCpuCores;          // Timer模块绑核核心
+    uint32_t coreArraySize;         // Timer 使用核心的数组长度
 
     uint32_t hlcLogLevel;
     uint32_t statPrintfSwitch;      // 统计信息打印开关;

@@ -38,7 +38,11 @@ static RETURN_CODE StartTimeEpoll(void)
         HLC_LOG_ERROR("Config Module is not initialized.");
         return HLC_ERR;
     }
-    CPU_SET(g_hlcConfig->timerCpuCore, &cpuset);
+
+    /* 将配置文件中的timer核心赋值到set中 */
+    for (uint32_t i = 0; i < g_hlcConfig->coreArraySize; i++) {
+        CPU_SET(g_hlcConfig->timerCpuCores[i], &cpuset);
+    }
 
     int ret = pthread_attr_setaffinity_np(&attr, sizeof(cpu_set_t), &cpuset);
     if (UNLIKELY(ret != 0)) {
@@ -51,7 +55,7 @@ static RETURN_CODE StartTimeEpoll(void)
     if (UNLIKELY(ret != 0)) {
         HLC_LOG_ERROR("Failed to create thread err=%d", ret);
         if (ret == EINVAL) {
-            HLC_LOG_ERROR("Wrong Attribute when create thread. CPU Affinity: %d", g_hlcConfig->timerCpuCore);
+            HLC_LOG_ERROR("Wrong Attribute when create thread. Please check CPU affinity setting.");
         }
         pthread_attr_destroy(&attr);
         return HLC_ERR;
@@ -86,7 +90,10 @@ static RETURN_CODE ExecuteCallback(int32_t timerFd)
     pthread_attr_init(&attr);
     cpu_set_t cpuset;
     CPU_ZERO(&cpuset);
-    CPU_SET(g_hlcConfig->timerCpuCore, &cpuset);
+        /* 将配置文件中的timer核心赋值到set中 */
+    for (uint32_t i = 0; i < g_hlcConfig->coreArraySize; i++) {
+        CPU_SET(g_hlcConfig->timerCpuCores[i], &cpuset);
+    }
 
     error_t err = pthread_attr_setaffinity_np(&attr, sizeof(cpu_set_t), &cpuset);
     if (err != 0) {
@@ -103,7 +110,7 @@ static RETURN_CODE ExecuteCallback(int32_t timerFd)
         pthread_attr_destroy(&attr);
         HLC_LOG_ERROR("Failed to create thread while executing callback due to errno=%d.", err);
         if (err == EINVAL) {
-            HLC_LOG_ERROR("Wrong Attribute when create thread. CPU Affinity: %d", g_hlcConfig->timerCpuCore);
+            HLC_LOG_ERROR("Wrong Attribute when create thread. Please check CPU affinity setting.");
         }
         return HLC_ERR;
     }
