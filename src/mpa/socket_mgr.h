@@ -16,6 +16,11 @@
 #define HLC_MK_DECL(ret, fn, args) extern ret hlc_##fn args
 #include "declare_syscall.h.tmpl"
 
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
 typedef struct {
     Socket **table;
     uint32_t capacity;
@@ -33,4 +38,7 @@ extern PortMap g_portMap;
 RETURN_CODE SocketMgrInit(void);
 void SocketMgrDeInit(void);
 
+#ifdef __cplusplus
+}
+#endif
 #endif // SOCKET_MGR_H_

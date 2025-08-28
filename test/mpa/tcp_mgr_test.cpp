@@ -278,15 +278,7 @@ RETURN_CODE UbrTrxConnectFillStub(const char *listenerName, const char *localNam
 }
 
 TEST_F(TcpMgrTest, TCP_MGR_TEST) {
-    uint32_t fdCap = g_hlcConfig->maxSystemFd;
-    g_socketMgr.capacity = fdCap;
-    g_socketMgr.table = (Socket**)malloc(fdCap * sizeof(Socket*));
-    for (uint32_t i = 0; i < fdCap; i++) {
-        g_socketMgr.table[i] = NULL;
-    }
-    uint32_t portCap = g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1;
-    g_portMap.capacity = portCap;
-    g_portMap.map = (uint8_t*)calloc(portCap, sizeof(uint8_t));
+    SocketMgrInit();
 
     Socket *sock = NULL;
     EXPECT_EQ(TcpSocketCreate(&sock, 1, AF_INET, SOCK_NONBLOCK), HLC_OK);   //创建socket
@@ -370,7 +362,7 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST) {
         free(tcpComSocket->trx);    // trx资源释放
         tcpComSocket->trx = NULL;
     } else {
-        printf("connect failed: (errno=%d %s)", errno, strerror(errno));
+        printf("connect failed: (errno=%d %s)\n", errno, strerror(errno));
         EXPECT_EQ(tcpSock->sock.status, SOCKET_STATUS_CONNECTING);
     }
     stub.reset(UbrTrxConnect);
@@ -381,4 +373,6 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST) {
 
     free(GET_TCP_SOCKET(g_socketMgr.table[1]));
     g_socketMgr.table[1] = NULL;
+
+    SocketMgrDeInit();
 }

@@ -140,7 +140,7 @@ static int AllocateSocketFd(void)
 {
     int domain = AF_INET;
     int type = SOCK_STREAM;
-    int protocol = IPPROTO_TCP;
+    int protocol = 0;
 
     int fd = socket(domain, type, protocol);
     if (fd < 0) {
@@ -227,7 +227,16 @@ static void *ConnectThreadFunc(void* arg)
         FormatIPv4Address((struct sockaddr*)&tcpSock->sock.localAddr),
         (uint32_t)params->fd,
         &trx);
-    if (status == HLC_OK && trx != NULL) {
+    if (status == HLC_RETRY) {
+        // 超时
+        tcpSock->sock.bgErrno = ETIMEDOUT;
+        HLC_LOG_ERROR("UbrTrx Connect timeout (fd=%d, status=%d, errno=%d %s)",
+            tcpSock->sock.fd, status, ETIMEDOUT, strerror(ETIMEDOUT));
+    } else if (status != HLC_OK || trx == NULL) {
+        HLC_LOG_ERROR("UbrTrx Connect failed (fd=%d, status=%d, errno=%d %s)",
+            tcpSock->sock.fd, status, ECONNREFUSED, strerror(ECONNREFUSED));
+        tcpSock->sock.bgErrno = ECONNREFUSED;
+    } else {
         tcpSock->sock.status = SOCKET_STATUS_CONNECTED;
         tcpSock->sock.bgErrno = 0;
         if (TcpComSocketCreate(tcpSock, tcpSock->sock.fd, trx, SOCKET_TYPE_TCP_CLIENT) != HLC_OK) {
@@ -238,15 +247,6 @@ static void *ConnectThreadFunc(void* arg)
         } else {
             free(tcpSock);
         }
-    } else if (status == HLC_RETRY) {
-        // 超时
-        tcpSock->sock.bgErrno = ETIMEDOUT;
-        HLC_LOG_ERROR("UbrTrx Connect timeout (fd=%d, status=%d, errno=%d %s)",
-            tcpSock->sock.fd, status, ETIMEDOUT, strerror(ETIMEDOUT));
-    } else {
-        HLC_LOG_ERROR("UbrTrx Connect failed (fd=%d, status=%d, errno=%d %s)",
-            tcpSock->sock.fd, status, ECONNREFUSED, strerror(ECONNREFUSED));
-        tcpSock->sock.bgErrno = ECONNREFUSED;
     }
     free(params);
     return NULL;
