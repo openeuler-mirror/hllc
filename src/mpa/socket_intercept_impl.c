@@ -251,7 +251,7 @@ HLC_INTERCEPT(int, listen, (int fd, int n))
         return sys_listen(fd, n);
     }
 
-    return TcpSocketListen(GET_TCP_SOCKET(g_socketMgr.table[fd]));
+    return TcpListenSocketCreate(GET_TCP_SOCKET(g_socketMgr.table[fd]));
 }
 
 HLC_INTERCEPT(int, accept, (int fd, __SOCKADDR_ARG addr, socklen_t * addrLen))
