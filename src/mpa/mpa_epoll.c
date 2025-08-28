@@ -207,7 +207,7 @@ RETURN_CODE EpollMtxInit(EpollMtx *epMtx)
         return HLC_ERR;
     }
     epMtx->quit = 0;
-    ATOMIC_STORE(epMtx->cnt, 0);
+    ATOMIC_INIT(epMtx->cnt, 0);
     return HLC_OK;
 }
 

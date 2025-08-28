@@ -14,14 +14,14 @@
 #ifdef __cplusplus
 #include <atomic>
 using AtomicInt = std::atomic<int>;
-#define ATOMIC_STORE(var, value) var.store(value)
+#define ATOMIC_INIT(var, value) var.store(value)
 #define ATOMIC_LOAD(var) var.load()
 #define ATOMIC_ADD(var, value) var.fetch_add(value)
 #define ATOMIC_SUB(var, value) var.fetch_sub(value)
 #else
 #include <stdatomic.h>
 typedef atomic_int AtomicInt;
-#define ATOMIC_STORE(var, value) atomic_init(&(var), value)
+#define ATOMIC_INIT(var, value) atomic_init(&(var), value)
 #define ATOMIC_LOAD(var) atomic_load(&(var))
 #define ATOMIC_ADD(var, value) atomic_fetch_add(&(var), value)
 #define ATOMIC_SUB(var, value) atomic_fetch_sub(&(var), value)
