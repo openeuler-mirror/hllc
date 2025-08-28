@@ -45,7 +45,7 @@ static RETURN_CODE IsFdReadable(int fd)
                 return HLC_ERR;
             }
             tcpListenSocket = (TcpListenSocket*)socket;
-            return IsUbrListenerNeedProcess(tcpListenSocket->listener);
+            return IsUbrListenerNeedProcess(tcpListenSocket->listener, 0);
         case SOCKET_TYPE_TCP_CLIENT:
         case SOCKET_TYPE_TCP_SERVER:
             if (socket->status != SOCKET_STATUS_CONNECTED && socket->status != SOCKET_STATUS_CLOSING) {
@@ -53,7 +53,7 @@ static RETURN_CODE IsFdReadable(int fd)
                 return HLC_ERR;
             }
             tcpComSocket = (TcpComSocket*)socket;
-            return IsUbrTrxNeedProcess(tcpComSocket->trx);
+            return IsUbrTrxNeedProcess(tcpComSocket->trx, 0);
         default:
             break;
     }

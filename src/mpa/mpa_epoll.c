@@ -92,12 +92,16 @@ int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
     return HLC_OK;
 }
 
-static int ReadEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+STATIC int ReadEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
     switch (socket->type) {
         case SOCKET_TYPE_TCP_LISTEN: {
+            if (socket->status != SOCKET_STATUS_LISTENED) {
+                HLC_LOG_ERROR("Listen socket is not ready, fd=%d, current status=%d", socket->status);
+                return HLC_ERR;
+            }
             TcpListenSocket *tcpListen = (TcpListenSocket *)socket;
-            if (IsUbrListenerNeedProcess(tcpListen->listener) != HLC_OK) {
+            if (IsUbrListenerNeedProcess(tcpListen->listener, epItem.event.events) != HLC_OK) {
                 return HLC_ERR;
             }
             if (IsExistInEpollList(eventPoll->rdllist, epItem.fd) == HLC_OK) {
@@ -113,8 +117,12 @@ static int ReadEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
         }
         case SOCKET_TYPE_TCP_CLIENT:
         case SOCKET_TYPE_TCP_SERVER: {
+            if (socket->status != SOCKET_STATUS_CONNECTED && socket->status != SOCKET_STATUS_CLOSING) {
+                HLC_LOG_ERROR("Communication socket is not ready, current status=%d", socket->status);
+                return HLC_ERR;
+            }
             TcpComSocket *tcpComm = (TcpComSocket *)socket;
-            if (IsUbrTrxNeedProcess(tcpComm->trx) != HLC_OK) {
+            if (IsUbrTrxNeedProcess(tcpComm->trx, epItem.event.events) != HLC_OK) {
                 return HLC_ERR;
             }
             if (IsExistInEpollList(eventPoll->rdllist, epItem.fd) == HLC_OK) {
@@ -135,7 +143,7 @@ static int ReadEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
     return HLC_ERR;
 }
 
-static void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt)
+STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt)
 {
     EpListNode *curNode = eventPoll->waitList->head->next;
     while (curNode != eventPoll->waitList->tail) {

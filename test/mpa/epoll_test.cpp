@@ -4,6 +4,7 @@
 
 #include <sys/epoll.h>
 #include <sys/socket.h>
+#include <iostream>
 #include <thread>
 #include <cstdint>
 #include <errno.h>
@@ -236,13 +237,17 @@ TEST_F(EpollTest, TEST_EPOLL_CTL) {
 }
 
 /**************** hlc epoll test ****************/
-void HlcServer(int listenFd, int epTimeout)
+void HlcServer(int listenFd, int epTimeout, uint8_t isEtMode, uint8_t needRecv, uint8_t times)
 {
     int epfd = epoll_create(1);
     ASSERT_NE(epfd, -1);
     printf("Hlc epoll test, epfd: %d\n", epfd);
     struct epoll_event event;
-    event.events = EPOLLIN;
+    if (isEtMode) {
+        event.events = EPOLLIN | EPOLLET;
+    } else {
+        event.events = EPOLLIN;
+    }
     event.data.fd = listenFd;
     ASSERT_NE(epoll_ctl(epfd, EPOLL_CTL_ADD, listenFd, &event), -1);
     struct epoll_event events[1024];
@@ -265,12 +270,17 @@ void HlcServer(int listenFd, int epTimeout)
                 commSock->sock.sock.fd = 2;
                 RETURN_CODE rc = UbrListenerAccept(lisSock->listener, commSock->sock.sock.fd, &commSock->trx);
                 ASSERT_EQ(rc, HLC_OK);
+                commSock->sock.sock.status = SOCKET_STATUS_CONNECTED;
                 g_socketMgr.table[2] = (Socket *)commSock;
                 // 将通信的fd添加到epoll实例中
                 int flags = fcntl(commSock->sock.sock.fd, F_GETFL);
                 flags |= O_NONBLOCK;
                 fcntl(commSock->sock.sock.fd, F_SETFL, flags);
-                event.events = EPOLLIN;     // 默认为水平触发模式
+                if (isEtMode) {
+                    event.events = EPOLLIN | EPOLLET;
+                } else {
+                    event.events = EPOLLIN;
+                }
                 event.data.fd = commSock->sock.sock.fd;
                 if (epoll_ctl(epfd, EPOLL_CTL_ADD, commSock->sock.sock.fd, &event) == -1) {
                     printf("[Server] epoll_ctl add client failed. errno=%d\n", errno);
@@ -283,28 +293,61 @@ void HlcServer(int listenFd, int epTimeout)
                     return;
                 }
                 TcpComSocket *commSock = (TcpComSocket *)sock;
-                char recvBuf[BUFFER_SIZE] = {0};
-                int recvLen = UbrTrxRecv(commSock->trx, recvBuf, BUFFER_SIZE);
-                // 数据校验
-                for (uint32_t i = 0; i < BUFFER_SIZE - 1; ++i) {
-                    if (recvBuf[i] != i) {
-                        printf("[Server] Data check failed. recvBuf[%d]=%d, realvalue=%d\n", i, recvBuf[i], i);
-                        ASSERT_EQ(0, -1);
+                if (needRecv) {
+                    char recvBuf[BUFFER_SIZE] = {0};
+                    int recvLen = UbrTrxRecv(commSock->trx, recvBuf, BUFFER_SIZE);
+                    // 数据校验
+                    for (uint32_t i = 0; i < BUFFER_SIZE - 1; ++i) {
+                        if (recvBuf[i] != i) {
+                            printf("[Server] Data check failed. recvBuf[%d]=%d, realvalue=%d\n", i, recvBuf[i], i);
+                            ASSERT_EQ(recvBuf[i], i);
+                        }
                     }
-                }
-                printf("[Server] Data check success.\n");
-                ++ioNum;
-                if (ioNum >= SYS_IO_NUM) {
-                    printf("[Server] recv total end.\n");
-                    UbrTrxClose(commSock->trx);
-                    return;
+                    printf("[Server] Data check success.\n");
+                    ++ioNum;
+                    if (ioNum >= times) {
+                        printf("[Server] recv total end.\n");
+                        UbrTrxClose(commSock->trx);
+                        return;
+                    }
+                } else {
+                    if (isEtMode) {
+                        ++ioNum;
+                        printf("IsEtMode=%d, ioNum=%d\n", isEtMode, ioNum);
+                        if (ioNum >= times) {
+                            // 数据校验
+                            for (uint32_t i = 0; i <times; ++i) {
+                                char recvBuf[BUFFER_SIZE] = {0};
+                                int recvLen = UbrTrxRecv(commSock->trx, recvBuf, BUFFER_SIZE);
+                                for (uint32_t j = 0; j < BUFFER_SIZE - 1; ++j) {
+                                    if (recvBuf[j] != j) {
+                                        printf("[Server] Data check failed. recvBuf[%d]=%d, realvalue=%d\n", j, recvBuf[j], j);
+                                        ASSERT_EQ(recvBuf[j], j);
+                                    }
+                                }
+                            }
+                            printf("[Server] Data check success.\n");
+                            char recvBuf[BUFFER_SIZE] = {0};
+                            int recvLen = UbrTrxRecv(commSock->trx, recvBuf, times * BUFFER_SIZE);
+                            ASSERT_EQ(recvLen, -2);
+                            UbrTrxClose(commSock->trx);
+                            return;
+                        }
+                    } else {
+                        ++ioNum;
+                        printf("IsEtMode=%d, ioNum=%d\n", isEtMode, ioNum);
+                        if (ioNum >= times) {
+                            UbrTrxClose(commSock->trx);
+                            return;
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-void HlcClient()
+void HlcClient(uint32_t times)
 {
     UbrTrx *trx = nullptr;
     RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, 0, &trx);
@@ -313,14 +356,13 @@ void HlcClient()
     for (uint32_t i = 0; i < BUFFER_SIZE - 1; ++i) {
         sendBuf[i] = i;
     }
-    for (uint32_t i = 0; i < SYS_IO_NUM; ++i) {
+    for (uint32_t i = 0; i < times; ++i) {
         int sendLen = UbrTrxSend(trx, sendBuf, BUFFER_SIZE);
         printf("[Client] send end. sendLen=%d\n", sendLen);
         ASSERT_EQ(sendLen, BUFFER_SIZE);
         usleep(1);
     }
 }
-
 
 TEST_F(EpollTest, TEST_HLC_EPOLL) {
     InitFdStats(0);
@@ -331,23 +373,24 @@ TEST_F(EpollTest, TEST_HLC_EPOLL) {
     TcpListenSocket *lisSock = (TcpListenSocket *)malloc(sizeof(TcpListenSocket));
     lisSock->listener = listener;
     lisSock->sock.sock.type = SOCKET_TYPE_TCP_LISTEN;
+    lisSock->sock.sock.status = SOCKET_STATUS_LISTENED;
     lisSock->sock.sock.fd = 0;
     g_socketMgr.table[0] = (Socket *)lisSock;
 
-    std::thread serverTh1(HlcServer, 0, 0);   // 非阻塞模式
-    std::thread clientTh1(HlcClient);
+    std::thread serverTh1(HlcServer, 0, 0, 0, 1, SYS_IO_NUM);   // 非阻塞模式
+    std::thread clientTh1(HlcClient, SYS_IO_NUM);
     clientTh1.join();
     serverTh1.join();
     printf("======== hlcepoll non-block mode end ========\n");
 
-    std::thread serverTh2(HlcServer, 0, 50);   // timeout模式
-    std::thread clientTh2(HlcClient);
+    std::thread serverTh2(HlcServer, 0, 50, 0, 1, SYS_IO_NUM);   // timeout模式
+    std::thread clientTh2(HlcClient, SYS_IO_NUM);
     clientTh2.join();
     serverTh2.join();
     printf("======== hlcepoll timeout mode end ========\n");
 
-    std::thread serverTh3(HlcServer, 0, -1);   // 阻塞模式
-    std::thread clientTh3(HlcClient);
+    std::thread serverTh3(HlcServer, 0, -1, 0, 1, SYS_IO_NUM);   // 阻塞模式
+    std::thread clientTh3(HlcClient, SYS_IO_NUM);
     clientTh3.join();
     serverTh3.join();
     printf("======== hlcepoll block mode end ========\n");
@@ -382,6 +425,7 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_CLOSE) {
     TcpListenSocket *lisSock = (TcpListenSocket *)malloc(sizeof(TcpListenSocket));
     lisSock->listener = listener;
     lisSock->sock.sock.type = SOCKET_TYPE_TCP_LISTEN;
+    lisSock->sock.sock.status = SOCKET_STATUS_LISTENED;
     lisSock->sock.sock.fd = 0;
     g_socketMgr.table[0] = (Socket *)lisSock;
 
@@ -397,4 +441,165 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_CLOSE) {
 
     serverTh1.join();
     UbrListenerDestroy(listener);
+}
+
+TEST_F(EpollTest, TEST_HLC_EPOLL_ET) {
+    InitFdStats(0);
+    InitFdStats(1);
+    InitFdStats(2);
+    UbrListener *listener = UbrListenerCreate(g_listenName, 0);
+    ASSERT_NE(listener, nullptr);
+    TcpListenSocket *lisSock = (TcpListenSocket *)malloc(sizeof(TcpListenSocket));
+    lisSock->listener = listener;
+    lisSock->sock.sock.type = SOCKET_TYPE_TCP_LISTEN;
+    lisSock->sock.sock.status = SOCKET_STATUS_LISTENED;
+    lisSock->sock.sock.fd = 0;
+    g_socketMgr.table[0] = (Socket *)lisSock;
+
+    std::thread serverTh1(HlcServer, 0, 0, 1, 1, SYS_IO_NUM);   // 非阻塞模式
+    std::thread clientTh1(HlcClient, SYS_IO_NUM);
+    clientTh1.join();
+    serverTh1.join();
+    printf("======== hlcepoll et mode end ========\n");
+    UbrListenerDestroy(listener);
+}
+
+TEST_F(EpollTest, TEST_HLC_EPOLL_MODE) {
+    InitFdStats(0);
+    InitFdStats(1);
+    InitFdStats(2);
+    UbrListener *listener = UbrListenerCreate(g_listenName, 0);
+    ASSERT_NE(listener, nullptr);
+    TcpListenSocket *lisSock = (TcpListenSocket *)malloc(sizeof(TcpListenSocket));
+    lisSock->listener = listener;
+    lisSock->sock.sock.type = SOCKET_TYPE_TCP_LISTEN;
+    lisSock->sock.sock.status = SOCKET_STATUS_LISTENED;
+    lisSock->sock.sock.fd = 0;
+    g_socketMgr.table[0] = (Socket *)lisSock;
+
+    std::thread serverTh1(HlcServer, 0, 0, 0, 0, 10);
+    std::thread clientTh1(HlcClient, 1);
+    clientTh1.join();
+    serverTh1.join();
+    printf("======== hlcepoll lt mode end ========\n");
+
+    std::thread serverTh2(HlcServer, 0, 0, 1, 0, 3);
+    std::thread clientTh2(HlcClient, 3);
+    clientTh2.join();
+    serverTh2.join();
+    printf("======== hlcepoll et mode end ========\n");
+    UbrListenerDestroy(listener);
+}
+
+extern "C" {
+int ReadEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
+void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt);
+}
+
+void ReturnVoid() {return;}
+
+TEST_F(EpollTest, TEST_HLC_EPOLL_COVER) {
+    EventPoll eventPoll;
+    EpItem epItem;
+    Socket socket;
+    Stub stub;
+
+    socket.type = SOCKET_TYPE_EPOLL;
+    ASSERT_EQ(ReadEventProcess(&eventPoll, epItem, &socket), HLC_ERR);
+
+    socket.type = SOCKET_TYPE_TCP_LISTEN;
+    ASSERT_EQ(ReadEventProcess(&eventPoll, epItem, &socket), HLC_ERR);
+
+    socket.type = SOCKET_TYPE_TCP_LISTEN;
+    socket.status = SOCKET_STATUS_LISTENED;
+    stub.set(IsUbrListenerNeedProcess, ReturnOk);
+    stub.set(IsExistInEpollList, ReturnOk);
+    stub.set(EpollListModify, ReturnVoid);
+    ASSERT_EQ(ReadEventProcess(&eventPoll, epItem, &socket), HLC_OK);
+    stub.reset(EpollListModify);
+    stub.reset(IsExistInEpollList);
+    stub.reset(IsUbrListenerNeedProcess);
+
+    stub.set(IsUbrListenerNeedProcess, ReturnOk);
+    stub.set(IsExistInEpollList, ReturnError);
+    stub.set(EpollListInsert, ReturnError);
+    ASSERT_EQ(ReadEventProcess(&eventPoll, epItem, &socket), HLC_ERR);
+    stub.reset(EpollListInsert);
+    stub.reset(IsExistInEpollList);
+    stub.reset(IsUbrListenerNeedProcess);
+
+    socket.type = SOCKET_TYPE_TCP_SERVER;
+    socket.status = SOCKET_STATUS_LISTENED;
+    ASSERT_EQ(ReadEventProcess(&eventPoll, epItem, &socket), HLC_ERR);
+
+    socket.type = SOCKET_TYPE_TCP_SERVER;
+    socket.status = SOCKET_STATUS_CONNECTED;
+    stub.set(IsUbrTrxNeedProcess, ReturnOk);
+    stub.set(IsExistInEpollList, ReturnOk);
+    stub.set(EpollListModify, ReturnVoid);
+    ASSERT_EQ(ReadEventProcess(&eventPoll, epItem, &socket), HLC_OK);
+    stub.reset(EpollListModify);
+    stub.reset(IsExistInEpollList);
+    stub.reset(IsUbrTrxNeedProcess);
+
+    stub.set(IsUbrTrxNeedProcess, ReturnOk);
+    stub.set(IsExistInEpollList, ReturnError);
+    stub.set(EpollListInsert, ReturnError);
+    ASSERT_EQ(ReadEventProcess(&eventPoll, epItem, &socket), HLC_ERR);
+    stub.reset(EpollListInsert);
+    stub.reset(IsExistInEpollList);
+    stub.reset(IsUbrTrxNeedProcess);
+
+    struct epoll_event events[2];
+    int rdCnt = 0;
+    EpListNode epListNode = {.epItem = {0}, .prev = NULL, .next = NULL};
+    EpList epList = {&epListNode, NULL};
+    eventPoll.waitList = &epList;
+    EpollEventProcess(&eventPoll, events, 0, &rdCnt);
+
+    rdCnt = 0;
+    eventPoll.waitList = &epList;
+    eventPoll.rdllist = &epList;
+    EpollEventProcess(&eventPoll, events, 2, &rdCnt);
+}
+
+TEST_F(EpollTest, TEST_HLC_EPOLL_LIST_FAILED) {
+    Stub stub;
+    stub.set(malloc, ReturnNullptr);
+    EpollListInit();
+    stub.reset(malloc);
+
+    EpList *epList = EpollListInit();
+    EpItem epItem1 = {.fd = 1, .event = {0}};
+
+    EpollListInsert(nullptr, epItem1);
+    stub.set(malloc, ReturnNullptr);
+    EpollListInsert(epList, epItem1);
+    stub.reset(malloc);
+
+    EpItem epItem2 = {.fd = 2, .event = {0}};
+    EpollListInsert(epList, epItem1);
+    EpollListInsert(epList, epItem2);
+
+    EpollListRemove(nullptr, 1);
+    EpollListRemove(epList, 2);
+    EpollListRemove(epList, 3);
+
+    EpollListInsert(epList, epItem2);
+    EpollListInsert(epList, epItem1);
+    EpollListReplace(nullptr, epItem1);
+    EpollListReplace(epList, epItem1);
+    EpItem epItem3 = {.fd = 3, .event = {0}};
+    EpollListReplace(epList, epItem3);
+
+    EpollListModify(nullptr, 1, 2);
+    EpollListInsert(epList, epItem3);
+    EpollListModify(epList, 2, 2);
+
+    IsExistInEpollList(nullptr, 1);
+    IsExistInEpollList(epList, 2);
+
+    EpollListInsert(epList, epItem1);
+    EpollListInsert(epList, epItem2);
+    EpollListDestroy(epList);
 }
