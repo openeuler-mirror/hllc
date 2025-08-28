@@ -202,7 +202,7 @@ static RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t
 
     return HLC_OK;
 }
- 
+
 static void ReleaseFileLock(int lockFd)
 {
     if (lockFd == -1) {
@@ -520,7 +520,7 @@ static RETURN_CODE ClearTrxResource(UbrTrx *trx, struct timespec startTime)
         }
         usleep(1);
     }
-    
+
     if (rc != HLC_OK) {
         HLC_LOG_ERROR("Trx close, local shm free failed.");
         return rc;
@@ -661,11 +661,24 @@ RETURN_CODE IsUbrTrxNeedProcess(UbrTrx *trx)
         HLC_LOG_ERROR("The trx to be checked is NULL.");
         return HLC_ERR;
     }
+    if (UNLIKELY(trx->localShm.addr == NULL)) {
+        HLC_LOG_ERROR("The trx localShm to be checked is NULL.");
+        return HLC_ERR;
+    }
 
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localDataQ.addr;
-    uint8_t flag = dataMsg[trx->ubrRx.readPos].header[UBR_MSG_FLAG_INDEX];
-    if (flag != UBR_MSG_CHUNK_NONE) {
-        return HLC_OK;
+    uint32_t readPosEnd = trx->ubrRx.readPos;
+    uint8_t eof = 0;
+    for (uint8_t flag; (flag = dataMsg[readPosEnd].header[UBR_MSG_FLAG_INDEX]) != UBR_MSG_CHUNK_NONE;) {
+        readPosEnd = (readPosEnd + 1) % trx->ubrRx.capacity;
+        if (flag == UBR_MSG_CHUNK_EOF) {
+            eof = 1;
+            break;
+        }
     }
-    return HLC_ERR;
+    if (!eof) {
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
 }
