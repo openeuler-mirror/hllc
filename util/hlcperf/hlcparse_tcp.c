@@ -1,0 +1,531 @@
+/*
+* Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+*/
+
+#include <stdio.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <time.h>
+#include <errno.h>
+#include <stdint.h>
+#include <pthread.h>
+#include "latency_mgr.h"
+#include "common.h"
+#include "hlcparse.h"
+
+#define MAX_BYTE_NUM 255
+
+typedef enum {
+    SOCK_MODE_BLOCK = 0,
+    SOCK_MODE_NONBLOCK = 1,
+    SOCK_MODE_CNT,
+} SOCK_MODE;
+
+typedef struct {
+    int fd;
+    int buflen;
+    int iops;
+    int times;
+    int flag;
+    DATA_OPERATION operation;
+} DataExParam;
+
+SOCK_MODE g_sockMode = SOCK_MODE_BLOCK;
+
+void ExecuteSetSockMod(int argc, char *argv[]);
+void ExecuteConnect(int argc, char *argv[]);
+void ExecuteListen(int argc, char *argv[]);
+void ExecuteSetMod(int argc, char *argv[]);
+void ExecuteAccept(int argc, char *argv[]);
+void ExecuteClose(int argc, char *argv[]);
+void ExecuteSend(int argc, char *argv[]);
+void ExecuteRecv(int argc, char *argv[]);
+void ExecuteRttc(int argc, char *argv[]);
+void ExecuteRtts(int argc, char *argv[]);
+void ExecuteTimeout(int argc, char *argv[]);
+
+Command g_tcpCommands[] = {
+    {"setsockmod", ExecuteSetSockMod, "setsockmod [nonblock/block]"},
+    {"connect", ExecuteConnect, "connect [client_ip:client_port] [server_ip:server_port]->connectfd"},
+    {"listen", ExecuteListen, "listen [server_ip:server_port]->listenfd"},
+    {"setmod", ExecuteSetMod, "setmod [none/select/epoll] [timeout]"},
+    {"accept", ExecuteAccept, "accept [listenfd]->acceptfd"},
+    {"close", ExecuteClose, "close [connectfd/acceptfd/listenfd]"},
+    {"send", ExecuteSend, "send [connectfd/acceptfd] [blocksize] [iops] [times] [nonblock/block]"},
+    {"recv", ExecuteRecv, "recv [connectfd/acceptfd] [buflen] [iops] [times] [nonblock/block]"},
+    {"rttc", ExecuteRttc, "rttc [connectfd/acceptfd] [blocksize] [iops] [times] [nonblock/block]"},
+    {"rtts", ExecuteRtts, "rtts [connectfd/acceptfd] [buflen] [iops] [times] [nonblock/block]"},
+    {"timeout", ExecuteTimeout, "timeout [connect/listen/close/send/recv] [time]"},
+    {NULL, NULL, NULL} // 结束标记
+};
+
+static int CheckDataExchangeParam(int argc, char *argv[], DataExParam *out)
+{
+    if (argc != ARGS_NUM_5 && argc != ARGS_NUM_6) {
+        printf("Invalid arg num.\n");
+        return HLC_ERR; // 参数错误
+    }
+
+    out->fd = atoi(argv[1]); // 参数1表示fd
+    out->buflen = atoi(argv[2]); // 参数2表示buffer的大小
+    out->iops = atoi(argv[3]); // 参数3表示iops
+    out->times = atoi(argv[4]); // 参数4表示times
+
+    if (argc == ARGS_NUM_5 || strcmp(argv[5], "block") == 0) { // 参数5表示阻塞
+        out->flag = 0;
+        return HLC_OK;
+    } else if (strcmp(argv[5], "nonblock") == 0) { // 参数5表示是否为非阻塞
+        out->flag = MSG_DONTWAIT;
+        return HLC_OK;
+    }
+
+    printf("Invalid argument: \"%s\".\n", argv[5]); // 参数5为非法输入
+    return HLC_ERR;
+}
+
+static inline uint64_t GetCurrentNsTime(struct timespec *t)
+{
+    if (UNLIKELY(t == NULL)) {
+        struct timespec newT;
+        clock_gettime(CLOCK_MONOTONIC, &newT);
+        return newT.tv_sec * SEC_TO_NANOSEC + newT.tv_nsec;
+    }
+    clock_gettime(CLOCK_MONOTONIC, t);
+    return t->tv_sec * SEC_TO_NANOSEC + t->tv_nsec;
+}
+
+static inline void SpinSleep(uint64_t timeNs, struct timespec *t)
+{
+    if (timeNs == 0) {
+        return;
+    }
+
+    uint64_t lastTime = GetCurrentNsTime(t);
+    while (GetCurrentNsTime(t) < lastTime + timeNs) {
+        // isNeedSleep
+    }; // spin
+}
+
+static RETURN_CODE DataCheck(int fd, uint8_t *sntf, ssize_t sntlen, uint8_t *rcvf, ssize_t rcvlen)
+{
+    if (UNLIKELY(sntf == NULL || rcvf == NULL)) {
+        return HLC_ERR;
+    }
+    for (ssize_t i = 0; i < sntlen && i < rcvlen; i++) {
+        if (sntf[i] != rcvf[i]) {
+            printf("[fd=%d]Data check error.\n", fd);
+            printf("[fd=%d]Error data: send uint8_t=%u, recv uint8_t=%u, idx=%u.\n", fd, sntf[i], rcvf[i], i);
+            printf("[fd=%d]Send buffer len: %d\n", fd, sntlen);
+            printf("[fd=%d]Recv buffer len: %d\n", fd, rcvlen);
+            return HLC_ERR;
+        }
+    }
+    return HLC_OK;
+}
+
+void AttachTcpCommand(Command **out)
+{
+    if (out != NULL) {
+        *out = g_tcpCommands;
+    }
+}
+
+void ExecuteSetSockMod(int argc, char *argv[])
+{
+    if (argc != ARGS_NUM_2) {
+        printf("Invalid arg num.\n");
+        return;
+    }
+
+    if (strcmp(argv[1], "nonblock") == 0) {
+        g_sockMode = SOCK_MODE_NONBLOCK;
+    } else if (strcmp(argv[1], "block") == 0) {
+        g_sockMode = SOCK_MODE_BLOCK;
+    } else {
+        printf("Invalid sock mode, \"nonblock\" or \"block\" are needed.\n");
+        return;
+    }
+
+    printf("Set socket mode to \"%s\".\n", argv[1]);
+}
+
+void ExecuteConnect(int argc, char *argv[])
+{
+    if (argc != ARGS_NUM_3) {
+        printf("Invalid arg num, .\n");
+        return;
+    }
+
+    char clientIp[MAX_IP_LENGTH] = {0};
+    uint32_t clientPort = 0;
+    char serverIp[MAX_IP_LENGTH] = {0};
+    uint32_t serverPort = 0;
+    if ((CheckIpport(argv[1], clientIp, &clientPort) != HLC_OK) ||
+        (CheckIpport(argv[2], serverIp, &serverPort) != HLC_OK)) {  // 索引为2的参数
+        printf("Invalid [ip:port] format.\n");
+        return;
+    }
+
+    if (strncmp(clientIp, g_hlcConfig->ip, MAX_IP_LENGTH) != 0) {
+        printf("Request ip not match hlc config ip, ipStr=%s, ipconfig=%s\n", clientIp, g_hlcConfig->ip);
+        return;
+    }
+
+    int type = (g_sockMode == SOCK_MODE_NONBLOCK) ? (SOCK_STREAM | SOCK_NONBLOCK) : SOCK_STREAM;
+    int fd = socket(AF_INET, type, 0);
+    if (fd < 0) {
+        printf("Create socket failed, errno=%d.\n", errno);
+    }
+
+    struct sockaddr_in serverAddr;
+    serverAddr.sin_family = AF_INET;
+    serverAddr.sin_port = htons(serverPort);
+    serverAddr.sin_addr.s_addr = inet_addr(serverIp);
+    struct sockaddr_in clientAddr;
+    clientAddr.sin_family = AF_INET;
+    clientAddr.sin_port = htons(clientPort);
+    clientAddr.sin_addr.s_addr = inet_addr(clientIp);
+    int rc = bind(fd, (struct sockaddr*)&clientAddr, sizeof(struct sockaddr_in));
+    if (rc < 0) {
+        printf("Bind client addr failed, errno=%d.\n", errno);
+        close(fd);
+        return;
+    }
+
+    rc = connect(fd, (struct sockaddr*)&serverAddr, sizeof(struct sockaddr_in));
+    if (rc < 0) {
+        printf("Connect to sever failed, errno=%d\n", errno);
+        close(fd);
+        return;
+    }
+    printf("Connect to server succcess, fd=%d.\n", fd);
+}
+
+void ExecuteListen(int argc, char *argv[])
+{
+    UNREFERENCE_PARAM(argc);
+    UNREFERENCE_PARAM(argv);
+    printf("Unsupported operation!\n");
+}
+
+void ExecuteSetMod(int argc, char *argv[])
+{
+    UNREFERENCE_PARAM(argc);
+    UNREFERENCE_PARAM(argv);
+    printf("Unsupported operation!\n");
+}
+
+void ExecuteAccept(int argc, char *argv[])
+{
+    UNREFERENCE_PARAM(argc);
+    UNREFERENCE_PARAM(argv);
+    printf("Unsupported operation!\n");
+}
+
+void ExecuteClose(int argc, char *argv[])
+{
+    UNREFERENCE_PARAM(argc);
+    UNREFERENCE_PARAM(argv);
+    printf("Unsupported operation!\n");
+}
+
+void DoSend(DataExParam *p)
+{
+    // 构造数据：
+    uint8_t *buffer = (uint8_t*)calloc(1, p->buflen);
+    if (buffer == NULL) {
+        printf("Calloc send buffer failed.\n");
+        return;
+    }
+
+    for (uint32_t i = 0; i < p->buflen; i++) {
+        buffer[i] = (uint8_t)(i & MAX_BYTE_NUM);
+    }
+
+    ssize_t rc = 0;
+    ssize_t sntBytes = 0;
+    uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
+    uint64_t startT = 0;
+    int isFail = 0;
+    struct timespec t;
+    for (uint32_t i = 0; i < p->times; i++) {
+        // 打点1
+        startT = LatencyStart();
+        rc = send(p->fd, buffer, p->buflen, p->flag);
+        LatencyEnd(p->fd, SEND_LATENCY, startT);
+        // 打点2
+        if (rc < 0) {
+            printf("Send to fd=%d fail, sendIdx=%d, ret=%d, errno=%d.\n", p->fd, i, rc, errno);
+            isFail = 1;
+            break;
+        } else {
+            sntBytes += rc;
+        }
+        if (i + 1 < p->times) {
+            SpinSleep(timeInterval, &t);
+        }
+    }
+
+    FREE_PTR(buffer);
+    if (!isFail) {
+        printf("Send to fd=%d, send cnt=%u, sent bytes=%d.\n", p->fd, p->times, sntBytes);
+    }
+}
+
+void DoRecv(DataExParam *p)
+{
+    // 构造数据：
+    uint8_t *buffer = (uint8_t*)calloc(1, p->buflen);
+    if (buffer == NULL) {
+        printf("Calloc recv buffer failed.\n");
+        return;
+    }
+    ssize_t rc = 0;
+    ssize_t rcvBytes = 0;
+    uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
+    uint64_t startT = 0;
+    int isFail = 0;
+    struct timespec t;
+    for (uint32_t i = 0; i < p->times; i++) {
+        // 打点1
+        startT = LatencyStart();
+        rc = recv(p->fd, buffer, p->buflen, p->flag);
+        LatencyEnd(p->fd, RECV_LATENCY, startT);
+        // 打点2
+        if (rc < 0) {
+            printf("Recv to fd=%d fail, recvIdx=%d, ret=%d, errno=%d.\n", p->fd, i, rc, errno);
+            isFail = 1;
+            break;
+        } else {
+            rcvBytes += rc;
+        }
+        if (i + 1 < p->times) {
+            SpinSleep(timeInterval, &t);
+        }
+    }
+
+    FREE_PTR(buffer);
+    if (!isFail) {
+        printf("Recv to fd=%d, recv cnt=%u, recv bytes=%d.\n", p->fd, p->times, rcvBytes);
+    }
+}
+
+RETURN_CODE ConstructRttcData(uint8_t **sntf, uint8_t **rcvf, int buflen)
+{
+    if (sntf == NULL || rcvf == NULL) {
+        return HLC_ERR;
+    }
+    *sntf = (uint8_t*)calloc(1, buflen);
+    if (sntf == NULL) {
+        printf("Calloc send buffer failed.\n");
+        return HLC_ERR;
+    }
+    *rcvf = (uint8_t*)calloc(1, buflen);
+    if (rcvf == NULL) {
+        FREE_PTR(sntf);
+        printf("Calloc recv buffer failed.\n");
+        return HLC_ERR;
+    }
+
+    for (int i = 0; i < buflen; i++) {
+        (*sntf)[i] = (uint8_t)(i & MAX_BYTE_NUM);
+    }
+    return HLC_OK;
+}
+
+void DoRttc(DataExParam *p)
+{
+    // 构造数据：
+    uint8_t *sntf = NULL;
+    uint8_t *rcvf = NULL;
+    if (ConstructRttcData(&sntf, &rcvf, p->buflen) != HLC_OK) {
+        return;
+    }
+
+    ssize_t rcs = 0;
+    ssize_t rcc = 0;
+    ssize_t sntBytes = 0;
+    uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
+    uint64_t startT = 0;
+    int isFail = 0;
+    struct timespec t;
+    for (uint32_t i = 0; i < p->times; i++) {
+        // 打点1
+        startT = LatencyStart();
+        rcs = send(p->fd, sntf, p->buflen, p->flag);
+        if (UNLIKELY(rcs < 0)) {
+            printf("Rttc fd=%d send fail, idx=%u, ret=%d, errno=%d.\n", p->fd, i, rcs, errno);
+            isFail = 1;
+            break;
+        }
+        rcc = recv(p->fd, rcvf, p->buflen, p->flag);
+        if (UNLIKELY(rcc <= 0)) {
+            printf("Rttc fd=%d recv fail, idx=%u, ret=%d, errno=%d.\n", p->fd, i, rcc, errno);
+            isFail = 1;
+            break;
+        }
+        LatencyEnd(p->fd, TCP_RTT_LATENCY, startT);
+        if (DataCheck(p->fd, sntf, rcs, rcvf, rcc) != HLC_OK) {
+            isFail = 1;
+            break;
+        }
+        if (i + 1 < p->times) {
+            SpinSleep(timeInterval, &t);
+        }
+    }
+
+    FREE_PTR(sntf);
+    FREE_PTR(rcvf);
+    if (isFail) {
+        printf("Rttc failed.\n");
+    } else {
+        printf("Rttc success.\n");
+    }
+}
+
+void DoRtts(DataExParam *p)
+{
+    uint8_t *rcvf = (uint8_t*)malloc(p->buflen);
+    if (rcvf == NULL) {
+        printf("Malloc recv buffer failed.\n");
+        return;
+    }
+
+    ssize_t rcs = 0;
+    ssize_t rcc = 0;
+    ssize_t sntBytes = 0;
+    uint64_t startT = 0;
+    int isFail = 0;
+    for (uint32_t i = 0; i < p->times; i++) {
+        rcc = recv(p->fd, rcvf, p->buflen, p->flag);
+        if (UNLIKELY(rcc <= 0)) {
+            printf("Rttc fd=%d recv fail, idx=%u, ret=%d, errno=%d.\n", p->fd, i, rcc, errno);
+            isFail = 1;
+            break;
+        }
+        rcs = send(p->fd, rcvf, (rcc <= p->buflen ? rcc : p->buflen), p->flag);
+        if (UNLIKELY(rcs < 0)) {
+            printf("Rtts fd=%d send fail, idx=%u, ret=%d, errno=%d\n", p->fd, i, rcs, errno);
+            isFail = 1;
+            break;
+        }
+    }
+
+    FREE_PTR(rcvf);
+    if (isFail) {
+        printf("Rtts failed.\n");
+    } else {
+        printf("Rtts success.\n");
+    }
+}
+
+void *ExecuteDataExchange(void *args)
+{
+    DataExParam *p = (DataExParam*)args;
+    switch (p->operation) {
+        case SEND:
+            DoSend(p);
+            break;
+        case RECV:
+            DoRecv(p);
+            break;
+        case RTTC:
+            DoRttc(p);
+            break;
+        case RTTS:
+            DoRtts(p);
+            break;
+        default:
+            printf("Unsupported operation.\n");
+            break;
+    }
+
+    if (p != NULL) {
+        free(p);
+    }
+    return NULL;
+}
+
+void ExecuteSend(int argc, char *argv[])
+{
+    DataExParam *arg = (DataExParam*)malloc(sizeof(DataExParam));
+    if (arg == NULL) {
+        printf("malloc arg fail.\n");
+        return;
+    }
+
+    if (CheckDataExchangeParam(argc, argv, arg) != HLC_OK) {
+        // 内部已经添加了打印
+        FREE_PTR(arg);
+        return;
+    }
+    arg->operation = SEND;
+
+    pthread_t tid;
+    pthread_create(&tid, NULL, ExecuteDataExchange, arg);
+    pthread_detach(tid);
+}
+
+void ExecuteRecv(int argc, char *argv[])
+{
+    DataExParam *arg = (DataExParam*)malloc(sizeof(DataExParam));
+    if (arg == NULL) {
+        printf("malloc arg fail.\n");
+        return;
+    }
+
+    if (CheckDataExchangeParam(argc, argv, arg) != HLC_OK) {
+        // 内部已经添加了打印
+        FREE_PTR(arg);
+        return;
+    }
+    arg->operation = RECV;
+    pthread_t tid;
+    pthread_create(&tid, NULL, ExecuteDataExchange, arg);
+    pthread_detach(tid);
+}
+
+void ExecuteRttc(int argc, char *argv[])
+{
+    DataExParam *arg = (DataExParam*)malloc(sizeof(DataExParam));
+    if (arg == NULL) {
+        printf("malloc arg fail.\n");
+        return;
+    }
+
+    if (CheckDataExchangeParam(argc, argv, arg) != HLC_OK) {
+        // 内部已经添加了打印
+        FREE_PTR(arg);
+        return;
+    }
+    arg->operation = RTTC;
+    ExecuteDataExchange(arg); // 内部释放了arg
+}
+
+void ExecuteRtts(int argc, char *argv[])
+{
+    DataExParam *arg = (DataExParam*)malloc(sizeof(DataExParam));
+    if (arg == NULL) {
+        printf("malloc arg fail.\n");
+        return;
+    }
+
+    if (CheckDataExchangeParam(argc, argv, arg) != HLC_OK) {
+        // 内部已经添加了打印
+        FREE_PTR(arg);
+        return;
+    }
+    arg->operation = RTTS;
+    ExecuteDataExchange(arg); // 内部释放了arg
+}
+
+void ExecuteTimeout(int argc, char *argv[])
+{
+    UNREFERENCE_PARAM(argc);
+    UNREFERENCE_PARAM(argv);
+    InitFdStats(0);
+    uint64_t start = LatencyStart();
+    LatencyEnd(0, SEND_LATENCY, start);
+    printf("Unsupported operation!\n");
+}
