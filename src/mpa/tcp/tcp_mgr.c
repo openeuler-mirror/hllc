@@ -149,6 +149,7 @@ static int AllocateSocketFd(void)
         return -1;
     }
     
+    InitFdStats(fd);
     if ((unsigned int)fd >= g_socketMgr.capacity) {
         HLC_LOG_ERROR("FD %d exceeds socket manager capacity %u (max allowed %u), closing...",
             fd,
