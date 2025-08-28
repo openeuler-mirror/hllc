@@ -215,7 +215,7 @@ HLC_INTERCEPT(int, connect, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
         return sys_connect(fd, addr, len);
     }
 
-    return sys_connect(fd, addr, len);
+    return TcpSocketConnect(g_socketMgr.table[fd], addr, len);
 }
 
 HLC_INTERCEPT(int, listen, (int fd, int n))
@@ -233,7 +233,7 @@ HLC_INTERCEPT(int, listen, (int fd, int n))
         return sys_listen(fd, n);
     }
 
-    return sys_listen(fd, n);
+    return TcpSocketListen(g_socketMgr.table[fd]);
 }
 
 HLC_INTERCEPT(int, accept, (int fd, __SOCKADDR_ARG addr, socklen_t * addrLen))
@@ -251,7 +251,7 @@ HLC_INTERCEPT(int, accept, (int fd, __SOCKADDR_ARG addr, socklen_t * addrLen))
         return sys_accept(fd, addr, addrLen);
     }
 
-    return sys_accept(fd, addr, addrLen);
+    return TcpListenSocketAccept(g_socketMgr.table[fd], addr);
 }
 
 HLC_INTERCEPT(ssize_t, sendto,

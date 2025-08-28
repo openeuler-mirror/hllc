@@ -279,7 +279,7 @@ RETURN_CODE UbrTrxConnectFillStub(const char *listenerName, const char *localNam
 
 TEST_F(TcpMgrTest, TCP_MGR_TEST) {
     Socket *sock = NULL;
-    EXPECT_EQ(TcpSocketCreate(&sock, 1, AF_INET, SOCK_NONBLOCK), HLC_OK);
+    EXPECT_EQ(TcpSocketCreate(&sock, 1, AF_INET, SOCK_NONBLOCK), HLC_OK);   //创建socket
     EXPECT_EQ(sock->status, SOCKET_STATUS_CREATED);
     EXPECT_EQ(sock->sflag, SOCK_NONBLOCK);
     EXPECT_EQ(sock->fd, 1);
@@ -293,11 +293,11 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST) {
     server_addr.sin_addr.s_addr = inet_addr("127.0.0.1"); // IP地址
 
     bind(1, (struct sockaddr*)&server_addr, sizeof(server_addr));
-    EXPECT_EQ(g_socketMgr.table[1]->status, SOCKET_STATUS_BIND);
+    EXPECT_EQ(g_socketMgr.table[1]->status, SOCKET_STATUS_BIND);    // bind本地地址
 
     Stub stub;
     stub.set(UbrListenerCreate, UbrListenerCreateStub);
-    EXPECT_EQ(TcpListenSocketCreate(GET_TCP_SOCKET(g_socketMgr.table[1])), HLC_OK);
+    EXPECT_EQ(TcpListenSocketCreate(GET_TCP_SOCKET(g_socketMgr.table[1])), HLC_OK); //listen成功
     EXPECT_EQ(g_socketMgr.table[1]->status, SOCKET_STATUS_LISTENED);
     stub.reset(UbrListenerCreate);
 
@@ -310,7 +310,7 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST) {
     stub.set(UbrListenerAccept, UbrListenerAcceptRetryStub);
     g_socketMgr.table[1]->sflag = SOCK_NONBLOCK;
     EXPECT_EQ(TcpListenSocketAccept(GET_TCP_SOCKET(g_socketMgr.table[1]), (struct sockaddr*)&client_addr), -1);
-    EXPECT_EQ(errno, EAGAIN);
+    EXPECT_EQ(errno, EAGAIN);   // accept失败
     stub.reset(UbrListenerAccept);
 
     stub.set(UbrListenerAccept, UbrListenerAcceptSuccessStub);
@@ -320,7 +320,7 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST) {
     free(tcpComSocket->trx);
     tcpComSocket->trx = NULL;
     EXPECT_NE(fdClient, -1);
-    EXPECT_EQ(tcpComSocket->sock.sock.fd, fdClient);
+    EXPECT_EQ(tcpComSocket->sock.sock.fd, fdClient);    // accept成功
     stub.reset(UbrListenerAccept);
 
     stub.set(UbrTrxConnect, UbrTrxConnectStub);
@@ -333,19 +333,19 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST) {
     tcpComSocket->sock.sock.sflag = 0;
     EXPECT_EQ(TcpSocketConnect(&tcpComSocket->sock, (const struct sockaddr*)&client_addr, sizeof(client_addr)), HLC_ERR);
     tcpComSocket = GET_TCP_COM_SOCKET(g_socketMgr.table[fdClient]);
-    EXPECT_EQ(tcpComSocket->sock.sock.status, SOCKET_STATUS_CONNECTING);
+    EXPECT_EQ(tcpComSocket->sock.sock.status, SOCKET_STATUS_CONNECTING);    // connect失败
     stub.reset(UbrTrxConnect);
 
     stub.set(UbrTrxConnect, UbrTrxConnectFillStub);
     tcpComSocket->sock.sock.status = SOCKET_STATUS_BIND;
     EXPECT_EQ(TcpSocketConnect(&tcpComSocket->sock, (const struct sockaddr*)&client_addr, sizeof(client_addr)), HLC_OK);
     tcpComSocket = GET_TCP_COM_SOCKET(g_socketMgr.table[fdClient]);
-    free(tcpComSocket->trx);
+    free(tcpComSocket->trx);    // trx资源释放
     tcpComSocket->trx = NULL;
-    EXPECT_EQ(tcpComSocket->sock.sock.status, SOCKET_STATUS_CONNECTED);
+    EXPECT_EQ(tcpComSocket->sock.sock.status, SOCKET_STATUS_CONNECTED); // connect成功
     stub.reset(UbrTrxConnect);
 
-    free(GET_TCP_SOCKET(g_socketMgr.table[fdClient]));
+    free(GET_TCP_SOCKET(g_socketMgr.table[fdClient]));  // socket资源释放
     g_socketMgr.table[fdClient] = NULL;
 
     free(GET_TCP_SOCKET(g_socketMgr.table[1]));

@@ -231,7 +231,13 @@ static void *ConnectThreadFunc(void* arg)
         if (status == HLC_OK && trx != NULL) {
             tcpSock->sock.status = SOCKET_STATUS_CONNECTED;
             tcpSock->sock.bgErrno = 0;
-            TcpComSocketCreate(tcpSock, tcpSock->sock.fd, trx, SOCKET_TYPE_TCP_CLIENT);
+            if (TcpComSocketCreate(tcpSock, tcpSock->sock.fd, trx, SOCKET_TYPE_TCP_CLIENT) != HLC_OK) {
+                HLC_LOG_ERROR("Failed to create TcpComSocket (fd=%d, errno=%d %s)",
+                    tcpSock->sock.fd, errno, strerror(errno));
+                tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
+                tcpSock->sock.bgErrno = errno;
+                break;
+            }
             free(tcpSock);
             break;
         }
@@ -323,33 +329,37 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
     }
     if (tcpSock->sock.status == SOCKET_STATUS_CREATED) {
         HLC_LOG_WARN("Socket not bound, auto-binding (fd=%d)", tcpSock->sock.fd);
-        if (TcpSocketBindBeforeConnect(tcpSock)) {
+        if (TcpSocketBindBeforeConnect(tcpSock) != HLC_OK) {
+            HLC_LOG_ERROR("Failed to bind socket before connect (fd=%d, errno=%d %s)",
+                tcpSock->sock.fd, errno, strerror(errno));
             return HLC_ERR;
         }
     }
     if (!(tcpSock->sock.sflag & SOCK_NONBLOCK)) {
+        tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
         UbrTrx *trx = NULL;
-        while (1) {
-            tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
-            int status = UbrTrxConnect(FormatIPv4Address(addr),
-                FormatIPv4Address((const struct sockaddr*)&tcpSock->sock.localAddr),
-                (uint32_t)tcpSock->sock.fd,
-                &trx);
-            if (status == HLC_RETRY) {
-                usleep(SLEEP_TIME);
-                continue;
-            }
-            if (status != HLC_OK || trx == NULL) {
-                errno = ECONNREFUSED;
-                HLC_LOG_ERROR("Connect failed with status=%d (system_errno=%d %s)",
-                    status, errno, strerror(errno));
-                return HLC_ERR;
-            }
-            tcpSock->sock.status = SOCKET_STATUS_CONNECTED;
-            TcpComSocketCreate(tcpSock, tcpSock->sock.fd, trx, SOCKET_TYPE_TCP_CLIENT);
-            free(tcpSock);
-            return HLC_OK;
+        int status = UbrTrxConnect(FormatIPv4Address(addr),
+            FormatIPv4Address((const struct sockaddr*)&tcpSock->sock.localAddr),
+            (uint32_t)tcpSock->sock.fd,
+            &trx);
+        if (status == HLC_RETRY) {
+            errno = ETIMEDOUT;
+            return HLC_ERR;
         }
+        if (status != HLC_OK || trx == NULL) {
+            errno = ECONNREFUSED;
+            HLC_LOG_ERROR("Connect failed with status=%d (system_errno=%d %s)",
+                status, errno, strerror(errno));
+            return HLC_ERR;
+        }
+        tcpSock->sock.status = SOCKET_STATUS_CONNECTED;
+        if (TcpComSocketCreate(tcpSock, tcpSock->sock.fd, trx, SOCKET_TYPE_TCP_CLIENT) != HLC_OK) {
+            HLC_LOG_ERROR("Failed to create TcpComSocket (fd=%d, errno=%d %s)",
+                tcpSock->sock.fd, errno, strerror(errno));
+            return HLC_ERR;
+        }
+        free(tcpSock);
+        return HLC_OK;
     }
     return TcpSocketPthreadCreate(tcpSock, addr, addrLen);
 }
