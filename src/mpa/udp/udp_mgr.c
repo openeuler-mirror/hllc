@@ -154,6 +154,53 @@ ssize_t UdpSocketRecvfrom(UdpSocket *udpSocket, uint8_t *buf, size_t size, int f
     return recvSize;
 }
 
+RETURN_CODE UdpClose(UdpSocket *const udpSocket)
+{
+    if (udpSocket->sock.status >= SOCKET_STATUS_CLOSING) {
+        HLC_LOG_WARN("The Socket is already closing or closed.");
+        return HLC_OK;
+    }
+    udpSocket->sock.status = SOCKET_STATUS_CLOSING;
+    RETURN_CODE ret = HLC_ERR;
+    if (udpSocket->listener != NULL) {
+        /* 尝试删除socket中的listener */
+        ret = UbrListenerDestroy(udpSocket->listener);
+        while (ret == SHM_ERR_RESOURCE_ATTACHED) {
+            HLC_LOG_WARN_LIMIT("Attempt to destroy listener. Some resources are still attached.");
+            ret = UbrListenerDestroy(udpSocket->listener);
+            usleep(LISTENER_DESTROY_RETRY_INTERVAL);
+        }
+
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Failed to destroy listener. ret=%d.", ret);
+        }
+        udpSocket->listener = NULL;
+    }
+
+    if (udpSocket->tail != NULL) {
+        udpSocket->tail->next = NULL; /* 断环 */
+    }
+
+    UbrTrxLinkNode *cur = udpSocket->trxList;
+    while (cur != NULL) {
+        ret = UbrTrxClose(cur->ubr);
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Failed to close the trx");
+        }
+        UbrTrxLinkNode *toBeFreed = cur;
+        cur = cur->next;
+        free(toBeFreed);
+        toBeFreed = NULL;
+    }
+    udpSocket->trxList = NULL;
+    udpSocket->tail = NULL;
+    udpSocket->firstQueryNode = NULL;
+    udpSocket->listSize = 0;
+    udpSocket->connectedAddrSet = 0;
+    udpSocket->sock.status = SOCKET_STATUS_CLOSED;
+    return HLC_OK;
+}
+
 STATIC INLINE RETURN_CODE FindTrx(const UdpSocket *udpSock, const struct sockaddr *addr, UbrTrx **trxPtr)
 {
     UbrTrxLinkNode *curNode = udpSock->trxList;

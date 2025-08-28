@@ -14,6 +14,7 @@ extern "C" {
 #endif
 #define CONNECT_RETRY 10
 #define ACCEPT_RETRY 5
+#define LISTENER_DESTROY_RETRY_INTERVAL 10 // us
 RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag);
 RETURN_CODE UdpSocketConnect(UdpSocket *udpSock, const struct sockaddr *addr, socklen_t addrLen);
 ssize_t UdpSocketSend(UdpSocket * const udpSock, const uint8_t *buf, const size_t size, int flags);
@@ -22,6 +23,7 @@ ssize_t UdpSocketSendTo(UdpSocket * const udpSock, const uint8_t *buf, const siz
 ssize_t UdpSocketRecv(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag);
 ssize_t UdpSocketRecvfrom(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag,
     struct sockaddr *srcAddr, socklen_t *addrLen);
+RETURN_CODE UdpClose(UdpSocket *const udpSocket);
 #ifdef __cplusplus
 }
 #endif
