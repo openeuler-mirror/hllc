@@ -173,7 +173,7 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
         return rc;
     }
 
-    if ((rc = UNLIKELY(AcquireUbrTrxFromMgr(ubrTrxPtr)) != HLC_OK)) {
+    if (UNLIKELY((rc = AcquireUbrTrxFromMgr(ubrTrxPtr)) != HLC_OK)) {
         HLC_LOG_ERROR("Acquire ubrtrx failed.");
         ShmLocalFree(&localTrxShm);
         ShmRemoteFree(&remoteTrxShm);
