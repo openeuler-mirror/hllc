@@ -222,33 +222,33 @@ static void *ConnectThreadFunc(void* arg)
     TcpSocket* tcpSock = params->tcpSock;
 
     UbrTrx *trx = NULL;
-    while (1) {
-        int status = UbrTrxConnect(
-            FormatIPv4Address((struct sockaddr*)&params->addr),
-            FormatIPv4Address((struct sockaddr*)&tcpSock->sock.localAddr),
-            (uint32_t)params->fd,
-            &trx);
-        if (status == HLC_OK && trx != NULL) {
-            tcpSock->sock.status = SOCKET_STATUS_CONNECTED;
-            tcpSock->sock.bgErrno = 0;
-            if (TcpComSocketCreate(tcpSock, tcpSock->sock.fd, trx, SOCKET_TYPE_TCP_CLIENT) != HLC_OK) {
-                HLC_LOG_ERROR("Failed to create TcpComSocket (fd=%d, errno=%d %s)",
-                    tcpSock->sock.fd, errno, strerror(errno));
-                tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
-                tcpSock->sock.bgErrno = errno;
-                break;
-            }
+    int status = UbrTrxConnect(
+        FormatIPv4Address((struct sockaddr*)&params->addr),
+        FormatIPv4Address((struct sockaddr*)&tcpSock->sock.localAddr),
+        (uint32_t)params->fd,
+        &trx);
+
+    if (status == HLC_OK && trx != NULL) {
+        tcpSock->sock.status = SOCKET_STATUS_CONNECTED;
+        tcpSock->sock.bgErrno = 0;
+        if (TcpComSocketCreate(tcpSock, tcpSock->sock.fd, trx, SOCKET_TYPE_TCP_CLIENT) != HLC_OK) {
+            HLC_LOG_ERROR("Failed to create TcpComSocket (fd=%d, errno=%d %s)",
+                tcpSock->sock.fd, errno, strerror(errno));
+            tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
+            tcpSock->sock.bgErrno = errno;
+        } else {
             free(tcpSock);
-            break;
         }
-        if (status == HLC_RETRY) {
-            tcpSock->sock.bgErrno = EAGAIN;
-            continue;
-        }
+    } else if (status == HLC_RETRY) {
+        // 超时
+        tcpSock->sock.bgErrno = ETIMEDOUT;
+        HLC_LOG_ERROR("UbrTrx Connect timeout (fd=%d, status=%d, errno=%d %s)",
+            tcpSock->sock.fd, status, ETIMEDOUT, strerror(ETIMEDOUT));
+        
+    } else {
         HLC_LOG_ERROR("UbrTrx Connect failed (fd=%d, status=%d, errno=%d %s)",
             tcpSock->sock.fd, status, ECONNREFUSED, strerror(ECONNREFUSED));
         tcpSock->sock.bgErrno = ECONNREFUSED;
-        break;
     }
     free(params);
     return NULL;

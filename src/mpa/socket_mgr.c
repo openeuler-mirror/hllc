@@ -49,16 +49,13 @@ RETURN_CODE SocketMgrInit(void)
     }
 
     g_portMap.capacity = portCap;
-    g_portMap.map = (uint8_t*)malloc(portCap);
+    // 全部初始化为0，可以用calloc
+    g_portMap.map = (uint8_t*)calloc(portCap, sizeof(uint8_t));
     if (g_portMap.map == NULL) {
         HLC_LOG_ERROR("PortMap: init portMap failed, malloc map memory failed.");
         free(g_socketMgr.table);
         g_socketMgr.table = NULL;
         return HLC_ERR;
-    }
-
-    for (uint32_t i = 0; i < portCap; i++) {
-        g_portMap.map[i] = 0;
     }
 
     HLC_LOG_INFO("SocketMgr: init portMap success.");
