@@ -353,7 +353,9 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST) {
     free(tcpComSocket->trx);    // trx资源释放
     tcpComSocket->trx = NULL;
     EXPECT_EQ(tcpComSocket->sock.sock.status, SOCKET_STATUS_CONNECTED); // connect成功
+    stub.reset(UbrTrxConnect);
     
+    stub.set(UbrTrxConnect, UbrTrxConnectFillStub);
     TcpSocket *tcpSock = &tcpComSocket->sock;
     tcpSock->sock.sflag = SOCK_NONBLOCK;
     tcpSock->sock.status = SOCKET_STATUS_BIND;
@@ -368,12 +370,11 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST) {
         free(tcpComSocket->trx);    // trx资源释放
         tcpComSocket->trx = NULL;
     } else {
-        printf("connect failed\n");
         printf("connect failed: (errno=%d %s)", errno, strerror(errno));
         EXPECT_EQ(tcpSock->sock.status, SOCKET_STATUS_CONNECTING);
     }
-
     stub.reset(UbrTrxConnect);
+
 
     free(GET_TCP_SOCKET(g_socketMgr.table[fdClient]));  // socket资源释放
     g_socketMgr.table[fdClient] = NULL;
