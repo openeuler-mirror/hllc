@@ -221,7 +221,6 @@ HLC_INTERCEPT(int, connect, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
         return sys_connect(fd, addr, len);
     }
 
-    
     Socket *sock = g_socketMgr.table[fd];
     if (sock->type == SOCKET_TYPE_UDP) {
         RETURN_CODE ret = UdpSocketConnect((UdpSocket *)sock, addr, len);
@@ -230,7 +229,7 @@ HLC_INTERCEPT(int, connect, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
         }
         return ret;
     } else if (sock->type == SOCKET_TYPE_TCP) {
-        return TcpSocketConnect(g_socketMgr.table[fd], addr, len);
+        return TcpSocketConnect(GET_TCP_SOCKET(g_socketMgr.table[fd]), addr, len);
     }
 
     HLC_LOG_ERROR("Socket type not supported yet.");
@@ -252,7 +251,7 @@ HLC_INTERCEPT(int, listen, (int fd, int n))
         return sys_listen(fd, n);
     }
 
-    return TcpSocketListen(g_socketMgr.table[fd]);
+    return TcpSocketListen(GET_TCP_SOCKET(g_socketMgr.table[fd]));
 }
 
 HLC_INTERCEPT(int, accept, (int fd, __SOCKADDR_ARG addr, socklen_t * addrLen))
@@ -270,7 +269,7 @@ HLC_INTERCEPT(int, accept, (int fd, __SOCKADDR_ARG addr, socklen_t * addrLen))
         return sys_accept(fd, addr, addrLen);
     }
 
-    return TcpListenSocketAccept(g_socketMgr.table[fd], addr);
+    return TcpListenSocketAccept(GET_TCP_SOCKET(g_socketMgr.table[fd]), addr);
 }
 
 HLC_INTERCEPT(ssize_t, sendto,

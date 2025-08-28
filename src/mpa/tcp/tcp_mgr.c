@@ -227,7 +227,6 @@ static void *ConnectThreadFunc(void* arg)
         FormatIPv4Address((struct sockaddr*)&tcpSock->sock.localAddr),
         (uint32_t)params->fd,
         &trx);
-
     if (status == HLC_OK && trx != NULL) {
         tcpSock->sock.status = SOCKET_STATUS_CONNECTED;
         tcpSock->sock.bgErrno = 0;
@@ -244,7 +243,6 @@ static void *ConnectThreadFunc(void* arg)
         tcpSock->sock.bgErrno = ETIMEDOUT;
         HLC_LOG_ERROR("UbrTrx Connect timeout (fd=%d, status=%d, errno=%d %s)",
             tcpSock->sock.fd, status, ETIMEDOUT, strerror(ETIMEDOUT));
-        
     } else {
         HLC_LOG_ERROR("UbrTrx Connect failed (fd=%d, status=%d, errno=%d %s)",
             tcpSock->sock.fd, status, ECONNREFUSED, strerror(ECONNREFUSED));
