@@ -35,8 +35,8 @@
 #define MAX_PORT 65535
 #define MIN_TIMEOUT (-1)
 #define MAX_TIMEOUT INT_MAX
-#define DATA_QUEUE_MIN_SIZE 2
-#define DATA_QUEUE_MAX_SIZE 4
+#define DATA_QUEUE_MIN_SIZE 4
+#define DATA_QUEUE_MAX_SIZE 128
 #define UPDATE_TAIL_MIN_PRO 1
 #define UPDATE_TAIL_MAX_PRO 1024
 #define TIMER_MIN_INTERVAL 100
@@ -65,7 +65,8 @@ typedef struct TagHlcConfig {
     uint32_t nodeLocation;          // 节点在集群中的位置
     uint32_t latencyStatNum;        // 每条任务统计的时延最大数
 
-    uint32_t timerCpuCore;          // Timer模块绑核核心
+    uint32_t *timerCpuCores;          // Timer模块绑核核心
+    uint32_t coreArraySize;         // Timer 使用核心的数组长度
 
     uint32_t hlcLogLevel;
     uint32_t statPrintfSwitch;      // 统计信息打印开关;
@@ -82,7 +83,6 @@ typedef struct TagHlcConfig {
     uint32_t disconnectTimeout;
     uint32_t ubrMaxManagedNum;
     uint32_t ubrMaxListenerNum;
-    uint32_t maxConnectNumServerPort;
     uint32_t shmType; // shm类型 0: ub, 1:ipc, 其他是unsupport
     char ip[IP_MAX_SIZE];
 } HlcConfig;

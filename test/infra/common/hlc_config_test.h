@@ -73,7 +73,6 @@ protected:
         printf("  disconnectTimeout: %u\n", g_hlcConfig->disconnectTimeout);
         printf("  ubrMaxManagedNum: %u\n", g_hlcConfig->ubrMaxManagedNum);
         printf("  ubrMaxListenerNum: %u\n", g_hlcConfig->ubrMaxListenerNum);
-        printf("  maxConnectNumServerPort: %u\n", g_hlcConfig->maxConnectNumServerPort);
         printf("  shmType: %u\n", g_hlcConfig->shmType);
         printf("  ip: %s\n", g_hlcConfig->ip);
     }

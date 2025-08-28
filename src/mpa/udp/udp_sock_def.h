@@ -24,7 +24,6 @@ typedef struct {
     UbrTrxLinkNode *firstQueryNode;
     uint64_t listSize;
     uint32_t connectedAddrSet; // whether connected addr is set
-    // other fields
 } UdpSocket;
 
 #endif // UDP_SOCK_DEF_H_

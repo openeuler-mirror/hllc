@@ -34,7 +34,8 @@ static RETURN_CODE ValidateConfig(const char *key)
         HLC_LOG_ERROR("hlc_min_port less than hlc_max_port");
         return HLC_ERR;
     }
-    if (strcmp(key, "disconnect_timeout") == 0 && g_hlcConfig->eventQTimerInterval >= g_hlcConfig->disconnectTimeout) {
+    if (strcmp(key, "disconnect_timeout") == 0 && (g_hlcConfig->disconnectTimeout != 0 &&
+        g_hlcConfig->eventQTimerInterval >= g_hlcConfig->disconnectTimeout)) {
         HLC_LOG_ERROR("event_queue_timer_interval should less than disconnect_timeout");
         return HLC_ERR;
     }
@@ -65,13 +66,28 @@ static RETURN_CODE ValidateShmType(const char *key, const void *value, const int
     return HLC_OK;
 }
 
+static RETURN_CODE ValidateTimeout(const char *key, const void *value, const int minValue, const int maxValue)
+{
+    int number = *(const int*)value;
+    if (number == 0) {
+        return HLC_OK;
+    }
+    if (minValue > maxValue || number < minValue || number > maxValue) {
+        HLC_LOG_ERROR("Config item %s error, values range from %d to %d, or 0", key, minValue, maxValue);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
 static RETURN_CODE CheckArrayItem(ConfigItem *item, cJSON *jsonValue)
 {
     int arraySize = cJSON_GetArraySize(jsonValue);
-    if (arraySize == 0) {
+    if (arraySize <= 0) {
         HLC_LOG_INFO("Empty array for config item=%s", item->key);
         return HLC_OK;
     }
+
+    g_hlcConfig->coreArraySize = (uint32_t)arraySize;
 
     int *intArray = (int*)malloc((size_t)arraySize * sizeof(int));
     if (intArray == NULL) {
@@ -187,7 +203,7 @@ RETURN_CODE HlcConfigParse(cJSON **json)
         {"latency_stat_num", "infra", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->latencyStatNum, MIN_LATENCY_STAT_NUM_CONFIG,
             MAX_LATENCY_STAT_NUM_CONFIG, 0, ValidateNumberRange},
-        {"timer_cpu_core", "infra", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->timerCpuCore,
+        {"timer_cpu_cores", "infra", HLC_CONFIG_TYPE_INT_ARRAY, &g_hlcConfig->timerCpuCores,
             0, TIMER_CPU_CORE_MAX, 0, NULL},
         {"hlc_log_level", "infra", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->hlcLogLevel, 0, 0, 0, ValidateLogLevel},
         {"stat_printf_switch", "infra", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->statPrintfSwitch,
@@ -212,15 +228,13 @@ RETURN_CODE HlcConfigParse(cJSON **json)
         {"event_queue_timer_interval", "ubr", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->eventQTimerInterval, TIMER_MIN_INTERVAL, TIMER_MAX_INTERVAL, 0, ValidateNumberRange},
         {"connect_timeout", "ubr", HLC_CONFIG_TYPE_UINT32,
-            &g_hlcConfig->connectTimeout, LINK_MIN_TIMEOUT, LINK_MAX_TIMEOUT, 0, ValidateNumberRange},
+            &g_hlcConfig->connectTimeout, LINK_MIN_TIMEOUT, LINK_MAX_TIMEOUT, 0, ValidateTimeout},
         {"disconnect_timeout", "ubr", HLC_CONFIG_TYPE_UINT32,
-            &g_hlcConfig->disconnectTimeout, LINK_MIN_TIMEOUT, LINK_MAX_TIMEOUT, 0, ValidateNumberRange},
+            &g_hlcConfig->disconnectTimeout, LINK_MIN_TIMEOUT, LINK_MAX_TIMEOUT, 0, ValidateTimeout},
         {"ubr_max_managed_num", "ubr", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->ubrMaxManagedNum, MIN_SOCKET_NUM, MAX_SOCKET_NUM, 0, ValidateNumberRange},
         {"ubr_max_listener_num", "ubr", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->ubrMaxListenerNum, MIN_SOCKET_NUM, MAX_SOCKET_NUM, 0, ValidateNumberRange},
-        {"server_port_max_connect_num", "ubr", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->maxConnectNumServerPort,
-            SERVER_PORT_MIN_CONNECT_NUM, SERVER_PORT_MAX_CONNECT_NUM, 0, ValidateNumberRange},
         {"shm_type", "shm", HLC_CONFIG_TYPE_INT, &g_hlcConfig->shmType, 0, 0, 0, ValidateShmType},
         {NULL}
     };
@@ -328,6 +342,7 @@ void HlcConfigFini(void)
 {
     if (g_hlcConfig != NULL) {
         g_hlcConfig->statPrintfSwitch = STAT_OFF;
+        FREE_PTR(g_hlcConfig->timerCpuCores);
         FREE_PTR(g_hlcConfig);
     }
 }

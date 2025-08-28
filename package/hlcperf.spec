@@ -15,6 +15,8 @@ Source0:        hlcperf_rpm.tar.gz
 %description
 hlcperf interface functions hlcperf rpm
 
+%global __strip /bin/true
+%global _enable_debug_package 0
 %global debug_package %{nil}
 
 %prep

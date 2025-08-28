@@ -15,11 +15,13 @@
 #include "log.h"
 #include "hlc_startup.h"
 #include "hlc.h"
+#include "udp_mgr.h"
 #include "hlc_config.h"
 #include "tcp_mgr.h"
 #include "udp_mgr.h"
 #include "mpa_epoll.h"
 #include "socket_mgr.h"
+#include "mpa_select.h"
 
 #define strong_alias(name, aliasname) \
     extern typeof (name) aliasname __attribute__ ((alias (#name), visibility("default")))
@@ -133,9 +135,13 @@ HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Create tcp socket failed, ret=%d.", ret);
         }
-    } // 补充udp
+    } else if (type & SOCK_DGRAM) {
+        ret = UdpSocketCreate(&sock, fd, domain, 0); /* udp中flag暂时用不到，皆为非阻塞 */
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Create udp socket failed, ret=%d.", ret);
+        }
+    }
 
-    // add udp's branch
     if (sock == NULL) {
         sys_close(fd);
         return -1;
@@ -215,7 +221,20 @@ HLC_INTERCEPT(int, connect, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
         return sys_connect(fd, addr, len);
     }
 
-    return TcpSocketConnect(g_socketMgr.table[fd], addr, len);
+    
+    Socket *sock = g_socketMgr.table[fd];
+    if (sock->type == SOCKET_TYPE_UDP) {
+        RETURN_CODE ret = UdpSocketConnect((UdpSocket *)sock, addr, len);
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Udp Socket failed to connect.");
+        }
+        return ret;
+    } else if (sock->type == SOCKET_TYPE_TCP) {
+        return TcpSocketConnect(g_socketMgr.table[fd], addr, len);
+    }
+
+    HLC_LOG_ERROR("Socket type not supported yet.");
+    return HLC_ERR;
 }
 
 HLC_INTERCEPT(int, listen, (int fd, int n))
@@ -286,9 +305,12 @@ HLC_INTERCEPT(ssize_t, sendto,
 
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
         return TcpSend(GET_TCP_COM_SOCKET(sock), buf, n, flags);
+    } else if (sock->type == SOCKET_TYPE_UDP) {
+        return UdpSocketSendTo((UdpSocket *)sock, (const uint8_t *)buf, n, flags, addr, addrLen);
     }
 
-    return sys_sendto(fd, buf, n, flags, addr, addrLen);
+    HLC_LOG_ERROR("Protocal not supported yet");
+    return HLC_ERR;
 }
 
 HLC_INTERCEPT(ssize_t, send, (int fd, const void *buf, size_t n, int flags))
@@ -322,9 +344,12 @@ HLC_INTERCEPT(ssize_t, send, (int fd, const void *buf, size_t n, int flags))
 
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
         return TcpSend(GET_TCP_COM_SOCKET(sock), buf, n, flags);
+    } else if (sock->type == SOCKET_TYPE_UDP) {
+        return UdpSocketSend((UdpSocket *)sock, (const uint8_t *)buf, n, flags);
     }
 
-    return sys_send(fd, buf, n, flags);
+    HLC_LOG_ERROR("Protocal not supported yet");
+    return HLC_ERR;
 }
 
 HLC_INTERCEPT(ssize_t, recvfrom,
@@ -365,9 +390,12 @@ HLC_INTERCEPT(ssize_t, recvfrom,
             *addrLen = sizeof(struct sockaddr_in);
         }
         return TcpRecv(GET_TCP_COM_SOCKET(sock), buf, n, flags); // 是否要拆开打印日志
-    } // 添加其他类型socket的逻辑
+    } else if (sock->type == SOCKET_TYPE_UDP) {
+        return UdpSocketRecvfrom((UdpSocket *)sock, (uint8_t *)buf, n, flags, addr, addrLen);
+    }
 
-    return sys_recvfrom(fd, buf, n, flags, addr, addrLen);
+    HLC_LOG_ERROR("Protocal not supported yet");
+    return HLC_ERR;
 }
 
 HLC_INTERCEPT(ssize_t, recv, (int fd, void *buf, size_t n, int flags))
@@ -400,9 +428,12 @@ HLC_INTERCEPT(ssize_t, recv, (int fd, void *buf, size_t n, int flags))
 
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
         return TcpRecv(GET_TCP_COM_SOCKET(sock), buf, n, flags); // 是否要拆开打印日志
-    } // 添加其他类型socket的逻辑
+    } else if (sock->type == SOCKET_TYPE_UDP) {
+        return UdpSocketRecv((UdpSocket *)sock, (uint8_t *)buf, n, flags);
+    }
 
-    return sys_recv(fd, buf, n, flags);
+    HLC_LOG_ERROR("Protocal not supported yet");
+    return HLC_ERR;
 }
 
 HLC_INTERCEPT(int, close, (int fd))
@@ -421,7 +452,28 @@ HLC_INTERCEPT(int, close, (int fd))
         // debug: unsupported fd or socket is clearified.
         return sys_close(fd);
     }
+    Socket *socket = g_socketMgr.table[fd];
+    if (socket->type == SOCKET_TYPE_EPOLL) {
+        EpollSocket *epSocket = (EpollSocket*)g_socketMgr.table[fd];
+        EpollMtxDestroy(&epSocket->ep.mtx);
+        g_socketMgr.table[fd] = NULL;
+        EpollListDestroy(epSocket->ep.rdllist);
+        EpollListDestroy(epSocket->ep.waitList);
+        FREE_PTR(epSocket);
+        sys_close(fd);
+        return HLC_OK;
+    }
 
+    Socket *sock = g_socketMgr.table[fd];
+    if (sock->type == SOCKET_TYPE_UDP) {
+        RETURN_CODE ret = UdpClose((UdpSocket *)sock);
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Failed to close udp socket.");
+        }
+        free(sock);
+        g_socketMgr.table[fd] = NULL;
+        return ret;
+    }
     return sys_close(fd);
 }
 
@@ -466,7 +518,21 @@ HLC_INTERCEPT(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *eve
     if (g_socketMgr.table[epfd] == NULL || g_socketMgr.table[fd] == NULL) {    // 需要操作的fd不是hlc管理的fd
         return sys_epoll_ctl(epfd, op, fd, event);
     }
-    return EpollCtl(epfd, op, fd, event);
+    Socket *socket = g_socketMgr.table[epfd];
+    if (socket->type != SOCKET_TYPE_EPOLL) {
+        HLC_LOG_ERROR("This epfd is not epoll fd. epfd=%d, type=%d", epfd, socket->type);
+        errno = EPERM;
+        return HLC_ERR;
+    }
+    EpollSocket *epSocket = (EpollSocket *)socket;
+    if (UNLIKELY(EpollMtxLock(&epSocket->ep.mtx) != HLC_OK)) {
+        HLC_LOG_ERROR("Epoll ctl acquire lock failed. epfd=%d.");
+        errno = EBADF;
+        return HLC_ERR;
+    }
+    int rc = EpollCtl(epfd, op, fd, event);
+    EpollMtxUnLock(&epSocket->ep.mtx);
+    return rc;
 }
 
 HLC_INTERCEPT(int, epoll_wait, (int epfd, struct epoll_event *events, int maxevents, int timeout))
@@ -496,5 +562,51 @@ HLC_INTERCEPT(int, epoll_wait, (int epfd, struct epoll_event *events, int maxeve
     if (g_socketMgr.table[epfd] == NULL) {    // 需要操作的fd不是hlc管理的fd
         return sys_epoll_wait(epfd, events, maxevents, timeout);
     }
-    return EpollWait(epfd, events, maxevents, timeout);
+    Socket *socket = g_socketMgr.table[epfd];
+    if (socket->type != SOCKET_TYPE_EPOLL) {
+        HLC_LOG_ERROR("This epfd is not epoll fd. epfd=%d, type=%d", epfd, socket->type);
+        errno = EPERM;
+        return HLC_ERR;
+    }
+    EpollSocket *epSocket = (EpollSocket *)socket;
+    if (UNLIKELY(EpollMtxLock(&epSocket->ep.mtx) != HLC_OK)) {
+        HLC_LOG_ERROR("Epoll wait acquire lock failed. epfd=%d.");
+        errno = EBADF;
+        return HLC_ERR;
+    }
+    int rc = EpollWait(epfd, events, maxevents, timeout);
+    EpollMtxUnLock(&epSocket->ep.mtx);
+    return rc;
+}
+
+HLC_INTERCEPT(int, select, (int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exset, struct timeval *timeout))
+{
+    int rc = -1;
+    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
+        rc = HlcInit();
+        if (rc != HLC_OK) {
+            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
+            return HLC_ERR;
+        }
+    }
+    HLC_LOG_INFO("Hlc intercepts 'select' api successfully.");
+
+    if (ValidateSelectArgs(maxfd, timeout) != HLC_OK) {
+        return HLC_ERR;
+    }
+    HLC_FD_SET hlcFdset = {0};
+    SYS_SELECT_PARAMS selectArgs = {0};
+    int readyFd = 0;
+    InitSelectArgs(maxfd, rdset, wrset, exset, timeout, &selectArgs);
+
+    // hlc select, 包括阻塞与非阻塞模式
+    rc = HlcSelect(&selectArgs, &hlcFdset);
+    if (rc >= 0) {
+        readyFd += rc;
+    } else {
+        HLC_LOG_ERROR("select() error, ret=%d.", rc);
+        return rc;
+    }
+
+    return readyFd;
 }

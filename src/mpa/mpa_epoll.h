@@ -7,8 +7,25 @@
 
 #include <sys/epoll.h>
 #include <stdint.h>
+#include <pthread.h>
 #include "common.h"
 #include "socket_def.h"
+
+#ifdef __cplusplus
+#include <atomic>
+using AtomicInt = std::atomic<int>;
+#define ATOMIC_INIT(var, value) var.store(value)
+#define ATOMIC_LOAD(var) var.load()
+#define ATOMIC_ADD(var, value) var.fetch_add(value)
+#define ATOMIC_SUB(var, value) var.fetch_sub(value)
+#else
+#include <stdatomic.h>
+typedef atomic_int AtomicInt;
+#define ATOMIC_INIT(var, value) atomic_init(&(var), value)
+#define ATOMIC_LOAD(var) atomic_load(&(var))
+#define ATOMIC_ADD(var, value) atomic_fetch_add(&(var), value)
+#define ATOMIC_SUB(var, value) atomic_fetch_sub(&(var), value)
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -31,9 +48,15 @@ typedef struct {
 } EpList;
 
 typedef struct {
+    pthread_mutex_t mtx;    // 业务互斥量
+    int quit;               // 1 = 要求所有等待者退出
+    AtomicInt cnt;         // 记录当前想要尝试获取锁的数量
+} EpollMtx;
+
+typedef struct {
     EpList *waitList;
     EpList *rdllist;
-    pthread_mutex_t mtx;
+    EpollMtx mtx;
     int epfd;
 } EventPoll;
 
@@ -45,6 +68,11 @@ typedef struct {
 int EpollCreate(int epfd);
 int EpollCtl(int epfd, int op, int fd, struct epoll_event *event);
 int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout);
+
+RETURN_CODE EpollMtxInit(EpollMtx *epMtx);
+void EpollMtxDestroy(EpollMtx *epMtx);
+int EpollMtxLock(EpollMtx *epMtx);
+void EpollMtxUnLock(EpollMtx *epMtx);
 
 EpList *EpollListInit(void);
 void EpollListDestroy(EpList *epList);

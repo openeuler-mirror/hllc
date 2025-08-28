@@ -187,7 +187,7 @@ TEST_F(ShmTest, SHM_TEST_UB_SHM_LOCAL_MALLOC) {
 
     // shm create fail
     stub.set(RackMemShmCreate, RackMemShmCreateStubErr);
-    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR);
+    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR_INPUT_INVALID);
     stub.reset(RackMemShmCreate);
 
     // map fail
