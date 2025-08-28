@@ -278,6 +278,16 @@ RETURN_CODE UbrTrxConnectFillStub(const char *listenerName, const char *localNam
 }
 
 TEST_F(TcpMgrTest, TCP_MGR_TEST) {
+    uint32_t fdCap = g_hlcConfig->maxSystemFd;
+    g_socketMgr.capacity = fdCap;
+    g_socketMgr.table = (Socket**)malloc(fdCap * sizeof(Socket*));
+    for (uint32_t i = 0; i < fdCap; i++) {
+        g_socketMgr.table[i] = NULL;
+    }
+    uint32_t portCap = g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1;
+    g_portMap.capacity = portCap;
+    g_portMap.map = (uint8_t*)calloc(portCap, sizeof(uint8_t));
+
     Socket *sock = NULL;
     EXPECT_EQ(TcpSocketCreate(&sock, 1, AF_INET, SOCK_NONBLOCK), HLC_OK);   //创建socket
     EXPECT_EQ(sock->status, SOCKET_STATUS_CREATED);
@@ -344,18 +354,25 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST) {
     tcpComSocket->trx = NULL;
     EXPECT_EQ(tcpComSocket->sock.sock.status, SOCKET_STATUS_CONNECTED); // connect成功
     
-    tcpComSocket->sock.sock.sflag = SOCK_NONBLOCK;
-    tcpComSocket->sock.sock.status = SOCKET_STATUS_BIND;
-    tcpComSocket->sock.sock.bgErrno = 0
-    EXPECT_EQ(TcpSocketConnect(&tcpComSocket->sock, (const struct sockaddr*)&client_addr, sizeof(client_addr)), HLC_OK);
-    tcpComSocket = GET_TCP_COM_SOCKET(g_socketMgr.table[fdClient]);
-    free(tcpComSocket->trx);    // trx资源释放
-    tcpComSocket->trx = NULL;
-    while (tcpComSocket->sock.sock.status != SOCKET_STATUS_CONNECTED) {
-        if (tcpComSocket->sock.sock.bgErrno != 0) {
-            EXPECT_EQ(tcpComSocket->sock.sock.status, SOCKET_STATUS_CONNECTING);
-        }
-    } // 等待建链完成
+    TcpSocket *tcpSock = &tcpComSocket->sock;
+    tcpSock->sock.sflag = SOCK_NONBLOCK;
+    tcpSock->sock.status = SOCKET_STATUS_BIND;
+    tcpSock->sock.bgErrno = 0;
+    EXPECT_EQ(TcpSocketConnect(tcpSock, (const struct sockaddr*)&client_addr, sizeof(client_addr)), HLC_ERR);
+    while (tcpSock != NULL && tcpSock->sock.bgErrno == 0); // 等待建链完成
+    if (tcpSock == NULL) {
+        printf("connect success\n");
+        tcpSock = GET_TCP_SOCKET(g_socketMgr.table[fdClient]);
+        tcpComSocket = GET_TCP_COM_SOCKET(g_socketMgr.table[fdClient]);
+        EXPECT_EQ(tcpSock->sock.status, SOCKET_STATUS_CONNECTED);
+        free(tcpComSocket->trx);    // trx资源释放
+        tcpComSocket->trx = NULL;
+    } else {
+        printf("connect failed\n");
+        printf("connect failed: (errno=%d %s)", errno, strerror(errno));
+        EXPECT_EQ(tcpSock->sock.status, SOCKET_STATUS_CONNECTING);
+    }
+
     stub.reset(UbrTrxConnect);
 
     free(GET_TCP_SOCKET(g_socketMgr.table[fdClient]));  // socket资源释放

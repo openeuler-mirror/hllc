@@ -305,6 +305,7 @@ static RETURN_CODE TcpSocketBindBeforeConnect(TcpSocket *tcpSock)
     inet_pton(AF_INET, configIP, &addrIn.sin_addr); // ip从配置文件中获取
     memcpy_s(&tcpSock->sock.localAddr, sizeof(struct sockaddr_in), &addrIn, sizeof(struct sockaddr_in));
     tcpSock->sock.status = SOCKET_STATUS_BIND;
+    g_portMap.map[port] = 1;
     return HLC_OK;
 }
 
