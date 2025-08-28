@@ -68,10 +68,12 @@ static RETURN_CODE ValidateShmType(const char *key, const void *value, const int
 static RETURN_CODE CheckArrayItem(ConfigItem *item, cJSON *jsonValue)
 {
     int arraySize = cJSON_GetArraySize(jsonValue);
-    if (arraySize == 0) {
+    if (arraySize <= 0) {
         HLC_LOG_INFO("Empty array for config item=%s", item->key);
         return HLC_OK;
     }
+
+    g_hlcConfig->coreArraySize = (uint32_t)arraySize;
 
     int *intArray = (int*)malloc((size_t)arraySize * sizeof(int));
     if (intArray == NULL) {
@@ -187,7 +189,7 @@ RETURN_CODE HlcConfigParse(cJSON **json)
         {"latency_stat_num", "infra", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->latencyStatNum, MIN_LATENCY_STAT_NUM_CONFIG,
             MAX_LATENCY_STAT_NUM_CONFIG, 0, ValidateNumberRange},
-        {"timer_cpu_core", "infra", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->timerCpuCore,
+        {"timer_cpu_cores", "infra", HLC_CONFIG_TYPE_INT_ARRAY, &g_hlcConfig->timerCpuCores,
             0, TIMER_CPU_CORE_MAX, 0, NULL},
         {"hlc_log_level", "infra", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->hlcLogLevel, 0, 0, 0, ValidateLogLevel},
         {"stat_printf_switch", "infra", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->statPrintfSwitch,
@@ -328,6 +330,7 @@ void HlcConfigFini(void)
 {
     if (g_hlcConfig != NULL) {
         g_hlcConfig->statPrintfSwitch = STAT_OFF;
+        FREE_PTR(g_hlcConfig->timerCpuCores);
         FREE_PTR(g_hlcConfig);
     }
 }
