@@ -190,7 +190,7 @@ static RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t
             return HLC_ERR;
         }
         HLC_LOG_INFO_LIMIT("Resource locked by another process. Try again later.");
-        if (HasTimedOut(&startTime, g_hlcConfig->connectTimeout) != HLC_OK) {
+        if (g_hlcConfig->connectTimeout != 0 && HasTimedOut(&startTime, g_hlcConfig->connectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("Aquire Lock failed, task time out.");
             close(*lockFd);
             *lockFd = -1;
@@ -238,6 +238,7 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
             writePosListenQ->flag = UBR_MSG_CHUNK_NONE;
             return HLC_RETRY;
         }
+        usleep(1);
     }
 
     size_t remoteServerLen = UBR_MSG_LEN * (((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->tail + 1) +
@@ -313,7 +314,6 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const
         ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
-
     rc = UbrTrxConnectReq(&listenerQShm, &localTrxShm, trx, localName);
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Trx connect request failed.");
