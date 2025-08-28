@@ -12,7 +12,6 @@
 extern "C" {
 #endif
 
-int AllocateSocketFd(void);
 RETURN_CODE TcpSocketCreate(Socket **out, int fd, int domain, int sflag);
 RETURN_CODE TcpListenSocketCreate(TcpSocket *tcpSock);
 RETURN_CODE TcpComSocketCreate(TcpSocket *tcpSock, int fd, UbrTrx *ubrTrx, SOCKET_TYPE type);

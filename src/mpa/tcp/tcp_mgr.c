@@ -136,7 +136,7 @@ RETURN_CODE TcpComSocketCreate(TcpSocket *tcpSock, int fd, UbrTrx *ubrTrx, SOCKE
     return HLC_OK;
 }
 
-int AllocateSocketFd(void)
+static int AllocateSocketFd(void)
 {
     int domain = AF_INET;
     int type = SOCK_STREAM;
@@ -312,16 +312,13 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
 {
     if (tcpSock->sock.status >= SOCKET_STATUS_CONNECTED) {
         HLC_LOG_ERROR("Socket already connected (fd=%d, status=%d)",
-            tcpSock->sock.fd,
-            tcpSock->sock.status);
+            tcpSock->sock.fd, tcpSock->sock.status);
         errno = EISCONN;
         return HLC_ERR;
     }
     if (tcpSock->sock.status != SOCKET_STATUS_CREATED && tcpSock->sock.status != SOCKET_STATUS_BIND) {
         HLC_LOG_ERROR("Invalid socket state for connect: %d (expected CREATED(%d) or BIND(%d))",
-            tcpSock->sock.status,
-            SOCKET_STATUS_CREATED,
-            SOCKET_STATUS_BIND);
+            tcpSock->sock.status, SOCKET_STATUS_CREATED, SOCKET_STATUS_BIND);
         errno = EBADF;
         return HLC_ERR;
     }
@@ -338,8 +335,7 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
         UbrTrx *trx = NULL;
         int status = UbrTrxConnect(FormatIPv4Address(addr),
             FormatIPv4Address((const struct sockaddr*)&tcpSock->sock.localAddr),
-            (uint32_t)tcpSock->sock.fd,
-            &trx);
+            (uint32_t)tcpSock->sock.fd, &trx);
         if (status == HLC_RETRY) {
             errno = ETIMEDOUT;
             return HLC_ERR;
