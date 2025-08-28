@@ -88,12 +88,12 @@ void SocketMgrDeInit(void)
     g_socketMgr.capacity = 0;
     g_socketMgr.table = NULL;
 
+    g_portMap.capacity = 0;
     if (g_portMap.map == NULL) {
         HLC_LOG_INFO("PortMap: portMap had been destroyed.");
         return;
     }
 
     free(g_portMap.map);
-    g_portMap.capacity = 0;
     g_portMap.map = NULL;
 }
