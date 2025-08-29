@@ -10,6 +10,7 @@ int g_delayFd = 0;
 int g_linkFd = 0;
 
 static const int PRINT_TYPES[] = {
+    TCP_CONNECT_LATENCY,
     UBR_CONNECT_LATENCY,
     UBR_CLOSE_LATENCY,
     SHM_LOCAL_MALLOC_LATENCY,

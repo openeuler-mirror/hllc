@@ -19,10 +19,8 @@
 #include "shm_def.h"
 
 #ifdef UT
-#define STATIC
 #define HLC_CONFIG_PATH ROOT_PATH "/conf/hlc_config.json"
 #else
-#define STATIC static
 #define HLC_CONFIG_PATH "/opt/hlc/conf/hlc_config.json"
 #endif
 

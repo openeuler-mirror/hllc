@@ -13,13 +13,38 @@
 extern "C" {
 #endif
 
+typedef struct {
+    const char *name;
+    void (*func)(int, char *[]);
+    const char *help;
+} Command;
+
+typedef enum {
+    SEND,
+    RECV,
+    RTTC,
+    RTTS
+} DATA_OPERATION;
+
+#define MIN_IP_PORT_LENGTH 32
+#define MAX_IP_LENGTH 16
+#define MAX_PORT_LENGTH 6
+#define SEC_TO_MICROSEC 1000000
+#define SEC_TO_NANOSEC 1000000000
+#define ARGS_NUM_2 2
+#define ARGS_NUM_3 3
+#define ARGS_NUM_5 5
+#define ARGS_NUM_6 6
+
 void PrintHelp();
 int CheckIpport(char *name, char *ip, uint32_t *port);
 int CheckArgc(int argc, int expect);
-int ParseUbrArg(int argc, char *argv[]);
-int ParseTcpArg(int argc, char *argv[]);
+void AttachUbrCommand(Command **out);
+void AttachTcpCommand(Command **out);
+void AttachUdpCommand(Command **out);
 int ParseArgument(int argc, char *argv[]);
 
+extern Command *g_commands;
 #ifdef __cplusplus
 }
 #endif

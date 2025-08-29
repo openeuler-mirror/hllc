@@ -102,7 +102,7 @@ static RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm, const char
         ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
-    trx->ubrRx.capacity = (uint32_t)((localTrxShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN - 1);
+    trx->ubrRx.capacity = (uint32_t)((localTrxShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN);
     rc = GetHlcDealMsgMaxCnt(trx->ubrRx.capacity, &trx->ubrRx.dealMsgMaxCnt);
     if (rc != HLC_OK) {
         HLC_LOG_ERROR("Get hlc deal msg max cnt.");
@@ -128,7 +128,7 @@ static RETURN_CODE ApplyAndMapRemoteShm(UbrTrx *trx, SHM *remoteTrxShm)
         ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
-    trx->ubrTx.capacity = (uint32_t)((remoteTrxShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN - 1);
+    trx->ubrTx.capacity = (uint32_t)((remoteTrxShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN);
     return HLC_OK;
 }
 
@@ -190,7 +190,7 @@ static RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t
             return HLC_ERR;
         }
         HLC_LOG_INFO_LIMIT("Resource locked by another process. Try again later.");
-        if (HasTimedOut(&startTime, g_hlcConfig->connectTimeout) != HLC_OK) {
+        if (g_hlcConfig->connectTimeout != 0 && HasTimedOut(&startTime, g_hlcConfig->connectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("Aquire Lock failed, task time out.");
             close(*lockFd);
             *lockFd = -1;
@@ -238,6 +238,7 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
             writePosListenQ->flag = UBR_MSG_CHUNK_NONE;
             return HLC_RETRY;
         }
+        usleep(1);
     }
 
     size_t remoteServerLen = UBR_MSG_LEN * (((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->tail + 1) +
@@ -313,7 +314,6 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const
         ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
-
     rc = UbrTrxConnectReq(&listenerQShm, &localTrxShm, trx, localName);
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Trx connect request failed.");
@@ -371,7 +371,7 @@ int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrTx.remoteDataQ.addr;
     uint32_t cap = trx->ubrTx.capacity;
     uint32_t tail = dataStatusMsg->tail;
-    uint32_t remainChunkNum = (trx->ubrTx.writePos >= tail) ? (tail + cap - trx->ubrTx.writePos) :
+    uint32_t remainChunkNum = (trx->ubrTx.writePos > tail) ? (tail + cap - trx->ubrTx.writePos) :
         (tail - trx->ubrTx.writePos);
     uint32_t needMsgChunkNum = CalcUbrMsgChunkCnt(bufLen);
     if (remainChunkNum < needMsgChunkNum) {
@@ -657,7 +657,7 @@ void *UbrTrxCloseCallback(void *args)
     return NULL;
 }
 
-RETURN_CODE IsUbrTrxNeedProcess(UbrTrx *trx)
+RETURN_CODE IsUbrTrxNeedProcess(UbrTrx *trx, uint32_t epEvent)
 {
     if (UNLIKELY(trx == NULL)) {
         HLC_LOG_ERROR("The trx to be checked is NULL.");
@@ -668,8 +668,12 @@ RETURN_CODE IsUbrTrxNeedProcess(UbrTrx *trx)
         return HLC_ERR;
     }
 
-    UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localDataQ.addr;
     uint32_t readPosEnd = trx->ubrRx.readPos;
+    if (epEvent & EPOLLET) {
+        readPosEnd = trx->ubrRx.epEofPos;
+    }
+
+    UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localDataQ.addr;
     uint8_t eof = 0;
     for (uint8_t flag; (flag = dataMsg[readPosEnd].header[UBR_MSG_FLAG_INDEX]) != UBR_MSG_CHUNK_NONE;) {
         readPosEnd = (readPosEnd + 1) % trx->ubrRx.capacity;
@@ -681,6 +685,8 @@ RETURN_CODE IsUbrTrxNeedProcess(UbrTrx *trx)
     if (!eof) {
         return HLC_ERR;
     }
-
+    if (epEvent & EPOLLET) {
+        trx->ubrRx.epEofPos = readPosEnd;
+    }
     return HLC_OK;
 }

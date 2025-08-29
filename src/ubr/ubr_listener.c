@@ -72,7 +72,8 @@ static RETURN_CODE CheckListenerAcceptParam(UbrListener *listener, UbrListenerDa
     }
     uint32_t readListenCurPos = listener->readListenCurPos;
     for (uint32_t i = 0; i< ALL_NODE_NUM; i++) {
-        *listenerData = (UbrListenerData *)listener->listenerShm.addr + (readListenCurPos + i) % ALL_NODE_NUM;
+        uint8_t idx = (readListenCurPos + i) % ALL_NODE_NUM;
+        *listenerData = (UbrListenerData *)listener->listenerShm.addr + idx;
         if ((*listenerData)->flag == UBR_MSG_CHUNK_NONE) {
             continue;
         }
@@ -85,6 +86,7 @@ static RETURN_CODE CheckListenerAcceptParam(UbrListener *listener, UbrListenerDa
             HLC_LOG_ERROR("The request trx shared memory length is 0.");
             return HLC_ERR;
         }
+        listener->epListenerBits &= ~(1U << idx);
         listener->readListenCurPos = (readListenCurPos + 1) % ALL_NODE_NUM;
         return HLC_OK;
     }
@@ -173,7 +175,7 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
         return rc;
     }
 
-    if ((rc = UNLIKELY(AcquireUbrTrxFromMgr(ubrTrxPtr)) != HLC_OK)) {
+    if (UNLIKELY((rc = AcquireUbrTrxFromMgr(ubrTrxPtr)) != HLC_OK)) {
         HLC_LOG_ERROR("Acquire ubrtrx failed.");
         ShmLocalFree(&localTrxShm);
         ShmRemoteFree(&remoteTrxShm);
@@ -193,18 +195,28 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
     return HLC_OK;
 }
 
-RETURN_CODE IsUbrListenerNeedProcess(UbrListener *listener)
+RETURN_CODE IsUbrListenerNeedProcess(UbrListener *listener, uint32_t epEvent)
 {
     if (UNLIKELY(listener == NULL)) {
         HLC_LOG_ERROR("The listen to be checked is NULL.");
+        return HLC_ERR;
+    }
+    if (UNLIKELY(listener->listenerShm.addr == NULL)) {
+        HLC_LOG_ERROR("The listener shared memory is NULL.");
         return HLC_ERR;
     }
 
     UbrListenerData *listenerData = NULL;
     uint32_t readListenCurPos = listener->readListenCurPos;
     for (uint32_t i = 0; i < ALL_NODE_NUM; i++) {
-        listenerData = (UbrListenerData *)listener->listenerShm.addr + (readListenCurPos + i) % ALL_NODE_NUM;
-        if (listenerData->flag != UBR_MSG_CHUNK_NONE) {
+        uint8_t idx = (readListenCurPos + i) % ALL_NODE_NUM;
+        listenerData = (UbrListenerData *)listener->listenerShm.addr + idx;
+        if (listenerData->flag != UBR_MSG_CHUNK_NONE && !(epEvent & EPOLLET)) {
+            return HLC_OK;
+        }
+        if (listenerData->flag != UBR_MSG_CHUNK_NONE && (epEvent & EPOLLET) &&
+            !((listener->epListenerBits >> idx) & 1U)) {
+            listener->epListenerBits |= (1U << idx);
             return HLC_OK;
         }
     }

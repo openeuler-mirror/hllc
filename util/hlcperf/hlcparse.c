@@ -18,37 +18,9 @@
 #include "latency_mgr.h"
 #include "statistics.h"
 
-#define SEC_TO_MICROSEC 1000000
-
-#define MIN_IP_PORT_LENGTH 32
-#define MAX_IP_LENGTH 16
-#define MAX_PORT_LENGTH 6
 #define MAX_FD 1024
 
 #define MAX_ARGS 10
-#define ARGS_NUM_2 2
-#define ARGS_NUM_3 3
-#define ARGS_NUM_5 5
-
-typedef struct {
-    const char *name;
-    void (*func)(int, char *[]);
-    const char *help;
-} Command;
-
-typedef enum {
-    UBR = 0,
-    TCP = 1,
-    UDP = 2,
-    INVALID = 3,
-} CliType;
-
-typedef enum {
-    SEND,
-    RECV,
-    RTTC,
-    RTTS
-} DATA_OPERATION;
 
 typedef struct {
     int valid;
@@ -56,8 +28,6 @@ typedef struct {
     UbrTrx *ubrTrx;
     UbrListener *listener;
 } UbrTrxFdMapData;
-
-CliType g_cliType = INVALID;
 
 static UbrTrxFdMapData g_ubrtrxFdMap[MAX_FD];
 static uint32_t g_listenInitFd = 100;
@@ -74,9 +44,15 @@ void ExcuteRttc(int argc, char *argv[]);
 void ExcuteRtts(int argc, char *argv[]);
 void ExcuteTimeout(int argc, char *argv[]);
 void ExcuteHelp(int argc, char *argv[]);
-void ExcuteExit(int argc, char *argv[]);
 
-Command g_commands[] = {
+Command *g_commands = NULL;
+Command g_commonCmds[] = {
+    {"help", ExcuteHelp, "print help info"},
+    {"exit", NULL, "exit CLI"},
+    {NULL, NULL, NULL} // 结束标记
+};
+
+Command g_ubrCommands[] = {
     {"connect", ExcuteConnect, "connect [client_ip:client_port] [server_ip:server_port]->connectfd"},
     {"listen", ExcuteListen, "listen [server_ip:server_port]->listenfd"},
     {"accept", ExcuteAccept, "accept [listenfd]->acceptfd"},
@@ -86,8 +62,6 @@ Command g_commands[] = {
     {"rttc", ExcuteRttc, "rttc [connectfd/acceptfd] [blocksize] [iops] [times]"},
     {"rtts", ExcuteRtts, "rtts [connectfd/acceptfd] [buflen] [iops] [times]"},
     {"timeout", ExcuteTimeout, "timeout [connect/listen/close/send/recv] [time]"},
-    {"help", ExcuteHelp, "print help info"},
-    {"exit", NULL, "exit CLI"},
     {NULL, NULL, NULL} // 结束标记
 };
 
@@ -752,11 +726,23 @@ void PrintHelp()
     printf("Command List: ubr tcp udp\n");
 }
 
+void PrintCmdHelp(Command *cmd)
+{
+    if (cmd == NULL || cmd->name == NULL) {
+        return;
+    }
+
+    printf("%s     %s\n", cmd->name, cmd->help);
+}
+
 void ExcuteHelp(int argc, char *argv[])
 {
     printf("[Command]  [Description]\n");
-    for (Command *cmd = g_commands; cmd->name != NULL; cmd++) {
-        printf("%s     %s\n", cmd->name, cmd->help);
+    for (Command *cmd = g_commands; cmd != NULL && cmd->name != NULL; cmd++) {
+        PrintCmdHelp(cmd);
+    }
+    for (Command *cmd = g_commonCmds; cmd != NULL && cmd->name != NULL; cmd++) {
+        PrintCmdHelp(cmd);
     }
 }
 
@@ -782,8 +768,24 @@ int ParseInput(char *input)
         args[argc++] = token;
         token = strtok(NULL, " ");
     }
+
+    if (g_commands == NULL && g_commonCmds == NULL) {
+        printf("Unsupported command: %s\n", input);
+        return HLC_ERR;
+    }
+
     // 查找并执行命令
-    for (Command *cmd = g_commands; cmd->name != NULL; cmd++) {
+    for (Command *cmd = g_commands; cmd != NULL && cmd->name != NULL; cmd++) {
+        if (strcmp(args[0], cmd->name) == 0) {
+            if (cmd->func == NULL) {
+                return HLC_ERR;
+            }
+            cmd->func(argc, args);
+            return HLC_OK;
+        }
+    }
+
+    for (Command *cmd = g_commonCmds; cmd != NULL && cmd->name != NULL; cmd++) {
         if (strcmp(args[0], cmd->name) == 0) {
             if (cmd->func == NULL) {
                 return HLC_ERR;
@@ -816,23 +818,35 @@ void EnterCli(char *title)
     }
 }
 
+void AttachUbrCommand(Command **out)
+{
+    if (out != NULL) {
+        *out = g_ubrCommands;
+    }
+}
+
+void AttachUdpCommand(Command **out)
+{
+    UNREFERENCE_PARAM(out); // NEED TO IMPL
+}
+
 int ParseArgument(int argc, char *argv[])
 {
     if (argc != ARGS_NUM_2) {
         return HLC_ERR;
     }
     if (!strcmp(argv[1], "ubr")) {
+        AttachUbrCommand(&g_commands);
         EnterCli("ubr>");
-        g_cliType = UBR;
         return HLC_OK;
     }
     if (!strcmp(argv[1], "tcp")) {
-        g_cliType = TCP;
+        AttachTcpCommand(&g_commands);
         EnterCli("tcp>");
         return HLC_OK;
     }
     if (!strcmp(argv[1], "udp")) {
-        g_cliType = UDP;
+        AttachUdpCommand(&g_commands);
         EnterCli("udp>");
         return HLC_OK;
     }

@@ -187,8 +187,16 @@ TEST_F(SelectTest, TEST_SYS_SELECT) {
     localAddr.sin_port = htons(SERVER_LISTEN_PORT);
     localAddr.sin_addr.s_addr = INADDR_ANY;
     socklen_t addrLen = (socklen_t)sizeof(struct sockaddr_in);
-    ASSERT_EQ(bind(listenFd, (struct sockaddr*)&localAddr, sizeof(struct sockaddr_in)), 0);
-    ASSERT_EQ(listen(listenFd, 10), 0);
+    int rc = bind(listenFd, (struct sockaddr*)&localAddr, sizeof(struct sockaddr_in));
+    if(rc == -1) {
+        printf("bind failed, errno=%d\n", errno);
+        ASSERT_NE(rc, -1);
+    }
+    rc = listen(listenFd, 10);
+    if(rc == -1) {
+        printf("listen failed, errno=%d\n", errno);
+        ASSERT_NE(rc, -1);
+    }
 
     std::thread serverTh1(SelectServer, listenFd, 0);   // 非阻塞模式
     std::thread clientTh1(SelectClient);
