@@ -368,11 +368,15 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
         return HLC_ERR;
     }
     int fd = tcpSock->sock.fd;
-    uint32_t port = ntohs(((struct sockaddr_in *)(&tcpSock->sock.localAddr))->sin_port) - g_hlcConfig->hlcMinPort;
+    int port = -1;
+    if (tcpSock->sock.status >= SOCKET_STATUS_BIND && tcpSock->sock.status < SOCKET_STATUS_CLOSED) {
+        port = ntohs(((&tcpSock->sock.localAddr))->sin_port) - g_hlcConfig->hlcMinPort;
+    }
     TcpListenSocket *tcpListenSock = NULL;
     TcpComSocket *tcpComSock = NULL;
     switch (tcpSock->sock.type) {
         case SOCKET_TYPE_TCP_LISTEN:{
+            tcpListenSock->sock.sock.status = SOCKET_STATUS_CLOSING;
             tcpListenSock = GET_TCP_LISTEN_SOCKET(&tcpSock->sock);
             if (tcpListenSock->listener != NULL) {
                 if (UbrListenerDestroy(tcpListenSock->listener) != HLC_OK) {
@@ -381,11 +385,13 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
                 }
                 tcpListenSock->listener = NULL;
             }
+            tcpListenSock->sock.sock.status = SOCKET_STATUS_CLOSED;
             FREE_PTR(tcpListenSock);
             break;
         }
         case SOCKET_TYPE_TCP_SERVER:
         case SOCKET_TYPE_TCP_CLIENT:{
+            tcpComSock->sock.sock.status = SOCKET_STATUS_CLOSING;
             tcpComSock = GET_TCP_COM_SOCKET(&tcpSock->sock);
             if (tcpComSock->trx != NULL) {
                 if (UbrTrxClose(tcpComSock->trx) != HLC_OK) {
@@ -394,10 +400,12 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
                 }
                 tcpComSock->trx = NULL;
             }
+            tcpComSock->sock.sock.status = SOCKET_STATUS_CLOSED;
             FREE_PTR(tcpComSock);
             break;
         }
         case SOCKET_TYPE_TCP:{
+            tcpSock->sock.status = SOCKET_STATUS_CLOSED;
             FREE_PTR(tcpSock);
             break;
         }
@@ -408,7 +416,9 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
         }
     }
     g_socketMgr.table[fd] = NULL;
-    g_portMap.map[port] = 0;
+    if (port >= 0 && port < (int)g_portMap.capacity) {
+        g_portMap.map[port] = 0;
+    }
     sys_close(fd);
     return HLC_OK;
 }

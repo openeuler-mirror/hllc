@@ -477,7 +477,6 @@ HLC_INTERCEPT(int, close, (int fd))
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("Failed to close tcp socket.");
     }
-    free(sock);
     g_socketMgr.table[fd] = NULL;
     return ret;
 }
