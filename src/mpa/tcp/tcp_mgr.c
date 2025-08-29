@@ -67,8 +67,7 @@ static char* FormatIPv4Address(const struct sockaddr *addr)
         int status = snprintf_s(result, INET_ADDRSTRLEN + PORT_MAX_LEN, INET_ADDRSTRLEN + PORT_MAX_LEN - 1,
             "%s:%hu", ipStr, port);
         if (status < 0) {
-            free(result);
-            result = NULL;
+            FREE_PTR(result);
             HLC_LOG_ERROR("Tcp Socket: FormatIPv4Address: snprintf_s failed.");
             return NULL;
         }
@@ -98,7 +97,7 @@ RETURN_CODE TcpListenSocketCreate(TcpSocket *tcpSock)
         return HLC_ERR;
     }
     UbrListener *listener = UbrListenerCreate(lisenterName, (const uint32_t)tcpSock->sock.fd);
-    free(lisenterName);
+    FREE_PTR(lisenterName);
     if (listener == NULL) {
         HLC_LOG_ERROR("Failed to create listener on fd=%d", tcpSock->sock.fd);
         return HLC_ERR;
@@ -112,8 +111,7 @@ RETURN_CODE TcpListenSocketCreate(TcpSocket *tcpSock)
     }
     tcpListenSock->listener = listener;
     tcpListenSock->sock = *tcpSock;
-    free(tcpSock);
-    tcpSock = NULL;
+    FREE_PTR(tcpSock);
     tcpListenSock->sock.sock.type = SOCKET_TYPE_TCP_LISTEN;
     tcpListenSock->sock.sock.status = SOCKET_STATUS_LISTENED;
     InsertSocket(&tcpListenSock->sock.sock);
@@ -247,10 +245,10 @@ static void *ConnectThreadFunc(void* arg)
             tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
             tcpSock->sock.bgErrno = errno;
         } else {
-            free(tcpSock);
+            FREE_PTR(tcpSock);
         }
     }
-    free(params);
+    FREE_PTR(params);
     return NULL;
 }
 
@@ -278,7 +276,7 @@ static RETURN_CODE TcpSocketPthreadCreate(TcpSocket *tcpSock, const struct socka
     if (pthreadRet != 0) {
         HLC_LOG_ERROR("Thread creation failed (fd=%d, err=%d %s)",
             tcpSock->sock.fd, pthreadRet, strerror(pthreadRet));
-        free(params);
+        FREE_PTR(params);
         tcpSock->sock.bgErrno = EAGAIN;
         return HLC_ERR;
     }
@@ -353,12 +351,88 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
         if (TcpComSocketCreate(tcpSock, tcpSock->sock.fd, trx, SOCKET_TYPE_TCP_CLIENT) != HLC_OK) {
             HLC_LOG_ERROR("Failed to create TcpComSocket (fd=%d, errno=%d %s)",
                 tcpSock->sock.fd, errno, strerror(errno));
+            tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
             return HLC_ERR;
         }
-        free(tcpSock);
+        FREE_PTR(tcpSock);
         return HLC_OK;
     }
     return TcpSocketPthreadCreate(tcpSock, addr, addrLen);
+}
+
+static RETURN_CODE TcpListenSocketClose(TcpListenSocket *tcpListenSock)
+{
+    tcpListenSock->sock.sock.status = SOCKET_STATUS_CLOSING;
+    if (tcpListenSock->listener != NULL) {
+        if (UbrListenerDestroy(tcpListenSock->listener) != HLC_OK) {
+            HLC_LOG_ERROR("Failed to destroy listener (fd=%d)", tcpListenSock->sock.sock.fd);
+            return HLC_ERR;
+        }
+        tcpListenSock->listener = NULL;
+    }
+    tcpListenSock->sock.sock.status = SOCKET_STATUS_CLOSED;
+    FREE_PTR(tcpListenSock);
+    return HLC_OK;
+}
+
+static RETURN_CODE TcpComSocketClose(TcpComSocket *tcpComSock)
+{
+    tcpComSock->sock.sock.status = SOCKET_STATUS_CLOSING;
+    if (tcpComSock->trx != NULL) {
+        if (UbrTrxClose(tcpComSock->trx) != HLC_OK) {
+            HLC_LOG_ERROR("Failed to close UbrTrx (fd=%d)", tcpComSock->sock.sock.fd);
+            return HLC_ERR;
+        }
+        tcpComSock->trx = NULL;
+    }
+    tcpComSock->sock.sock.status = SOCKET_STATUS_CLOSED;
+    FREE_PTR(tcpComSock);
+    return HLC_OK;
+}
+
+// 断链
+RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
+{
+    if (tcpSock == NULL) {
+        HLC_LOG_ERROR("Tcp socket is NULL.");
+        return HLC_ERR;
+    }
+    int fd = tcpSock->sock.fd;
+    if (tcpSock->sock.status >= SOCKET_STATUS_BIND && tcpSock->sock.status < SOCKET_STATUS_CLOSED) {
+        uint32_t port = ntohs(((struct sockaddr_in *)(&tcpSock->sock.localAddr))->sin_port) - g_hlcConfig->hlcMinPort;
+        if (port < (uint32_t)g_portMap.capacity) {
+            g_portMap.map[port] = 0;
+        }
+    }
+    switch (tcpSock->sock.type) {
+        case SOCKET_TYPE_TCP_LISTEN:{
+            TcpListenSocket *tcpListenSock = GET_TCP_LISTEN_SOCKET(&tcpSock->sock);
+            if (TcpListenSocketClose(tcpListenSock) != HLC_OK) {
+                return HLC_ERR;
+            }
+            break;
+        }
+        case SOCKET_TYPE_TCP_SERVER:
+        case SOCKET_TYPE_TCP_CLIENT:{
+            TcpComSocket *tcpComSock = GET_TCP_COM_SOCKET(&tcpSock->sock);
+            if (TcpComSocketClose(tcpComSock) != HLC_OK) {
+                return HLC_ERR;
+            }
+            break;
+        }
+        case SOCKET_TYPE_TCP:{
+            tcpSock->sock.status = SOCKET_STATUS_CLOSED;
+            FREE_PTR(tcpSock);
+            break;
+        }
+        default:{
+            HLC_LOG_ERROR("Unsupported Tcp socket type for close: %d", tcpSock->sock.type);
+            return HLC_ERR;
+        }
+    }
+    g_socketMgr.table[fd] = NULL;
+    sys_close(fd);
+    return HLC_OK;
 }
 
 // 此处不内联，均为异常场景
