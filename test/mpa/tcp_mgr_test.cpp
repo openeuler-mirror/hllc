@@ -279,8 +279,6 @@ RETURN_CODE UbrTrxConnectFillStub(const char *listenerName, const char *localNam
 
 
 TEST_F(TcpMgrTest, TCP_MGR_TEST) {
-    SocketMgrInit();
-
     Socket *sock = NULL;
     EXPECT_EQ(TcpSocketCreate(&sock, 1, AF_INET, SOCK_NONBLOCK), HLC_OK);   //创建socket
     EXPECT_EQ(sock->status, SOCKET_STATUS_CREATED);
@@ -292,7 +290,7 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST) {
     struct sockaddr_in server_addr;
     memset_s(&server_addr, sizeof(server_addr), 0, sizeof(server_addr));
     server_addr.sin_family = AF_INET; // IPv4
-    server_addr.sin_port = htons(51022); // 端口号 51023
+    server_addr.sin_port = htons(51022); // 端口号 51022
     server_addr.sin_addr.s_addr = inet_addr("127.0.0.1"); // IP地址
 
     bind(1, (struct sockaddr*)&server_addr, sizeof(server_addr));
@@ -307,7 +305,7 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST) {
     struct sockaddr_in client_addr;
     memset_s(&client_addr, sizeof(server_addr), 0, sizeof(client_addr));
     client_addr.sin_family = AF_INET; // IPv4
-    client_addr.sin_port = htons(51023); // 端口号 51022
+    client_addr.sin_port = htons(51023); // 端口号 51023
     client_addr.sin_addr.s_addr = inet_addr("127.0.0.1"); // IP地址
 
     stub.set(UbrListenerAccept, UbrListenerAcceptRetryStub);
@@ -373,31 +371,27 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST) {
 
     free(GET_TCP_SOCKET(g_socketMgr.table[1]));
     g_socketMgr.table[1] = NULL;
-
-    SocketMgrDeInit();
 }
 
 RETURN_CODE UbrTrxCloseStub(UbrTrx *trx)
 {
     if (trx != NULL) {
-        free(trx);
+        FREE_PTR(trx);
         return HLC_OK;
     }
     return HLC_ERR;
 }
 
-RETURN_CODE UbrListenerDestroy(UbrListener *listener)
+RETURN_CODE UbrListenerDestroyStub(UbrListener *listener)
 {
     if (listener != NULL) {
-        free(listener);
+        FREE_PTR(listener);
         return HLC_OK;
     }
     return HLC_ERR;
 }
 
 TEST_F(TcpMgrTest, TCP_MGR_TEST_TCP_CLOSE) {
-    SocketMgrInit();
-    
     Socket *sock = NULL;
     EXPECT_EQ(TcpSocketCreate(&sock, 1, AF_INET, SOCK_NONBLOCK), HLC_OK);   //创建socket
     EXPECT_EQ(sock->status, SOCKET_STATUS_CREATED);
@@ -407,14 +401,26 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST_TCP_CLOSE) {
     EXPECT_EQ(sock->type, SOCKET_TYPE_TCP);
     g_socketMgr.table[1] = sock;
 
-    TcpSocket *tcpSock = (TcpSocket *)calloc(1, sizeof(TcpSocket));
+    struct sockaddr_in server_addr;
+    memset_s(&server_addr, sizeof(server_addr), 0, sizeof(server_addr));
+    server_addr.sin_family = AF_INET; // IPv4
+    server_addr.sin_port = htons(51022); // 端口号 51022
+    server_addr.sin_addr.s_addr = inet_addr("127.0.0.1"); // IP地址
+    bind(1, (struct sockaddr*)&server_addr, sizeof(server_addr));
+
+    TcpSocket *tcpSock = NULL;
+    EXPECT_EQ(TcpSocketClose(tcpSock), HLC_ERR);
+    tcpSock = (TcpSocket *)calloc(1, sizeof(TcpSocket));
     tcpSock->sock = *sock;
     g_socketMgr.table[1] = &tcpSock->sock;
     tcpSock->sock.type = SOCKET_TYPE_UDP;
-    EXPECT_EQ(TcpSocketClose(&tcpSock->sock), HLC_ERR);
+    EXPECT_EQ(TcpSocketClose(tcpSock), HLC_ERR);
 
+    printf("case 1 pass\n");
     tcpSock->sock.type = SOCKET_TYPE_TCP;
-    EXPECT_EQ(TcpSocketClose(&tcpSock->sock), HLC_OK);
+    
+    EXPECT_EQ(TcpSocketClose(tcpSock), HLC_OK);
+    printf("case 2 pass\n");
 
     tcpSock = (TcpSocket *)calloc(1, sizeof(TcpSocket));
     tcpSock->sock = *sock;
@@ -423,31 +429,27 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST_TCP_CLOSE) {
 
     TcpComSocket *tcpComSock = (TcpComSocket *)calloc(1, sizeof(TcpComSocket));
     tcpComSock->sock = *tcpSock;
-    g_socketMgr.table[1] = &tcpSock->sock;
+    g_socketMgr.table[1] = &tcpComSock->sock.sock;
 
     Stub stub;
     stub.set(UbrTrxClose, UbrTrxCloseStub);
-    tcpComSock->trx = NULL;
-    EXPECT_EQ(TcpSocketClose(&tcpSock->sock), HLC_ERR);
     tcpComSock->trx = (UbrTrx *)calloc(1, sizeof(UbrTrx));
-    EXPECT_EQ(TcpSocketClose(&tcpSock->sock), HLC_OK);
+    EXPECT_EQ(TcpSocketClose(&tcpComSock->sock), HLC_OK);
     stub.reset(UbrTrxClose);
 
-    tcpSock = (TcpSocket *)calloc(1, sizeof(TcpSocket));
     tcpSock->sock = *sock;
     tcpSock->sock.status = SOCKET_STATUS_LISTENED;
     tcpSock->sock.type = SOCKET_TYPE_TCP_LISTEN;
 
     TcpListenSocket *tcpListenSock = (TcpListenSocket *)calloc(1, sizeof(TcpListenSocket));
     tcpListenSock->sock = *tcpSock;
-    g_socketMgr.table[1] = &tcpSock->sock;
+    g_socketMgr.table[1] = &tcpListenSock->sock.sock;
 
-    stub.set(UbrListenerDestroy, UbrListenerDestroy);
-    tcpListenSock->listener = NULL;
-    EXPECT_EQ(TcpSocketClose(&tcpSock->sock), HLC_ERR);
+    stub.set(UbrListenerDestroy, UbrListenerDestroyStub);
     tcpListenSock->listener = (UbrListener *)calloc(1, sizeof(UbrListener));
-    EXPECT_EQ(TcpSocketClose(&tcpSock->sock), HLC_OK);
+    EXPECT_EQ(TcpSocketClose(&tcpListenSock->sock), HLC_OK);
     stub.reset(UbrListenerDestroy);
 
-    free(sock);
+    FREE_PTR(tcpSock);
+    FREE_PTR(sock);
 }
