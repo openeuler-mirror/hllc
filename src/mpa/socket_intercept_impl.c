@@ -181,13 +181,14 @@ HLC_INTERCEPT(int, bind, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
         return HLC_ERR;
     }
 
-    g_socketMgr.table[fd]->status = SOCKET_STATUS_BIND;
     errno_t err = memcpy_s(&g_socketMgr.table[fd]->localAddr, sizeof(g_socketMgr.table[fd]->localAddr), addr, len);
     if (UNLIKELY(err != EOK)) {
         HLC_LOG_ERROR("Failed to copy addr");
         return HLC_ERR;
     }
+    g_socketMgr.table[fd]->status = SOCKET_STATUS_BIND;
     g_socketMgr.table[fd]->localAddrLen = len;
+    g_portMap.map[(port - g_hlcConfig->hlcMinPort)] = 1;
     return HLC_OK;
 }
 
@@ -228,7 +229,7 @@ HLC_INTERCEPT(int, connect, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
         }
         return ret;
     } else if (sock->type == SOCKET_TYPE_TCP) {
-        ;
+        return TcpSocketConnect(GET_TCP_SOCKET(g_socketMgr.table[fd]), addr, len);
     }
 
     HLC_LOG_ERROR("Socket type not supported yet.");
@@ -250,7 +251,7 @@ HLC_INTERCEPT(int, listen, (int fd, int n))
         return sys_listen(fd, n);
     }
 
-    return sys_listen(fd, n);
+    return TcpListenSocketCreate(GET_TCP_SOCKET(g_socketMgr.table[fd]));
 }
 
 HLC_INTERCEPT(int, accept, (int fd, __SOCKADDR_ARG addr, socklen_t * addrLen))
@@ -268,7 +269,7 @@ HLC_INTERCEPT(int, accept, (int fd, __SOCKADDR_ARG addr, socklen_t * addrLen))
         return sys_accept(fd, addr, addrLen);
     }
 
-    return sys_accept(fd, addr, addrLen);
+    return TcpListenSocketAccept(GET_TCP_SOCKET(g_socketMgr.table[fd]), addr);
 }
 
 HLC_INTERCEPT(ssize_t, sendto,
