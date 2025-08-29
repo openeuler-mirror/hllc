@@ -11,13 +11,13 @@ rpm=norpm
 rack_type=old
 for arg in "$@"
 do
-    if [ "${arg}" == "pmu" ] || [ "${arg}" == "PMU" ] ; then
+    if [ "${arg^^}" == "PMU" ] ; then
         pmu="enable"
-    elif [ "${arg}" == "rpm" ] || [ "${arg}" == "RPM" ] ; then
+    elif [ "${arg^^}" == "RPM" ] ; then
         rpm="rpm"
     elif [ "${arg^^}" == "NEWRACK" ] ; then
         rack_type="new"
-    elif [ "${arg}" == "ls64" ] || [ "${arg}" == "LS64" ] ; then
+    elif [ "${arg^^}" == "LS64" ] ; then
         ls64="yes"
     else
         type=${arg}
@@ -89,7 +89,7 @@ do_build_debug() {
     make_env
     make -j $(nproc)
     cd ../package
-    if [ "$1" == "rpm" ] ; then
+    if [ "${rpm}" == "rpm" ] ; then
         sh hlc_pack.sh debug
     fi
 }
@@ -100,7 +100,7 @@ do_build_release() {
     make_env
     make -j $(nproc)
     cd ../package
-    if [ "$1" == "rpm" ] ; then
+    if [ "${rpm}" == "rpm" ] ; then
         sh hlc_pack.sh
     fi
 }
@@ -112,7 +112,7 @@ do_build_nolat() {
     make_env
     make -j $(nproc)
     cd ../package
-    if [ "$1" == "rpm" ] ; then
+    if [ "${rpm}" == "rpm" ] ; then
         sh hlc_pack.sh nolat
     fi
 }
