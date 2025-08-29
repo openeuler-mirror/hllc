@@ -368,7 +368,7 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
         return HLC_ERR;
     }
     int fd = tcpSock->sock.fd;
-    int port = -1;
+    uint32_t port = -1;
     if (tcpSock->sock.status >= SOCKET_STATUS_BIND && tcpSock->sock.status < SOCKET_STATUS_CLOSED) {
         port = ntohs(((struct sockaddr_in *)(&tcpSock->sock.localAddr))->sin_port) - g_hlcConfig->hlcMinPort;
     }
