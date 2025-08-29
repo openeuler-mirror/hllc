@@ -12,6 +12,7 @@ extern "C"{
 #endif
 #define MAX_TYPE_NAME_LENGTH 64
 typedef enum {
+    TCP_CONNECT_LATENCY,
     TCP_RTT_LATENCY,
     UDP_RTT_LATENCY,
     UDP_MULTI_RTT_LATENCY,
@@ -34,6 +35,7 @@ typedef struct {
 } LatencyTaskTypeAttr;
 
 static const LatencyTaskTypeAttr LATENCY_TYPE_ATTR[] = {
+    {"TCP_CONNECT_LATENCY", 1},
     {"TCP_RTT_LATENCY", 0},
     {"UDP_RTT_LATENCY", 0},
     {"UDP_MULTI_RTT_LATENCY", 0},
