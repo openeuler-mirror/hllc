@@ -370,7 +370,7 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
     int fd = tcpSock->sock.fd;
     int port = -1;
     if (tcpSock->sock.status >= SOCKET_STATUS_BIND && tcpSock->sock.status < SOCKET_STATUS_CLOSED) {
-        port = ntohs(((strcut sockaddr_in *)(&tcpSock->sock.localAddr))->sin_port) - g_hlcConfig->hlcMinPort;
+        port = ntohs(((struct sockaddr_in *)(&tcpSock->sock.localAddr))->sin_port) - g_hlcConfig->hlcMinPort;
     }
     TcpListenSocket *tcpListenSock = NULL;
     TcpComSocket *tcpComSock = NULL;
