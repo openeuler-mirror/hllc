@@ -385,7 +385,7 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
         }
         case SOCKET_TYPE_TCP_SERVER:
         case SOCKET_TYPE_TCP_CLIENT:{
-            tcpComSock = (TcpComSocket*)tcpSock;
+            tcpComSock = GET_TCP_COM_SOCKET(&tcpSock->sock);
             if (tcpComSock->trx != NULL) {
                 if (UbrTrxClose(tcpComSock->trx) != HLC_OK) {
                     HLC_LOG_ERROR("Failed to close UbrTrx (fd=%d)", fd);
