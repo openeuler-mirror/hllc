@@ -370,15 +370,13 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
     int fd = tcpSock->sock.fd;
     if (tcpSock->sock.status >= SOCKET_STATUS_BIND && tcpSock->sock.status < SOCKET_STATUS_CLOSED) {
         uint32_t port = ntohs(((struct sockaddr_in *)(&tcpSock->sock.localAddr))->sin_port) - g_hlcConfig->hlcMinPort;
-        if (port >= 0 && port < (int)g_portMap.capacity) {
+        if (port < (uint32_t)g_portMap.capacity) {
             g_portMap.map[port] = 0;
         }
     }
-    TcpListenSocket *tcpListenSock = NULL;
-    TcpComSocket *tcpComSock = NULL;
     switch (tcpSock->sock.type) {
         case SOCKET_TYPE_TCP_LISTEN:{
-            tcpListenSock = GET_TCP_LISTEN_SOCKET(&tcpSock->sock);
+            TcpListenSocket *tcpListenSock = GET_TCP_LISTEN_SOCKET(&tcpSock->sock);
             tcpListenSock->sock.sock.status = SOCKET_STATUS_CLOSING;
             if (tcpListenSock->listener != NULL) {
                 if (UbrListenerDestroy(tcpListenSock->listener) != HLC_OK) {
@@ -393,7 +391,7 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
         }
         case SOCKET_TYPE_TCP_SERVER:
         case SOCKET_TYPE_TCP_CLIENT:{
-            tcpComSock = GET_TCP_COM_SOCKET(&tcpSock->sock);
+            TcpComSocket *tcpComSock = GET_TCP_COM_SOCKET(&tcpSock->sock);
             tcpComSock->sock.sock.status = SOCKET_STATUS_CLOSING;
             if (tcpComSock->trx != NULL) {
                 if (UbrTrxClose(tcpComSock->trx) != HLC_OK) {
@@ -413,7 +411,6 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
         }
         default:{
             HLC_LOG_ERROR("Unsupported Tcp socket type for close: %d", tcpSock->sock.type);
-            errno = EBADF;
             return HLC_ERR;
         }
     }
