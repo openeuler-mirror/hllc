@@ -33,10 +33,10 @@ typedef struct {
 
 SOCK_MODE g_sockMode = SOCK_MODE_BLOCK;
 
-void ExecuteSetSockMod(int argc, char *argv[]);
+void ExecuteSetSockMode(int argc, char *argv[]);
 void ExecuteConnect(int argc, char *argv[]);
 void ExecuteListen(int argc, char *argv[]);
-void ExecuteSetMod(int argc, char *argv[]);
+void ExecuteSetMode(int argc, char *argv[]);
 void ExecuteAccept(int argc, char *argv[]);
 void ExecuteClose(int argc, char *argv[]);
 void ExecuteSend(int argc, char *argv[]);
@@ -46,10 +46,10 @@ void ExecuteRtts(int argc, char *argv[]);
 void ExecuteTimeout(int argc, char *argv[]);
 
 Command g_tcpCommands[] = {
-    {"setsockmod", ExecuteSetSockMod, "setsockmod [nonblock/block]"},
+    {"setsockmode", ExecuteSetSockMode, "setsockmod [nonblock/block]"},
     {"connect", ExecuteConnect, "connect [client_ip:client_port] [server_ip:server_port]->connectfd"},
     {"listen", ExecuteListen, "listen [server_ip:server_port]->listenfd"},
-    {"setmod", ExecuteSetMod, "setmod [none/select/epoll] [timeout]"},
+    {"setmode", ExecuteSetMode, "setmod [none/select/epoll] [timeout]"},
     {"accept", ExecuteAccept, "accept [listenfd]->acceptfd"},
     {"close", ExecuteClose, "close [connectfd/acceptfd/listenfd]"},
     {"send", ExecuteSend, "send [connectfd/acceptfd] [blocksize] [iops] [times] [nonblock/block]"},
@@ -131,7 +131,7 @@ void AttachTcpCommand(Command **out)
     }
 }
 
-void ExecuteSetSockMod(int argc, char *argv[])
+void ExecuteSetSockMode(int argc, char *argv[])
 {
     if (argc != ARGS_NUM_2) {
         printf("Invalid arg num.\n");
@@ -153,7 +153,7 @@ void ExecuteSetSockMod(int argc, char *argv[])
 void ExecuteConnect(int argc, char *argv[])
 {
     if (argc != ARGS_NUM_3) {
-        printf("Invalid arg num, .\n");
+        printf("Invalid arg num.\n");
         return;
     }
 
@@ -193,7 +193,9 @@ void ExecuteConnect(int argc, char *argv[])
         return;
     }
 
+    uint64_t startT = LatencyStart();
     rc = connect(fd, (struct sockaddr*)&serverAddr, sizeof(struct sockaddr_in));
+    LatencyEnd(fd, TCP_CONNECT_LATENCY, startT);
     if (rc < 0) {
         printf("Connect to sever failed, errno=%d\n", errno);
         close(fd);
@@ -204,12 +206,44 @@ void ExecuteConnect(int argc, char *argv[])
 
 void ExecuteListen(int argc, char *argv[])
 {
-    UNREFERENCE_PARAM(argc);
-    UNREFERENCE_PARAM(argv);
-    printf("Unsupported operation!\n");
+    if (argc != ARGS_NUM_2) {
+        printf("Invalid arg num.\n");
+        return;
+    }
+
+    char serverIp[MAX_IP_LENGTH] = {0};
+    uint32_t serverPort = 0;
+    if (CheckIpport(argv[1], serverIp, &serverPort) != HLC_OK) {
+        printf("Invalid [ip:port] format\n");
+        return;
+    }
+
+    if (strncmp(serverIp, g_hlcConfig->ip, MAX_IP_LENGTH) != 0) {
+        printf("Request ip not match hlc config ip, ipStr=%s, ipconfig=%s\n", serverIp, g_hlcConfig->ip);
+        return;
+    }
+
+    int type = (g_sockMode == SOCK_MODE_NONBLOCK) ? (SOCK_STREAM | SOCK_NONBLOCK) : SOCK_STREAM;
+    int fd = socket(AF_INET, type, 0);
+    if (fd < 0) {
+        printf("Create socket fialed, errno=%d.\n", errno);
+    }
+
+    struct sockaddr_in serverAddr;
+    serverAddr.sin_family = AF_INET;
+    serverAddr.sin_port = htons(serverPort);
+    serverAddr.sin_addr.s_addr = inet_addr(serverIp);
+    int rc = listen(fd, 0);
+    if (rc < 0) {
+        printf("Server listen failed, errno=%d.\n", errno);
+        close(fd);
+        return;
+    }
+    printf("Create tcp server success\n");
+    printf("Listen fd: %d.\n", fd);
 }
 
-void ExecuteSetMod(int argc, char *argv[])
+void ExecuteSetMode(int argc, char *argv[])
 {
     UNREFERENCE_PARAM(argc);
     UNREFERENCE_PARAM(argv);
@@ -218,16 +252,39 @@ void ExecuteSetMod(int argc, char *argv[])
 
 void ExecuteAccept(int argc, char *argv[])
 {
-    UNREFERENCE_PARAM(argc);
-    UNREFERENCE_PARAM(argv);
-    printf("Unsupported operation!\n");
+    if (argc != ARGS_NUM_2) {
+        printf("Invalid arg num.\n");
+        return;
+    }
+
+    int serverFd = atoi(argv[1]); // 第一个参数为fd, 约束为数字, 暂不做校验
+    struct sockaddr_in clientAddr;
+    socklen_t addrLen = 0;
+    int fd = accept(serverFd, (struct sockaddr*)&clientAddr, &addrLen);
+    if (fd < 0) {
+        printf("Accept serverFd=%d fail, ret=%d, errno=%d.\n", serverFd, fd, errno);
+        return;
+    }
+
+    printf("Accept serverFd=%d success, acceptFd=%d, client addr=\"%s\" port=%u.\n",
+        serverFd, fd, inet_ntoa(clientAddr.sin_addr), ntohs(clientAddr.sin_port));
 }
 
 void ExecuteClose(int argc, char *argv[])
 {
-    UNREFERENCE_PARAM(argc);
-    UNREFERENCE_PARAM(argv);
-    printf("Unsupported operation!\n");
+    if (argc != ARGS_NUM_2) {
+        printf("Invalid arg num.\n");
+        return;
+    }
+    int fd = atoi(argv[1]); // 第一个参数为fd, 约束为数字, 暂不做校验
+    int rc = close(fd);
+    if (rc < 0) {
+        printf("Close fd=%d fail, ret=%d, errno=%d.\n", fd, rc, errno);
+        fd = -1;
+        return;
+    }
+    printf("Close fd=%d success.\n", fd);
+    fd = -1;
 }
 
 void DoSend(DataExParam *p)
