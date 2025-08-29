@@ -360,6 +360,36 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
     return TcpSocketPthreadCreate(tcpSock, addr, addrLen);
 }
 
+static RETURN_CODE TcpListenSocketClose(TcpListenSocket *tcpListenSock)
+{
+    tcpListenSock->sock.sock.status = SOCKET_STATUS_CLOSING;
+    if (tcpListenSock->listener != NULL) {
+        if (UbrListenerDestroy(tcpListenSock->listener) != HLC_OK) {
+            HLC_LOG_ERROR("Failed to destroy listener (fd=%d)", tcpListenSock->sock.sock.fd);
+            return HLC_ERR;
+        }
+        tcpListenSock->listener = NULL;
+    }
+    tcpListenSock->sock.sock.status = SOCKET_STATUS_CLOSED;
+    FREE_PTR(tcpListenSock);
+    return HLC_OK;
+}
+
+static RETURN_CODE TcpComSocketClose(TcpComSocket *tcpComSock)
+{
+    tcpComSock->sock.sock.status = SOCKET_STATUS_CLOSING;
+    if (tcpComSock->trx != NULL) {
+        if (UbrTrxClose(tcpComSock->trx) != HLC_OK) {
+            HLC_LOG_ERROR("Failed to close UbrTrx (fd=%d)", tcpComSock->sock.sock.fd);
+            return HLC_ERR;
+        }
+        tcpComSock->trx = NULL;
+    }
+    tcpComSock->sock.sock.status = SOCKET_STATUS_CLOSED;
+    FREE_PTR(tcpComSock);
+    return HLC_OK;
+}
+
 // 断链
 RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
 {
@@ -377,31 +407,17 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
     switch (tcpSock->sock.type) {
         case SOCKET_TYPE_TCP_LISTEN:{
             TcpListenSocket *tcpListenSock = GET_TCP_LISTEN_SOCKET(&tcpSock->sock);
-            tcpListenSock->sock.sock.status = SOCKET_STATUS_CLOSING;
-            if (tcpListenSock->listener != NULL) {
-                if (UbrListenerDestroy(tcpListenSock->listener) != HLC_OK) {
-                    HLC_LOG_ERROR("Failed to destroy listener (fd=%d)", tcpListenSock->sock.sock.fd);
-                    return HLC_ERR;
-                }
-                tcpListenSock->listener = NULL;
+            if (TcpListenSocketClose(tcpListenSock) != HLC_OK) {
+                return HLC_ERR;
             }
-            tcpListenSock->sock.sock.status = SOCKET_STATUS_CLOSED;
-            FREE_PTR(tcpListenSock);
             break;
         }
         case SOCKET_TYPE_TCP_SERVER:
         case SOCKET_TYPE_TCP_CLIENT:{
             TcpComSocket *tcpComSock = GET_TCP_COM_SOCKET(&tcpSock->sock);
-            tcpComSock->sock.sock.status = SOCKET_STATUS_CLOSING;
-            if (tcpComSock->trx != NULL) {
-                if (UbrTrxClose(tcpComSock->trx) != HLC_OK) {
-                    HLC_LOG_ERROR("Failed to close UbrTrx (fd=%d)", fd);
-                    return HLC_ERR;
-                }
-                tcpComSock->trx = NULL;
+            if (TcpComSocketClose(tcpComSock) != HLC_OK) {
+                return HLC_ERR;
             }
-            tcpComSock->sock.sock.status = SOCKET_STATUS_CLOSED;
-            FREE_PTR(tcpComSock);
             break;
         }
         case SOCKET_TYPE_TCP:{
