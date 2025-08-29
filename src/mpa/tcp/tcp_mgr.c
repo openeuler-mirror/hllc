@@ -351,6 +351,7 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
         if (TcpComSocketCreate(tcpSock, tcpSock->sock.fd, trx, SOCKET_TYPE_TCP_CLIENT) != HLC_OK) {
             HLC_LOG_ERROR("Failed to create TcpComSocket (fd=%d, errno=%d %s)",
                 tcpSock->sock.fd, errno, strerror(errno));
+            tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
             return HLC_ERR;
         }
         FREE_PTR(tcpSock);
