@@ -473,7 +473,13 @@ HLC_INTERCEPT(int, close, (int fd))
         g_socketMgr.table[fd] = NULL;
         return ret;
     }
-    return sys_close(fd);
+    RETURN_CODE ret = TcpSocketClose(GET_TCP_SOCKET(sock));
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Failed to close tcp socket.");
+    }
+    free(sock);
+    g_socketMgr.table[fd] = NULL;
+    return ret;
 }
 
 HLC_INTERCEPT(int, epoll_create, (int size))

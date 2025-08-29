@@ -361,6 +361,53 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
     return TcpSocketPthreadCreate(tcpSock, addr, addrLen);
 }
 
+// 断链
+RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
+{
+    if (tcpSock == NULL) {
+        HLC_LOG_ERROR("Tcp socket is NULL.");
+        return HLC_ERR;
+    }
+    int fd = tcpSock->sock.fd;
+    int port = tcpSock->sock.localAddr.sin_port - g_hlcConfig->hlcMinPort;
+    switch (tcpSock->sock.type) {
+        case SOCKET_TYPE_TCP_LISTEN:
+            TcpListenSocket *tcpListenSock = GET_TCP_LISTEN_SOCKET(&tcpSock->sock);
+            if (tcpListenSock->listener != NULL) {
+                if (UbrListenerDestroy(tcpListenSock->listener) != HLC_OK) {
+                    HLC_LOG_ERROR("Failed to destroy listener (fd=%d)", tcpListenSock->listener->fd);
+                    return HLC_ERR;
+                }
+                tcpListenSock->listener = NULL;
+            }
+            free(tcpListenSock);
+            break;
+        case SOCKET_TYPE_TCP_SERVER:
+        case SOCKET_TYPE_TCP_CLIENT:
+            TcpComSocket *tcpComSock = (TcpComSocket*)tcpSock;
+            if (tcpComSock->trx != NULL) {
+                if (UbrTrxClose(tcpComSock->trx) != HLC_OK) {
+                    HLC_LOG_ERROR("Failed to close UbrTrx (fd=%d)", fd);
+                    return HLC_ERR;
+                }
+                tcpComSock->trx = NULL;
+            }
+            free(tcpComSock);
+            break;
+        case SOCKET_TYPE_TCP:
+            free(tcpSock);
+            break;
+        default:
+            HLC_LOG_ERROR("Unsupported Tcp socket type for close: %d", tcpSock->sock.type);
+            errno = EBADF;
+            break;
+    }
+    g_socketMgr.table[fd] = NULL;
+    g_portMap.map[port] = 0;
+    sys_close(fd);
+    return HLC_OK;
+}
+
 // 此处不内联，均为异常场景
 static RETURN_CODE WaitConnectingForSendRecv(Socket *innerSock, int isNonBlock)
 {
