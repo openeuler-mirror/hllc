@@ -368,9 +368,11 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
         return HLC_ERR;
     }
     int fd = tcpSock->sock.fd;
-    uint32_t port = -1;
     if (tcpSock->sock.status >= SOCKET_STATUS_BIND && tcpSock->sock.status < SOCKET_STATUS_CLOSED) {
-        port = ntohs(((struct sockaddr_in *)(&tcpSock->sock.localAddr))->sin_port) - g_hlcConfig->hlcMinPort;
+        uint32_t port = ntohs(((struct sockaddr_in *)(&tcpSock->sock.localAddr))->sin_port) - g_hlcConfig->hlcMinPort;
+        if (port >= 0 && port < (int)g_portMap.capacity) {
+            g_portMap.map[port] = 0;
+        }
     }
     TcpListenSocket *tcpListenSock = NULL;
     TcpComSocket *tcpComSock = NULL;
@@ -416,9 +418,6 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
         }
     }
     g_socketMgr.table[fd] = NULL;
-    if (port >= 0 && port < (int)g_portMap.capacity) {
-        g_portMap.map[port] = 0;
-    }
     sys_close(fd);
     return HLC_OK;
 }
