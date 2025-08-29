@@ -376,8 +376,8 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
     TcpComSocket *tcpComSock = NULL;
     switch (tcpSock->sock.type) {
         case SOCKET_TYPE_TCP_LISTEN:{
-            tcpListenSock->sock.sock.status = SOCKET_STATUS_CLOSING;
             tcpListenSock = GET_TCP_LISTEN_SOCKET(&tcpSock->sock);
+            tcpListenSock->sock.sock.status = SOCKET_STATUS_CLOSING;
             if (tcpListenSock->listener != NULL) {
                 if (UbrListenerDestroy(tcpListenSock->listener) != HLC_OK) {
                     HLC_LOG_ERROR("Failed to destroy listener (fd=%d)", tcpListenSock->sock.sock.fd);
@@ -391,8 +391,8 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
         }
         case SOCKET_TYPE_TCP_SERVER:
         case SOCKET_TYPE_TCP_CLIENT:{
-            tcpComSock->sock.sock.status = SOCKET_STATUS_CLOSING;
             tcpComSock = GET_TCP_COM_SOCKET(&tcpSock->sock);
+            tcpComSock->sock.sock.status = SOCKET_STATUS_CLOSING;
             if (tcpComSock->trx != NULL) {
                 if (UbrTrxClose(tcpComSock->trx) != HLC_OK) {
                     HLC_LOG_ERROR("Failed to close UbrTrx (fd=%d)", fd);
