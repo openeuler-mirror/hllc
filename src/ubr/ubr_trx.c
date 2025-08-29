@@ -102,7 +102,7 @@ static RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm, const char
         ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
-    trx->ubrRx.capacity = (uint32_t)((localTrxShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN - 1);
+    trx->ubrRx.capacity = (uint32_t)((localTrxShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN);
     rc = GetHlcDealMsgMaxCnt(trx->ubrRx.capacity, &trx->ubrRx.dealMsgMaxCnt);
     if (rc != HLC_OK) {
         HLC_LOG_ERROR("Get hlc deal msg max cnt.");
@@ -128,7 +128,7 @@ static RETURN_CODE ApplyAndMapRemoteShm(UbrTrx *trx, SHM *remoteTrxShm)
         ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
-    trx->ubrTx.capacity = (uint32_t)((remoteTrxShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN - 1);
+    trx->ubrTx.capacity = (uint32_t)((remoteTrxShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN);
     return HLC_OK;
 }
 
