@@ -390,6 +390,10 @@ static RETURN_CODE TcpComSocketClose(TcpComSocket *tcpComSock)
     return HLC_OK;
 }
 
+static inline int IsFdValid(int fd) {
+    return fcntl(fd, F_GETFD) != -1 || errno != EBADF;
+}
+
 // 断链
 RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
 {
@@ -431,7 +435,9 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
         }
     }
     g_socketMgr.table[fd] = NULL;
-    sys_close(fd);
+    if (IsFdValid(fd)) {
+        sys_close(fd);
+    }
     return HLC_OK;
 }
 
