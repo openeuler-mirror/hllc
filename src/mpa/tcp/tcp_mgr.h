@@ -15,7 +15,7 @@ extern "C" {
 RETURN_CODE TcpSocketCreate(Socket **out, int fd, int domain, int sflag);
 RETURN_CODE TcpListenSocketCreate(TcpSocket *tcpSock);
 RETURN_CODE TcpComSocketCreate(TcpSocket *tcpSock, int fd, UbrTrx *ubrTrx, SOCKET_TYPE type);
-int TcpListenSocketAccept(TcpSocket *tcpSock, struct sockaddr *addr);
+int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr, socklen_t *addrLen);
 RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, socklen_t addrLen);
 
 ssize_t TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags);

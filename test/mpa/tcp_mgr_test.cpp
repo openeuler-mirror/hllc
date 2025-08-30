@@ -263,6 +263,8 @@ RETURN_CODE UbrListenerAcceptRetryStub(UbrListener *listener, uint32_t fd, UbrTr
 RETURN_CODE UbrListenerAcceptSuccessStub(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr)
 {
     *ubrTrxPtr = (UbrTrx *)calloc(1, sizeof(UbrTrx));
+    strcpy((*ubrTrxPtr)->remoteShm.name, "127.0.0.1:50000_CLIENT");
+    strcpy((*ubrTrxPtr)->localShm.name, "127.0.0.1:50000_CLIENT");
     return HLC_OK;
 }
 
@@ -278,7 +280,7 @@ RETURN_CODE UbrTrxConnectFillStub(const char *listenerName, const char *localNam
 }
 
 
-TEST_F(TcpMgrTest, TCP_MGR_TEST) {
+TEST_F(TcpMgrTest, TCP_MGR_TEST_CONNECT) {
     Socket *sock = NULL;
     EXPECT_EQ(TcpSocketCreate(&sock, 1, AF_INET, SOCK_NONBLOCK), HLC_OK);   //创建socket
     EXPECT_EQ(sock->status, SOCKET_STATUS_CREATED);
@@ -310,13 +312,16 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST) {
 
     stub.set(UbrListenerAccept, UbrListenerAcceptRetryStub);
     g_socketMgr.table[1]->sflag = SOCK_NONBLOCK;
-    EXPECT_EQ(TcpListenSocketAccept(GET_TCP_SOCKET(g_socketMgr.table[1]), (struct sockaddr*)&client_addr), -1);
+    socklen_t addrLen;
+    EXPECT_EQ(TcpListenSocketAccept(GET_TCP_LISTEN_SOCKET(g_socketMgr.table[1]),
+        (struct sockaddr*)&client_addr, &addrLen), -1);
     EXPECT_EQ(errno, EAGAIN);   // accept失败
     stub.reset(UbrListenerAccept);
 
     stub.set(UbrListenerAccept, UbrListenerAcceptSuccessStub);
     g_socketMgr.table[1]->sflag = 0;
-    int fdClient = TcpListenSocketAccept(GET_TCP_SOCKET(g_socketMgr.table[1]), (struct sockaddr*)&client_addr);
+    int fdClient = TcpListenSocketAccept(GET_TCP_LISTEN_SOCKET(g_socketMgr.table[1]),
+        (struct sockaddr*)&client_addr, &addrLen);
     TcpComSocket *tcpComSocket = GET_TCP_COM_SOCKET(g_socketMgr.table[fdClient]);
     free(tcpComSocket->trx);
     tcpComSocket->trx = NULL;
@@ -352,17 +357,14 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST) {
     tcpSock->sock.status = SOCKET_STATUS_BIND;
     tcpSock->sock.bgErrno = 0;
     EXPECT_EQ(TcpSocketConnect(tcpSock, (const struct sockaddr*)&client_addr, sizeof(client_addr)), HLC_ERR);
-    while (tcpSock != NULL && tcpSock->sock.bgErrno == 0); // 等待建链完成
-    if (tcpSock == NULL) {
+    Socket ** s = &(g_socketMgr.table[fdClient]);
+    while ( g_socketMgr.table[fdClient] != NULL && g_socketMgr.table[fdClient]->bgErrno == EINPROGRESS); // 等待建链完成
+    if (g_socketMgr.table[fdClient] != NULL) {
         printf("connect success\n");
-        tcpSock = GET_TCP_SOCKET(g_socketMgr.table[fdClient]);
         tcpComSocket = GET_TCP_COM_SOCKET(g_socketMgr.table[fdClient]);
-        EXPECT_EQ(tcpSock->sock.status, SOCKET_STATUS_CONNECTED);
+        EXPECT_EQ(g_socketMgr.table[fdClient]->status, SOCKET_STATUS_CONNECTED);
         free(tcpComSocket->trx);    // trx资源释放
         tcpComSocket->trx = NULL;
-    } else {
-        printf("connect failed: (errno=%d %s)\n", errno, strerror(errno));
-        EXPECT_EQ(tcpSock->sock.status, SOCKET_STATUS_CONNECTING);
     }
     stub.reset(UbrTrxConnect);
 

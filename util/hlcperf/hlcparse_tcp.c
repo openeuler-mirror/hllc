@@ -46,10 +46,10 @@ void ExecuteRtts(int argc, char *argv[]);
 void ExecuteTimeout(int argc, char *argv[]);
 
 Command g_tcpCommands[] = {
-    {"setsockmode", ExecuteSetSockMode, "setsockmod [nonblock/block]"},
+    {"setsockmode", ExecuteSetSockMode, "setsockmode [nonblock/block]"},
     {"connect", ExecuteConnect, "connect [client_ip:client_port] [server_ip:server_port]->connectfd"},
     {"listen", ExecuteListen, "listen [server_ip:server_port]->listenfd"},
-    {"setmode", ExecuteSetMode, "setmod [none/select/epoll] [timeout]"},
+    {"setmode", ExecuteSetMode, "setmode [none/select/epoll] [timeout]"},
     {"accept", ExecuteAccept, "accept [listenfd]->acceptfd"},
     {"close", ExecuteClose, "close [connectfd/acceptfd/listenfd]"},
     {"send", ExecuteSend, "send [connectfd/acceptfd] [blocksize] [iops] [times] [nonblock/block]"},
@@ -124,6 +124,34 @@ static RETURN_CODE DataCheck(int fd, uint8_t *sntf, ssize_t sntlen, uint8_t *rcv
     return HLC_OK;
 }
 
+static int CreateTcpSocketAndBind(struct sockaddr_in *addr)
+{
+    // assert addr != NULL, 内部使用传参用栈变量，不会为空
+    int type = (g_sockMode == SOCK_MODE_NONBLOCK) ? (SOCK_STREAM | SOCK_NONBLOCK) : SOCK_STREAM;
+    int fd = socket(AF_INET, type, 0);
+    if (fd < 0) {
+        printf("Create socket failed, errno=%d.\n", errno);
+        return fd;
+    }
+
+    // reuseip
+    int rc = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &addr, sizeof(struct sockaddr_in));
+    if (rc < 0) {
+        printf("set reuse socket fail, errno=%d.\n", errno);
+        close(fd);
+        fd = -1;
+        return rc;
+    }
+    rc = bind(fd, (struct sockaddr*)addr, sizeof(struct sockaddr_in));
+    if (rc < 0) {
+        printf("Bind client addr failed, errno=%d.\n", errno);
+        close(fd);
+        fd = -1;
+        return rc;
+    }
+    return fd;
+}
+
 void AttachTcpCommand(Command **out)
 {
     if (out != NULL) {
@@ -158,11 +186,11 @@ void ExecuteConnect(int argc, char *argv[])
     }
 
     char clientIp[MAX_IP_LENGTH] = {0};
-    uint32_t clientPort = 0;
+    uint16_t clientPort = 0;
     char serverIp[MAX_IP_LENGTH] = {0};
-    uint32_t serverPort = 0;
-    if ((CheckIpport(argv[1], clientIp, &clientPort) != HLC_OK) ||
-        (CheckIpport(argv[2], serverIp, &serverPort) != HLC_OK)) {  // 索引为2的参数
+    uint16_t serverPort = 0;
+    if ((CheckIpport(argv[1], clientIp, &clientPort, 0) != HLC_OK) ||
+        (CheckIpport(argv[2], serverIp, &serverPort, 0) != HLC_OK)) {  // 索引为2的参数
         printf("Invalid [ip:port] format.\n");
         return;
     }
@@ -170,12 +198,6 @@ void ExecuteConnect(int argc, char *argv[])
     if (strncmp(clientIp, g_hlcConfig->ip, MAX_IP_LENGTH) != 0) {
         printf("Request ip not match hlc config ip, ipStr=%s, ipconfig=%s\n", clientIp, g_hlcConfig->ip);
         return;
-    }
-
-    int type = (g_sockMode == SOCK_MODE_NONBLOCK) ? (SOCK_STREAM | SOCK_NONBLOCK) : SOCK_STREAM;
-    int fd = socket(AF_INET, type, 0);
-    if (fd < 0) {
-        printf("Create socket failed, errno=%d.\n", errno);
     }
 
     struct sockaddr_in serverAddr;
@@ -186,21 +208,26 @@ void ExecuteConnect(int argc, char *argv[])
     clientAddr.sin_family = AF_INET;
     clientAddr.sin_port = htons(clientPort);
     clientAddr.sin_addr.s_addr = inet_addr(clientIp);
-    int rc = bind(fd, (struct sockaddr*)&clientAddr, sizeof(struct sockaddr_in));
-    if (rc < 0) {
-        printf("Bind client addr failed, errno=%d.\n", errno);
-        close(fd);
+    int fd = CreateTcpSocketAndBind(&clientAddr);
+    if (fd < 0) { // 不加回显，内部已经添加
         return;
     }
 
+    errno_t lastErrno = errno;
+    errno = 0;
     uint64_t startT = LatencyStart();
-    rc = connect(fd, (struct sockaddr*)&serverAddr, sizeof(struct sockaddr_in));
+    int rc = connect(fd, (struct sockaddr*)&serverAddr, sizeof(struct sockaddr_in));
+    while (rc != HLC_OK && errno == EINPROGRESS) {
+        rc = connect(fd, (struct sockaddr*)&serverAddr, sizeof(struct sockaddr_in));
+    }
     LatencyEnd(fd, TCP_CONNECT_LATENCY, startT);
-    if (rc < 0) {
+    if (rc < 0 && errno != 0) {
         printf("Connect to sever failed, errno=%d\n", errno);
         close(fd);
+        fd = -1;
         return;
     }
+    errno = lastErrno;
     printf("Connect to server succcess, fd=%d.\n", fd);
 }
 
@@ -212,8 +239,8 @@ void ExecuteListen(int argc, char *argv[])
     }
 
     char serverIp[MAX_IP_LENGTH] = {0};
-    uint32_t serverPort = 0;
-    if (CheckIpport(argv[1], serverIp, &serverPort) != HLC_OK) {
+    uint16_t serverPort = 0;
+    if (CheckIpport(argv[1], serverIp, &serverPort, 0) != HLC_OK) {
         printf("Invalid [ip:port] format\n");
         return;
     }
@@ -223,24 +250,25 @@ void ExecuteListen(int argc, char *argv[])
         return;
     }
 
-    int type = (g_sockMode == SOCK_MODE_NONBLOCK) ? (SOCK_STREAM | SOCK_NONBLOCK) : SOCK_STREAM;
-    int fd = socket(AF_INET, type, 0);
-    if (fd < 0) {
-        printf("Create socket fialed, errno=%d.\n", errno);
-    }
-
     struct sockaddr_in serverAddr;
     serverAddr.sin_family = AF_INET;
     serverAddr.sin_port = htons(serverPort);
-    serverAddr.sin_addr.s_addr = inet_addr(serverIp);
+    inet_pton(AF_INET, serverIp, &serverAddr.sin_addr);
+
+    int fd = CreateTcpSocketAndBind(&serverAddr);
+    if (fd < 0) { // 不加回显，内部已经添加
+        return;
+    }
+    printf("Listen fd: %d.\n", fd);
+
     int rc = listen(fd, 0);
     if (rc < 0) {
         printf("Server listen failed, errno=%d.\n", errno);
         close(fd);
+        fd = -1;
         return;
     }
     printf("Create tcp server success\n");
-    printf("Listen fd: %d.\n", fd);
 }
 
 void ExecuteSetMode(int argc, char *argv[])
@@ -260,11 +288,17 @@ void ExecuteAccept(int argc, char *argv[])
     int serverFd = atoi(argv[1]); // 第一个参数为fd, 约束为数字, 暂不做校验
     struct sockaddr_in clientAddr;
     socklen_t addrLen = 0;
+    errno_t lastErrno = errno;
+    errno = 0;
     int fd = accept(serverFd, (struct sockaddr*)&clientAddr, &addrLen);
+    while (fd < 0 && errno == EAGAIN) {
+        fd = accept(serverFd, (struct sockaddr*)&clientAddr, &addrLen);
+    }
     if (fd < 0) {
         printf("Accept serverFd=%d fail, ret=%d, errno=%d.\n", serverFd, fd, errno);
         return;
     }
+    errno = lastErrno;
 
     printf("Accept serverFd=%d success, acceptFd=%d, client addr=\"%s\" port=%u.\n",
         serverFd, fd, inet_ntoa(clientAddr.sin_addr), ntohs(clientAddr.sin_port));

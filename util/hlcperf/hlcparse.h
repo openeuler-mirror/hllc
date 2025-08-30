@@ -37,7 +37,7 @@ typedef enum {
 #define ARGS_NUM_6 6
 
 void PrintHelp();
-int CheckIpport(char *name, char *ip, uint32_t *port);
+int CheckIpport(char *name, char *ip, uint16_t *port, int isCheckUbr);
 int CheckArgc(int argc, int expect);
 void AttachUbrCommand(Command **out);
 void AttachTcpCommand(Command **out);

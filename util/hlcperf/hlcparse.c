@@ -8,6 +8,8 @@
 #include <string.h>
 #include <readline/readline.h>
 #include <readline/history.h>
+#include <arpa/inet.h>
+#include <limits.h>
 #include <pthread.h>
 #include "securec.h"
 #include "common.h"
@@ -65,7 +67,7 @@ Command g_ubrCommands[] = {
     {NULL, NULL, NULL} // 结束标记
 };
 
-int CheckIpport(char *name, char *ip, uint32_t *port)
+int CheckIpport(char *name, char *ip, uint16_t *port, int isCheckUbr)
 {
     char ipPort[MIN_IP_PORT_LENGTH];
     if (strncpy_s(ipPort, MIN_IP_PORT_LENGTH, name, strlen(name)) != HLC_OK) {
@@ -82,17 +84,23 @@ int CheckIpport(char *name, char *ip, uint32_t *port)
         printf("Invalid ip:port format.\n");
         return HLC_ERR;
     }
-    int portNum = atoi(portStr);
-    if (portNum < g_hlcConfig->hlcMinPort || portNum > g_hlcConfig->hlcMaxPort) {
-        printf("Invalid port number.\n");
+    uint32_t portNum = (uint32_t)atoi(portStr);
+    if (isCheckUbr && (portNum < g_hlcConfig->hlcMinPort || portNum > g_hlcConfig->hlcMaxPort)) {
+        printf("Invalid port number, portNum=%u.\n", portNum);
         return HLC_ERR;
     }
+
+    if (!isCheckUbr && portNum > USHRT_MAX) {
+        printf("Invalid port number, portNum=%u.\n", portNum);
+        return HLC_ERR;
+    }
+
     int ret = memcpy_s(ip, MAX_IP_LENGTH, ipStr, strlen(ipStr) + 1);
     if (ret != EOK) {
         printf("Ip memcpy failed.\n");
         return HLC_ERR;
     }
-    *port = portNum;
+    *port = (uint16_t)portNum;
     return HLC_OK;
 }
 
@@ -207,11 +215,11 @@ void ExcuteConnect(int argc, char *argv[])
         return;
     }
     char clientIp[MAX_IP_LENGTH] = {0};
-    uint32_t clientPort = 0;
+    uint16_t clientPort = 0;
     char serverIp[MAX_IP_LENGTH] = {0};
-    uint32_t serverPort = 0;
-    if ((CheckIpport(argv[1], clientIp, &clientPort) != HLC_OK) ||
-        (CheckIpport(argv[2], serverIp, &serverPort) != HLC_OK)) {  // 索引为2的参数
+    uint16_t serverPort = 0;
+    if ((CheckIpport(argv[1], clientIp, &clientPort, 1) != HLC_OK) ||
+        (CheckIpport(argv[2], serverIp, &serverPort, 1) != HLC_OK)) {  // 索引为2的参数
         printf("Invalid [ip:port] format.\n");
         return;
     }
@@ -231,7 +239,7 @@ void ExcuteConnect(int argc, char *argv[])
     LatencyEnd(0, UBR_CONNECT_LATENCY, connectStart);
     if (rc == HLC_OK) {
         PrintfConnectDelay(0);
-        printf("Connect to server [%s:%d] success.\n", serverIp, serverPort);
+        printf("Connect to server [%s:%u] success.\n", serverIp, serverPort);
         int connectFd = AddUbrTrxFdToMap(clientTrx, NULL, g_connectInitFd, 0);
         printf("Client fd: %d\n", connectFd);
     } else if (rc == HLC_RETRY) {
@@ -241,7 +249,7 @@ void ExcuteConnect(int argc, char *argv[])
     } else if (rc == SHM_ERR_EXIST) {
         printf("Connect %s exist.\n", argv[1]);
     } else {
-        printf("Connect to server [%s:%d] failed.\n", serverIp, serverPort);
+        printf("Connect to server [%s:%u] failed.\n", serverIp, serverPort);
     }
 }
 
@@ -253,8 +261,8 @@ void ExcuteListen(int argc, char *argv[])
     }
 
     char serverIp[MAX_IP_LENGTH] = {0};
-    uint32_t serverPort = 0;
-    if (CheckIpport(argv[1], serverIp, &serverPort) != HLC_OK) {
+    uint16_t serverPort = 0;
+    if (CheckIpport(argv[1], serverIp, &serverPort, 1) != HLC_OK) {
         printf("Invalid [ip:port] format\n");
         return;
     }
