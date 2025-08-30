@@ -26,6 +26,29 @@
 #define HLC_STATISTICS_PATH "/opt/hlc/run"
 #endif
 
+#ifdef __cplusplus
+#include <atomic>
+using AtomicInt = std::atomic<int>;
+using AtomicBool = std::atomic<bool>;
+#define ATOMIC_INIT(var, value) var.store(value)
+#define ATOMIC_STORE(var, value) var.store(value)
+#define ATOMIC_LOAD(var) var.load()
+#define ATOMIC_ADD(var, value) var.fetch_add(value)
+#define ATOMIC_SUB(var, value) var.fetch_sub(value)
+#define ATOMIC_COMPARE_EXCHANGE_STRONG(var, expected, desired) var.compare_exchange_strong((expected), (desired))
+#else
+#include <stdatomic.h>
+typedef atomic_int AtomicInt;
+typedef atomic_bool AtomicBool;
+#define ATOMIC_INIT(var, value) atomic_init(&(var), value)
+#define ATOMIC_STORE(var, value) atomic_store(&(var), value)
+#define ATOMIC_LOAD(var) atomic_load(&(var))
+#define ATOMIC_ADD(var, value) atomic_fetch_add(&(var), value)
+#define ATOMIC_SUB(var, value) atomic_fetch_sub(&(var), value)
+#define ATOMIC_COMPARE_EXCHANGE_STRONG(var, expected, desired) \
+    atomic_compare_exchange_strong(&(var), &(expected), (desired))
+#endif
+
 static inline int Copy64Byte(int8_t *dst, int8_t *src)
 {
 #ifdef LS64
@@ -77,7 +100,7 @@ typedef enum {
     HLC_OK = 0,
     HLC_ERR = -1,
     HLC_RETRY = -2,
-
+    HLC_REENTRY = -3,
     // SHM模块
     SHM_ERR = -100,
     SHM_ERR_INPUT_INVALID = -101,
