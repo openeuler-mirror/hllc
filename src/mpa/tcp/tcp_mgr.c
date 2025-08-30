@@ -172,7 +172,7 @@ static RETURN_CODE ParseIpAndPortFromShmName(char ip[INET_ADDRSTRLEN], uint16_t 
     }
 
     size_t ipLen = (size_t)(colon - shmName);
-    int ret = strncpy_s(ip, INET_ADDRSTRLEN -1, shmName, ipLen);
+    int ret = strncpy_s(ip, INET_ADDRSTRLEN - 1, shmName, ipLen);
     if (ret != 0) {
         HLC_LOG_ERROR("Parse ip addr string fail, ret=%d.", ret);
         return HLC_ERR;
@@ -371,7 +371,7 @@ static RETURN_CODE TcpSocketBindBeforeConnect(TcpSocket *tcpSock)
     return HLC_OK;
 }
 
-RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, socklen_t addrLen)
+static RETURN_CODE HandleConnectStatus(TcpSocket *tcpSock)
 {
     if (tcpSock->sock.status >= SOCKET_STATUS_CONNECTED) {
         HLC_LOG_ERROR("Socket already connected (fd=%d, status=%d)",
@@ -398,6 +398,14 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
                 tcpSock->sock.fd, errno, strerror(errno));
             return HLC_ERR;
         }
+    }
+    return HLC_OK;
+}
+
+RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, socklen_t addrLen)
+{
+    if (HanldeConnectStatus(tcpSock) != HLC_OK) {
+        return HLC_ERR;
     }
     if (!(tcpSock->sock.sflag & SOCK_NONBLOCK)) {
         tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
