@@ -10,6 +10,7 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include "common.h"
 #include "hlc_config.h"
 #include "log.h"
@@ -390,7 +391,8 @@ static RETURN_CODE TcpComSocketClose(TcpComSocket *tcpComSock)
     return HLC_OK;
 }
 
-static inline int IsFdValid(int fd) {
+static inline int IsFdValid(int fd)
+{
     return fcntl(fd, F_GETFD) != -1 || errno != EBADF;
 }
 
