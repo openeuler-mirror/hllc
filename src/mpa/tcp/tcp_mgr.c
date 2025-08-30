@@ -404,7 +404,7 @@ static RETURN_CODE HandleConnectStatus(TcpSocket *tcpSock)
 
 RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, socklen_t addrLen)
 {
-    if (HanldeConnectStatus(tcpSock) != HLC_OK) {
+    if (HandleConnectStatus(tcpSock) != HLC_OK) {
         return HLC_ERR;
     }
     if (!(tcpSock->sock.sflag & SOCK_NONBLOCK)) {
