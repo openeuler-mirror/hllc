@@ -170,13 +170,13 @@ static int CheckDataExchangeParam(int argc, char *argv[], UdpDataExParam *out)
 
     if (argc == ARGS_NUM_6) {
         idx += 2; // argc为6时，argv[1]和argv[2]为ip和端口
-        if ((CheckIpport(argv[1], out->localIp, &out->localPort) != HLC_OK) || // argv[1]为本地端iip和端口
-            (CheckIpport(argv[2], out->remoteIp, &out->remotePort) != HLC_OK)) { // argv[2]为对端ip和端口
+        if ((CheckIpport(argv[1], out->localIp, (uint16_t*)&out->localPort, 0) != HLC_OK) || // argv[1]为本地端iip和端口
+            (CheckIpport(argv[2], out->remoteIp, (uint16_t*)&out->remotePort, 0) != HLC_OK)) { // argv[2]为对端ip和端口
             return HLC_ERR;
         }
     } else if (argc == ARGS_NUM_5) {
         idx += 1;
-        if ((CheckIpport(argv[1], out->localIp, &out->localPort) != HLC_OK)) { // argv[1]为本地端iip和端口
+        if ((CheckIpport(argv[1], out->localIp, (uint16_t*)&out->localPort, 0) != HLC_OK)) { // argv[1]为本地端iip和端口
             return HLC_ERR;
         }
     }
