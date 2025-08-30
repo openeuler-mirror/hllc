@@ -825,11 +825,6 @@ void AttachUbrCommand(Command **out)
     }
 }
 
-void AttachUdpCommand(Command **out)
-{
-    UNREFERENCE_PARAM(out); // NEED TO IMPL
-}
-
 int ParseArgument(int argc, char *argv[])
 {
     if (argc != ARGS_NUM_2) {

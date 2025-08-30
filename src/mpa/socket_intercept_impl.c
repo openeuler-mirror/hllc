@@ -17,6 +17,7 @@
 #include "hlc.h"
 #include "udp_mgr.h"
 #include "hlc_config.h"
+#include "latency_mgr.h"
 #include "tcp_mgr.h"
 #include "udp_mgr.h"
 #include "mpa_epoll.h"
@@ -130,6 +131,7 @@ HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
 
     Socket *sock = NULL;
     RETURN_CODE ret = HLC_OK;
+    InitFdStats(fd);
     if (type & SOCK_STREAM) {
         ret = TcpSocketCreate(&sock, fd, domain, type & ~SOCK_STREAM);
         if (ret != HLC_OK) {
@@ -478,6 +480,7 @@ HLC_INTERCEPT(int, close, (int fd))
         HLC_LOG_ERROR("Failed to close tcp socket.");
     }
     g_socketMgr.table[fd] = NULL;
+    DestroyFdStats(fd);
     return ret;
 }
 

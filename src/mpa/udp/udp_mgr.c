@@ -338,14 +338,21 @@ STATIC RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr, U
 
 STATIC RETURN_CODE RequestNewConnection(UdpSocket * const udpSock, const struct sockaddr *addr, UbrTrx **sockTrx)
 {
-    char remoteIp [SHM_MAX_NAME_BUFF_LEN];
+    char remoteIp [MAX_IP_PORT_STR_LEN];
     /* 将sockaddr 转变为 ip:port结构的string */
-    SockAddr2IpStr(addr, remoteIp, SHM_MAX_NAME_BUFF_LEN);
-
+    SockAddr2IpStr(addr, remoteIp, MAX_IP_PORT_STR_LEN);
+    char localName [SHM_MAX_NAME_LEN];
+    char localIp[MAX_IP_PORT_STR_LEN];
+    SockAddr2IpStr(&udpSock->sock.localAddr, localIp, MAX_IP_PORT_STR_LEN);
+    int err = sprintf_s(localName, SHM_MAX_NAME_LEN, "%s_%s", localIp, remoteIp);
+    if (err <= 0) {
+        HLC_LOG_ERROR("Failed concate localname. remoteIp = %s.", remoteIp);
+        return HLC_ERR;
+    }
     int retry = 0;
     while (retry++ < CONNECT_RETRY) {
         /* 当尝试connect 不存在的listener时，预期会返错而不是coredump */
-        RETURN_CODE ret = UbrTrxConnect(remoteIp, g_hlcConfig->ip, (uint32_t)udpSock->sock.fd, sockTrx);
+        RETURN_CODE ret = UbrTrxConnect(remoteIp, localName, (uint32_t)udpSock->sock.fd, sockTrx);
         if (UNLIKELY(ret != HLC_OK)) {
             HLC_LOG_WARN("Failed to connect server. retry=%d, ret=%d.", retry, ret);
             continue;
@@ -384,7 +391,7 @@ STATIC RETURN_CODE AcceptNewConnection(UdpSocket * const udpSock)
     while (retry++ < ACCEPT_RETRY) {
         RETURN_CODE ret = UbrListenerAccept(udpSock->listener, (const uint32_t)udpSock->sock.fd, &trx);
         if (ret != HLC_OK) {
-            HLC_LOG_WARN("Failed to accept a connection.");
+            HLC_LOG_WARN_LIMIT("Failed to accept a connection.");
             continue;
         }
 
@@ -420,12 +427,40 @@ STATIC RETURN_CODE AcceptNewConnection(UdpSocket * const udpSock)
     return HLC_OK;
 }
 
+static int RecvFromConnectAddr(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
+    struct sockaddr *srcAddr, socklen_t *addrLen)
+{
+    UbrTrx *trx = NULL;
+    RETURN_CODE ret = FindTrx(udpSocket, &udpSocket->sock.remoteAddr, &trx);
+    if (ret != HLC_OK) {
+        HLC_LOG_WARN_LIMIT("Failed to find trx with connected addr.");
+        return 0;
+    }
+    int recvSize = UbrTrxRecv(trx, buf, (uint32_t)size);
+    if (recvSize == HLC_RETRY) {
+        HLC_LOG_WARN_LIMIT("Nothing to recv.");
+        return 0;
+    }
+    if (srcAddr != NULL) {
+        errno_t err = memcpy_s(srcAddr, sizeof(*srcAddr),
+            &udpSocket->sock.remoteAddr, sizeof(udpSocket->sock.remoteAddr));
+        if (err != EOK) {
+            HLC_LOG_ERROR("Failed to fill src sockaddr. errno=%d.", err);
+            return -1;
+        }
+    }
+    if (addrLen != NULL) {
+        *addrLen = sizeof(*srcAddr);
+    }
+    return recvSize;
+}
+
 STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
     struct sockaddr *srcAddr, socklen_t *addrLen)
 {
     if (UNLIKELY(udpSocket->trxList == NULL)) {
-        HLC_LOG_ERROR("There is no connection is sockect fd=%d.", udpSocket->sock.fd);
-        return MPA_UDP_NO_TRX;
+        HLC_LOG_WARN_LIMIT("There is no connection is sockect fd=%d.", udpSocket->sock.fd);
+        return 0;
     }
     if (udpSocket->firstQueryNode == NULL) {
         /* 刚初始化为null */
@@ -434,26 +469,7 @@ STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
 
     /* 如果socket已被connected则直接尝试接收connect地址的消息，忽略其他消息。 */
     if (udpSocket->connectedAddrSet) {
-        UbrTrx *trx = NULL;
-        RETURN_CODE ret = FindTrx(udpSocket, &udpSocket->sock.remoteAddr, &trx);
-        if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Failed to find trx with connected addr.");
-            errno = EINVAL;
-            return -1;
-        }
-        int recvSize = UbrTrxRecv(trx, buf, (uint32_t)size);
-        if (srcAddr != NULL) {
-            errno_t err = memcpy_s(srcAddr, sizeof(*srcAddr),
-                &udpSocket->sock.remoteAddr, sizeof(udpSocket->sock.remoteAddr));
-            if (err != EOK) {
-                HLC_LOG_ERROR("Failed to fill src sockaddr. errno=%d.", err);
-                return -1;
-            }
-        }
-        if (addrLen != NULL) {
-            *addrLen = sizeof(*srcAddr);
-        }
-        return recvSize;
+        return RecvFromConnectAddr(udpSocket, buf, size, srcAddr, addrLen);
     }
 
     /* 如果socket没有被connected则尝试用公平轮转去接收消息 */
@@ -472,8 +488,12 @@ STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
         if (addrLen != NULL) {
             *addrLen = sizeof(*srcAddr);
         }
-    } while (recvSize == 0 && cur != udpSocket->firstQueryNode);
+    } while (recvSize == HLC_RETRY && cur != udpSocket->firstQueryNode);
 
     udpSocket->firstQueryNode = udpSocket->firstQueryNode->next;
+    if (recvSize == HLC_RETRY) {
+        HLC_LOG_WARN_LIMIT("Nothing to recv.");
+        return 0;
+    }
     return recvSize;
 }

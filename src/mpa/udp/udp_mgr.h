@@ -8,6 +8,7 @@
 #define UDP_MGR_H_
 #include <sys/socket.h>
 #include "udp_sock_def.h"
+#include "socket_mgr.h"
 #include "common.h"
 #ifdef __cplusplus
 extern "C" {
