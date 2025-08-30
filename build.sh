@@ -159,7 +159,6 @@ do_ut() {
 
     cd ${root_dir}
     ./build/my_pkg_root/bin/hlc_test --gtest_output=xml:test_detail.xml
-
     lcov -c -d . -o hlc.info --rc lcov_branch_coverage=1
     lcov --remove hlc.info "/usr/include/*" -o hlc.info --rc lcov_branch_coverage=1
     lcov --remove hlc.info "/usr/local/*" -o hlc.info --rc lcov_branch_coverage=1
