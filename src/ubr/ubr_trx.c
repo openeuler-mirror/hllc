@@ -443,6 +443,14 @@ static inline RETURN_CODE CheckTrxRecvPreCheck(UbrTrx *trx)
     return HLC_OK;
 }
 
+static inline void UpdateDataQTail(UbrTrx *trx)
+{
+    if (++trx->ubrRx.dealMsgNum >= trx->ubrRx.dealMsgMaxCnt) {
+        ((UbrDataStatusQMsg *)trx->ubrRx.remoteDataStatusQ.addr)->tail = trx->ubrRx.readPos;
+        trx->ubrRx.dealMsgNum = 0;
+    }
+}
+
 int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
 {
     if (UNLIKELY(CheckTrxRecvParam(trx, buf, bufLen) != HLC_OK)) {
@@ -458,7 +466,9 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
             break;
         }
     }
-
+    if (trx->ubrRx.readPos == trx->ubrRx.epEofPos) {
+        trx->ubrRx.epEofPos = readPosEnd;
+    }
     if (!eof) {
         return HLC_RETRY;
     }
@@ -487,10 +497,7 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
         dataMsg[trx->ubrRx.readPos].header[UBR_MSG_CUR_INDEX] += recvLen;
         if (dataMsg[trx->ubrRx.readPos].header[UBR_MSG_CUR_INDEX] == chunkMsgLen) {
             dataMsg[trx->ubrRx.readPos].header[UBR_MSG_FLAG_INDEX] = UBR_MSG_CHUNK_NONE;
-            if (++trx->ubrRx.dealMsgNum >= trx->ubrRx.dealMsgMaxCnt) {
-                ((UbrDataStatusQMsg *)trx->ubrRx.remoteDataStatusQ.addr)->tail = trx->ubrRx.readPos;
-                trx->ubrRx.dealMsgNum = 0;
-            }
+            UpdateDataQTail(trx);
             trx->ubrRx.readPos = (trx->ubrRx.readPos + 1) % trx->ubrRx.capacity;
         }
     }

@@ -14,14 +14,18 @@
 #ifdef __cplusplus
 #include <atomic>
 using AtomicInt = std::atomic<int>;
+using AtomicBool = std::atomic<bool>;
 #define ATOMIC_INIT(var, value) var.store(value)
+#define ATOMIC_STORE(var, value) var.store(value)
 #define ATOMIC_LOAD(var) var.load()
 #define ATOMIC_ADD(var, value) var.fetch_add(value)
 #define ATOMIC_SUB(var, value) var.fetch_sub(value)
 #else
 #include <stdatomic.h>
 typedef atomic_int AtomicInt;
+typedef atomic_bool AtomicBool;
 #define ATOMIC_INIT(var, value) atomic_init(&(var), value)
+#define ATOMIC_STORE(var, value) atomic_store(&(var), value)
 #define ATOMIC_LOAD(var) atomic_load(&(var))
 #define ATOMIC_ADD(var, value) atomic_fetch_add(&(var), value)
 #define ATOMIC_SUB(var, value) atomic_fetch_sub(&(var), value)
@@ -45,18 +49,14 @@ typedef struct EpListNode {
 typedef struct {
     EpListNode *head;   // 头哨兵节点 (不存储数据)
     EpListNode *tail;   // 尾哨兵节点 (不存储数据)
+    pthread_spinlock_t spinLock;    // 业务互斥量
 } EpList;
-
-typedef struct {
-    pthread_mutex_t mtx;    // 业务互斥量
-    int quit;               // 1 = 要求所有等待者退出
-    AtomicInt cnt;         // 记录当前想要尝试获取锁的数量
-} EpollMtx;
 
 typedef struct {
     EpList *waitList;
     EpList *rdllist;
-    EpollMtx mtx;
+    AtomicBool quit;        // true = 要求所有等待者退出
+    AtomicInt cnt;         // 记录当前想要尝试获取锁的数量
     int epfd;
 } EventPoll;
 
@@ -68,11 +68,6 @@ typedef struct {
 int EpollCreate(int epfd);
 int EpollCtl(int epfd, int op, int fd, struct epoll_event *event);
 int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout);
-
-RETURN_CODE EpollMtxInit(EpollMtx *epMtx);
-void EpollMtxDestroy(EpollMtx *epMtx);
-int EpollMtxLock(EpollMtx *epMtx);
-void EpollMtxUnLock(EpollMtx *epMtx);
 
 EpList *EpollListInit(void);
 void EpollListDestroy(EpList *epList);

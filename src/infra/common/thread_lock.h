@@ -29,6 +29,21 @@ static inline void UnlockMutex(pthread_mutex_t **mtx)
         &(mtxPtr);                                                      \
     })
 
+static inline void UnlockSpinLock(pthread_spinlock_t **spinLock)
+{
+    if (LIKELY(spinLock != NULL && *spinLock != NULL)) {
+        pthread_spin_unlock(*spinLock);
+    } else {
+        HLC_LOG_ERROR("Invalid input for spinLock.");
+    }
+}
+
+#define SPIN_LOCK_GUARD(spinLockPtr)                                               \
+    pthread_spinlock_t *__attribute__((cleanup(UnlockSpinLock))) _spinLockPtr = ({ \
+        pthread_spin_lock(&(spinLockPtr));                                         \
+        &(spinLockPtr);                                                            \
+    })
+
 #ifdef __cplusplus
 }
 #endif

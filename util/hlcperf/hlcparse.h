@@ -7,7 +7,8 @@
 #ifndef HLC_PARSE_H_
 #define HLC_PARSE_H_
 
-#include "stdint.h"
+#include <stdint.h>
+#include <stdatomic.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -26,6 +27,9 @@ typedef enum {
     RTTS
 } DATA_OPERATION;
 
+#define MAIN_READ 0
+#define EPOLL_READ 1
+
 #define MIN_IP_PORT_LENGTH 32
 #define MAX_IP_LENGTH 16
 #define MAX_PORT_LENGTH 6
@@ -37,6 +41,9 @@ typedef enum {
 #define ARGS_NUM_5 5
 #define ARGS_NUM_6 6
 
+#define MAX_ARGS 10
+#define MAX_FD 1024
+
 void PrintHelp();
 int CheckIpport(char *name, char *ip, uint16_t *port, int isCheckUbr);
 int CheckArgc(int argc, int expect);
@@ -44,8 +51,11 @@ void AttachUbrCommand(Command **out);
 void AttachTcpCommand(Command **out);
 void AttachUdpCommand(Command **out);
 int ParseArgument(int argc, char *argv[]);
+int ParseInput(char *input);
+void EpollCommFdProcess(char *input);
 
 extern Command *g_commands;
+extern atomic_int g_readlineType;
 #ifdef __cplusplus
 }
 #endif

@@ -4,17 +4,23 @@
 
 #include <stdio.h>
 #include <sys/socket.h>
+#include <sys/epoll.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <time.h>
 #include <errno.h>
 #include <stdint.h>
 #include <pthread.h>
+#include <stdatomic.h>
+#include <fcntl.h>
+#include <readline/readline.h>
 #include "latency_mgr.h"
 #include "common.h"
 #include "hlcparse.h"
+#include "securec.h"
 
 #define MAX_BYTE_NUM 255
+#define PARAM_MAX_LENGTH 32
 
 typedef enum {
     SOCK_MODE_BLOCK = 0,
@@ -31,7 +37,28 @@ typedef struct {
     DATA_OPERATION operation;
 } DataExParam;
 
+typedef enum {
+    MUXER_NONE = 0,
+    MUXER_SELECT = 1,
+    MUXER_EPOLL = 2,
+} MUXER_MODE;
+
+typedef enum {
+    MUXER_TGR_LT = 0,
+    MUXER_TGR_ET = 1,
+} MUXER_TGR_MODE;
+
+typedef struct {
+    int lisFds[MAX_FD];
+    atomic_int num;
+} ListenFdSet;
+
 SOCK_MODE g_sockMode = SOCK_MODE_BLOCK;
+MUXER_MODE g_muxerMode = MUXER_NONE;
+int g_muxerTimeout = 0;
+MUXER_TGR_MODE g_muxerTrgMode = MUXER_TGR_LT;
+int g_epfd = -1;
+ListenFdSet g_lstFds = {{-1}, 0};
 
 void ExecuteSetSockMode(int argc, char *argv[]);
 void ExecuteConnect(int argc, char *argv[]);
@@ -49,9 +76,9 @@ Command g_tcpCommands[] = {
     {"setsockmode", ExecuteSetSockMode, "setsockmode [nonblock/block]"},
     {"connect", ExecuteConnect, "connect [client_ip:client_port] [server_ip:server_port]->connectfd"},
     {"listen", ExecuteListen, "listen [server_ip:server_port]->listenfd"},
-    {"setmode", ExecuteSetMode, "setmode [none/select/epoll] [timeout]"},
+    {"setmode", ExecuteSetMode, "setmode [none/select/epoll] [lt/et] [timeout]"},
     {"accept", ExecuteAccept, "accept [listenfd]->acceptfd"},
-    {"close", ExecuteClose, "close [connectfd/acceptfd/listenfd]"},
+    {"close", ExecuteClose, "close [connectfd/acceptfd/listenfd/epfd]"},
     {"send", ExecuteSend, "send [connectfd/acceptfd] [blocksize] [iops] [times] [nonblock/block]"},
     {"recv", ExecuteRecv, "recv [connectfd/acceptfd] [buflen] [iops] [times] [nonblock/block]"},
     {"rttc", ExecuteRttc, "rttc [connectfd/acceptfd] [blocksize] [iops] [times] [nonblock/block]"},
@@ -268,14 +295,233 @@ void ExecuteListen(int argc, char *argv[])
         fd = -1;
         return;
     }
-    printf("Create tcp server success\n");
+    printf("Create tcp server success, listen fd=%d.\n", fd);
+    if (g_muxerMode == MUXER_EPOLL) {   // 在此之前去创建listenFd，并完成系统调用中的bind、listen操作，确保listenFd为可用的fd
+        struct epoll_event ev;
+        ev.events = EPOLLIN;
+        ev.data.fd = fd;
+        if (epoll_ctl(g_epfd, EPOLL_CTL_ADD, fd, &ev) == -1) {
+            printf("Add fd to epoll failed, epfd=%d, fd=%d, errno=%d\n", g_epfd, fd, errno);
+            close(fd);
+            return;
+        }
+        if (atomic_load(&g_lstFds.num) >= MAX_FD) {
+            printf("listen fd count is greater than %d.\n", MAX_FD);
+            return;
+        }
+        g_lstFds.lisFds[atomic_load(&g_lstFds.num)] = fd;
+        atomic_fetch_add(&g_lstFds.num, 1);
+    }
+}
+
+static int IsListenFd(int fd)
+{
+    for (int i = 0; i < g_lstFds.num; i++) {
+        if (fd == g_lstFds.lisFds[i]) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int EpollListenFdProcess(int listenFd)
+{
+    struct sockaddr_in remoteAddr;
+    socklen_t addrLen = (socklen_t)sizeof(struct sockaddr_in);
+    printf("[Server] start accept. listenFd=%d\n", listenFd);
+    int cfd = accept(listenFd, (struct sockaddr*)&remoteAddr, &addrLen);
+    if (cfd < 0) {
+        printf("[Server] accept failed, errno=%d.\n", errno);
+        return HLC_ERR;
+    }
+    printf("[Server] accept success, commFd=%d\n", cfd);
+    struct epoll_event ev;
+    if (g_muxerTrgMode == MUXER_TGR_ET) {
+        int flags = fcntl(cfd, F_GETFL);
+        fcntl(cfd, F_SETFL, flags | O_NONBLOCK);
+        ev.events = EPOLLIN | EPOLLET; // 边缘触发模式
+        ev.data.fd = cfd;
+    } else {
+        ev.events = EPOLLIN;           // 水平触发模式
+        ev.data.fd = cfd;
+    }
+    if (epoll_ctl(g_epfd, EPOLL_CTL_ADD, cfd, &ev) == -1) {
+        printf("[Server] epoll_ctl add client failed. epfd=%d, commFd=%d, errno=%d\n", g_epfd, cfd, errno);
+        close(cfd);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+void DoRecv(DataExParam *p);
+void EpollCommFdProcess(char *input)
+{
+    char funcName[PARAM_MAX_LENGTH] = {0};
+    char commfd[PARAM_MAX_LENGTH] = {0};
+    char bufLen[PARAM_MAX_LENGTH] = {0};
+    char iops[PARAM_MAX_LENGTH] = {0};
+    char times[PARAM_MAX_LENGTH] = {0};
+    char sockMode[PARAM_MAX_LENGTH] = {0};
+
+    int rc = sscanf_s(input, "%s %s %s %s %s %s", funcName, sizeof(funcName), commfd, sizeof(commfd),
+        bufLen, sizeof(bufLen), iops, sizeof(iops), times, sizeof(times), sockMode, sizeof(sockMode));
+    if (rc != (ARGS_NUM_6)) {
+        printf("Invalid input format.\n");
+        return;
+    }
+
+    if (strcmp(funcName, "recv") != 0 || (strcmp(sockMode, "block") != 0 && strcmp(sockMode, "nonblock") != 0)) {
+        printf("Error command.\n");
+        return;
+    }
+
+    DataExParam *arg = (DataExParam*)malloc(sizeof(DataExParam));
+    if (arg == NULL) {
+        printf("malloc arg fail.\n");
+        return;
+    }
+    char *args[ARGS_NUM_6] = {funcName, commfd, bufLen, iops, times, sockMode};
+    if (CheckDataExchangeParam(ARGS_NUM_6, args, arg) != HLC_OK) {
+        FREE_PTR(arg);
+        return;
+    }
+    DoRecv(arg);
+    FREE_PTR(arg);
+}
+
+void *DoEpoll(void *arg)
+{
+    struct epoll_event events[MAX_FD];
+    while (1) {
+        int rdCnt = epoll_wait(g_epfd, events, MAX_FD, g_muxerTimeout);
+        if (rdCnt < 0) {
+            printf("epoll_wait failed, errno=%d.\n", errno);
+            break;
+        }
+        int rc = HLC_OK;
+        for (int i = 0; i < rdCnt; ++i) {
+            int fd = events[i].data.fd;
+            if (IsListenFd(fd)) {
+                rc = EpollListenFdProcess(fd);
+            } else {
+                printf("[Server] ready to recv, commFd=%d. Please enter the recv command.\n", fd);
+                atomic_store(&g_readlineType, EPOLL_READ);   // 改变状态，交由主线程处理
+                while (atomic_load(&g_readlineType) != MAIN_READ) {  // 等待处理完成
+                    sleep(1);
+                }
+            }
+            if (rc == HLC_ERR) {
+                printf("Commend failed.\n");
+                break;
+            }
+        }
+    }
+    printf("epoll wait quit.");
+    return NULL;
+}
+
+static int CheckSelectParams(int argc, char *argv[])
+{
+    int triggerIdx = 2;
+    int timeoutIdx = 3;
+    if (argc != ARGS_NUM_4) {
+        printf("Invalid arg num, the amount of parameters must be 3 in select mode.\n");
+        return HLC_ERR;
+    }
+    if (strcmp(argv[triggerIdx], "lt") != 0) {
+        printf("The trigger method for select mode must be \"lt\".\n");
+        return HLC_ERR;
+    }
+    char *endptr;
+    long value = strtol(argv[timeoutIdx], &endptr, 10);
+    if (endptr == argv[timeoutIdx] || *endptr != '\0' || value < -1 || value > INT32_MAX) {
+        printf("Invalid timeout value, must be greater than or equal to -1.\n");
+        return HLC_ERR;
+    }
+    g_muxerTrgMode = MUXER_TGR_LT;
+    g_muxerTimeout = (int)value;
+    g_muxerMode = MUXER_SELECT;
+    return HLC_OK;
+}
+
+static int CheckEpollParams(int argc, char *argv[])
+{
+    int triggerIdx = 2;
+    int timeoutIdx = 3;
+    if (argc != ARGS_NUM_4) {
+        printf("Invalid arg num, the amount of parameters must be 3 in epoll mode.\n");
+        return HLC_ERR;
+    }
+    if (strcmp(argv[triggerIdx], "lt") == 0) {
+        g_muxerTrgMode = MUXER_TGR_LT;
+    } else if (strcmp(argv[triggerIdx], "et") == 0) {
+        g_muxerTrgMode = MUXER_TGR_ET;
+    } else {
+        printf("The trigger method for epoll mode must be \"lt\" or \"et\".\n");
+        return HLC_ERR;
+    }
+    char *endptr;
+    long value = strtol(argv[timeoutIdx], &endptr, 10);
+    if (endptr == argv[timeoutIdx] || *endptr != '\0' || value < -1 || value > INT32_MAX) {
+        printf("Invalid timeout value, must be greater than or equal to -1.\n");
+        return HLC_ERR;
+    }
+    g_muxerTimeout = (int)value;
+    g_muxerMode = MUXER_EPOLL;
+    return HLC_OK;
 }
 
 void ExecuteSetMode(int argc, char *argv[])
 {
-    UNREFERENCE_PARAM(argc);
-    UNREFERENCE_PARAM(argv);
-    printf("Unsupported operation!\n");
+    if (argc < ARGS_NUM_2) {
+        printf("Invalid arg num.\n");
+        return;
+    }
+
+    if (g_muxerMode != MUXER_NONE) {
+        printf("Not support switching muxer mode.\n");
+        return;
+    }
+
+    if (strcmp(argv[1], "none") == 0) {
+        printf("SetMode success. Muxer mode=%s.\n", argv[1]);
+        return;
+    } else if (strcmp(argv[1], "select") == 0) {
+        if (CheckSelectParams(argc, argv) != HLC_OK) {
+            return;
+        }
+    } else if (strcmp(argv[1], "epoll") == 0) {
+        if (CheckEpollParams(argc, argv) != HLC_OK) {
+            return;
+        }
+    } else {
+        printf("The input muxer type is error, must be in [none/select/epoll].\n");
+        return;
+    }
+    switch (g_muxerMode) {
+        case MUXER_SELECT:
+            break;
+        case MUXER_EPOLL:
+            g_epfd = epoll_create(1);
+            if (g_epfd < 0) {
+                printf("Create epoll failed, errno=%d.\n", errno);
+                return;
+            }
+            pthread_t tid;
+            pthread_create(&tid, NULL, DoEpoll, NULL);
+            pthread_detach(tid);
+            break;
+        default:
+            printf("Error muxer mode, value=%d\n", g_muxerMode);
+            break;
+    }
+    char *trigger = argv[2];    // 2: io多路复用触发方式
+    if (g_muxerMode == MUXER_EPOLL) {
+        printf("SetMode success. Muxer mode=%s, epfd=%d, trigger=%s, timeout: %d.\n",
+            argv[1], g_epfd, trigger, g_muxerTimeout);
+    } else {
+        printf("SetMode success. Muxer mode=%s, trigger=%s, timeout: %d.\n", argv[1], trigger, g_muxerTimeout);
+    }
 }
 
 void ExecuteAccept(int argc, char *argv[])

@@ -204,10 +204,6 @@ TEST_F(EpollTest, TEST_EPOLL_CREATE_FAILED) {
     ASSERT_EQ(epoll_create(1), -1);
     stub.reset(malloc);
 
-    stub.set(pthread_mutex_init, ReturnError);
-    ASSERT_EQ(epoll_create(1), -1);
-    stub.reset(pthread_mutex_init);
-
     stub.set(EpollListInit, ReturnNullptr);
     ASSERT_EQ(epoll_create(1), -1);
     stub.reset(EpollListInit);
@@ -562,10 +558,7 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_COVER) {
     int rdCnt = 0;
     EpListNode epListNode = {.epItem = {0}, .prev = NULL, .next = NULL};
     EpList epList = {&epListNode, NULL};
-    eventPoll.waitList = &epList;
-    EpollEventProcess(&eventPoll, events, 0, &rdCnt);
 
-    rdCnt = 0;
     eventPoll.waitList = &epList;
     eventPoll.rdllist = &epList;
     EpollEventProcess(&eventPoll, events, 2, &rdCnt);
