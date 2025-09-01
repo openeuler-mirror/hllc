@@ -141,7 +141,7 @@ static UbrTrxFdMapData* GetUbrDataTrxByFd(int sockfd)
         printf("Invalid fd.\n");
         return NULL;
     }
-    
+
     if (g_ubrtrxFdMap[sockfd].valid == 1) {
         return &g_ubrtrxFdMap[sockfd];
     }
@@ -820,12 +820,13 @@ void EnterCli(char *title)
             if (ret != HLC_OK) {
                 break;
             }
-        } else if (atomic_load(&g_readlineType) == EPOLL_READ) {
+        } else if (atomic_load(&g_readlineType) == EPOLL_READ ||
+                   atomic_load(&g_readlineType) == SELECT_READ) {
             if (strlen(input) == 0) {
                 printf("Please enter the recv command.\n");
                 continue;
             }
-            EpollCommFdProcess(input);
+            MuxerCommFdProcess(input);
             atomic_store(&g_readlineType, MAIN_READ);
         }
         free(input);

@@ -612,7 +612,6 @@ HLC_INTERCEPT(int, select, (int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exs
             return HLC_ERR;
         }
     }
-    HLC_LOG_INFO("Hlc intercepts 'select' api successfully.");
 
     if (ValidateSelectArgs(maxfd, timeout) != HLC_OK) {
         return HLC_ERR;
@@ -620,7 +619,7 @@ HLC_INTERCEPT(int, select, (int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exs
     HLC_FD_SET hlcFdset = {0};
     SYS_SELECT_PARAMS selectArgs = {0};
     int readyFd = 0;
-    InitSelectArgs(maxfd, rdset, wrset, exset, timeout, &selectArgs);
+    InitSelectArgs(maxfd, rdset, wrset, exset, timeout, &selectArgs, &hlcFdset);
 
     // hlc select, 包括阻塞与非阻塞模式
     rc = HlcSelect(&selectArgs, &hlcFdset);

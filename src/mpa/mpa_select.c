@@ -109,10 +109,35 @@ static RETURN_CODE IsFdExcept(int fd)
     return HLC_ERR;
 }
 
-static void SelectEventProcess(SYS_SELECT_PARAMS *selectArgs, HLC_FD_SET *hlcFdset, int *readyFd)
+static void Setfd(int fd, fd_set *src, fd_set *dst)
 {
-    for (int fd = 0; fd < selectArgs->maxfd; fd++) {
-        if (selectArgs->rdset != NULL && FD_ISSET(fd, selectArgs->rdset)) {
+    if (src != NULL && FD_ISSET(fd, src)) {
+        FD_SET(fd, dst);
+    }
+}
+
+static void CopySysArgs(SYS_SELECT_PARAMS *sysSelectArgs, SYS_SELECT_PARAMS *hlcselectArgs)
+{
+    sysSelectArgs->maxfd = hlcselectArgs->maxfd;
+    FD_ZERO(sysSelectArgs->rdset);
+    FD_ZERO(sysSelectArgs->wrset);
+    FD_ZERO(sysSelectArgs->exset);
+    for (int fd = 0; fd < hlcselectArgs->maxfd; fd++) {
+        if (LookupSocketByFd(fd) != NULL) {
+            continue;
+        }
+        Setfd(fd, hlcselectArgs->rdset, sysSelectArgs->rdset);
+        Setfd(fd, hlcselectArgs->wrset, sysSelectArgs->wrset);
+        Setfd(fd, hlcselectArgs->exset, sysSelectArgs->exset);
+    }
+}
+
+static void SelectEventProcess(SYS_SELECT_PARAMS *sysSelectArgs, SYS_SELECT_PARAMS *hlcselectArgs,
+                               HLC_FD_SET *hlcFdset, int *readyFd)
+{
+    CopySysArgs(sysSelectArgs, hlcselectArgs);
+    for (int fd = 0; fd < hlcselectArgs->maxfd; fd++) {
+        if (hlcselectArgs->rdset != NULL && FD_ISSET(fd, hlcselectArgs->rdset)) {
             if (IsFdReadable(fd) == HLC_OK) {
                 FD_SET(fd, &hlcFdset->rdset);
                 (*readyFd)++;
@@ -120,7 +145,7 @@ static void SelectEventProcess(SYS_SELECT_PARAMS *selectArgs, HLC_FD_SET *hlcFds
                 FD_CLR(fd, &hlcFdset->rdset);
             }
         }
-        if (selectArgs->wrset != NULL && FD_ISSET(fd, selectArgs->wrset)) {
+        if (hlcselectArgs->wrset != NULL && FD_ISSET(fd, hlcselectArgs->wrset)) {
             if (IsFdWriteable(fd) == HLC_OK) {
                 FD_SET(fd, &hlcFdset->wrset);
                 (*readyFd)++;
@@ -128,7 +153,7 @@ static void SelectEventProcess(SYS_SELECT_PARAMS *selectArgs, HLC_FD_SET *hlcFds
                 FD_CLR(fd, &hlcFdset->wrset);
             }
         }
-        if (selectArgs->exset != NULL && FD_ISSET(fd, selectArgs->exset)) {
+        if (hlcselectArgs->exset != NULL && FD_ISSET(fd, hlcselectArgs->exset)) {
             if (IsFdExcept(fd) == HLC_OK) {
                 FD_SET(fd, &hlcFdset->exset);
                 (*readyFd)++;
@@ -138,8 +163,12 @@ static void SelectEventProcess(SYS_SELECT_PARAMS *selectArgs, HLC_FD_SET *hlcFds
         }
     }
 
-    int rc = sys_select(selectArgs->maxfd, selectArgs->rdset, selectArgs->wrset,
-                        selectArgs->exset, selectArgs->timeout);
+    struct timeval timeout;
+    timeout.tv_sec = 0;
+    timeout.tv_usec = 0;
+
+    int rc = sys_select(sysSelectArgs->maxfd, sysSelectArgs->rdset, sysSelectArgs->wrset,
+                        sysSelectArgs->exset, &timeout);
     if (rc < 0) {
         HLC_LOG_ERROR("Epoll wait system call failed. errno=%d", rc);
         *readyFd = rc;
@@ -149,34 +178,65 @@ static void SelectEventProcess(SYS_SELECT_PARAMS *selectArgs, HLC_FD_SET *hlcFds
     *readyFd += rc;
 }
 
-static void MergeFdSets(SYS_SELECT_PARAMS *selectArgs, HLC_FD_SET *hlcFdset)
+static void ClearArgs(SYS_SELECT_PARAMS *selectArgs)
+{
+    if (selectArgs->rdset != NULL) {
+        FD_ZERO(selectArgs->rdset);
+    }
+    if (selectArgs->wrset != NULL) {
+        FD_ZERO(selectArgs->wrset);
+    }
+    if (selectArgs->exset != NULL) {
+        FD_ZERO(selectArgs->exset);
+    }
+}
+
+static void MergeFdSets(SYS_SELECT_PARAMS *sysSelectArgs, SYS_SELECT_PARAMS *hlcselectArgs, HLC_FD_SET *hlcFdset)
 {
     if (hlcFdset == NULL) {
         return;
     }
+    ClearArgs(hlcselectArgs);
 
-    for (int fd = 0; fd < selectArgs->maxfd; fd++) {
-        if (selectArgs->rdset != NULL && FD_ISSET(fd, &hlcFdset->rdset)) {
-            FD_SET(fd, selectArgs->rdset);
-        }
+    for (int fd = 0; fd < hlcselectArgs->maxfd; fd++) {
+        Setfd(fd, &hlcFdset->rdset, hlcselectArgs->rdset);
+        Setfd(fd, &hlcFdset->wrset, hlcselectArgs->wrset);
+        Setfd(fd, &hlcFdset->exset, hlcselectArgs->exset);
 
-        if (selectArgs->wrset != NULL && FD_ISSET(fd, &hlcFdset->wrset)) {
-            FD_SET(fd, selectArgs->wrset);
-        }
-
-        if (selectArgs->exset != NULL && FD_ISSET(fd, &hlcFdset->exset)) {
-            FD_SET(fd, selectArgs->exset);
-        }
+        Setfd(fd, sysSelectArgs->rdset, hlcselectArgs->rdset);
+        Setfd(fd, sysSelectArgs->wrset, hlcselectArgs->wrset);
+        Setfd(fd, sysSelectArgs->exset, hlcselectArgs->exset);
     }
 }
 
-int HlcSelect(SYS_SELECT_PARAMS *selectArgs, HLC_FD_SET *hlcFdset)
+int HlcSelect(SYS_SELECT_PARAMS *hlcselectArgs, HLC_FD_SET *hlcFdset)
 {
+    // 复制一份参数供sys_select调用
     int readyFd = 0;
-    if (selectArgs->timeout == NULL) {
+    SYS_SELECT_PARAMS sysSelectArgs = {0};
+    sysSelectArgs.rdset = (fd_set *)malloc(sizeof(fd_set));
+    if (sysSelectArgs.rdset == NULL) {
+        printf("Memory allocation for rdset failed\n");
+        return HLC_ERR;
+    }
+    sysSelectArgs.wrset = (fd_set *)malloc(sizeof(fd_set));
+    if (sysSelectArgs.wrset == NULL) {
+        printf("Memory allocation for wrset failed\n");
+        FREE_PTR(sysSelectArgs.rdset); // 释放已分配的内存
+        return HLC_ERR;
+    }
+    sysSelectArgs.exset = (fd_set *)malloc(sizeof(fd_set));
+    if (sysSelectArgs.exset == NULL) {
+        printf("Memory allocation for exset failed\n");
+        FREE_PTR(sysSelectArgs.rdset); // 释放已分配的内存
+        FREE_PTR(sysSelectArgs.wrset); // 释放已分配的内存
+        return HLC_ERR;
+    }
+
+    if (hlcselectArgs->timeout == NULL) {
         // 阻塞模式
         while (readyFd == 0) {
-            SelectEventProcess(selectArgs, hlcFdset, &readyFd);
+            SelectEventProcess(&sysSelectArgs, hlcselectArgs, hlcFdset, &readyFd);
             if (readyFd != 0) {
                 break;
             }
@@ -184,15 +244,18 @@ int HlcSelect(SYS_SELECT_PARAMS *selectArgs, HLC_FD_SET *hlcFdset)
         }
     } else {
         // 非阻塞模式
-        uint64_t timeoutStamp = GetCurNanoSeconds() + (uint64_t)(selectArgs->timeout->tv_sec * SEC_TO_NSEC +
-                                selectArgs->timeout->tv_usec * USEC_TO_NSEC);
+        uint64_t timeoutStamp = GetCurNanoSeconds() + (uint64_t)(hlcselectArgs->timeout->tv_sec * SEC_TO_NSEC +
+                                hlcselectArgs->timeout->tv_usec * USEC_TO_NSEC);
         do {
-            SelectEventProcess(selectArgs, hlcFdset, &readyFd);
+            SelectEventProcess(&sysSelectArgs, hlcselectArgs, hlcFdset, &readyFd);
         } while (readyFd == 0 && timeoutStamp > GetCurNanoSeconds());
     }
 
-    MergeFdSets(selectArgs, hlcFdset);
+    MergeFdSets(&sysSelectArgs, hlcselectArgs, hlcFdset);
 
+    FREE_PTR(sysSelectArgs.rdset);
+    FREE_PTR(sysSelectArgs.wrset);
+    FREE_PTR(sysSelectArgs.exset);
     return readyFd;
 }
 
@@ -217,11 +280,14 @@ RETURN_CODE ValidateSelectArgs(int maxfd, struct timeval *timeout)
 }
 
 void InitSelectArgs(int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exset, struct timeval *timeout,
-                    SYS_SELECT_PARAMS *selectArgs)
+                    SYS_SELECT_PARAMS *hlcselectArgs, HLC_FD_SET *hlcFdset)
 {
-    selectArgs->maxfd = maxfd;
-    selectArgs->rdset = rdset;
-    selectArgs->wrset = wrset;
-    selectArgs->exset = exset;
-    selectArgs->timeout = timeout;
+    FD_ZERO(&hlcFdset->rdset);
+    FD_ZERO(&hlcFdset->wrset);
+    FD_ZERO(&hlcFdset->exset);
+    hlcselectArgs->maxfd = maxfd;
+    hlcselectArgs->rdset = rdset;
+    hlcselectArgs->wrset = wrset;
+    hlcselectArgs->exset = exset;
+    hlcselectArgs->timeout = timeout;
 }
