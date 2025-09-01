@@ -43,6 +43,9 @@ extern "C" {
 #define LOCK_FILE_NAME_SUFFIX "link.lock"
 #define LOCK_FILE_PATH_LEN 128
 
+extern RETURN_CODE(*g_BeforeTcpClose)(int);
+extern RETURN_CODE(*g_AfterTcpClose)(int);
+
 typedef enum {
     UBR_STATE_NONE,
     UBR_STATE_CONNECTED,

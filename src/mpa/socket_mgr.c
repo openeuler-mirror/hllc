@@ -11,10 +11,14 @@
 #include "hlc_config.h"
 #include "log.h"
 #include "mpa_epoll.h"
+#include "tcp_mgr.h"
+#include "ubr_trx.h"
 #include "socket_mgr.h"
 
 SocketMgr g_socketMgr = {NULL, 0};
 PortMap g_portMap = {NULL, 0};
+RETURN_CODE(*g_BeforeTcpClose)(int) = NULL;
+RETURN_CODE(*g_AfterTcpClose)(int) = NULL;
 
 RETURN_CODE SocketMgrInit(void)
 {
@@ -58,6 +62,8 @@ RETURN_CODE SocketMgrInit(void)
         return HLC_ERR;
     }
 
+    g_BeforeTcpClose = BeforeTcpSocketClose;
+    g_AfterTcpClose = AfterTcpSocketClose;
     HLC_LOG_INFO("SocketMgr: init portMap success.");
 
     return HLC_OK;

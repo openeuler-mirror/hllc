@@ -24,6 +24,9 @@ ssize_t TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags);
 RETURN_CODE TcpSetsockopt(TcpSocket *sock, int level, int optname, const void *optval, socklen_t *optlen);
 RETURN_CODE TcpGetsockopt(TcpSocket *sock, int level, int optname, void *optval, socklen_t *optlen);
 RETURN_CODE TcpSocketClose(TcpSocket *tcpSock);
+RETURN_CODE BeforeTcpSocketClose(int fd);
+RETURN_CODE AfterTcpSocketClose(int fd);
+
 #ifdef __cplusplus
 }
 #endif

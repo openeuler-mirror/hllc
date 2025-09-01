@@ -436,12 +436,33 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
     return TcpSocketPthreadCreate(tcpSock, addr, addrLen);
 }
 
+RETURN_CODE BeforeTcpSocketClose(int fd)
+{
+    if (g_socketMgr.table[fd] == NULL) {
+        return HLC_ERR;
+    }
+    g_socketMgr.table[fd]->status = SOCKET_STATUS_CLOSING;
+    return HLC_OK;
+}
+
+RETURN_CODE AfterTcpSocketClose(int fd)
+{
+    if (g_socketMgr.table[fd] == NULL) {
+        HLC_LOG_ERROR("The peer TcpComSocket has been released, fd=%d", fd);
+        return HLC_ERR;
+    }
+    g_socketMgr.table[fd]->status = SOCKET_STATUS_CLOSED;
+    return HLC_OK;
+}
+
 static RETURN_CODE TcpListenSocketClose(TcpListenSocket *tcpListenSock)
 {
     tcpListenSock->sock.sock.status = SOCKET_STATUS_CLOSING;
     if (tcpListenSock->listener != NULL) {
         if (UbrListenerDestroy(tcpListenSock->listener) != HLC_OK) {
             HLC_LOG_ERROR("Failed to destroy listener (fd=%d)", tcpListenSock->sock.sock.fd);
+            tcpListenSock->sock.sock.status = SOCKET_STATUS_CLOSED;
+            FREE_PTR(tcpListenSock);
             return HLC_ERR;
         }
         tcpListenSock->listener = NULL;
@@ -453,6 +474,12 @@ static RETURN_CODE TcpListenSocketClose(TcpListenSocket *tcpListenSock)
 
 static RETURN_CODE TcpComSocketClose(TcpComSocket *tcpComSock)
 {
+    if (tcpComSock->sock.sock.status == SOCKET_STATUS_CLOSING ||
+        tcpComSock->sock.sock.status == SOCKET_STATUS_CLOSED) {
+        HLC_LOG_INFO("Socket already closing or closed (fd=%d, status=%d).",
+            tcpComSock->sock.sock.fd, tcpComSock->sock.sock.status);
+        return HLC_OK;
+    }
     tcpComSock->sock.sock.status = SOCKET_STATUS_CLOSING;
     if (tcpComSock->trx != NULL) {
         if (UbrTrxClose(tcpComSock->trx) != HLC_OK) {
@@ -468,11 +495,6 @@ static RETURN_CODE TcpComSocketClose(TcpComSocket *tcpComSock)
     return HLC_OK;
 }
 
-static inline int IsFdValid(int fd)
-{
-    return fcntl(fd, F_GETFD) != -1 || errno != EBADF;
-}
-
 // 断链
 RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
 {
@@ -481,7 +503,7 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
         return HLC_ERR;
     }
     int fd = tcpSock->sock.fd;
-    if (tcpSock->sock.status >= SOCKET_STATUS_BIND && tcpSock->sock.status < SOCKET_STATUS_CLOSED) {
+    if (tcpSock->sock.status >= SOCKET_STATUS_BIND) {
         uint32_t port = ntohs(((struct sockaddr_in *)(&tcpSock->sock.localAddr))->sin_port) - g_hlcConfig->hlcMinPort;
         if (port < (uint32_t)g_portMap.capacity) {
             g_portMap.map[port] = 0;
@@ -515,9 +537,7 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
         }
     }
     g_socketMgr.table[fd] = NULL;
-    if (IsFdValid(fd)) {
-        sys_close(fd);
-    }
+    sys_close(fd);
     return ret;
 }
 

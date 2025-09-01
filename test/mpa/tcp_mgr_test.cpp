@@ -454,3 +454,41 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST_TCP_CLOSE) {
     FREE_PTR(tcpSock);
     FREE_PTR(sock);
 }
+
+TEST_F(TcpMgrTest, TCP_MGR_TEST_TCP_CLOSE_CALLBACK) {
+    Socket *sock = NULL;
+    EXPECT_EQ(TcpSocketCreate(&sock, 15, AF_INET, SOCK_NONBLOCK), HLC_OK);   //创建socket
+    EXPECT_EQ(sock->status, SOCKET_STATUS_CREATED);
+    EXPECT_EQ(sock->sflag, SOCK_NONBLOCK);
+    EXPECT_EQ(sock->fd, 15);
+    EXPECT_EQ(sock->domain, AF_INET);
+    EXPECT_EQ(sock->type, SOCKET_TYPE_TCP);
+    
+    struct sockaddr_in server_addr;
+    memset_s(&server_addr, sizeof(server_addr), 0, sizeof(server_addr));
+    server_addr.sin_family = AF_INET; // IPv4
+    server_addr.sin_port = htons(51022); // 端口号 51022
+    server_addr.sin_addr.s_addr = inet_addr("127.0.0.1"); // IP地址
+    bind(15, (struct sockaddr*)&server_addr, sizeof(server_addr));
+
+    TcpSocket *tcpSock = (TcpSocket *)calloc(1, sizeof(TcpSocket));
+    tcpSock->sock = *sock;
+    TcpComSocket *tcpComSock = (TcpComSocket *)calloc(1, sizeof(TcpComSocket));
+    tcpComSock->sock = *tcpSock;
+    tcpComSock->trx = NULL;
+
+    g_socketMgr.table[15] = NULL;
+    EXPECT_EQ(BeforeTcpSocketClose(15), HLC_ERR);
+    g_socketMgr.table[15] = sock;
+    EXPECT_EQ(BeforeTcpSocketClose(15), HLC_OK);
+
+    g_socketMgr.table[15] = NULL;
+    EXPECT_EQ(BeforeTcpSocketClose(15), HLC_ERR);
+    g_socketMgr.table[15] = sock;
+    EXPECT_EQ(BeforeTcpSocketClose(15), HLC_OK);
+
+    g_socketMgr.table[15] = NULL;
+    FREE_PTR(sock);
+    FREE_PTR(tcpSock);
+    FREE_PTR(tcpComSock);
+}
