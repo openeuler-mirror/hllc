@@ -641,26 +641,35 @@ void *UbrTrxCloseCallback(void *args)
         return NULL;
     }
 
-    DeleteTimer((uint32_t)trx->timerFd);
-    localRxEventQ->flag = UBR_STATE_CLOSED;   // 本端停止recv，但是还可以发送
-    if (UNLIKELY(g_hlcConfig == NULL)) {
-        HLC_LOG_ERROR("Trx close callback failed, hlc config is null.");
-        return NULL;
+    int fd = (int)trx->localShm.fd;
+    if (g_BeforeTcpClose != NULL) {
+        g_BeforeTcpClose(fd);
     }
-    struct timespec startTime;
-    if (UNLIKELY(clock_gettime(CLOCK_MONOTONIC, &startTime) == -1)) {
-        HLC_LOG_ERROR("Get start time failed.errno=%d", errno);
-        return NULL;
-    }
+    do {
+        DeleteTimer((uint32_t)trx->timerFd);
+        localRxEventQ->flag = UBR_STATE_CLOSED;   // 本端停止recv，但是还可以发送
+        if (UNLIKELY(g_hlcConfig == NULL)) {
+            HLC_LOG_ERROR("Trx close callback failed, hlc config is null.");
+            return NULL;
+        }
+        struct timespec startTime;
+        if (UNLIKELY(clock_gettime(CLOCK_MONOTONIC, &startTime) == -1)) {
+            HLC_LOG_ERROR("Get start time failed.errno=%d", errno);
+            break;
+        }
 
-    localTxEventQ->flag = UBR_STATE_CLOSED;  // 本端要关闭了，停止send，但是可以继续接收
-    UbrEventQMsg* remoteTxEventQ = (UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr;
-    if (remoteTxEventQ == NULL) {
-        HLC_LOG_ERROR("remoteTxEventQ is NULL.");
-        return NULL;
+        localTxEventQ->flag = UBR_STATE_CLOSED;  // 本端要关闭了，停止send，但是可以继续接收
+        UbrEventQMsg* remoteTxEventQ = (UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr;
+        if (remoteTxEventQ == NULL) {
+            HLC_LOG_ERROR("remoteTxEventQ is NULL.");
+            break;
+        }
+        remoteTxEventQ->flag = UBR_STATE_CLOSED;  // 告诉对端，本端不发了
+        ClearTrxResource(trx, startTime);
+    } while (0);
+    if (g_AfterTcpClose != NULL) {
+        g_AfterTcpClose(fd);
     }
-    remoteTxEventQ->flag = UBR_STATE_CLOSED;  // 告诉对端，本端不发了
-    ClearTrxResource(trx, startTime);
     return NULL;
 }
 
