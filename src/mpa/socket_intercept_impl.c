@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <netinet/in.h>
 #include <sys/epoll.h>
+#include <stdbool.h>
 #include "common.h"
 #include "log.h"
 #include "hlc_startup.h"
@@ -33,6 +34,8 @@
 // 定义别名
 #define HLC_MK_DECL(ret, fn, args) strong_alias(hlc_##fn, fn)
 #include "declare_syscall.h.tmpl"
+
+#define WAIT_UNLOCK_TIME_US 10
 
 int g_supportedDomain = AF_INET; // 当前仅考虑ipv4, 且不考虑AF_LOCAL
 int g_supportedType[] = {SOCK_STREAM, SOCK_DGRAM}; // SOCK_NONBLOCK
@@ -463,7 +466,11 @@ HLC_INTERCEPT(int, close, (int fd))
     Socket *socket = g_socketMgr.table[fd];
     if (socket->type == SOCKET_TYPE_EPOLL) {
         EpollSocket *epSocket = (EpollSocket*)g_socketMgr.table[fd];
-        EpollMtxDestroy(&epSocket->ep.mtx);
+        // 2. 等待所有尝试获取锁的操作退出
+        ATOMIC_STORE(epSocket->ep.quit, true);
+        while (ATOMIC_LOAD(epSocket->ep.cnt) > 0) {
+            usleep(WAIT_UNLOCK_TIME_US);
+        }
         g_socketMgr.table[fd] = NULL;
         EpollListDestroy(epSocket->ep.rdllist);
         EpollListDestroy(epSocket->ep.waitList);
@@ -539,13 +546,14 @@ HLC_INTERCEPT(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *eve
         return HLC_ERR;
     }
     EpollSocket *epSocket = (EpollSocket *)socket;
-    if (UNLIKELY(EpollMtxLock(&epSocket->ep.mtx) != HLC_OK)) {
-        HLC_LOG_ERROR("Epoll ctl acquire lock failed. epfd=%d.");
+    if (UNLIKELY(ATOMIC_LOAD(epSocket->ep.quit))) {
+        HLC_LOG_ERROR("Epoll ctl must be quit. epfd=%d.", epfd);
         errno = EBADF;
         return HLC_ERR;
     }
+    ATOMIC_ADD(epSocket->ep.cnt, 1);
     int rc = EpollCtl(epfd, op, fd, event);
-    EpollMtxUnLock(&epSocket->ep.mtx);
+    ATOMIC_SUB(epSocket->ep.cnt, 1);
     return rc;
 }
 
@@ -583,13 +591,14 @@ HLC_INTERCEPT(int, epoll_wait, (int epfd, struct epoll_event *events, int maxeve
         return HLC_ERR;
     }
     EpollSocket *epSocket = (EpollSocket *)socket;
-    if (UNLIKELY(EpollMtxLock(&epSocket->ep.mtx) != HLC_OK)) {
-        HLC_LOG_ERROR("Epoll wait acquire lock failed. epfd=%d.");
+    if (UNLIKELY(ATOMIC_LOAD(epSocket->ep.quit))) {
+        HLC_LOG_ERROR("Epoll wait must be quit. epfd=%d.", epfd);
         errno = EBADF;
         return HLC_ERR;
     }
+    ATOMIC_ADD(epSocket->ep.cnt, 1);
     int rc = EpollWait(epfd, events, maxevents, timeout);
-    EpollMtxUnLock(&epSocket->ep.mtx);
+    ATOMIC_SUB(epSocket->ep.cnt, 1);
     return rc;
 }
 

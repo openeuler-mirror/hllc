@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <pthread.h>
 #include <errno.h>
+#include <stdbool.h>
 #include "thread_lock.h"
 #include "sock_unix.h"
 #include "hlc_config.h"
@@ -17,7 +18,6 @@
 #include "mpa_epoll.h"
 
 #define MSEC_TO_NSEC 1000000
-#define WAIT_UNLOCK_TIME_US 10
 
 int EpollCreate(int epfd)
 {
@@ -41,16 +41,8 @@ int EpollCreate(int epfd)
         errno = ENOMEM;
         return HLC_ERR;
     }
-    int rc = EpollMtxInit(&epSocket->ep.mtx);
-    if (UNLIKELY(rc != HLC_OK)) {
-        HLC_LOG_ERROR("Init mutex failed, epoll fd=%d.", epfd);
-        EpollListDestroy(epSocket->ep.waitList);
-        epSocket->ep.waitList = NULL;
-        EpollListDestroy(epSocket->ep.rdllist);
-        epSocket->ep.rdllist = NULL;
-        FREE_PTR(epSocket);
-        return HLC_ERR;
-    }
+    ATOMIC_INIT(epSocket->ep.cnt, 0);
+    ATOMIC_INIT(epSocket->ep.quit, false);
     g_socketMgr.table[epfd] = (Socket *)epSocket;
     return HLC_OK;
 }
@@ -150,6 +142,10 @@ STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, 
         int fd = curNode->epItem.fd;
         Socket *socket = g_socketMgr.table[fd];
         if (socket == NULL) {
+            HLC_LOG_ERROR("Invalid fd in epoll wait list, epfd=%d, fd=%d.", eventPoll->epfd, fd);
+            EpListNode *delNode = curNode;
+            curNode = curNode->next;
+            EpollListRemove(eventPoll->waitList, delNode->epItem.fd);
             continue;
         }
         if (curNode->epItem.event.events & EPOLLIN) {
@@ -193,6 +189,10 @@ int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout)
     int rdCnt = 0;
     if (timeout == -1) {  // 阻塞模式epoll_wait
         while (rdCnt == 0) {
+            if (UNLIKELY(ATOMIC_LOAD(epSocket->ep.quit))) {
+                HLC_LOG_ERROR("Epoll wait must be quit. epfd=%d.", epfd);
+                return HLC_ERR;
+            }
             EpollEventProcess(eventPoll, events, maxevents, &rdCnt);
             if (rdCnt != 0) {
                 break;
@@ -202,53 +202,14 @@ int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout)
     } else {  // 非阻塞模式epoll_wait
         uint64_t timeoutStamp = GetCurNanoSeconds() + (uint64_t)timeout * MSEC_TO_NSEC;
         do {
+            if (UNLIKELY(ATOMIC_LOAD(epSocket->ep.quit))) {
+                HLC_LOG_ERROR("Epoll wait must be quit. epfd=%d.", epfd);
+                return HLC_ERR;
+            }
             EpollEventProcess(eventPoll, events, maxevents, &rdCnt);
         } while (rdCnt == 0 && timeoutStamp > GetCurNanoSeconds());
     }
     return rdCnt;
-}
-
-RETURN_CODE EpollMtxInit(EpollMtx *epMtx)
-{
-    if (UNLIKELY(pthread_mutex_init(&epMtx->mtx, NULL) != 0)) {
-        HLC_LOG_ERROR("Epoll mutex init failed.");
-        return HLC_ERR;
-    }
-    epMtx->quit = 0;
-    ATOMIC_INIT(epMtx->cnt, 0);
-    return HLC_OK;
-}
-
-void EpollMtxDestroy(EpollMtx *epMtx)
-{
-    // 1. 置位 quit=1
-    pthread_mutex_lock(&epMtx->mtx);
-    epMtx->quit = 1;
-    pthread_mutex_unlock(&epMtx->mtx);
-    // 2. 等待所有尝试获取锁的操作退出
-    while (ATOMIC_LOAD(epMtx->cnt) > 0) {
-        usleep(WAIT_UNLOCK_TIME_US);
-    }
-    // 3. 现在保证没人再等待这把锁
-    pthread_mutex_destroy(&epMtx->mtx);
-}
-
-int EpollMtxLock(EpollMtx *epMtx)
-{
-    ATOMIC_ADD(epMtx->cnt, 1);
-    pthread_mutex_lock(&epMtx->mtx);
-    if (epMtx->quit) {                       // 主线程要求退出
-        pthread_mutex_unlock(&epMtx->mtx);
-        ATOMIC_SUB(epMtx->cnt, 1);
-        return HLC_ERR;                      // 通知调用者退出
-    }
-    return HLC_OK;
-}
-
-void EpollMtxUnLock(EpollMtx *epMtx)
-{
-    pthread_mutex_unlock(&epMtx->mtx);
-    ATOMIC_SUB(epMtx->cnt, 1);
 }
 
 EpList *EpollListInit(void)
@@ -258,10 +219,16 @@ EpList *EpollListInit(void)
         HLC_LOG_ERROR("Init epoll list allocate memoty failed.");
         return NULL;
     }
+    if (UNLIKELY(pthread_spin_init(&epList->spinLock, PTHREAD_PROCESS_PRIVATE) != 0)) {
+        HLC_LOG_ERROR("Epoll list spin lock init failed.");
+        FREE_PTR(epList);
+        return NULL;
+    }
     epList->head = (EpListNode *)malloc(sizeof(EpListNode));
     epList->tail = (EpListNode *)malloc(sizeof(EpListNode));
     if (UNLIKELY(epList->head == NULL || epList->tail == NULL)) {
         HLC_LOG_ERROR("Init epoll list allocate memoty failed.");
+        pthread_spin_destroy(&epList->spinLock);
         FREE_PTR(epList->head);
         FREE_PTR(epList->tail);
         FREE_PTR(epList);
@@ -287,6 +254,7 @@ void EpollListDestroy(EpList *epList)
         FREE_PTR(curNode);
         curNode = next;
     }
+    pthread_spin_destroy(&epList->spinLock);
     FREE_PTR(epList->head);
     FREE_PTR(epList->tail);
     FREE_PTR(epList);
@@ -304,6 +272,7 @@ RETURN_CODE EpollListInsert(EpList *epList, EpItem epItem)
         errno = ENOMEM;
         return HLC_ERR;
     }
+    SPIN_LOCK_GUARD(epList->spinLock);
     newNode->epItem = epItem;
     newNode->prev = epList->tail->prev;
     newNode->next = epList->tail;
@@ -318,6 +287,7 @@ RETURN_CODE EpollListRemove(EpList *epList, int fd)
         HLC_LOG_ERROR("Epoll list is null.");
         return HLC_ERR;
     }
+    SPIN_LOCK_GUARD(epList->spinLock);
     EpListNode *curNode = epList->head->next;
     while (curNode != epList->tail) {
         if (curNode->epItem.fd != fd) {
@@ -339,6 +309,7 @@ RETURN_CODE EpollListReplace(EpList *epList, EpItem epItem)
         HLC_LOG_ERROR("Epoll list is null.");
         return HLC_ERR;
     }
+    SPIN_LOCK_GUARD(epList->spinLock);
     EpListNode *curNode = epList->head->next;
     while (curNode != epList->tail) {
         if (curNode->epItem.fd != epItem.fd) {
@@ -358,6 +329,7 @@ void EpollListModify(EpList *epList, int fd, uint32_t epEvent)
         HLC_LOG_ERROR("Epoll list is null.");
         return;
     }
+    SPIN_LOCK_GUARD(epList->spinLock);
     EpListNode *curNode = epList->head->next;
     while (curNode != epList->tail) {
         if (curNode->epItem.fd != fd) {
@@ -375,6 +347,7 @@ RETURN_CODE IsExistInEpollList(EpList *epList, int fd)
         HLC_LOG_ERROR("Epoll list is null.");
         return HLC_ERR;
     }
+    SPIN_LOCK_GUARD(epList->spinLock);
     EpListNode *curNode = epList->head->next;
     while (curNode != epList->tail) {
         if (curNode->epItem.fd == fd) {

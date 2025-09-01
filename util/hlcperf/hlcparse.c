@@ -20,10 +20,6 @@
 #include "latency_mgr.h"
 #include "statistics.h"
 
-#define MAX_FD 1024
-
-#define MAX_ARGS 10
-
 typedef struct {
     int valid;
     int type; // 0:UbrTrx 1:UbrListener
@@ -35,6 +31,7 @@ static UbrTrxFdMapData g_ubrtrxFdMap[MAX_FD];
 static uint32_t g_listenInitFd = 100;
 static uint32_t g_connectInitFd = 120;
 static uint32_t g_acceptInitFd = 140;
+atomic_int g_readlineType;
 
 void ExcuteConnect(int argc, char *argv[]);
 void ExcuteListen(int argc, char *argv[]);
@@ -71,12 +68,13 @@ int CheckIpport(char *name, char *ip, uint16_t *port, int isCheckUbr)
 {
     char ipPort[MIN_IP_PORT_LENGTH];
     if (strncpy_s(ipPort, MIN_IP_PORT_LENGTH, name, strlen(name)) != HLC_OK) {
-        HLC_LOG_ERROR("Error copying ipMask.");
+        printf("Error copying ipMask.\n");
         return HLC_ERR;
     }
     char *ipStr = strtok(ipPort, ":");
     char *portStr = strtok(NULL, ":");
     if (IsIpv4Str(ipStr) != HLC_OK) {
+        printf("Invalid ip address. ipStr=%s\n", ipStr);
         return HLC_ERR;
     }
 
@@ -756,7 +754,7 @@ void ExcuteHelp(int argc, char *argv[])
 
 int ParseInput(char *input)
 {
-    if (input == NULL) {
+    if (input == NULL || strlen(input) == 0) {
         return HLC_OK;
     }
     // 移除行尾换行符
@@ -815,12 +813,20 @@ void EnterCli(char *title)
             printf("hlcperf exit.\n");
             break;
         }
-        if (strlen(input) > 0) {
-            add_history(input);
+
+        add_history(input);
+        if (atomic_load(&g_readlineType) == MAIN_READ) {
             int ret = ParseInput(input);
             if (ret != HLC_OK) {
                 break;
             }
+        } else if (atomic_load(&g_readlineType) == EPOLL_READ) {
+            if (strlen(input) == 0) {
+                printf("Please enter the recv command.\n");
+                continue;
+            }
+            EpollCommFdProcess(input);
+            atomic_store(&g_readlineType, MAIN_READ);
         }
         free(input);
     }
@@ -838,6 +844,7 @@ int ParseArgument(int argc, char *argv[])
     if (argc != ARGS_NUM_2) {
         return HLC_ERR;
     }
+    atomic_init(&g_readlineType, 0);
     if (!strcmp(argv[1], "ubr")) {
         AttachUbrCommand(&g_commands);
         EnterCli("ubr>");
