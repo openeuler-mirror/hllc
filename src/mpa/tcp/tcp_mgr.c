@@ -3,6 +3,7 @@
 */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <stdint.h>
@@ -148,8 +149,6 @@ static int AllocateSocketFd(void)
             "(errno=%d %s)", errno, strerror(errno));
         return -1;
     }
-    
-    InitFdStats(fd);
     if ((unsigned int)fd >= g_socketMgr.capacity) {
         HLC_LOG_ERROR("FD %d exceeds socket manager capacity %u (max allowed %u), closing...",
             fd,
@@ -159,12 +158,67 @@ static int AllocateSocketFd(void)
         errno = EMFILE;
         return -1;
     }
+    InitFdStats(fd);
     return fd;
 }
 
-int TcpListenSocketAccept(TcpSocket *tcpSock, struct sockaddr *addr)
+static RETURN_CODE ParseIpAndPortFromShmName(char ip[INET_ADDRSTRLEN], uint16_t *port, char *shmName)
 {
-    TcpListenSocket *tcpListenSock = GET_TCP_LISTEN_SOCKET(&(tcpSock->sock));
+    // 需要确保指针非空！！！
+    char *colon = strchr(shmName, ':');
+    if (colon == NULL) {
+        HLC_LOG_ERROR("Invalid shmName format.");
+        return HLC_ERR;
+    }
+
+    size_t ipLen = (size_t)(colon - shmName);
+    int ret = strncpy_s(ip, INET_ADDRSTRLEN - 1, shmName, ipLen);
+    if (ret != 0) {
+        HLC_LOG_ERROR("Parse ip addr string fail, ret=%d.", ret);
+        return HLC_ERR;
+    }
+    ip[INET_ADDRSTRLEN - 1] = '\0';
+
+    uint16_t portInner = (uint16_t)strtol(colon + 1, NULL, 10);
+    if (portInner == 0 && errno == ERANGE) {
+        HLC_LOG_ERROR("Parse port string fail, port number is overflow.");
+        return HLC_ERR;
+    }
+
+    *port = portInner;
+    return HLC_OK;
+}
+
+static RETURN_CODE FillSockAddrByShmName(struct sockaddr *addr, socklen_t *addrLen, char *shmName)
+{
+    if (addr == NULL || addrLen == NULL || shmName == NULL) {
+        HLC_LOG_ERROR("Invalid pointer, which is null.");
+        return HLC_ERR;
+    }
+
+    // parse ip and port from ubr
+    char ip[INET_ADDRSTRLEN];
+    uint16_t port = 0;
+    RETURN_CODE ret = ParseIpAndPortFromShmName(ip, &port, shmName);
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Parse ip and port from shmname fail.");
+        return HLC_ERR;
+    }
+
+    struct sockaddr_in *realAddr = (struct sockaddr_in *)addr; // 二者总大小是对齐的，正常要求用户传入sockaddr_in
+    if (inet_pton(AF_INET, ip, &realAddr->sin_addr.s_addr) != 1) {
+        HLC_LOG_ERROR("Invalid ip address.");
+        return HLC_ERR;
+    }
+
+    realAddr->sin_family = AF_INET;
+    realAddr->sin_port = htons(port);
+    return HLC_OK;
+}
+
+int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr, socklen_t *addrLen)
+{
+    TcpSocket *tcpSock = &(tcpListenSock->sock);
     if (tcpSock->sock.status != SOCKET_STATUS_LISTENED) {
         HLC_LOG_ERROR("Invalid socket state: expected LISTENED(%d), current=%d (fd=%d)0",
             SOCKET_STATUS_LISTENED,
@@ -172,15 +226,14 @@ int TcpListenSocketAccept(TcpSocket *tcpSock, struct sockaddr *addr)
             tcpSock->sock.fd);
         return -1;
     }
-    tcpSock->sock.remoteAddr = *addr;
-    UbrTrx *ubrTrxPtr = NULL;
-    // todo 创建accept的文件描述符fd
     int fd = AllocateSocketFd();
     if (fd == -1) {
         HLC_LOG_ERROR("Failed to allocate new socket (parent_fd=%d, errno=%d %s)",
             tcpSock->sock.fd, errno, strerror(errno));
         return -1;
     }
+
+    UbrTrx *ubrTrxPtr = NULL;
     while (1) {
         int status = UbrListenerAccept(tcpListenSock->listener, (uint32_t)fd, &ubrTrxPtr);
         if (status == HLC_RETRY) {
@@ -206,6 +259,14 @@ int TcpListenSocketAccept(TcpSocket *tcpSock, struct sockaddr *addr)
             sys_close(fd);
             return -1;
         }
+        // 填充socket addr, 如果参数合法才填充
+        // assert(ubrTrxPtr != NULL)
+        if (FillSockAddrByShmName(addr, addrLen, ubrTrxPtr->remoteShm.name) != HLC_OK) {
+            HLC_LOG_ERROR("Fill Socket addr fail");
+            // 不释放资源，交给close接口释放, 包括fd, tcpcomsocket内存等
+            return -1;
+        }
+        g_socketMgr.table[fd]->status = SOCKET_STATUS_CONNECTED;
         return fd;
     }
 }
@@ -310,12 +371,18 @@ static RETURN_CODE TcpSocketBindBeforeConnect(TcpSocket *tcpSock)
     return HLC_OK;
 }
 
-RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, socklen_t addrLen)
+static RETURN_CODE HandleConnectStatus(TcpSocket *tcpSock)
 {
     if (tcpSock->sock.status >= SOCKET_STATUS_CONNECTED) {
         HLC_LOG_ERROR("Socket already connected (fd=%d, status=%d)",
             tcpSock->sock.fd, tcpSock->sock.status);
         errno = EISCONN;
+        return HLC_ERR;
+    }
+    if (tcpSock->sock.status == SOCKET_STATUS_CONNECTING) {
+        HLC_LOG_ERROR("Socket is connecting (fd=%d, status=%d)",
+            tcpSock->sock.fd, tcpSock->sock.status);
+        errno = tcpSock->sock.bgErrno ? tcpSock->sock.bgErrno : EALREADY;
         return HLC_ERR;
     }
     if (tcpSock->sock.status != SOCKET_STATUS_CREATED && tcpSock->sock.status != SOCKET_STATUS_BIND) {
@@ -331,6 +398,14 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
                 tcpSock->sock.fd, errno, strerror(errno));
             return HLC_ERR;
         }
+    }
+    return HLC_OK;
+}
+
+RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, socklen_t addrLen)
+{
+    if (HandleConnectStatus(tcpSock) != HLC_OK) {
+        return HLC_ERR;
     }
     if (!(tcpSock->sock.sflag & SOCK_NONBLOCK)) {
         tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
@@ -382,6 +457,8 @@ static RETURN_CODE TcpComSocketClose(TcpComSocket *tcpComSock)
     if (tcpComSock->trx != NULL) {
         if (UbrTrxClose(tcpComSock->trx) != HLC_OK) {
             HLC_LOG_ERROR("Failed to close UbrTrx (fd=%d)", tcpComSock->sock.sock.fd);
+            tcpComSock->sock.sock.status = SOCKET_STATUS_CLOSED;
+            FREE_PTR(tcpComSock);
             return HLC_ERR;
         }
         tcpComSock->trx = NULL;
@@ -410,11 +487,12 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
             g_portMap.map[port] = 0;
         }
     }
+    RETURN_CODE ret = HLC_OK;
     switch (tcpSock->sock.type) {
         case SOCKET_TYPE_TCP_LISTEN:{
             TcpListenSocket *tcpListenSock = GET_TCP_LISTEN_SOCKET(&tcpSock->sock);
             if (TcpListenSocketClose(tcpListenSock) != HLC_OK) {
-                return HLC_ERR;
+                ret = HLC_ERR;
             }
             break;
         }
@@ -422,7 +500,7 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
         case SOCKET_TYPE_TCP_CLIENT:{
             TcpComSocket *tcpComSock = GET_TCP_COM_SOCKET(&tcpSock->sock);
             if (TcpComSocketClose(tcpComSock) != HLC_OK) {
-                return HLC_ERR;
+                ret = HLC_ERR;
             }
             break;
         }
@@ -433,14 +511,14 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
         }
         default:{
             HLC_LOG_ERROR("Unsupported Tcp socket type for close: %d", tcpSock->sock.type);
-            return HLC_ERR;
+            ret = HLC_ERR;
         }
     }
     g_socketMgr.table[fd] = NULL;
     if (IsFdValid(fd)) {
         sys_close(fd);
     }
-    return HLC_OK;
+    return ret;
 }
 
 // 此处不内联，均为异常场景

@@ -15,7 +15,7 @@
 #include "log.h"
 #include "hlc_startup.h"
 #include "hlc.h"
-#include "udp_mgr.h"
+#include "latency_mgr.h"
 #include "hlc_config.h"
 #include "latency_mgr.h"
 #include "tcp_mgr.h"
@@ -146,9 +146,10 @@ HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
 
     if (sock == NULL) {
         sys_close(fd);
-        return -1;
+        return HLC_ERR;
     }
 
+    InitFdStats(fd);
     g_socketMgr.table[fd] = sock;
     return fd;
 }
@@ -158,7 +159,7 @@ HLC_INTERCEPT(int, bind, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
     if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
         int rc = HlcInit();
         if (rc != HLC_OK) {
-            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
+            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.\n", rc);
             return HLC_ERR; // 不可降级
         }
     }
@@ -271,7 +272,13 @@ HLC_INTERCEPT(int, accept, (int fd, __SOCKADDR_ARG addr, socklen_t * addrLen))
         return sys_accept(fd, addr, addrLen);
     }
 
-    return TcpListenSocketAccept(GET_TCP_SOCKET(g_socketMgr.table[fd]), addr);
+    if (g_socketMgr.table[fd]->type != SOCKET_TYPE_TCP_LISTEN) {
+        errno = EBADF;
+        HLC_LOG_ERROR("Invalid socket type, need TcoSocket only.\n");
+        return HLC_ERR;
+    }
+
+    return TcpListenSocketAccept(GET_TCP_LISTEN_SOCKET(g_socketMgr.table[fd]), addr, addrLen);
 }
 
 HLC_INTERCEPT(ssize_t, sendto,
