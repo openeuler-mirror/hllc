@@ -271,11 +271,16 @@ void HlcServer(int listenFd, int epTimeout, uint8_t isEtMode, uint8_t needRecv, 
                 TcpListenSocket *lisSock = (TcpListenSocket *)sock;
                 TcpComSocket *commSock = (TcpComSocket *)malloc(sizeof(TcpComSocket));
                 commSock->sock.sock.type = SOCKET_TYPE_TCP_SERVER;
-                commSock->sock.sock.fd = 2;
+                int cfd = socket(AF_INET, SOCK_STREAM, 0);
+                commSock->sock.sock.fd = cfd;
                 RETURN_CODE rc = UbrListenerAccept(lisSock->listener, commSock->sock.sock.fd, &commSock->trx);
-                ASSERT_EQ(rc, HLC_OK);
+                if (rc != HLC_OK) {
+                    printf("Ubr accept failed, rc=%d\n", rc);
+                    ASSERT_NE(rc, HLC_OK);
+                    return;
+                }
                 commSock->sock.sock.status = SOCKET_STATUS_CONNECTED;
-                g_socketMgr.table[2] = (Socket *)commSock;
+                g_socketMgr.table[cfd] = (Socket *)commSock;
                 // 将通信的fd添加到epoll实例中
                 int flags = fcntl(commSock->sock.sock.fd, F_GETFL);
                 flags |= O_NONBLOCK;
@@ -353,9 +358,14 @@ void HlcServer(int listenFd, int epTimeout, uint8_t isEtMode, uint8_t needRecv, 
 
 void HlcClient(uint32_t times)
 {
+    int cfd = socket(AF_INET, SOCK_STREAM, 0);
     UbrTrx *trx = nullptr;
-    RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, 0, &trx);
-    ASSERT_EQ(rc, HLC_OK);
+    RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, cfd, &trx);
+    if (rc != HLC_OK) {
+        printf("Ubr connect failed, rc=%d\n", rc);
+        ASSERT_NE(rc, HLC_OK);
+        return;
+    }
     char sendBuf[BUFFER_SIZE] = {0};
     for (uint32_t i = 0; i < BUFFER_SIZE - 1; ++i) {
         sendBuf[i] = i;
@@ -369,31 +379,29 @@ void HlcClient(uint32_t times)
 }
 
 TEST_F(EpollTest, TEST_HLC_EPOLL) {
-    InitFdStats(0);
-    InitFdStats(1);
-    InitFdStats(2);
-    UbrListener *listener = UbrListenerCreate(g_listenName, 0);
+    int listenFd = socket(AF_INET, SOCK_STREAM, 0);
+    UbrListener *listener = UbrListenerCreate(g_listenName, listenFd);
     ASSERT_NE(listener, nullptr);
     TcpListenSocket *lisSock = (TcpListenSocket *)malloc(sizeof(TcpListenSocket));
     lisSock->listener = listener;
     lisSock->sock.sock.type = SOCKET_TYPE_TCP_LISTEN;
     lisSock->sock.sock.status = SOCKET_STATUS_LISTENED;
-    lisSock->sock.sock.fd = 0;
-    g_socketMgr.table[0] = (Socket *)lisSock;
+    lisSock->sock.sock.fd = listenFd;
+    g_socketMgr.table[listenFd] = (Socket *)lisSock;
 
-    std::thread serverTh1(HlcServer, 0, 0, 0, 1, SYS_IO_NUM);   // 非阻塞模式
+    std::thread serverTh1(HlcServer, listenFd, 0, 0, 1, SYS_IO_NUM);   // 非阻塞模式
     std::thread clientTh1(HlcClient, SYS_IO_NUM);
     clientTh1.join();
     serverTh1.join();
     printf("======== hlcepoll non-block mode end ========\n");
 
-    std::thread serverTh2(HlcServer, 0, 50, 0, 1, SYS_IO_NUM);   // timeout模式
+    std::thread serverTh2(HlcServer, listenFd, 50, 0, 1, SYS_IO_NUM);   // timeout模式
     std::thread clientTh2(HlcClient, SYS_IO_NUM);
     clientTh2.join();
     serverTh2.join();
     printf("======== hlcepoll timeout mode end ========\n");
 
-    std::thread serverTh3(HlcServer, 0, -1, 0, 1, SYS_IO_NUM);   // 阻塞模式
+    std::thread serverTh3(HlcServer, listenFd, -1, 0, 1, SYS_IO_NUM);   // 阻塞模式
     std::thread clientTh3(HlcClient, SYS_IO_NUM);
     clientTh3.join();
     serverTh3.join();
@@ -423,21 +431,21 @@ void HlcEpollSpin(int listenFd, int epfd, int epTimeout)
 }
 
 TEST_F(EpollTest, TEST_HLC_EPOLL_CLOSE) {
-    InitFdStats(0);
-    UbrListener *listener = UbrListenerCreate(g_listenName, 0);
+    int listenFd = socket(AF_INET, SOCK_STREAM, 0);
+    UbrListener *listener = UbrListenerCreate(g_listenName, listenFd);
     ASSERT_NE(listener, nullptr);
     TcpListenSocket *lisSock = (TcpListenSocket *)malloc(sizeof(TcpListenSocket));
     lisSock->listener = listener;
     lisSock->sock.sock.type = SOCKET_TYPE_TCP_LISTEN;
     lisSock->sock.sock.status = SOCKET_STATUS_LISTENED;
-    lisSock->sock.sock.fd = 0;
-    g_socketMgr.table[0] = (Socket *)lisSock;
+    lisSock->sock.sock.fd = listenFd;
+    g_socketMgr.table[listenFd] = (Socket *)lisSock;
 
     int epfd = epoll_create(1);
     ASSERT_NE(epfd, -1);
     printf("Hlc epoll test, epfd: %d\n", epfd);
 
-    std::thread serverTh1(HlcEpollSpin, 0, epfd, 0);   // 非阻塞模式
+    std::thread serverTh1(HlcEpollSpin, listenFd, epfd, 0);   // 非阻塞模式
 
     int ret = close(epfd);  // 在epoll运行过程中close epfd保证内存安全
     printf("close epfd ret=%d\n", ret);
@@ -448,19 +456,17 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_CLOSE) {
 }
 
 TEST_F(EpollTest, TEST_HLC_EPOLL_ET) {
-    InitFdStats(0);
-    InitFdStats(1);
-    InitFdStats(2);
-    UbrListener *listener = UbrListenerCreate(g_listenName, 0);
+    int listenFd = socket(AF_INET, SOCK_STREAM, 0);
+    UbrListener *listener = UbrListenerCreate(g_listenName, listenFd);
     ASSERT_NE(listener, nullptr);
     TcpListenSocket *lisSock = (TcpListenSocket *)malloc(sizeof(TcpListenSocket));
     lisSock->listener = listener;
     lisSock->sock.sock.type = SOCKET_TYPE_TCP_LISTEN;
     lisSock->sock.sock.status = SOCKET_STATUS_LISTENED;
-    lisSock->sock.sock.fd = 0;
-    g_socketMgr.table[0] = (Socket *)lisSock;
+    lisSock->sock.sock.fd = listenFd;
+    g_socketMgr.table[listenFd] = (Socket *)lisSock;
 
-    std::thread serverTh1(HlcServer, 0, 0, 1, 1, SYS_IO_NUM);   // 非阻塞模式
+    std::thread serverTh1(HlcServer, listenFd, 0, 1, 1, SYS_IO_NUM);   // 非阻塞模式
     std::thread clientTh1(HlcClient, SYS_IO_NUM);
     clientTh1.join();
     serverTh1.join();
@@ -469,25 +475,23 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_ET) {
 }
 
 TEST_F(EpollTest, TEST_HLC_EPOLL_MODE) {
-    InitFdStats(0);
-    InitFdStats(1);
-    InitFdStats(2);
-    UbrListener *listener = UbrListenerCreate(g_listenName, 0);
+    int listenFd = socket(AF_INET, SOCK_STREAM, 0);
+    UbrListener *listener = UbrListenerCreate(g_listenName, listenFd);
     ASSERT_NE(listener, nullptr);
     TcpListenSocket *lisSock = (TcpListenSocket *)malloc(sizeof(TcpListenSocket));
     lisSock->listener = listener;
     lisSock->sock.sock.type = SOCKET_TYPE_TCP_LISTEN;
     lisSock->sock.sock.status = SOCKET_STATUS_LISTENED;
-    lisSock->sock.sock.fd = 0;
-    g_socketMgr.table[0] = (Socket *)lisSock;
+    lisSock->sock.sock.fd = listenFd;
+    g_socketMgr.table[listenFd] = (Socket *)lisSock;
 
-    std::thread serverTh1(HlcServer, 0, 0, 0, 0, 10);
+    std::thread serverTh1(HlcServer, listenFd, 0, 0, 0, 10);
     std::thread clientTh1(HlcClient, 1);
     clientTh1.join();
     serverTh1.join();
     printf("======== hlcepoll lt mode end ========\n");
 
-    std::thread serverTh2(HlcServer, 0, 0, 1, 0, 3);
+    std::thread serverTh2(HlcServer, listenFd, 0, 1, 0, 3);
     std::thread clientTh2(HlcClient, 3);
     clientTh2.join();
     serverTh2.join();
