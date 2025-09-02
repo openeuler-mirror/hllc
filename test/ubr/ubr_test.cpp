@@ -40,7 +40,7 @@ public:
             "%d_%s", pid, CLIENT_SHM_NAME_SUFFIX);
         snprintf_s(g_serverName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1,
             "%d_%s", pid, SERVER_SHM_NAME_SUFFIX);
-        g_hlcConfig->connectTimeout = 10000000;
+        g_hlcConfig->connectTimeout = 30;
     }
 
     static void TearDownTestCase(){

@@ -74,3 +74,15 @@ TEST_F(ValidationUtilsTest, TEST_IP_MASK_VALIDATE) {
     EXPECT_EQ(IsIpMaskStr("192.168.1.1/abc"), HLC_ERR); // 非数字掩码
     EXPECT_EQ(IsIpMaskStr("192.168.1.1.1/24"), HLC_ERR); // 无效的IP格式
 }
+
+TEST_F(ValidationUtilsTest, TEST_TIMEOUT_VALIDATE) {
+    struct timespec startTime;
+    if (UNLIKELY(clock_gettime(CLOCK_MONOTONIC, &startTime) == -1)) {
+        printf("Get start time failed.errno=%d", errno);
+    }
+    // 测试有效超时时间
+
+    EXPECT_EQ(HasTimedOut(&startTime, 1), HLC_OK);    // 正常超时时间
+    sleep(1);
+    EXPECT_EQ(HasTimedOut(&startTime, 1), HLC_ERR);   // 超时
+}
