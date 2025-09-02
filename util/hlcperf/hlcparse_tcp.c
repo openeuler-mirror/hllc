@@ -354,7 +354,7 @@ static int EpollListenFdProcess(int listenFd)
 }
 
 void DoRecv(DataExParam *p);
-void MuxerCommFdProcess(char *input)
+void TcpCommFdProcess(char *input)
 {
     char funcName[PARAM_MAX_LENGTH] = {0};
     char commfd[PARAM_MAX_LENGTH] = {0};
@@ -389,7 +389,7 @@ void MuxerCommFdProcess(char *input)
     FREE_PTR(arg);
 }
 
-void *DoEpoll(void *arg)
+static void *DoTcpEpoll(void *arg)
 {
     struct epoll_event events[FD_SETSIZE];
     while (1) {
@@ -517,7 +517,7 @@ void *DoSelect(void *arg)
     return NULL;
 }
 
-static int CheckSelectParams(int argc, char *argv[])
+int CheckSelectParams(int argc, char *argv[])
 {
     int triggerIdx = 2;
     int timeoutIdx = 3;
@@ -552,7 +552,7 @@ static int CheckSelectParams(int argc, char *argv[])
     return HLC_OK;
 }
 
-static int CheckEpollParams(int argc, char *argv[])
+int CheckEpollParams(int argc, char *argv[])
 {
     int triggerIdx = 2;
     int timeoutIdx = 3;
@@ -622,7 +622,7 @@ void ExecuteSetMode(int argc, char *argv[])
                 return;
             }
             pthread_t epollTid;
-            pthread_create(&epollTid, NULL, DoEpoll, NULL);
+            pthread_create(&epollTid, NULL, DoTcpEpoll, NULL);
             pthread_detach(epollTid);
             break;
         default:
