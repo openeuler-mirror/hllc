@@ -504,17 +504,52 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
     return (int)totalRecvLen;
 }
 
-static RETURN_CODE ClearTrxResource(UbrTrx *trx, struct timespec startTime)
+static RETURN_CODE UbrClearResourceCheck(UbrTrx *trx, struct timespec startTime, UbrCloseType closeType)
 {
     if (UNLIKELY(trx == NULL)) {
         HLC_LOG_ERROR("Trx close failed, trx is null.");
         return HLC_ERR;
     }
 
+    UbrEventQMsg* localTxEventQ = (UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr;
+    while (ATOMIC_LOAD(trx->closeCnt) == 1 && localTxEventQ->flag == UBR_STATE_CLOSING) {
+        if (g_hlcConfig->connectTimeout != 0 && HasTimedOut(&startTime, g_hlcConfig->connectTimeout) != HLC_OK) {
+            HLC_LOG_ERROR("Trx close failed, wait close time out.");
+            break;
+        }
+        usleep(1);
+    }
+    int firstClearExpected = UBR_CLOSE_FIRST;
+    int secondClearExpected = UBR_CLOSE_SECOND;
+    if (localTxEventQ->flag == UBR_STATE_CLOSING) {
+        if (ATOMIC_COMPARE_EXCHANGE_STRONG(trx->closeState, firstClearExpected, UBR_CLOSE_SECOND)) {
+            // 当两端同时断链的时候，其中一个断链流程先走到清理资源的状态，不清理资源并返回
+            HLC_LOG_ERROR("Trx close, exist process is closing, name=%s.", trx->localShm.name);
+            return HLC_REENTRY;
+        } else if (ATOMIC_COMPARE_EXCHANGE_STRONG(trx->closeState, secondClearExpected, UBR_CLOSE_END)) {
+            // 当两端同时断链的时候，断链流程第二次走到清理资源状态才会去清理资源
+            localTxEventQ->flag = UBR_STATE_CLOSED;
+        }
+    }
+
+    if (closeType == UBR_SEND_CLOSE) {
+        DeleteTimerSafe((uint32_t)trx->timerFd);
+    } else {
+        DeleteTimer((uint32_t)trx->timerFd);
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE ClearTrxResource(UbrTrx *trx, struct timespec startTime, UbrCloseType closeType)
+{
+    RETURN_CODE rc = UbrClearResourceCheck(trx, startTime, closeType);
+    if (rc != HLC_OK) {
+        return rc;
+    }
     uint32_t disconnectTimeout = g_hlcConfig->disconnectTimeout;
     usleep(g_hlcConfig->flyingIoTimeOut);  // 等待对端可能正在发送的数据
 
-    RETURN_CODE rc = ShmRemoteFree(&trx->remoteShm);
+    rc = ShmRemoteFree(&trx->remoteShm);
     if (rc != HLC_OK) {
         HLC_LOG_ERROR("Trx close, remote shm free failed.");
         return rc;
@@ -553,17 +588,18 @@ RETURN_CODE UbrTrxClose(UbrTrx *trx)
         HLC_LOG_ERROR("Trx close failed, hlc config is null.");
         return HLC_ERR;
     }
+    int expected = MAX_CLOSE_COUNT;
+    if (!ATOMIC_COMPARE_EXCHANGE_STRONG(trx->closeCnt, expected, MAX_CLOSE_COUNT - 1)) {
+        HLC_LOG_ERROR("Trx close failed, exist other close acquire");
+        return HLC_ERR;
+    }
+
     if (UNLIKELY(trx->ubrTx.localTxEventQ.addr == NULL)) {
         HLC_LOG_ERROR("Trx close failed, localTxEventQ addr is NULL.");
         return HLC_ERR;
     }
 
-    EventQState linkStatus = ((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag;
-    if (linkStatus != UBR_STATE_CONNECTED) {
-        HLC_LOG_INFO_LIMIT("Current trx is not connected, ubr trx state=", (int)linkStatus);
-        return HLC_ERR;
-    }
-    DeleteTimerSafe((uint32_t)trx->timerFd);
+    ((UbrEventQMsg *)trx->ubrRx.remoteTxEventQ.addr)->flag = UBR_STATE_CLOSING;
 
     uint32_t disconnectTimeout = g_hlcConfig->disconnectTimeout;
     struct timespec startTime;
@@ -572,19 +608,22 @@ RETURN_CODE UbrTrxClose(UbrTrx *trx)
         return HLC_ERR;
     }
 
-    ((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag = UBR_STATE_CLOSED;  // 本端要关闭了，停止send，但是可以继续接收
+    if (((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag == UBR_STATE_CONNECTED) {
+        ((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag = UBR_STATE_CLOSED;  // 本端要关闭了，停止send
+    }
+
     ((UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr)->flag = UBR_STATE_CLOSED;  // 告诉对端，本端不发了
     while (((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag != UBR_STATE_CLOSED) {  // 对端也不发了
         HLC_LOG_INFO_LIMIT("Wait for the peer to be closed.");
         if (disconnectTimeout != 0 && HasTimedOut(&startTime, disconnectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("Waiting for the peer to close the connection failed.");
-            ClearTrxResource(trx, startTime);
+            ClearTrxResource(trx, startTime, UBR_SEND_CLOSE);
             return HLC_ERR;
         }
         usleep(1);
     }
-
-    if (UNLIKELY(ClearTrxResource(trx, startTime) != HLC_OK)) {
+    RETURN_CODE rc;
+    if (UNLIKELY((rc = ClearTrxResource(trx, startTime, UBR_SEND_CLOSE)) != HLC_OK)) {
         HLC_LOG_ERROR("Trx close, clear trx resource failed.");
         return HLC_ERR;
     }
@@ -618,18 +657,31 @@ RETURN_CODE UbrAddCloseTimer(UbrTrx *trx)
     return HLC_OK;
 }
 
-void *UbrTrxCloseCallback(void *args)
+static RETURN_CODE UbrTrxCloseCallbackCheck(UbrTrx *trx)
 {
-    UbrTrx *trx = (UbrTrx *)args;
     if (trx == NULL) {
         HLC_LOG_ERROR("Trx close callback failed, trx is null.");
-        return NULL;
+        return HLC_ERR;
+    }
+    if (UNLIKELY(g_hlcConfig == NULL)) {
+        HLC_LOG_ERROR("Trx close callback failed, hlc config is null.");
+        return HLC_ERR;
     }
 
     if (UNLIKELY(trx->localShm.addr == NULL)) {
         HLC_LOG_ERROR("Trx close failed, localTxEventQ addr is NULL.");
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+void *UbrTrxCloseCallback(void *args)
+{
+    UbrTrx *trx = (UbrTrx *)args;
+    if (UNLIKELY(UbrTrxCloseCallbackCheck(trx) != HLC_OK)) {
         return NULL;
     }
+
     UbrEventQMsg* localRxEventQ = (UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr;
     UbrEventQMsg* localTxEventQ = (UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr;
     if (localRxEventQ == NULL || localTxEventQ == NULL) {
@@ -640,32 +692,36 @@ void *UbrTrxCloseCallback(void *args)
         HLC_LOG_INFO_LIMIT("The peer not closing state.");
         return NULL;
     }
-
     int fd = (int)trx->localShm.fd;
     if (g_BeforeTcpClose != NULL) {
         g_BeforeTcpClose(fd);
     }
     do {
-        DeleteTimer((uint32_t)trx->timerFd);
-        localRxEventQ->flag = UBR_STATE_CLOSED;   // 本端停止recv，但是还可以发送
-        if (UNLIKELY(g_hlcConfig == NULL)) {
-            HLC_LOG_ERROR("Trx close callback failed, hlc config is null.");
+        if (ATOMIC_LOAD(trx->closeCnt) == 0) {
+            HLC_LOG_ERROR_LIMIT("Trx close failed, exist other closing call,name%s", trx->localShm.name);
             return NULL;
         }
+        ATOMIC_SUB(trx->closeCnt, 1);
+
         struct timespec startTime;
         if (UNLIKELY(clock_gettime(CLOCK_MONOTONIC, &startTime) == -1)) {
             HLC_LOG_ERROR("Get start time failed.errno=%d", errno);
-            break;
+            return NULL;
         }
 
-        localTxEventQ->flag = UBR_STATE_CLOSED;  // 本端要关闭了，停止send，但是可以继续接收
+        if (localTxEventQ->flag == UBR_STATE_CONNECTED || ATOMIC_LOAD(trx->closeCnt) == 1) {
+            localTxEventQ->flag = UBR_STATE_CLOSED;   // 本端要关闭了，停止send，但是可以继续接收
+        }
         UbrEventQMsg* remoteTxEventQ = (UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr;
         if (remoteTxEventQ == NULL) {
             HLC_LOG_ERROR("remoteTxEventQ is NULL.");
-            break;
+            return NULL;
         }
         remoteTxEventQ->flag = UBR_STATE_CLOSED;  // 告诉对端，本端不发了
-        ClearTrxResource(trx, startTime);
+        if (UNLIKELY(ClearTrxResource(trx, startTime, UBR_CALL_BACK_CLOSE) != HLC_OK)) {
+            HLC_LOG_ERROR("Trx close, callback clear trx resource failed.");
+            return NULL;
+        }
     } while (0);
     if (g_AfterTcpClose != NULL) {
         g_AfterTcpClose(fd);

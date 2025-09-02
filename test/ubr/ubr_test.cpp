@@ -15,6 +15,7 @@
 #include "latency_mgr.h"
 #include "ubr_listener.h"
 #include "hlc_config.h"
+#include "timer_mgr.h"
 
 #define SEND_BUF_LEN 101
 char g_listenName[SHM_MAX_NAME_BUFF_LEN] = {0};
@@ -494,9 +495,9 @@ TEST_F(UbrTest, TEST_UBR_DATA_CHECK_FAILED) {
     clientTh.join();
 }
 
-void CloseMsg(UbrTrx *trx)
+void CloseMsg(UbrTrx *trx, RETURN_CODE &rc)
 {
-    UbrTrxClose(trx);
+    rc = UbrTrxClose(trx);
 }
 
 void SendMsg(UbrTrx *trx, const char *buf, const int sendCount)
@@ -511,8 +512,9 @@ void SendMsg(UbrTrx *trx, const char *buf, const int sendCount)
         }
         EXPECT_EQ(sendLen, strlen(buf) + 1);
         --totalSendLen;
-        if(totalSendLen == (sendCount / 2)) {
-            std::thread CloseT(CloseMsg, trx);
+        if (totalSendLen == (sendCount / 2)) {
+            RETURN_CODE rc;
+            std::thread CloseT(CloseMsg, trx, std::ref(rc));
             threads.push_back(std::move(CloseT));
         }
     }
@@ -609,4 +611,90 @@ TEST_F(UbrTest, TEST_UBR_MUL_CLOSE) {
     UbrTrxClose(clientTrx);
     UbrTrxClose(clientTrx);
     UbrListenerDestroy(listener);
+}
+
+void CreateLink(UbrTrx **clientTrx, UbrTrx **serverTrx, UbrListener **listener)
+{
+    HLC_LOG_ERROR("Create link start.");
+    *listener = UbrListenerCreate(g_listenName, 0);
+    if (*listener == NULL) {
+ 
+        printf("UbrListenerCreate failed\n");
+        return;
+    }
+    char clientName[SHM_MAX_NAME_BUFF_LEN] = {0};
+    pid_t pid = getpid();
+    snprintf_s(clientName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%d_%s", pid, "127.0.0.1:25");
+    std::thread clientT(CreateLinkClient, std::ref(*clientTrx), "TEST_UBR_CONNECT test", clientName);
+ 
+    RETURN_CODE rc = HLC_RETRY;
+    while ((rc = UbrListenerAccept(*listener, 0, serverTrx)) == HLC_RETRY) {};
+    if (rc == HLC_OK) {
+        printf("Listener accept success.\n");
+    } else {
+        printf("Listener accept failed.\n");
+    }
+
+    std::thread sendT(SendLinkMsg, *clientTrx, "TEST_UBR_CONNECT test");
+    std::thread recvT(RecvLinkMsg, *serverTrx);
+    clientT.join();
+    sendT.join();
+    recvT.join();
+}
+ 
+TEST_F(UbrTest, TEST_UBR_MUL_CLOSE_CLIENT) {
+    UbrListener *listener = nullptr;
+    UbrTrx *clientTrx = nullptr;
+    UbrTrx *serverTrx = nullptr;
+ 
+    CreateLink(&clientTrx, &serverTrx, &listener);
+    
+    RETURN_CODE rc = UbrTrxClose(clientTrx);
+    ASSERT_EQ(rc, HLC_OK);
+    rc = UbrTrxClose(clientTrx);
+    ASSERT_EQ(rc, HLC_ERR);
+    UbrListenerDestroy(listener);
+}
+ 
+TEST_F(UbrTest, TEST_UBR_SYN_CLOSE_CLIENT) {
+    UbrListener *listener = nullptr;
+    UbrTrx *clientTrx = nullptr;
+    UbrTrx *serverTrx = nullptr;
+    uint32_t timerNum = GetActiveTimerNum();
+    CreateLink(&clientTrx, &serverTrx, &listener);
+    ASSERT_EQ(GetActiveTimerNum(), timerNum + 2);
+ 
+    RETURN_CODE rc, rc1;
+    std::thread closeT(CloseMsg, clientTrx, std::ref(rc));
+    std::thread close1T(CloseMsg, clientTrx, std::ref(rc1));
+    closeT.join();
+    close1T.join();
+    if (rc == HLC_OK || rc1 == HLC_OK) {
+        printf("Disconnect success.");
+    }
+    ASSERT_EQ(GetActiveTimerNum(), timerNum);
+    UbrListenerDestroy(listener);
+}
+ 
+TEST_F(UbrTest, TEST_UBR_SYN_CLOSE_CLIENT_SERVER) {
+    UbrListener *listener = nullptr;
+    UbrTrx *clientTrx = nullptr;
+    UbrTrx *serverTrx = nullptr;
+    uint32_t timerNum = GetActiveTimerNum();
+ 
+    CreateLink(&clientTrx, &serverTrx, &listener);
+    HLC_LOG_ERROR("TEST_UBR_SYN_CLOSE_CLIENT start.");
+    RETURN_CODE closeRc, close1Rc;
+    std::thread closeT(CloseMsg, clientTrx, std::ref(closeRc));
+    std::thread close1T(CloseMsg, serverTrx, std::ref(close1Rc));
+    if (closeRc == HLC_OK || close1Rc == HLC_OK) {
+        printf("Disconnect success.");
+    }
+    closeT.join();
+    close1T.join();
+    ASSERT_EQ(GetActiveTimerNum(), timerNum);
+ 
+    UbrListenerDestroy(listener);
+    HLC_LOG_ERROR("TEST_UBR_SYN_CLOSE_CLIENT end.");
+    sleep(1);
 }

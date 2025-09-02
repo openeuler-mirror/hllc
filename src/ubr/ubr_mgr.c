@@ -155,6 +155,8 @@ RETURN_CODE AcquireUbrTrxFromMgr(UbrTrx **trx)
             *trx = &g_ubrMgr.trxMgr[i];
             (*trx)->trxMgrIndex = i;
             (*trx)->ubrId = g_ubrTrxNum;
+            (*trx)->closeState = UBR_CLOSE_FIRST;
+            (*trx)->closeCnt = MAX_CLOSE_COUNT;
             ++g_ubrMgr.trxNum;
             ++g_ubrTrxNum;
             return HLC_OK;

@@ -29,6 +29,7 @@ extern "C" {
 #define DATASTATUSQ_ADDR_OFFSET ((UBR_EVENTQ_LEN) << 1)
 #define DATAQ_ADDR_OFFSET (DATASTATUSQ_ADDR_OFFSET + UBR_DATASTATUSQ_LEN)
 #define MB_TO_BYTE (1024 * 1024)
+#define MAX_CLOSE_COUNT 2
 
 #define SERVER_SHM_NAME_SUFFIX "S"
 #define CLIENT_SHM_NAME_SUFFIX "C"
@@ -49,8 +50,20 @@ extern RETURN_CODE(*g_AfterTcpClose)(int);
 typedef enum {
     UBR_STATE_NONE,
     UBR_STATE_CONNECTED,
+    UBR_STATE_CLOSING,
     UBR_STATE_CLOSED
 } EventQState;
+
+typedef enum {
+    UBR_SEND_CLOSE,
+    UBR_CALL_BACK_CLOSE
+} UbrCloseType;
+
+typedef enum {
+    UBR_CLOSE_FIRST,
+    UBR_CLOSE_SECOND,
+    UBR_CLOSE_END
+} UbrCloseCount;
 
 typedef struct TagUbrDataStatusQMsg {
     uint32_t tail;
@@ -94,6 +107,8 @@ typedef struct TagUbrTrx {
     SHM localShm;
     SHM remoteShm;
     int timerFd;
+    AtomicInt closeCnt;
+    AtomicInt closeState;
 } UbrTrx;
 
 typedef struct TagFileLock {
