@@ -52,6 +52,8 @@
 #define TIMER_CPU_CORE_MAX INT32_MAX
 #define ALL_NODE_NUM 16
 #define UNDEFINE_NUM 0
+#define SHM_WR_DELAY_COMP_ON 1
+#define SHM_WR_DELAY_COMP_OFF 0
 
 #ifdef __cplusplus
 extern "C"
@@ -82,6 +84,7 @@ typedef struct TagHlcConfig {
     uint32_t ubrMaxManagedNum;
     uint32_t ubrMaxListenerNum;
     uint32_t shmType; // shm类型 0: ub, 1:ipc, 其他是unsupport
+    uint32_t shmWrDelayComp; // 是否开启写接力，默认开启
     char ip[IP_MAX_SIZE];
     char multicastIp[IP_MAX_SIZE];
 } HlcConfig;
