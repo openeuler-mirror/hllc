@@ -86,65 +86,78 @@ int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
     return HLC_OK;
 }
 
+static inline int TcpListenProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+{
+    if (socket->status != SOCKET_STATUS_LISTENED) {
+        HLC_LOG_ERROR("Listen socket is not ready, fd=%d, current status=%d", socket->status);
+        return HLC_ERR;
+    }
+    TcpListenSocket *tcpListen = (TcpListenSocket *)socket;
+    if (IsUbrListenerNeedProcess(tcpListen->listener, epItem.event.events) != HLC_OK) {
+        return HLC_ERR;
+    }
+    if (IsExistInEpollList(eventPoll->rdllist, epItem.fd) == HLC_OK) {
+        EpollListModify(eventPoll->rdllist, epItem.fd, EPOLLIN);
+        return HLC_OK;
+    }
+    RETURN_CODE rc = EpollListInsert(eventPoll->rdllist, epItem);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Failed to insert event into rdllist. fd=%d.", epItem.fd);
+        return rc;
+    }
+    return HLC_OK;
+}
+
+static inline int TcpCommProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+{
+    if (socket->status != SOCKET_STATUS_CONNECTED && socket->status != SOCKET_STATUS_CLOSING) {
+        HLC_LOG_ERROR("Communication socket is not ready, current status=%d", socket->status);
+        return HLC_ERR;
+    }
+    TcpComSocket *tcpComm = (TcpComSocket *)socket;
+    if (IsUbrTrxNeedProcess(tcpComm->trx, epItem.event.events) != HLC_OK) {
+        return HLC_ERR;
+    }
+    if (IsExistInEpollList(eventPoll->rdllist, epItem.fd) == HLC_OK) {
+        EpollListModify(eventPoll->rdllist, epItem.fd, EPOLLIN);
+        return HLC_OK;
+    }
+    RETURN_CODE rc = EpollListInsert(eventPoll->rdllist, epItem);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Failed to insert event into rdllist. fd=%d.", epItem.fd);
+        return rc;
+    }
+    return HLC_OK;
+}
+
+static inline int UdpProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+{
+    UdpSocket *udpSocket = (UdpSocket *)socket;
+    if (UdpSocketInEventReady(udpSocket, epItem.event.events) != HLC_OK) {
+        return HLC_ERR;
+    }
+    if (IsExistInEpollList(eventPoll->rdllist, epItem.fd) == HLC_OK) {
+        EpollListModify(eventPoll->rdllist, epItem.fd, EPOLLIN);
+        return HLC_OK;
+    }
+    RETURN_CODE rc = EpollListInsert(eventPoll->rdllist, epItem);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Failed to insert event into rdllist. fd=%d.", epItem.fd);
+        return rc;
+    }
+    return HLC_OK;
+}
+
 STATIC int ReadEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
     switch (socket->type) {
-        case SOCKET_TYPE_TCP_LISTEN: {
-            if (socket->status != SOCKET_STATUS_LISTENED) {
-                HLC_LOG_ERROR("Listen socket is not ready, fd=%d, current status=%d", socket->status);
-                return HLC_ERR;
-            }
-            TcpListenSocket *tcpListen = (TcpListenSocket *)socket;
-            if (IsUbrListenerNeedProcess(tcpListen->listener, epItem.event.events) != HLC_OK) {
-                return HLC_ERR;
-            }
-            if (IsExistInEpollList(eventPoll->rdllist, epItem.fd) == HLC_OK) {
-                EpollListModify(eventPoll->rdllist, epItem.fd, EPOLLIN);
-                return HLC_OK;
-            }
-            RETURN_CODE rc = EpollListInsert(eventPoll->rdllist, epItem);
-            if (UNLIKELY(rc != HLC_OK)) {
-                HLC_LOG_ERROR("Failed to insert event into rdllist. fd=%d.", epItem.fd);
-                return rc;
-            }
-            return HLC_OK;
-        }
+        case SOCKET_TYPE_TCP_LISTEN:
+            return TcpListenProcess(eventPoll, epItem, socket);
         case SOCKET_TYPE_TCP_CLIENT:
-        case SOCKET_TYPE_TCP_SERVER: {
-            if (socket->status != SOCKET_STATUS_CONNECTED && socket->status != SOCKET_STATUS_CLOSING) {
-                HLC_LOG_ERROR("Communication socket is not ready, current status=%d", socket->status);
-                return HLC_ERR;
-            }
-            TcpComSocket *tcpComm = (TcpComSocket *)socket;
-            if (IsUbrTrxNeedProcess(tcpComm->trx, epItem.event.events) != HLC_OK) {
-                return HLC_ERR;
-            }
-            if (IsExistInEpollList(eventPoll->rdllist, epItem.fd) == HLC_OK) {
-                EpollListModify(eventPoll->rdllist, epItem.fd, EPOLLIN);
-                return HLC_OK;
-            }
-            RETURN_CODE rc = EpollListInsert(eventPoll->rdllist, epItem);
-            if (UNLIKELY(rc != HLC_OK)) {
-                HLC_LOG_ERROR("Failed to insert event into rdllist. fd=%d.", epItem.fd);
-                return rc;
-            }
-            return HLC_OK;
-        }
+        case SOCKET_TYPE_TCP_SERVER:
+            return TcpCommProcess(eventPoll, epItem, socket);
         case SOCKET_TYPE_UDP: {
-            UdpSocket *udpSocket = (UdpSocket *)socket;
-            if (UdpSocketInEventReady(udpSocket, epItem.event.events) != HLC_OK) {
-                return HLC_ERR;
-            }
-            if (IsExistInEpollList(eventPoll->rdllist, epItem.fd) == HLC_OK) {
-                EpollListModify(eventPoll->rdllist, epItem.fd, EPOLLIN);
-                return HLC_OK;
-            }
-            RETURN_CODE rc = EpollListInsert(eventPoll->rdllist, epItem);
-            if (UNLIKELY(rc != HLC_OK)) {
-                HLC_LOG_ERROR("Failed to insert event into rdllist. fd=%d.", epItem.fd);
-                return rc;
-            }
-            return HLC_OK;
+            return UdpProcess(eventPoll, epItem, socket);
         }
         default:
             HLC_LOG_ERROR("Invalid socket type. type=%d", socket->type);
