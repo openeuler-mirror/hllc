@@ -12,6 +12,8 @@
 #include "hlc_config.h"
 #include "socket_def.h"
 #include "tcp_socket_def.h"
+#include "udp_sock_def.h"
+#include "udp_mgr.h"
 #include "socket_mgr.h"
 #include "ubr_listener.h"
 #include "ubr_trx.h"
@@ -128,6 +130,22 @@ STATIC int ReadEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
             }
             return HLC_OK;
         }
+        case SOCKET_TYPE_UDP: {
+            UdpSocket *udpSocket = (UdpSocket *)socket;
+            if (UdpSocketInEventReady(udpSocket, epItem.event.events) != HLC_OK) {
+                return HLC_ERR;
+            }
+            if (IsExistInEpollList(eventPoll->rdllist, epItem.fd) == HLC_OK) {
+                EpollListModify(eventPoll->rdllist, epItem.fd, EPOLLIN);
+                return HLC_OK;
+            }
+            RETURN_CODE rc = EpollListInsert(eventPoll->rdllist, epItem);
+            if (UNLIKELY(rc != HLC_OK)) {
+                HLC_LOG_ERROR("Failed to insert event into rdllist. fd=%d.", epItem.fd);
+                return rc;
+            }
+            return HLC_OK;
+        }
         default:
             HLC_LOG_ERROR("Invalid socket type. type=%d", socket->type);
             return HLC_ERR;
@@ -135,8 +153,9 @@ STATIC int ReadEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
     return HLC_ERR;
 }
 
-STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt)
+STATIC void HlcEpollProcess(EventPoll *eventPoll, int *rdCnt)
 {
+    SPIN_LOCK_GUARD(eventPoll->waitList->spinLock);
     EpListNode *curNode = eventPoll->waitList->head->next;
     while (curNode != eventPoll->waitList->tail) {
         int fd = curNode->epItem.fd;
@@ -161,8 +180,13 @@ STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, 
         }
         curNode = curNode->next;
     }
+}
+
+STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt)
+{
+    HlcEpollProcess(eventPoll, rdCnt);
     *rdCnt = *rdCnt > maxevents ? maxevents : *rdCnt;
-    curNode = eventPoll->rdllist->head->next;
+    EpListNode *curNode = eventPoll->rdllist->head->next;
     for (int i = 0; i < *rdCnt && curNode != eventPoll->rdllist->tail; ++i) {
         // 从就绪队列中copy到用户的events中去
         events[i] = curNode->epItem.event;
@@ -272,7 +296,7 @@ RETURN_CODE EpollListInsert(EpList *epList, EpItem epItem)
         errno = ENOMEM;
         return HLC_ERR;
     }
-    SPIN_LOCK_GUARD(epList->spinLock);
+
     newNode->epItem = epItem;
     newNode->prev = epList->tail->prev;
     newNode->next = epList->tail;
@@ -287,7 +311,7 @@ RETURN_CODE EpollListRemove(EpList *epList, int fd)
         HLC_LOG_ERROR("Epoll list is null.");
         return HLC_ERR;
     }
-    SPIN_LOCK_GUARD(epList->spinLock);
+
     EpListNode *curNode = epList->head->next;
     while (curNode != epList->tail) {
         if (curNode->epItem.fd != fd) {
@@ -309,7 +333,7 @@ RETURN_CODE EpollListReplace(EpList *epList, EpItem epItem)
         HLC_LOG_ERROR("Epoll list is null.");
         return HLC_ERR;
     }
-    SPIN_LOCK_GUARD(epList->spinLock);
+
     EpListNode *curNode = epList->head->next;
     while (curNode != epList->tail) {
         if (curNode->epItem.fd != epItem.fd) {
@@ -329,7 +353,7 @@ void EpollListModify(EpList *epList, int fd, uint32_t epEvent)
         HLC_LOG_ERROR("Epoll list is null.");
         return;
     }
-    SPIN_LOCK_GUARD(epList->spinLock);
+
     EpListNode *curNode = epList->head->next;
     while (curNode != epList->tail) {
         if (curNode->epItem.fd != fd) {
@@ -347,7 +371,7 @@ RETURN_CODE IsExistInEpollList(EpList *epList, int fd)
         HLC_LOG_ERROR("Epoll list is null.");
         return HLC_ERR;
     }
-    SPIN_LOCK_GUARD(epList->spinLock);
+
     EpListNode *curNode = epList->head->next;
     while (curNode != epList->tail) {
         if (curNode->epItem.fd == fd) {

@@ -27,6 +27,7 @@ ssize_t UdpSocketRecvfrom(UdpSocket *udpSocket, uint8_t *buf, size_t size, int f
 RETURN_CODE UdpSetSockOpt(UdpSocket * const udpSocket, int level, int optionName,
     const void *optionValue, socklen_t optionLen);
 RETURN_CODE UdpClose(UdpSocket *const udpSocket);
+RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent);
 #ifdef __cplusplus
 }
 #endif
