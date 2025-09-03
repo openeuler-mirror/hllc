@@ -16,23 +16,9 @@
 #include "stub.h"
 #include "udp_sock_def.h"
 #include "sock_unix.h"
+#include "udp_utils.h"
 #include "udp_test.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-STATIC INLINE void SockAddr2IpStr(const struct sockaddr *addr, char *buffer, size_t bufLen);
-STATIC RETURN_CODE IpStr2SockAddr(const char *ipstr, struct sockaddr *addr);
-STATIC INLINE int SockAddrCmp(const struct sockaddr *addr1, const struct sockaddr *addr2);
-STATIC INLINE RETURN_CODE FindTrx(const UdpSocket *udpSock, const struct sockaddr *addr, UbrTrx **trxPtr);
-STATIC RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr, UbrTrx * const trx);
-STATIC RETURN_CODE RequestNewConnection(UdpSocket * const udpSock, const struct sockaddr *addr, UbrTrx **sockTrx);
-STATIC RETURN_CODE AcceptNewConnection(UdpSocket * const udpSock);
-STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
-    struct sockaddr *srcAddr, socklen_t *addrLen);
-#ifdef __cplusplus
-}
-#endif
 #define BUF_LEN 16
 RETURN_CODE UT_UbrTrxConnect(const char *listenerName, const char *localName, const uint32_t fd, UbrTrx **ubrTrxPtr)
 {
@@ -59,6 +45,14 @@ RETURN_CODE UT_UbrListernerAccept(UbrListener *listener, uint32_t fd, UbrTrx **u
     UNREFERENCE_PARAM(fd);
     *ubrTrxPtr = (UbrTrx *)malloc(sizeof(UbrTrx));
     strcpy((*ubrTrxPtr)->remoteShm.name, "127.0.0.1:50050_CLIENT");
+    return HLC_OK;
+}
+RETURN_CODE UT_UbrListernerMulticastAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr)
+{
+    UNREFERENCE_PARAM(listener);
+    UNREFERENCE_PARAM(fd);
+    *ubrTrxPtr = (UbrTrx *)malloc(sizeof(UbrTrx));
+    strcpy((*ubrTrxPtr)->remoteShm.name, "7F000001:C382_E1000001:C38C_1_C");
     return HLC_OK;
 }
 
@@ -91,6 +85,11 @@ RETURN_CODE UT_UbrTrxClose(UbrTrx *trx)
     return HLC_OK;
 }
 
+STATIC RETURN_CODE UT_IpStr2SockAddr(const char *ipstr, struct sockaddr *addr)
+{
+    return HLC_OK;
+}
+
 RETURN_CODE UT_UbrListenerDestroy(UbrListener *listener)
 {
     free(listener);
@@ -98,7 +97,8 @@ RETURN_CODE UT_UbrListenerDestroy(UbrListener *listener)
 }
 static int ConstructSockAddr(struct sockaddr_in * const addr, char *ip, uint16_t port);
 TEST_F(UdpTest, UDP_CREATE_TEST) {
-    
+    RETURN_CODE ret = UdpSocketCreate(NULL, 0, 0, 0);
+    EXPECT_EQ(ret, HLC_ERR);
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     Socket *sock = g_socketMgr.table[fd];
     EXPECT_GT(fd, 0);
@@ -151,6 +151,19 @@ TEST_F(UdpTest, UDP_HELPER_CONVERTOR_TEST) {
 
     int result = SockAddrCmp((const struct sockaddr *)&addr, &addr2);
     EXPECT_EQ(result, 1);
+}
+
+TEST_F(UdpTest, UDP_ADDR_IP_HEX_STR_TEST) {
+    struct sockaddr_in addr;
+    char ip[IP_MAX_SIZE] = "255.255.255.255";
+    uint16_t port = 65535;
+    int ret = ConstructSockAddr(&addr, ip, port);
+    ASSERT_EQ(ret, 0);
+
+    char ipStr[MAX_SHM_NAME_LENGTH];
+    SockAddr2IpHexStr((const struct sockaddr *)&addr, ipStr, MAX_SHM_NAME_LENGTH);
+    printf("current ip str is %s\n", ipStr);
+    EXPECT_STREQ(ipStr, "FFFFFFFF:FFFF");
 }
 
 TEST_F(UdpTest, UDP_MOCK_RECV_TEST) {
@@ -218,6 +231,10 @@ TEST_F(UdpTest, UDP_MOCK_RECVFROM_TEST) {
 }
 
 TEST_F(UdpTest, UDP_MOCK_SEND_TEST) {
+    ssize_t size = UdpSocketSendTo(NULL, NULL, 0, 0, NULL, 0);
+    EXPECT_EQ(size, -1);
+    EXPECT_EQ(errno, EBADF);
+
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     UdpSocket *sock = (UdpSocket *)g_socketMgr.table[fd];
     EXPECT_GT(fd, 0);
@@ -237,7 +254,7 @@ TEST_F(UdpTest, UDP_MOCK_SEND_TEST) {
 
     connect(fd, (const struct sockaddr *)&addr, (socklen_t)sizeof(addr));
     uint8_t buf[BUF_LEN];
-    ssize_t size = send(fd, buf, BUF_LEN, 0);
+    size = send(fd, buf, BUF_LEN, 0);
     EXPECT_EQ(size, BUF_LEN);
 
     close(fd);
@@ -255,6 +272,11 @@ TEST_F(UdpTest, UDP_MOCK_MULTI_SEND_TEST) {
     stub.set(UbrTrxSend, UT_UbrTrxSend);
     stub.set(UbrTrxClose, UT_UbrTrxClose);
 
+    uint8_t buf[BUF_LEN];
+    ssize_t size = send(fd, buf, BUF_LEN, 0);
+    EXPECT_EQ(size, -1);
+    EXPECT_EQ(errno, EDESTADDRREQ);
+
     struct sockaddr_in addr;
     char ip[IP_MAX_SIZE]= "127.0.0.1";
     uint16_t port = 50050;
@@ -263,8 +285,7 @@ TEST_F(UdpTest, UDP_MOCK_MULTI_SEND_TEST) {
 
     connect(fd, (const struct sockaddr *)&addr, (socklen_t)sizeof(addr));
 
-    uint8_t buf[BUF_LEN];
-    ssize_t size = send(fd, buf, BUF_LEN, 0);
+    size = send(fd, buf, BUF_LEN, 0);
     EXPECT_EQ(size, BUF_LEN);
 
     struct sockaddr_in sin2;
@@ -303,6 +324,65 @@ TEST_F(UdpTest, UDP_MOCK_MULTI_RECV_TEST) {
     close(fd);
 }
 
+TEST_F(UdpTest, UDP_MOCK_ADD_MEMERSHIP_RECV_TEST) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+
+    struct sockaddr_in sin;
+    char ip[IP_MAX_SIZE] = "225.0.0.1";
+    ConstructSockAddr(&sin, ip, 50060);
+    struct ip_mreq mreq;
+    mreq.imr_multiaddr.s_addr = sin.sin_addr.s_addr;
+
+
+    UdpSocket *sock = (UdpSocket *)g_socketMgr.table[fd];
+    EXPECT_GT(fd, 0);
+    EXPECT_EQ(sock->sock.fd, fd);
+    EXPECT_EQ(sock->sock.status, SOCKET_STATUS_CREATED);
+
+    Stub stub;
+    stub.set(UbrListenerAccept, UT_UbrListernerMulticastAccept);
+    stub.set(UbrListenerCreate, UT_UbrListenerCreate);
+    stub.set(UbrTrxRecv, UT_UbrTrxRecv);
+    stub.set(UbrTrxClose, UT_UbrTrxClose);
+    stub.set(IpStr2SockAddr, UT_IpStr2SockAddr);
+    stub.set(UbrListenerDestroy, UT_UbrListenerDestroy);
+
+    int ret = setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq));
+    ASSERT_EQ(ret, 0);
+
+    uint8_t buf[BUF_LEN];
+    ssize_t size = recv(fd, buf, BUF_LEN, 0);
+    EXPECT_EQ(size, BUF_LEN);
+    ret = setsockopt(fd, IPPROTO_IP, IP_DROP_MEMBERSHIP, &mreq, sizeof(mreq));
+    ASSERT_EQ(ret, 0);
+    close(fd);
+}
+
+TEST_F(UdpTest, UDP_MOCK_MULTICAST_SEND_TEST) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    UdpSocket *sock = (UdpSocket *)g_socketMgr.table[fd];
+    EXPECT_GT(fd, 0);
+    EXPECT_EQ(sock->sock.fd, fd);
+    EXPECT_EQ(sock->sock.status, SOCKET_STATUS_CREATED);
+
+    Stub stub;
+    stub.set(UbrTrxConnect, UT_UbrTrxConnect);
+    stub.set(UbrTrxSend, UT_UbrTrxSend);
+    stub.set(UbrTrxClose, UT_UbrTrxClose);
+
+    struct sockaddr_in addr;
+    char ip[IP_MAX_SIZE]= "225.0.0.1";
+    uint16_t port = 50060;
+    int ret = ConstructSockAddr(&addr, ip, port);
+    ASSERT_EQ(ret, 0);
+
+    connect(fd, (const struct sockaddr *)&addr, (socklen_t)sizeof(addr));
+    uint8_t buf[BUF_LEN];
+    ssize_t size = send(fd, buf, BUF_LEN, 0);
+    EXPECT_EQ(size, BUF_LEN);
+
+    close(fd);
+}
 static int ConstructSockAddr(struct sockaddr_in * const addr, char *ip, uint16_t port)
 {
     addr->sin_family = AF_INET;
