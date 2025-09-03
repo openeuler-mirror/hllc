@@ -34,11 +34,6 @@ static RETURN_CODE ValidateConfig(const char *key)
         HLC_LOG_ERROR("hlc_min_port less than hlc_max_port");
         return HLC_ERR;
     }
-    if (strcmp(key, "disconnect_timeout") == 0 && (g_hlcConfig->disconnectTimeout != 0 &&
-        g_hlcConfig->eventQTimerInterval >= g_hlcConfig->disconnectTimeout)) {
-        HLC_LOG_ERROR("event_queue_timer_interval should less than disconnect_timeout");
-        return HLC_ERR;
-    }
     return HLC_OK;
 }
 
@@ -69,9 +64,6 @@ static RETURN_CODE ValidateShmType(const char *key, const void *value, const int
 static RETURN_CODE ValidateTimeout(const char *key, const void *value, const int minValue, const int maxValue)
 {
     int number = *(const int*)value;
-    if (number == 0) {
-        return HLC_OK;
-    }
     if (minValue > maxValue || number < minValue || number > maxValue) {
         HLC_LOG_ERROR("Config item %s error, values range from %d to %d, or 0", key, minValue, maxValue);
         return HLC_ERR;
