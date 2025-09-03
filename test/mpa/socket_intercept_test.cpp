@@ -135,6 +135,24 @@ TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_TEST_SEND_RECV_PARAM_FAIL) {
     EXPECT_EQ(recvfrom(fd, data, 1, 0, NULL, NULL), -1);
     EXPECT_EQ(errno, EFAULT);
 
-    EXPECT_EQ(errno, EFAULT);
-    CloseSocketFd(fd);
+    Socket *sock = g_socketMgr.table[fd];
+    TcpComSocket *comsock = (TcpComSocket*)calloc(1, sizeof(TcpComSocket));
+    ASSERT_NE(comsock, nullptr);
+    (void)memcpy_s(&comsock->sock.sock, sizeof(Socket), sock, sizeof(Socket));
+    free(sock); // 释放原有的socket
+    sock = NULL;
+    comsock->sock.sock.type = SOCKET_TYPE_TCP_CLIENT;
+    comsock->sock.sock.status = SOCKET_STATUS_CLOSED;
+    g_socketMgr.table[fd] = &comsock->sock.sock;
+    EXPECT_EQ(send(fd, data, 1, 0), -1);
+    EXPECT_EQ(errno, EPIPE);
+    EXPECT_EQ(sendto(fd, data, 1, 0, NULL, 0), -1);
+    EXPECT_EQ(errno, EPIPE);
+    errno = 0;
+    EXPECT_EQ(recv(fd, data, 1, 0), 0);
+    EXPECT_EQ(errno, 0);
+    errno = 0;
+    EXPECT_EQ(recvfrom(fd, data, 1, 0, NULL, NULL), 0);
+    EXPECT_EQ(errno, 0);
+    CloseSocketFd(fd); // 释放刚刚创建的comsock并关闭fd
 }

@@ -25,9 +25,12 @@ extern "C" {
 #define MAX_REGION_NAME_DESC_LENGTH 48
 #define MAX_REGION_NODE_NUM 16
 #define MAX_REGIONS_NUM 6
+#define MAX_OBMM_SHMDEV_PATH_LEN 64
 
 #define UBSM_FLAG_WITH_LOCK 0x1UL
 #define UBSM_FLAG_NONCACHE 0x2UL  // open O_SYNC
+#define UBSM_FLAG_WR_DELAY_COMP 0x4UL // obmm import with wr_delay_comp
+#define UBSM_FLAG_ONLY_IMPORT_NONCACHE 0X8UL // only import open O_SYNC
 
 typedef enum {
     UBSM_OK = 0,
@@ -67,6 +70,7 @@ typedef struct {
 
 typedef struct {
     char host_name[MAX_HOST_NAME_DESC_LENGTH];  // include '\0'
+    bool affinity;
 } ubsmem_region_node_desc_t;
 
 typedef struct {

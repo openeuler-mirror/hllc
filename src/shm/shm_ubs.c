@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <assert.h>
 #include <errno.h>
+#include "securec.h"
+#include "hlc_config.h"
 #include "log.h"
 #include "common.h"
 #include "shm_def.h"
@@ -11,17 +13,46 @@
 #include "shm_ubs.h"
 
 #define SHM_RIGHT_MODE 0666
+#define MAX_REGION_NAME_BUFLEN 64 // beiming的region名称buffer最大大小
+#define HLC_REGION_NAME_PREFIX "HlcRegionName"
+char g_regionName[MAX_REGION_NAME_BUFLEN] = {0};
+
+static RETURN_CODE CreateUbsShmRegion(const char *regionName)
+{
+    ubsmem_regions_t regions = {0}; // 16 * (48 + 1) bytes, 约0.8k
+    int ret = ubsmem_lookup_regions(&regions);
+    if (ret != UBSM_OK || regions.region[0].host_num <= 0) {
+        HLC_LOG_ERROR("Ubs lookup share region failed, ret=%d, region.num=%d.", ret, regions.region[0].host_num);
+        return HLC_ERR;
+    }
+    ubsmem_region_attributes_t regionAttr = {0};
+    regionAttr.host_num = regions.region[0].host_num;
+    for (int i = 0; i < regionAttr.host_num; i++) {
+        regionAttr.hosts[i].affinity = true;
+        ret = strcpy_s(regionAttr.hosts[i].host_name, MAX_HOST_NAME_DESC_LENGTH,
+            regions.region[0].hosts[i].host_name);
+        if (ret != EOK) {
+            HLC_LOG_ERROR("Copy hostname failed, ret=%d.", ret);
+            return HLC_ERR;
+        }
+    }
+
+    ret = ubsmem_create_region(regionName, 0, &regionAttr);
+    if (ret == UBSM_ERR_ALREADY_EXIST) { // region存在，不重复创建
+        HLC_LOG_WARN("Ubs region exists, region_name=\"%s\".", regionName);
+        return HLC_OK;
+    } else if (ret != UBSM_OK) {
+        HLC_LOG_ERROR("Ubsmem create region failed, ret=%d.", ret);
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
 
 RETURN_CODE UbsShmLocalMalloc(SHM *shm)
 {
-    ubsmem_regions_t regions = {0};
-    int ret = ubsmem_lookup_regions(&regions);
-    if (ret != UBSM_OK || regions.region[0].host_num <= 0) { // [ubs] region的host_num
-        HLC_LOG_ERROR("Ubs lookup share region failed, ret=%d, region.num=%d.", ret, regions.region[0].host_num);
-        return SHM_ERR;
-    }
-    // [ubs] region name存在问题
-    ret = ubsmem_shmem_allocate("regions.region[0].name", shm->name, shm->len, SHM_RIGHT_MODE, UBSM_FLAG_NONCACHE);
+    int ret = ubsmem_shmem_allocate(g_regionName, shm->name, shm->len, SHM_RIGHT_MODE,
+        UBSM_FLAG_ONLY_IMPORT_NONCACHE | UBSM_FLAG_WR_DELAY_COMP);
     if (ret == UBSM_ERR_ALREADY_EXIST) {
         HLC_LOG_ERROR("Ubs create shm name=\"%s\" failed, shm exists, ret=%d.", shm->name, ret);
         return SHM_ERR_EXIST;
@@ -94,5 +125,48 @@ RETURN_CODE UbsShmRemoteFree(SHM *shm)
     }
 
     HLC_LOG_INFO("Ubs free Remote shm=\"%s\" length=%ld success.", shm->name, shm->len);
+    return HLC_OK;
+}
+
+RETURN_CODE UbsShmInit(void)
+{
+    ubsmem_options_t options = {};
+    int ret = ubsmem_init_attributes(&options);
+    if (ret != UBSM_OK) {
+        HLC_LOG_ERROR("Ubs shm init attributes failed, ret=%d.", ret);
+        return HLC_ERR;
+    }
+
+    ret = ubsmem_initialize(&options);
+    if (ret != UBSM_OK) {
+        HLC_LOG_ERROR("Ubs shm initialize failed, ret=%d.", ret);
+        return HLC_ERR;
+    }
+
+    ret = snprintf_s(g_regionName, MAX_REGION_NAME_BUFLEN, MAX_REGION_NAME_BUFLEN - 1, "%s_%u", HLC_REGION_NAME_PREFIX,
+        g_hlcConfig->nodeLocation);
+    if (ret < 0) {
+        HLC_LOG_ERROR("Snprintf_s region name failed, ret=%d.", ret);
+        return HLC_ERR;
+    }
+
+    if (CreateUbsShmRegion(g_regionName) != HLC_OK) {
+        HLC_LOG_ERROR("Create Ubs region failed.");
+        return HLC_ERR;
+    }
+
+    HLC_LOG_INFO("Ubs shm init success.");
+    return HLC_OK;
+}
+
+RETURN_CODE UbsShmFini(void)
+{
+    int ret = ubsmem_finalize();
+    if (ret != UBSM_OK) {
+        HLC_LOG_ERROR("Ubs shm finalize fail, ret=%d.", ret);
+        return HLC_ERR;
+    }
+
+    HLC_LOG_INFO("Ubs shm finalize success.");
     return HLC_OK;
 }

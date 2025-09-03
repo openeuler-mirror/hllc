@@ -28,6 +28,12 @@ void SetShmType(SHM_TYPE type);
 RETURN_CODE ShmMgrInit(void);
 
 /**
+ * @brief 去初始化Shm模块
+ *
+ */
+void ShmMgrFini(void);
+
+/**
  * @brief 创建并映射由本端提供物理内存的共享内存，创建粒度为2MB
  *
  * @param shm [IN/OUT] 共享内存指针，需要提供name与len字段，返回addr与memid

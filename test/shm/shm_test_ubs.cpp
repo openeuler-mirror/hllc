@@ -6,6 +6,7 @@
 #include <string.h>
 #include <errno.h>
 #include "gtest/gtest.h"
+#include "securec.h"
 #include "log.h"
 #include "common.h"
 #include "hlc.h"
@@ -15,6 +16,7 @@
 #include "latency_mgr.h"
 #include "rack_mem_shm.h"
 #include "ubs_mem.h"
+#include "shm_ubs.h"
 #include "shm_mgr.h"
 
 class ShmTestUbs : public ::testing::Test {
@@ -35,6 +37,26 @@ public:
     }
 };
 
+int ubsmem_init_attributes_fail(const ubsmem_options_t *ubsm_shmem_opts)
+{
+    return -1;
+}
+
+int ubsmem_init_attributes_success(const ubsmem_options_t *ubsm_shmem_opts)
+{
+    return UBSM_OK;
+}
+
+int ubsmem_initialize_fail(const ubsmem_options_t *ubsm_shmem_opts)
+{
+    return -1;
+}
+
+int ubsmem_initialize_success(const ubsmem_options_t *ubsm_shmem_opts)
+{
+    return UBSM_OK;
+}
+
 int ubsmem_lookup_regions_fail(ubsmem_regions_t* regions)
 {
     return -1;
@@ -50,6 +72,31 @@ int ubsmem_lookup_regions_success(ubsmem_regions_t* regions)
     regions->region[0].hosts[1].host_name[0] = 'h';
     regions->region[0].hosts[1].host_name[1] = '2';
     regions->region[0].hosts[1].host_name[2] = '\0';
+    return UBSM_OK;
+}
+
+int ubsmem_create_region_fail(const char *region_name, size_t size, const ubsmem_region_attributes_t *reg_attr)
+{
+    return -1;
+}
+
+int ubsmem_create_region_success(const char *region_name, size_t size, const ubsmem_region_attributes_t *reg_attr)
+{
+    return UBSM_OK;
+}
+
+int ubsmem_create_region_exist(const char *region_name, size_t size, const ubsmem_region_attributes_t *reg_attr)
+{
+    return UBSM_ERR_ALREADY_EXIST;
+}
+
+int ubsmem_finalize_fail(void)
+{
+    return -1;
+}
+
+int ubsmem_finalize_success(void)
+{
     return UBSM_OK;
 }
 
@@ -101,6 +148,15 @@ int ubsmem_shmem_deallocate_success(const char *name)
     return UBSM_OK;
 }
 
+errno_t strcpy_s_fail(char *strDest, size_t destMax, const char *strSrc)
+{
+    return EINVAL;
+}
+
+int snprintf_s_fail(char *strDest, size_t destMax, size_t count, const char *format, ...)
+{
+    return -1;
+}
 
 TEST_F(ShmTestUbs, SHM_TEST_UBS_SHM_LOCAL_MALLOC) {
     SetShmType(SHM_TYPE_UBS);
@@ -109,10 +165,6 @@ TEST_F(ShmTestUbs, SHM_TEST_UBS_SHM_LOCAL_MALLOC) {
     shm.len = SHM_ALLOC_UNIT_SIZE;
     shm.fd = 0;
     Stub stub;
-    stub.set(ubsmem_lookup_regions, ubsmem_lookup_regions_fail);
-    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR);
-    stub.reset(ubsmem_lookup_regions);
-    stub.set(ubsmem_lookup_regions, ubsmem_lookup_regions_success);
     stub.set(ubsmem_shmem_allocate, ubsmem_shmem_allocate_exist);
     EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR_EXIST);
     stub.reset(ubsmem_shmem_allocate);
@@ -127,7 +179,6 @@ TEST_F(ShmTestUbs, SHM_TEST_UBS_SHM_LOCAL_MALLOC) {
     EXPECT_EQ(ShmLocalMalloc(&shm), HLC_OK);
     stub.reset(ubsmem_shmem_map);
     stub.reset(ubsmem_shmem_allocate);
-    stub.reset(ubsmem_lookup_regions);
 }
 
 TEST_F(ShmTestUbs, SHM_TEST_UBS_SHM_LOCAL_FREE) {
@@ -186,4 +237,56 @@ TEST_F(ShmTestUbs, SHM_TEST_UBS_REMOTE_FREE) {
     stub.set(ubsmem_shmem_unmap, ubsmem_shmem_unmap_success);
     EXPECT_EQ(ShmRemoteFree(&shm), HLC_OK);
     stub.reset(ubsmem_shmem_unmap);
+}
+
+TEST_F(ShmTestUbs, SHM_TEST_UBS_INIT) {
+    uint32_t type = g_hlcConfig->shmType;
+    g_hlcConfig->shmType = (uint32_t)SHM_TYPE_UBS;
+    Stub stub;
+    stub.set(ubsmem_init_attributes, ubsmem_init_attributes_fail);
+    EXPECT_EQ(ShmMgrInit(), HLC_ERR);
+    stub.reset(ubsmem_init_attributes);
+    stub.set(ubsmem_init_attributes, ubsmem_init_attributes_success);
+    stub.set(ubsmem_initialize, ubsmem_initialize_fail);
+    EXPECT_EQ(ShmMgrInit(), HLC_ERR);
+    stub.reset(ubsmem_initialize);
+    stub.set(ubsmem_initialize, ubsmem_initialize_success);
+    stub.set(snprintf_s, snprintf_s_fail);
+    EXPECT_EQ(ShmMgrInit(), HLC_ERR);
+    stub.reset(snprintf_s);
+    stub.set(ubsmem_lookup_regions, ubsmem_lookup_regions_fail);
+    EXPECT_EQ(ShmMgrInit(), HLC_ERR);
+    stub.reset(ubsmem_lookup_regions);
+    stub.set(ubsmem_lookup_regions, ubsmem_lookup_regions_success);
+    stub.set(strcpy_s, strcpy_s_fail);
+    EXPECT_EQ(ShmMgrInit(), HLC_ERR);
+    stub.reset(strcpy_s);
+    stub.set(ubsmem_create_region, ubsmem_create_region_fail);
+    EXPECT_EQ(ShmMgrInit(), HLC_ERR);
+    stub.reset(ubsmem_create_region);
+    stub.set(ubsmem_create_region, ubsmem_create_region_exist);
+    EXPECT_EQ(ShmMgrInit(), HLC_OK); // region存在返回成功
+    stub.reset(ubsmem_create_region);
+    stub.set(ubsmem_create_region, ubsmem_create_region_success);
+    EXPECT_EQ(ShmMgrInit(), HLC_OK);
+    stub.reset(ubsmem_create_region);
+    stub.reset(ubsmem_lookup_regions);
+    stub.reset(ubsmem_initialize);
+    stub.reset(ubsmem_init_attributes);
+    g_hlcConfig->shmType = type;
+}
+
+TEST_F(ShmTestUbs, SHM_TEST_UBS_FINI) {
+    uint32_t type = g_hlcConfig->shmType;
+    g_hlcConfig->shmType = (uint32_t)SHM_TYPE_UBS;
+    Stub stub;
+    stub.set(ubsmem_finalize, ubsmem_finalize_fail);
+    EXPECT_EQ(UbsShmFini(), HLC_ERR);
+    ShmMgrFini();
+    stub.reset(ubsmem_finalize);
+    stub.set(ubsmem_finalize, ubsmem_finalize_success);
+    EXPECT_EQ(UbsShmFini(), HLC_OK);
+    ShmMgrFini();
+    stub.reset(ubsmem_finalize);
+    g_hlcConfig->shmType = type;
 }

@@ -68,8 +68,28 @@ RETURN_CODE ShmMgrInit(void)
 
     g_shmType = (SHM_TYPE)g_hlcConfig->shmType;
     // 从配置模块加载配置
+    // 初始化配置
+    if (g_shmType == SHM_TYPE_UBS) {
+        if (UbsShmInit() != HLC_OK) {
+            HLC_LOG_ERROR("Init beiming ubs shm failed");
+            return HLC_ERR;
+        }
+    }
+
     HLC_LOG_INFO("shm mgr init success, shm type=%d.", g_shmType);
     return HLC_OK;
+}
+
+void ShmMgrFini(void)
+{
+    // 当前只有UBS模式需要去初始化
+    if (g_shmType == SHM_TYPE_UBS) {
+        if (UbsShmFini() != HLC_OK) {
+            HLC_LOG_ERROR("Fini beiming ubs shm failed.");
+            return;
+        }
+    }
+    HLC_LOG_INFO("Shm Mgr fini success, shm type=%d.", g_shmType);
 }
 
 void SetShmType(SHM_TYPE type)

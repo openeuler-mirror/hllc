@@ -38,6 +38,7 @@ chmod 750 %{hlcinstalldir}/hlc/conf
 
 chmod 550 %{hlcinstalldir}/hlc/lib/libhlc.so
 chmod 550 %{hlcinstalldir}/hlc/lib/libubsm_sdk.so
+chmod 550 %{hlcinstalldir}/hlc/lib/libmemfabric_client.so
 chmod 550 %{hlcinstalldir}/hlc/bin/hlc
 chmod 640 %{hlcinstalldir}/hlc/conf/hlc_config.json
 
