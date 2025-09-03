@@ -624,6 +624,7 @@ void HlcServerUdp(int serverFd, int epTimeout, uint8_t isEtMode, uint8_t times)
     if (rc < 0) {
         printf("[Server] epoll ctl add failed, errno=%d\n", errno);
         ASSERT_NE(rc, -1);
+        close(epfd);
         return;
     }
     struct sockaddr_in clientAddr;
@@ -642,6 +643,7 @@ void HlcServerUdp(int serverFd, int epTimeout, uint8_t isEtMode, uint8_t times)
                 if (recvLen < 0) {
                     printf("[Server] recvfrom failed. errno=%d\n", errno);
                     ASSERT_NE(recvLen, -1);
+                    close(epfd);
                     return;
                 }
                 // 数据校验
@@ -702,7 +704,7 @@ TEST_F(EpollTest, TEST_SYS_EPOLL_UDP) {
     inet_pton(AF_INET, "127.0.0.1", &clientAddr.sin_addr.s_addr);
     int rc = bind(cfd, (struct sockaddr*)&clientAddr, sizeof(clientAddr));
     if (rc == -1) {
-        printf("[Server] bind failed. errno=%d\n", errno);
+        printf("[Client] bind failed. errno=%d\n", errno);
         return;
     }
 
@@ -761,7 +763,7 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_UDP) {
     inet_pton(AF_INET, "127.0.0.1", &clientAddr.sin_addr.s_addr);
     int rc = bind(cfd, (struct sockaddr*)&clientAddr, sizeof(clientAddr));
     if (rc == -1) {
-        printf("[Server] bind failed. errno=%d\n", errno);
+        printf("[Client] bind failed. errno=%d\n", errno);
         return;
     }
 

@@ -242,15 +242,15 @@ static void *DoUdpEpoll(void *arg)
             printf("epoll_wait failed, errno=%d.\n", errno);
             break;
         }
-        int rc = HLC_OK;
         for (int i = 0; i < rdCnt; ++i) {
             int fd = events[i].data.fd;
-            if (fd == g_sockfd) {
-                printf("[Server] ready to recvfrom, commFd=%d. Please enter the recvfrom command.\n", fd);
-                atomic_store(&g_readlineType, EPOLL_READ);   // 改变状态，交由主线程处理
-                while (atomic_load(&g_readlineType) != MAIN_READ) {  // 等待处理完成
-                    sleep(1);
-                }
+            if (fd != g_sockfd) {
+                continue;
+            }
+            printf("[Server] ready to recvfrom, commFd=%d. Please enter the recvfrom command.\n", fd);
+            atomic_store(&g_readlineType, EPOLL_READ);   // 改变状态，交由主线程处理
+            while (atomic_load(&g_readlineType) != MAIN_READ) {  // 等待处理完成
+                sleep(1);
             }
         }
     }
