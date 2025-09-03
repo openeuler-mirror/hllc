@@ -29,6 +29,7 @@ typedef enum {
 
 #define MAIN_READ 0
 #define EPOLL_READ 1
+#define SELECT_READ 2
 
 #define MIN_IP_PORT_LENGTH 32
 #define MAX_IP_LENGTH 16
@@ -52,7 +53,7 @@ void AttachTcpCommand(Command **out);
 void AttachUdpCommand(Command **out);
 int ParseArgument(int argc, char *argv[]);
 int ParseInput(char *input);
-void EpollCommFdProcess(char *input);
+void MuxerCommFdProcess(char *input);
 
 extern Command *g_commands;
 extern atomic_int g_readlineType;
