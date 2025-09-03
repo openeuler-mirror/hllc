@@ -8,9 +8,12 @@
 #include "hlc_config.h"
 #include "log.h"
 #include "common.h"
+#include "hlc_config.h"
 #include "shm_def.h"
 #include "ubs_mem.h"
 #include "shm_ubs.h"
+#define UBSM_FLAG_WR_DELAY_COMP 0x4UL // obmm import with wr_delay_comp
+#define UBSM_FLAG_ONLY_IMPORT_NONCACHE 0X8UL // only import open O_SYNC
 
 #define SHM_RIGHT_MODE 0666
 #define MAX_REGION_NAME_BUFLEN 64 // beiming的region名称buffer最大大小
@@ -49,10 +52,18 @@ static RETURN_CODE CreateUbsShmRegion(const char *regionName)
     return HLC_OK;
 }
 
+static uint64_t AquireFlagIfWrDelayComp(const uint64_t flag)
+{
+    if (g_hlcConfig == NULL || g_hlcConfig->shmWrDelayComp == 0) {
+        return flag;
+    }
+    return flag | UBSM_FLAG_WR_DELAY_COMP;
+}
+
 RETURN_CODE UbsShmLocalMalloc(SHM *shm)
 {
     int ret = ubsmem_shmem_allocate(g_regionName, shm->name, shm->len, SHM_RIGHT_MODE,
-        UBSM_FLAG_ONLY_IMPORT_NONCACHE | UBSM_FLAG_WR_DELAY_COMP);
+        AquireFlagIfWrDelayComp(UBSM_FLAG_ONLY_IMPORT_NONCACHE));
     if (ret == UBSM_ERR_ALREADY_EXIST) {
         HLC_LOG_ERROR("Ubs create shm name=\"%s\" failed, shm exists, ret=%d.", shm->name, ret);
         return SHM_ERR_EXIST;

@@ -5,11 +5,22 @@
 #include <stdlib.h>
 #include <assert.h>
 #include <errno.h>
+#include "hlc_config.h"
 #include "log.h"
 #include "common.h"
 #include "rack_mem_shm.h"
 #include "shm_def.h"
 #include "shm_ub.h"
+
+#ifdef NEW_RACK_SHM
+static int AquireFlagIfWrDelayComp(const int flag)
+{
+    if (g_hlcConfig == NULL || g_hlcConfig->shmWrDelayComp == 0) {
+        return flag;
+    }
+    return flag | MEM_FLAG_WR_DELAY_COMP;
+}
+#endif
 
 // Param check will be done by shm_mgr's interface, no check this file.
 RETURN_CODE UbShmLocalMalloc(SHM *shm)
@@ -45,7 +56,7 @@ RETURN_CODE UbShmLocalMalloc(SHM *shm)
     }
 #ifdef NEW_RACK_SHM
     shm->addr = (uint8_t*)RackMemShmMmap(NULL, shm->len, PROT_READ | PROT_WRITE, MAP_SHARED,
-        MEM_FLAG_WR_DELAY_COMP, shm->name, 0);
+        AquireFlagIfWrDelayComp(0), shm->name, 0);
 #else
     shm->addr = (uint8_t*)RackMemShmMmap(NULL, shm->len, PROT_READ | PROT_WRITE, MAP_SHARED, shm->name, 0);
 #endif
@@ -98,7 +109,7 @@ RETURN_CODE UbShmRemoteMalloc(SHM *shm)
 {
 #ifdef NEW_RACK_SHM
     shm->addr = (uint8_t*)RackMemShmMmap(NULL, shm->len, PROT_WRITE, MAP_SHARED,
-        MEM_FLAG_ONLY_IMPORT_NONCACHE | MEM_FLAG_WR_DELAY_COMP, shm->name, 0); // 此处是否要接力读写
+        AquireFlagIfWrDelayComp(MEM_FLAG_ONLY_IMPORT_NONCACHE), shm->name, 0); // 此处是否要接力读写
 #else
     shm->addr = (uint8_t*)RackMemShmMmap(NULL, shm->len, PROT_WRITE, MAP_SHARED, shm->name, 0);
 #endif
