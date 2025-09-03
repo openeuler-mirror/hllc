@@ -633,3 +633,39 @@ HLC_INTERCEPT(int, select, (int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exs
 
     return readyFd;
 }
+
+HLC_INTERCEPT(int, setsockopt, (int socket, int level, int option_name,
+    const void *option_value, socklen_t option_len))
+{
+    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
+        int rc = HlcInit();
+        if (rc != HLC_OK) {
+            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
+            return HLC_ERR; // 不可降级
+        }
+    }
+
+    if (UNLIKELY(IsFdOutOfCapacity(socket) || g_socketMgr.table[socket] == NULL)) {
+        // debug: unsupported fd or socket is clearified.
+        return sys_setsockopt(socket, level, option_name, option_value, option_len);
+    }
+
+    if (UNLIKELY(level != IPPROTO_IP)) {
+        return sys_setsockopt(socket, level, option_name, option_value, option_len);
+    }
+
+    if (UNLIKELY(option_name != IP_DROP_MEMBERSHIP && option_name != IP_ADD_MEMBERSHIP)) {
+        return sys_setsockopt(socket, level, option_name, option_value, option_len);
+    }
+
+    Socket *sock = g_socketMgr.table[socket];
+    if (sock->type == SOCKET_TYPE_UDP) {
+        RETURN_CODE ret = UdpSetSockOpt((UdpSocket *)sock, level, option_name, option_value, option_len);
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Failed to set udp sock opt");
+            return HLC_ERR;
+        }
+        return HLC_OK;
+    }
+    return sys_setsockopt(socket, level, option_name, option_value, option_len);
+}

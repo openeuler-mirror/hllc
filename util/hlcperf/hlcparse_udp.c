@@ -70,15 +70,19 @@ void ExecuteUdpSendTo(int argc, char *argv[]);
 void ExecuteUdpRecv(int argc, char *argv[]);
 void ExecuteUdpRecvFrom(int argc, char *argv[]);
 void ExecuteUdpClose(int argc, char *argv[]);
+void ExecuteBind(int argc, char *argv[]);
+
+static RETURN_CODE IpStr2SockAddr(const char *ipstr, struct sockaddr *addr);
 
 Command g_udpCommands[] = {
     {"setmod", ExecuteUdpSetMod, "setmod [none/select/epoll] [lt/et] [timeout]"},
     {"setsockmod", ExecuteUdpSetSockMod, "setsockmod [multi/normal]"},
+    {"bind", ExecuteBind, "bind [local_ip:port]"},
     {"send", ExecuteUdpSend,
-        "send [local_ip:local_port] [remote_ip:remote_port] [blocksize] [iops] [times]"},
-    {"sendto", ExecuteUdpSendTo, "sendto [local_ip:local_port] [remote_ip:remote_port] [blocksize] [iops] [times]"},
-    {"recv", ExecuteUdpRecv, "recv [local_ip:local_port] [remote_ip:remote_port] [blocksize] [iops] [times]"},
-    {"recvfrom", ExecuteUdpRecvFrom, "recvfrom [local_ip:local_port] [blocksize] [iops] [times]"},
+        "send [remote_ip:remote_port] [blocksize] [iops] [times]"},
+    {"sendto", ExecuteUdpSendTo, "sendto [remote_ip:remote_port] [blocksize] [iops] [times]"},
+    {"recv", ExecuteUdpRecv, "recv [remote_ip:remote_port] [blocksize] [iops] [times]"},
+    {"recvfrom", ExecuteUdpRecvFrom, "recvfrom [blocksize] [iops] [times]"},
     {"close", ExecuteUdpClose, "close"},
     {NULL, NULL, NULL} // 结束标记
 };
@@ -141,6 +145,31 @@ void ExecuteUdpSetMod(int argc, char *argv[])
     printf("Set mode to \"%s\".\n", argv[1]);
 }
 
+void ExecuteBind(int argc, char *argv[])
+{
+    if (argc != ARGS_NUM_2) {
+        printf("Invalid arg num.\n");
+        return;
+    }
+    struct sockaddr bindAddr;
+
+    RETURN_CODE ret = IpStr2SockAddr(argv[1], &bindAddr);
+    if (ret != HLC_OK) {
+        printf("Failed to convert string to addr.");
+        return;
+    }
+
+    if (g_sockStatus < SOCKET_STATUS_BIND) {
+        int ret = bind(g_sockfd, &bindAddr, sizeof(bindAddr));
+        if (ret < 0) {
+            printf("Failed to Bind addr failed, errno=%d.\n", errno);
+            return;
+        }
+        printf("Bind addr succcess.\n");
+        g_sockStatus = SOCKET_STATUS_BIND;
+    }
+}
+
 void ExecuteUdpSetSockMod(int argc, char *argv[])
 {
     if (argc != ARGS_NUM_2) {
@@ -150,6 +179,13 @@ void ExecuteUdpSetSockMod(int argc, char *argv[])
 
     if (strcmp(argv[1], "multi") == 0) {
         g_udpSockMode = SOCK_MODE_MULIT;
+        struct ip_mreq mreq;
+        mreq.imr_multiaddr.s_addr = inet_addr(g_hlcConfig->multicastIp);
+        int ret = setsockopt(g_sockfd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq));
+        if (ret != 0) {
+            printf("Failed to set sockopt as multicast.");
+            return;
+        }
     } else if (strcmp(argv[1], "normal") == 0) {
         g_udpSockMode = SOCK_MODE_NORMAL;
     } else {
@@ -162,7 +198,7 @@ void ExecuteUdpSetSockMod(int argc, char *argv[])
 
 static int CheckDataExchangeParam(int argc, char *argv[], UdpDataExParam *out)
 {
-    if (argc != ARGS_NUM_5 && argc != ARGS_NUM_6) {
+    if (argc != ARGS_NUM_4 && argc != ARGS_NUM_5 && argc != ARGS_NUM_6) {
         printf("Invalid arg num.\n");
         return HLC_ERR; // 参数错误
     }
@@ -176,7 +212,7 @@ static int CheckDataExchangeParam(int argc, char *argv[], UdpDataExParam *out)
         }
     } else if (argc == ARGS_NUM_5) {
         idx += 1;
-        if ((CheckIpport(argv[1], out->localIp, (uint16_t*)&out->localPort, 0) != HLC_OK)) { // argv[1]为本地端iip和端口
+        if ((CheckIpport(argv[1], out->remoteIp, (uint16_t*)&out->remotePort, 0) != HLC_OK)) { // argv[1]为远端iip和端口
             return HLC_ERR;
         }
     }
@@ -562,4 +598,47 @@ void ExecuteUdpClose(int argc, char *argv[])
     UNREFERENCE_PARAM(argv);
     close(g_sockfd);
     g_sockfd = -1;
+}
+static RETURN_CODE IpStr2SockAddr(const char *ipstr, struct sockaddr *addr)
+{
+    char *copy = strdup(ipstr);
+    if (UNLIKELY(!copy)) {
+        HLC_LOG_ERROR("Failed to duplicate the string. errno=%d.", errno);
+        return HLC_ERR;
+    }
+
+    char *colon = strchr(copy, ':');
+    if (UNLIKELY(!colon)) {
+        HLC_LOG_ERROR("Failed to split ipstr to ipn + port.");
+        free(copy);
+        copy = NULL;
+        return HLC_ERR;
+    }
+
+    *colon = '\0';
+
+    const char *ipPart = copy;
+    const char *portPart = colon + 1;
+
+    int portNum = atoi(portPart);
+    if (UNLIKELY(portNum == 0)) {
+        free(copy);
+        copy = NULL;
+        HLC_LOG_ERROR("Failed to convert str to port num");
+        return HLC_ERR;
+    }
+
+    struct sockaddr_in *sin = (struct sockaddr_in *)addr;
+
+    sin->sin_port = ntohs((uint16_t)portNum);
+    if (inet_pton(AF_INET, ipPart, &sin->sin_addr) != 1) {
+        HLC_LOG_ERROR("Failed to conver str to addr");
+        free(copy);
+        copy = NULL;
+        return HLC_ERR;
+    }
+
+    free(copy);
+    copy = NULL;
+    return HLC_OK;
 }

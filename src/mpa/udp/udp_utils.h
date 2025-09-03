@@ -1,0 +1,44 @@
+/*
+* Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+* Description: udp 内部方法
+* Created: 2025/09/01
+*/
+
+#ifndef UDP_UTILS_H_
+#define UDP_UTILS_H_
+#include <sys/socket.h>
+#include "udp_sock_def.h"
+#include "common.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+STATIC INLINE void SockAddr2IpStr(const struct sockaddr *addr, char *buffer, size_t bufLen);
+STATIC INLINE void SockAddr2IpHexStr(const struct sockaddr *addr, char *buffer, size_t bufLen);
+STATIC RETURN_CODE IpStr2SockAddr(const char *ipstr, struct sockaddr *addr);
+STATIC RETURN_CODE IpHexStr2SockAddr(const char *ipstr, struct sockaddr *addr);
+STATIC INLINE int SockAddrCmp(const struct sockaddr *addr1, const struct sockaddr *addr2);
+STATIC INLINE RETURN_CODE FindTrx(const UdpSocket *udpSock, const struct sockaddr *addr, UbrTrx **trxPtr);
+STATIC RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
+    UbrTrx * const trx, uint32_t isMulticast);
+STATIC RETURN_CODE RequestNewConnection(UdpSocket * const udpSock, const struct sockaddr *addr, UbrTrx **sockTrx);
+STATIC RETURN_CODE AcceptNewConnection(UdpSocket * const udpSock);
+STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
+    struct sockaddr *srcAddr, socklen_t *addrLen);
+static RETURN_CODE InitMulticastTrxTable(UdpSocket * const sock);
+static RETURN_CODE AddMulticastTrx(UdpSocket * const sock, const uint32_t realPort, const uint32_t remoteNode,
+    const UbrTrx * const trx);
+static void DestroyMulticastTrxTable(UdpSocket * const sock);
+static int IsMultcastAddr(const struct sockaddr *addr);
+static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sockaddr *multicastAddr);
+static ssize_t MutilcastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t size, int flags,
+    const struct sockaddr *destAddr, socklen_t addrLen);
+static RETURN_CODE JoinMulticastGroup(UdpSocket * const sock, const struct ip_mreq *mreq);
+static RETURN_CODE LeaveMulticastGroup(UdpSocket * const sock);
+static RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
+    uint32_t maxTry, uint32_t isMulticast);
+static RETURN_CODE CloseUdpSocketListener(UdpSocket * const udpSocket);
+#ifdef __cplusplus
+}
+#endif
+#endif // UDP_UTILS_H_

@@ -83,6 +83,7 @@ typedef struct TagHlcConfig {
     uint32_t ubrMaxListenerNum;
     uint32_t shmType; // shm类型 0: ub, 1:ipc, 其他是unsupport
     char ip[IP_MAX_SIZE];
+    char multicastIp[IP_MAX_SIZE];
 } HlcConfig;
 
 typedef enum TagHlcConfigType {

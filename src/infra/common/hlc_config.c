@@ -211,6 +211,7 @@ RETURN_CODE HlcConfigParse(cJSON **json)
         {"recv_timeout_ns", "mpa", HLC_CONFIG_TYPE_INT,
             &g_hlcConfig->recvTimeout, MIN_TIMEOUT, MAX_TIMEOUT, 0, ValidateNumberRange},
         {"ip", "mpa", HLC_CONFIG_TYPE_STRING, g_hlcConfig->ip, 0, 0, IP_MAX_SIZE, ValidateIpMask},
+        {"multicast_ip", "mpa", HLC_CONFIG_TYPE_STRING, g_hlcConfig->multicastIp, 0, 0, IP_MAX_SIZE, ValidateIpMask},
         {"data_queue_size", "ubr", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->dataQueueSize, DATA_QUEUE_MIN_SIZE, DATA_QUEUE_MAX_SIZE, 0, ValidateNumberRange},
         {"tail_update_after_read", "ubr", HLC_CONFIG_TYPE_UINT32,
