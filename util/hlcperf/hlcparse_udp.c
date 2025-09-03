@@ -182,14 +182,13 @@ void UdpDoRecvFrom(UdpDataExParam *p);
 void UdpCommFdProcess(char *input)
 {
     char funcName[PARAM_MAX_LENGTH] = {0};
-    char addr[PARAM_MAX_LENGTH] = {0};
     char bufLen[PARAM_MAX_LENGTH] = {0};
     char iops[PARAM_MAX_LENGTH] = {0};
     char times[PARAM_MAX_LENGTH] = {0};
 
-    int rc = sscanf_s(input, "%s %s %s %s %s", funcName, sizeof(funcName), addr, sizeof(addr),
-        bufLen, sizeof(bufLen), iops, sizeof(iops), times, sizeof(times));
-    if (rc != (ARGS_NUM_5)) {
+    int rc = sscanf_s(input, "%s %s %s %s", funcName, sizeof(funcName), bufLen, sizeof(bufLen),
+        iops, sizeof(iops), times, sizeof(times));
+    if (rc != (ARGS_NUM_4)) {
         printf("Invalid input format.\n");
         return;
     }
@@ -204,16 +203,12 @@ void UdpCommFdProcess(char *input)
         printf("malloc arg fail.\n");
         return;
     }
-    char *args[ARGS_NUM_5] = {funcName, addr, bufLen, iops, times};
-    if (CheckDataExchangeParam(ARGS_NUM_5, args, arg) != HLC_OK) {
+    char *args[ARGS_NUM_4] = {funcName, bufLen, iops, times};
+    if (CheckDataExchangeParam(ARGS_NUM_4, args, arg) != HLC_OK) {
         FREE_PTR(arg);
         return;
     }
-    printf("localIp: %s\n", arg->localIp);
-    printf("localPort: %d\n", arg->localPort);
-    printf("buflen: %d\n", arg->buflen);
-    printf("iops: %s\n", arg->iops);
-    printf("times: %s\n", arg->times);
+
     UdpDoRecvFrom(arg);
     FREE_PTR(arg);
 }

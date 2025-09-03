@@ -39,17 +39,6 @@ typedef struct {
     DATA_OPERATION operation;
 } DataExParam;
 
-typedef enum {
-    MUXER_NONE = 0,
-    MUXER_SELECT = 1,
-    MUXER_EPOLL = 2,
-} MUXER_MODE;
-
-typedef enum {
-    MUXER_TGR_LT = 0,
-    MUXER_TGR_ET = 1,
-} MUXER_TGR_MODE;
-
 SOCK_MODE g_sockMode = SOCK_MODE_BLOCK;
 MUXER_MODE g_muxerMode = MUXER_NONE;
 int g_muxerTimeout = 0;
