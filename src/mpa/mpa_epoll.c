@@ -86,7 +86,7 @@ int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
     return HLC_OK;
 }
 
-static inline int TcpListenProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+STATIC int TcpListenProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
     if (socket->status != SOCKET_STATUS_LISTENED) {
         HLC_LOG_ERROR("Listen socket is not ready, fd=%d, current status=%d", socket->status);
@@ -108,7 +108,7 @@ static inline int TcpListenProcess(EventPoll *eventPoll, EpItem epItem, Socket *
     return HLC_OK;
 }
 
-static inline int TcpCommProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+STATIC int TcpCommProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
     if (socket->status != SOCKET_STATUS_CONNECTED) {
         HLC_LOG_ERROR("Communication socket is not ready, current status=%d", socket->status);
@@ -130,7 +130,7 @@ static inline int TcpCommProcess(EventPoll *eventPoll, EpItem epItem, Socket *so
     return HLC_OK;
 }
 
-static inline int UdpProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+STATIC int UdpProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
     UdpSocket *udpSocket = (UdpSocket *)socket;
     if (UdpSocketInEventReady(udpSocket, epItem.event.events) != HLC_OK) {

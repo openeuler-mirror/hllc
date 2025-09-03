@@ -232,7 +232,6 @@ static void *DoUdpEpoll(void *arg)
     }
     if (epoll_ctl(g_epfd, EPOLL_CTL_ADD, g_sockfd, &ev) == -1) {
         printf("[Server] epoll_ctl add client failed. epfd=%d, commFd=%d, errno=%d\n", g_epfd, g_sockfd, errno);
-        close(g_sockfd);
         return NULL;
     }
 
