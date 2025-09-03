@@ -816,7 +816,7 @@ RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent)
         SockAddr2IpStr(&udpSocket->sock.localAddr, ipStr, SHM_MAX_NAME_BUFF_LEN);
         UbrListener *listener = UbrListenerCreate(ipStr, (const uint32_t)udpSocket->sock.fd);
         if (UNLIKELY(listener == NULL)) {
-            HLC_LOG_ERROR("Failed to create listener for socket fd=%d.", udpSocket->sock.fd);
+            HLC_LOG_ERROR_LIMIT("Failed to create listener for socket fd=%d.", udpSocket->sock.fd);
             return HLC_ERR;
         }
         udpSocket->listener = listener;
