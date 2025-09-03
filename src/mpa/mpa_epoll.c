@@ -110,7 +110,7 @@ static inline int TcpListenProcess(EventPoll *eventPoll, EpItem epItem, Socket *
 
 static inline int TcpCommProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
-    if (socket->status != SOCKET_STATUS_CONNECTED && socket->status != SOCKET_STATUS_CLOSING) {
+    if (socket->status != SOCKET_STATUS_CONNECTED) {
         HLC_LOG_ERROR("Communication socket is not ready, current status=%d", socket->status);
         return HLC_ERR;
     }

@@ -746,8 +746,10 @@ RETURN_CODE IsUbrTrxNeedProcess(UbrTrx *trx, uint32_t epEvent)
     }
 
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localDataQ.addr;
+    UbrEventQMsg *status = (UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr;
     uint8_t eof = 0;
-    for (uint8_t flag; (flag = dataMsg[readPosEnd].header[UBR_MSG_FLAG_INDEX]) != UBR_MSG_CHUNK_NONE;) {
+    for (uint8_t flag; status->flag == UBR_STATE_CONNECTED &&
+        (flag = dataMsg[readPosEnd].header[UBR_MSG_FLAG_INDEX]) != UBR_MSG_CHUNK_NONE;) {
         readPosEnd = (readPosEnd + 1) % trx->ubrRx.capacity;
         if (flag == UBR_MSG_CHUNK_EOF) {
             eof = 1;
