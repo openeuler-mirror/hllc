@@ -54,7 +54,7 @@ int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
     EpollSocket *epSocket = (EpollSocket *)g_socketMgr.table[epfd];
     EventPoll *eventPoll = &epSocket->ep;
     EpItem epItem = {.fd = fd, .event = *event};
-
+    SPIN_LOCK_GUARD(eventPoll->waitList->spinLock);
     switch (op) {
         case EPOLL_CTL_ADD: {
             if (IsExistInEpollList(eventPoll->waitList, epItem.fd) == HLC_OK) {
@@ -89,7 +89,7 @@ int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
 STATIC int TcpListenProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
     if (socket->status != SOCKET_STATUS_LISTENED) {
-        HLC_LOG_ERROR("Listen socket is not ready, fd=%d, current status=%d", socket->status);
+        HLC_LOG_ERROR("Listen socket is not ready, fd=%d, fd=%d, current status=%d", socket->fd, socket->status);
         return HLC_ERR;
     }
     TcpListenSocket *tcpListen = (TcpListenSocket *)socket;
@@ -111,7 +111,7 @@ STATIC int TcpListenProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 STATIC int TcpCommProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
     if (socket->status != SOCKET_STATUS_CONNECTED) {
-        HLC_LOG_ERROR("Communication socket is not ready, current status=%d", socket->status);
+        HLC_LOG_ERROR("Communication socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
         return HLC_ERR;
     }
     TcpComSocket *tcpComm = (TcpComSocket *)socket;
@@ -132,6 +132,10 @@ STATIC int TcpCommProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 
 STATIC int UdpProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
+    if (socket->status == SOCKET_STATUS_CLOSING || socket->status == SOCKET_STATUS_CLOSED) {
+        HLC_LOG_ERROR("Communication socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
+        return HLC_ERR;
+    }
     UdpSocket *udpSocket = (UdpSocket *)socket;
     if (UdpSocketInEventReady(udpSocket, epItem.event.events) != HLC_OK) {
         return HLC_ERR;

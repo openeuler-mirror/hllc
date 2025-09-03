@@ -311,25 +311,6 @@ void ExecuteUdpSetMode(int argc, char *argv[])
     }
 }
 
-void ExecuteUdpSetSockMod(int argc, char *argv[])
-{
-    if (argc != ARGS_NUM_2) {
-        printf("Invalid arg num.\n");
-        return;
-    }
-
-    if (strcmp(argv[1], "multi") == 0) {
-        g_udpSockMode = SOCK_MODE_MULIT;
-    } else if (strcmp(argv[1], "normal") == 0) {
-        g_udpSockMode = SOCK_MODE_NORMAL;
-    } else {
-        printf("Invalid sock mode, \"multi\" or \"normal\" are needed.\n");
-        return;
-    }
-
-    printf("Set socket mode to \"%s\".\n", argv[1]);
-}
-
 static inline uint64_t GetCurrentNsTime(struct timespec *t)
 {
     if (UNLIKELY(t == NULL)) {
