@@ -20,7 +20,13 @@ typedef enum {
 static Socket *LookupSocketByFd(int fd)
 {
     if (fd > (int)g_socketMgr.capacity) {
+        errno = EINVAL;
         HLC_LOG_ERROR("Fd is greater than socketMgt.capacity.");
+        return NULL;
+    }
+
+    if (g_socketMgr.table[fd] == NULL) {
+        errno = EBADF;
         return NULL;
     }
 
@@ -48,7 +54,7 @@ static RETURN_CODE IsFdReadable(int fd)
             return IsUbrListenerNeedProcess(tcpListenSocket->listener, 0);
         case SOCKET_TYPE_TCP_CLIENT:
         case SOCKET_TYPE_TCP_SERVER:
-            if (socket->status != SOCKET_STATUS_CONNECTED && socket->status != SOCKET_STATUS_CLOSING) {
+            if (socket->status != SOCKET_STATUS_CONNECTED) {
                 HLC_DEBUG_LOG("Socket is in wrong status, status=%d", socket->status);
                 return HLC_ERR;
             }
@@ -263,6 +269,7 @@ RETURN_CODE ValidateSelectArgs(int maxfd, struct timeval *timeout)
 {
     // 检查maxfd参数
     if (maxfd < 0 || maxfd > FD_SETSIZE) {
+        errno = EINVAL;
         HLC_LOG_ERROR("invalid maxfd arg.");
         return HLC_ERR;
     }
@@ -271,6 +278,7 @@ RETURN_CODE ValidateSelectArgs(int maxfd, struct timeval *timeout)
     // 检查timeout
     if (timeout != NULL) {
         if (timeout->tv_sec < 0 || timeout->tv_usec < 0 || timeout->tv_usec >= 1000000U) {
+            errno = EFAULT;
             HLC_LOG_ERROR("invalid timeout arg.");
             return HLC_ERR;
         }
