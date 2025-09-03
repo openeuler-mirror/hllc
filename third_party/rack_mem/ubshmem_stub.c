@@ -15,7 +15,39 @@
 #include <stdbool.h>
 #include "ubs_mem.h"
 
+int ubsmem_init_attributes(ubsmem_options_t *ubsm_shmem_opts)
+{
+    return UBSM_OK;
+}
+
+int ubsmem_initialize(const ubsmem_options_t *ubsm_shmem_opts)
+{
+    return UBSM_OK;
+}
+
+int ubsmem_finalize(void)
+{
+    return UBSM_OK;
+}
+
 int ubsmem_lookup_regions(ubsmem_regions_t* regions)
+{
+    regions->num = 1;
+    regions->region[0].host_num = 1;
+    regions->region[0].hosts[0].affinity = true;
+    regions->region[0].hosts[0].host_name[0] = 'h';
+    regions->region[0].hosts[0].host_name[1] = '1';
+    regions->region[0].hosts[0].host_name[2] = '\0'; // 2号位置使用\0
+    return UBSM_OK;
+}
+
+int ubsmem_create_region(const char *region_name, size_t size, const ubsmem_region_attributes_t *reg_attr)
+{
+    return UBSM_OK;
+}
+
+
+int ubsmem_destroy_region(const char *region_name)
 {
     return UBSM_OK;
 }

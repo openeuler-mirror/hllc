@@ -5,6 +5,7 @@ HLC_PREFIX=/opt/hlc
 HLC_LIB_PATH=$HLC_PREFIX/lib
 HLC_LIB=$HLC_LIB_PATH/libhlc.so
 MXE_LIB_PATH=/usr/local/softbus/ctrlbus/lib
+BEIMING_LIB_PATH=/usr/local/ubs_mem/lib
 
 main() {
     # 检查HLC_LIB_PATH是否存在
@@ -19,7 +20,15 @@ main() {
         exit 1
     fi
 
-    export LD_LIBRARY_PATH=$MXE_LIB_PATH:$HLC_LIB_PATH:$LD_LIBRARY_PATH
+    export LD_LIBRARY_PATH=$HLC_LIB_PATH:$LD_LIBRARY_PATH
+    if [ -d "$MXE_LIB_PATH" ] ; then
+        export LD_LIBRARY_PATH=$MXE_LIB_PATH:$LD_LIBRARY_PATH
+    fi
+
+    if [ -d "$BEIMING_LIB_PATH" ] ; then
+        export LD_LIBRARY_PATH=$BEIMING_LIB_PATH:$LD_LIBRARY_PATH
+    fi
+
     export LD_PRELOAD=$HLC_LIB
 
     exec "$@"

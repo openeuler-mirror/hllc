@@ -16,8 +16,8 @@ HLC_INIT_ITEM(HLC_INIT_LATENCY, LatencyInit, LatencyDestroy, "Latency"),
 HLC_INIT_ITEM(HLC_INIT_LOG_LEVEL, HlcLogLevelInit, NULL, "HlcLogLevel"),
 
 HLC_INIT_ITEM(HLC_INIT_TIMER, TimerInit, TimerModuleDestroy, "Timer"),
-
-HLC_INIT_ITEM(HLC_INIT_SHM_MGR, ShmMgrInit, NULL, "ShmMgr"),
+// 适配beiming ubs系列接口, 添加ShmMgrFini
+HLC_INIT_ITEM(HLC_INIT_SHM_MGR, ShmMgrInit, ShmMgrFini, "ShmMgr"),
 
 HLC_INIT_ITEM(HLC_INIT_UBR_MGR, UbrMgrInit, UbrMgrFini, "UbrMgr"),
 

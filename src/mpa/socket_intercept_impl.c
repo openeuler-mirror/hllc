@@ -86,10 +86,6 @@ static void FreeRealSocketPtr(Socket **sockPtr)
         case SOCKET_TYPE_TCP:
             free(GET_TCP_SOCKET(sock));
             break;
-        case SOCKET_TYPE_TCP_SERVER:
-        case SOCKET_TYPE_TCP_CLIENT:
-            free(GET_TCP_COM_SOCKET(sock));
-            break;
         default:
             HLC_LOG_WARN("Can't run here, don't allocate 'Socket' directly.");
             free(sock);

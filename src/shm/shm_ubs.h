@@ -12,6 +12,8 @@ RETURN_CODE UbsShmLocalMalloc(SHM *shm);
 RETURN_CODE UbsShmLocalFree(SHM *shm);
 RETURN_CODE UbsShmRemoteMalloc(SHM *shm);
 RETURN_CODE UbsShmRemoteFree(SHM *shm);
+RETURN_CODE UbsShmInit(void);
+RETURN_CODE UbsShmFini(void);
 #ifdef __cplusplus
 }
 #endif
