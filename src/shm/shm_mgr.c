@@ -38,7 +38,7 @@ static bool CheckInputShmParam(SHM *shm)
     }
 
     if (shm->len < SHM_ALLOC_UNIT_SIZE || (shm->len & (SHM_ALLOC_UNIT_SIZE - 1)) != 0) {
-        HLC_LOG_ERROR("Shm length=%ld need to be (1..n) * 2MB.", shm->len);
+        HLC_LOG_ERROR("Shm length=%ld need to be (1..n) * 4MB.", shm->len);
         return false;
     }
 
