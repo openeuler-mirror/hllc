@@ -14,6 +14,7 @@
 #include <fcntl.h>
 #include "latency_mgr.h"
 #include "socket_def.h"
+#include "socket_mgr.h"
 #include "common.h"
 #include "hlcparse.h"
 
@@ -48,6 +49,7 @@ typedef struct {
 int g_sockfd = -1;
 SOCK_MODE g_udpSockMode = SOCK_MODE_NORMAL;
 SOCKET_STATUS g_sockStatus = SOCKET_STATUS_CREATED;
+struct sockaddr g_connectedAddr = {0};
 
 void ExecuteUdpSetMode(int argc, char *argv[]);
 void ExecuteUdpSetSockMod(int argc, char *argv[]);
@@ -59,6 +61,7 @@ void ExecuteUdpClose(int argc, char *argv[]);
 void ExecuteBind(int argc, char *argv[]);
 
 static RETURN_CODE IpStr2SockAddr(const char *ipstr, struct sockaddr *addr);
+static inline int SockAddrCmp(const struct sockaddr *addr1, const struct sockaddr *addr2);
 
 Command g_udpCommands[] = {
     {"setmode", ExecuteUdpSetMode, "setmode [none/select/epoll] [lt/et] [timeout]"},
@@ -332,13 +335,8 @@ static RETURN_CODE BindAndConnect(const struct sockaddr_in *bindAddr, const stru
 {
     // bind
     if (g_sockStatus < SOCKET_STATUS_BIND) {
-        int ret = bind(g_sockfd, (const struct sockaddr *)bindAddr, sizeof(struct sockaddr_in));
-        if (ret < 0) {
-            printf("Failed to Bind addr failed, errno=%d.\n", errno);
-            return HLC_ERR;
-        }
-        printf("Bind addr succcess.\n");
-        g_sockStatus = SOCKET_STATUS_BIND;
+        printf("Please bind the socket first.\n");
+        return HLC_ERR;
     }
     // connect
     if (g_sockStatus < SOCKET_STATUS_CONNECTED) {
@@ -347,6 +345,7 @@ static RETURN_CODE BindAndConnect(const struct sockaddr_in *bindAddr, const stru
             return HLC_ERR;
         }
         g_sockStatus = SOCKET_STATUS_CONNECTED;
+        g_connectedAddr = *((struct sockaddr *)connectAddr);
         printf("Connect succcess.\n");
     }
     return HLC_OK;
@@ -371,6 +370,12 @@ void UdpDoSend(UdpDataExParam *p)
 
     RETURN_CODE ret = BindAndConnect(&clientAddr, &serverAddr);
     if (ret != HLC_OK) {
+        return;
+    }
+
+    if (SockAddrCmp((const struct sockaddr *)&serverAddr, &g_connectedAddr) == 0) {
+        printf("Warning: the sockect is already connected. if you want to send message to another address please"
+            "use \"sendto\" cmd.\n");
         return;
     }
 
@@ -425,13 +430,8 @@ void UdpDoSendTo(UdpDataExParam *p)
     // bind
     int ret = -1;
     if (g_sockStatus < SOCKET_STATUS_BIND) {
-        ret = bind(g_sockfd, (const struct sockaddr *)&clientAddr, sizeof(struct sockaddr_in));
-        if (ret < 0) {
-            printf("Bind client addr failed, errno=%d.\n", errno);
-            return;
-        }
-        printf("Bind client addr succcess.\n");
-        g_sockStatus = SOCKET_STATUS_BIND;
+        printf("Please bind the socket first.\n");
+        return;
     }
     // send
     ssize_t rc = 0;
@@ -532,13 +532,8 @@ void UdpDoRecvFrom(UdpDataExParam *p)
     int ret = -1;
     // bind
     if (g_sockStatus < SOCKET_STATUS_BIND) {
-        ret = bind(g_sockfd, (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
-        if (ret < 0) {
-            printf("Bind server addr failed, errno=%d.\n", errno);
-            return;
-        }
-        printf("Bind server addr succcess.\n");
-        g_sockStatus = SOCKET_STATUS_BIND;
+        printf("Please bind the socket first.\n");
+        return;
     }
 
     // recv
@@ -680,6 +675,7 @@ void ExecuteUdpClose(int argc, char *argv[])
     UNREFERENCE_PARAM(argv);
     close(g_sockfd);
     g_sockfd = -1;
+    printf("Socket resource is closed. Please exit the cli\n");
 }
 static RETURN_CODE IpStr2SockAddr(const char *ipstr, struct sockaddr *addr)
 {
@@ -719,8 +715,24 @@ static RETURN_CODE IpStr2SockAddr(const char *ipstr, struct sockaddr *addr)
         copy = NULL;
         return HLC_ERR;
     }
+    sin->sin_family = AF_INET;
 
     free(copy);
     copy = NULL;
     return HLC_OK;
+}
+
+static inline int SockAddrCmp(const struct sockaddr *addr1, const struct sockaddr *addr2)
+{
+    const struct sockaddr_in *sin1 = (const struct sockaddr_in *)addr1;
+    const struct sockaddr_in *sin2 = (const struct sockaddr_in *)addr2;
+    if (sin1->sin_port != sin2->sin_port) {
+        return 0;
+    }
+
+    if (sin1->sin_addr.s_addr != sin2->sin_addr.s_addr) {
+        return 0;
+    }
+
+    return 1;
 }

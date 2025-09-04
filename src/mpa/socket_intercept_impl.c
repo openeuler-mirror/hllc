@@ -168,11 +168,20 @@ HLC_INTERCEPT(int, bind, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
         return sys_bind(fd, addr, len);
     }
 
+    if (addr == NULL) {
+        return sys_bind(fd, addr, len);
+    }
+
     const struct sockaddr_in *iaddr = (const struct sockaddr_in*)(addr);
     uint16_t port = ntohs(iaddr->sin_port);
     if (port < g_hlcConfig->hlcMinPort || port > g_hlcConfig->hlcMaxPort) {
         // debug: unsupported port.
         FreeRealSocketPtr(&g_socketMgr.table[fd]);
+        return sys_bind(fd, addr, len);
+    }
+
+    if (iaddr->sin_family != AF_INET) {
+        HLC_LOG_WARN("Unsupported addr family=%d.", iaddr->sin_family);
         return sys_bind(fd, addr, len);
     }
     // 设置localaddr.
