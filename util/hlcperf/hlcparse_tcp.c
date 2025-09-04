@@ -22,7 +22,6 @@
 
 #define MAX_BYTE_NUM 255
 #define PARAM_MAX_LENGTH 32
-#define MSEC_TO_SEC 1000
 
 typedef enum {
     SOCK_MODE_BLOCK = 0,
@@ -469,7 +468,7 @@ static int ProcessReadyFd(int fd)
     }
 }
 
-void *DoSelect(void *arg)
+static void *DoTcpSelect(void *arg)
 {
     fd_set rdset;
     int maxFd = -1;
@@ -502,7 +501,7 @@ void *DoSelect(void *arg)
         }
     }
 
-    printf("select quit.");
+    printf("Tcp select quit.");
     return NULL;
 }
 
@@ -568,10 +567,10 @@ int CheckEpollParams(int argc, char *argv[])
     return HLC_OK;
 }
 
-static void StartSelectThread()
+static void StartTcpSelectThread()
 {
     pthread_t selectTid;
-    pthread_create(&selectTid, NULL, DoSelect, NULL);
+    pthread_create(&selectTid, NULL, DoTcpSelect, NULL);
     pthread_detach(selectTid);
 }
 
@@ -602,7 +601,7 @@ void ExecuteSetMode(int argc, char *argv[])
     }
     switch (g_muxerMode) {
         case MUXER_SELECT:
-            StartSelectThread();
+            StartTcpSelectThread();
             break;
         case MUXER_EPOLL:
             g_epfd = epoll_create(1);

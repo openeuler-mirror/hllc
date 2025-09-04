@@ -8,6 +8,8 @@
 #include "log.h"
 #include "common.h"
 #include "tcp/tcp_socket_def.h"
+#include "udp_sock_def.h"
+#include "udp_mgr.h"
 #include "mpa_select.h"
 
 typedef enum {
@@ -38,6 +40,7 @@ static RETURN_CODE IsFdReadable(int fd)
     Socket *socket = NULL;
     TcpComSocket *tcpComSocket = NULL;
     TcpListenSocket *tcpListenSocket = NULL;
+    UdpSocket *udpSocket = NULL;
 
     socket = LookupSocketByFd(fd);
     if (socket == NULL) {
@@ -47,7 +50,7 @@ static RETURN_CODE IsFdReadable(int fd)
     switch (socket->type) {
         case SOCKET_TYPE_TCP_LISTEN:
             if (socket->status != SOCKET_STATUS_LISTENED) {
-                HLC_DEBUG_LOG("Socket is in wrong status, status=%d", socket->status);
+                HLC_LOG_ERROR("Socket is in wrong status, status=%d, fd=%d.", socket->status, socket->fd);
                 return HLC_ERR;
             }
             tcpListenSocket = (TcpListenSocket*)socket;
@@ -55,11 +58,19 @@ static RETURN_CODE IsFdReadable(int fd)
         case SOCKET_TYPE_TCP_CLIENT:
         case SOCKET_TYPE_TCP_SERVER:
             if (socket->status != SOCKET_STATUS_CONNECTED) {
-                HLC_DEBUG_LOG("Socket is in wrong status, status=%d", socket->status);
+                HLC_LOG_ERROR("Socket is in wrong status, status=%d, fd=%d.", socket->status, socket->fd);
                 return HLC_ERR;
             }
             tcpComSocket = (TcpComSocket*)socket;
             return IsUbrTrxNeedProcess(tcpComSocket->trx, 0);
+        case SOCKET_TYPE_UDP:
+            if (socket->status == SOCKET_STATUS_CLOSING || socket->status == SOCKET_STATUS_CLOSED) {
+                HLC_LOG_ERROR("Socket is in wrong status, status=%d, fd=%d.", socket->status, socket->fd);
+                return HLC_ERR;
+            }
+            udpSocket = (UdpSocket *)socket;
+            return UdpSocketInEventReady(udpSocket, 0);
+            break;
         default:
             break;
     }
@@ -77,7 +88,7 @@ static RETURN_CODE IsFdWriteable(int fd)
         return HLC_ERR;
     }
     if (socket->status != SOCKET_STATUS_CONNECTED) {
-        HLC_DEBUG_LOG("Socket is in wrong status, status=%d", socket->status);
+        HLC_LOG_ERROR("Socket is in wrong status, status=%d", socket->status);
         return HLC_ERR;
     }
 
@@ -222,18 +233,18 @@ int HlcSelect(SYS_SELECT_PARAMS *hlcselectArgs, HLC_FD_SET *hlcFdset)
     SYS_SELECT_PARAMS sysSelectArgs = {0};
     sysSelectArgs.rdset = (fd_set *)malloc(sizeof(fd_set));
     if (sysSelectArgs.rdset == NULL) {
-        printf("Memory allocation for rdset failed\n");
+        HLC_LOG_ERROR("Memory allocation for rdset failed\n");
         return HLC_ERR;
     }
     sysSelectArgs.wrset = (fd_set *)malloc(sizeof(fd_set));
     if (sysSelectArgs.wrset == NULL) {
-        printf("Memory allocation for wrset failed\n");
+        HLC_LOG_ERROR("Memory allocation for wrset failed\n");
         FREE_PTR(sysSelectArgs.rdset); // 释放已分配的内存
         return HLC_ERR;
     }
     sysSelectArgs.exset = (fd_set *)malloc(sizeof(fd_set));
     if (sysSelectArgs.exset == NULL) {
-        printf("Memory allocation for exset failed\n");
+        HLC_LOG_ERROR("Memory allocation for exset failed\n");
         FREE_PTR(sysSelectArgs.rdset); // 释放已分配的内存
         FREE_PTR(sysSelectArgs.wrset); // 释放已分配的内存
         return HLC_ERR;

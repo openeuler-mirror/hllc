@@ -3,6 +3,7 @@
 #include <sys/socket.h>
 #include <thread>
 #include <fcntl.h>
+#include <arpa/inet.h>
 #include "gtest/gtest.h"
 #include "hlc.h"
 #include "latency_mgr.h"
@@ -174,7 +175,7 @@ void SelectClient()
     close(cfd);
 }
 
-TEST_F(SelectTest, TEST_SYS_SELECT) {
+TEST_F(SelectTest, TEST_SYS_SELECT_TCP) {
     // server
     int listenFd = socket(AF_INET, SOCK_STREAM, 0);
     ASSERT_NE(listenFd, -1);
@@ -387,11 +388,214 @@ TEST_F(SelectTest, TEST_HLC_SELECT) {
     serverTh2.join();
     printf("======== select timeout mode end ========\n");
 
-    // 阻塞模式流水线门禁失败，先注释掉
     std::thread serverTh3(HlcSelectServer, listenFd, -1);   // 阻塞模式
     std::thread clientTh3(HlcSelectClient);
     clientTh3.join();
     serverTh3.join();
     printf("======== select block mode end ========\n");
     UbrListenerDestroy(listener);
+}
+
+void UdpSelectServer(int udpFd, int selectTimeout)
+{
+    fd_set readfds;
+    int maxFd = udpFd;
+    struct timeval timeout;
+    int ioNum = 0;
+
+    while (1) {
+        FD_ZERO(&readfds);
+        FD_SET(udpFd, &readfds);
+
+        // 设置超时
+        if (selectTimeout >= 0) {
+            timeout.tv_sec = selectTimeout / 1000;
+            timeout.tv_usec = (selectTimeout % 1000) * 1000;
+        }
+
+        int activity = select(maxFd + 1, &readfds, NULL, NULL,
+                             (selectTimeout < 0) ? NULL : &timeout);
+
+        ASSERT_NE(activity, -1);
+
+        if (activity == 0) {
+            continue;
+        }
+
+        if (FD_ISSET(udpFd, &readfds)) {
+            char recvBuf[BUFFER_SIZE] = {0};
+            struct sockaddr_in clientAddr;
+            socklen_t clientAddrLen = sizeof(clientAddr);
+
+            int recvLen = recvfrom(udpFd, recvBuf, BUFFER_SIZE, 0,
+                                  (struct sockaddr*)&clientAddr, &clientAddrLen);
+            if (recvLen < 0) {
+                printf("[UdpSelectServer] recvfrom error, errno=%d\n", errno);
+                ASSERT_NE(recvLen, -1);
+                return;
+            }
+
+            // 数据校验
+            for (uint32_t i = 0; i < BUFFER_SIZE - 1; ++i) {
+                if (recvBuf[i] != i) {
+                    printf("[UdpSelectServer] Data check failed. recvBuf[%d]=%d, realvalue=%d\n",
+                           i, recvBuf[i], i);
+                    ASSERT_EQ(recvBuf[i], i);
+                }
+            }
+            printf("[UdpSelectServer] Data check success from %s:%d\n",
+                       inet_ntoa(clientAddr.sin_addr), ntohs(clientAddr.sin_port));
+            ++ioNum;
+            if (ioNum >= SYS_IO_NUM) {
+                printf("[UdpSelectServer] recv total end.\n");
+                return;
+            }
+        }
+    }
+}
+
+void UdpSelectClient(int cfd, uint16_t serverPort)
+{
+    struct sockaddr_in serverAddr;
+    memset(&serverAddr, 0, sizeof(serverAddr));
+    serverAddr.sin_family = AF_INET;
+    serverAddr.sin_port = htons(serverPort);
+    inet_pton(AF_INET, "127.0.0.1", &serverAddr.sin_addr.s_addr);
+
+    char sendBuf[BUFFER_SIZE] = {0};
+    for (uint32_t i = 0; i < BUFFER_SIZE; i++) {
+        sendBuf[i] = i;
+    }
+
+    for (uint32_t i = 0; i < SYS_IO_NUM; ++i) {
+        int sendLen = sendto(cfd, sendBuf, BUFFER_SIZE, 0,
+                            (struct sockaddr*)&serverAddr, sizeof(serverAddr));
+        printf("[Client] sendto end. sendLen=%d, errno=%d\n", sendLen, errno);
+        if (sendLen < 0) {
+            printf("[Client] sendto failed. errno=%d\n", errno);
+            ASSERT_GE(sendLen, 0);
+            return;
+        }
+        usleep(1);
+    }
+}
+
+TEST_F(SelectTest, TEST_SYS_SELECT_UDP)
+{
+    int clientPort = 22532;
+    int serverPort = 32536;
+    int cfd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (cfd < 0) {
+        printf("[Client] create socket failed. errno=%d\n", errno);
+        ASSERT_NE(cfd, -1);
+        return;
+    }
+    struct sockaddr_in clientAddr;
+    clientAddr.sin_family = AF_INET;
+    clientAddr.sin_port = htons(clientPort);
+    inet_pton(AF_INET, "127.0.0.1", &clientAddr.sin_addr.s_addr);
+    int rc = bind(cfd, (struct sockaddr*)&clientAddr, sizeof(clientAddr));
+    if (rc == -1) {
+        printf("[Client] bind failed. errno=%d\n", errno);
+        return;
+    }
+
+    int serverFd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (serverFd < 0) {
+        printf("[Server] create socket failed. errno=%d\n", errno);
+        ASSERT_NE(serverFd, -1);
+        return;
+    }
+    struct sockaddr_in serverAddr;
+    int flags = fcntl(serverFd, F_GETFL);
+    fcntl(serverFd, F_SETFL, flags | O_NONBLOCK);    // 设置非阻塞模式
+    serverAddr.sin_family = AF_INET;
+    serverAddr.sin_port = htons(serverPort);
+    serverAddr.sin_addr.s_addr = INADDR_ANY;
+    rc = bind(serverFd, (struct sockaddr*)&serverAddr, sizeof(serverAddr));
+    if (rc == -1) {
+        printf("[Server] bind failed. errno=%d\n", errno);
+        return;
+    }
+
+    std::thread serverTh1(UdpSelectServer, serverFd, 0);   // 非阻塞模式
+    std::thread clientTh1(UdpSelectClient, cfd, serverPort);
+    clientTh1.join();
+    serverTh1.join();
+    printf("======== UDP select non-block mode end ========\n");
+
+    std::thread serverTh2(UdpSelectServer, serverFd, 50);   // timeout模式
+    std::thread clientTh2(UdpSelectClient, cfd, serverPort);
+    clientTh2.join();
+    serverTh2.join();
+    printf("======== UDP select timeout mode end ========\n");
+
+    std::thread serverTh3(UdpSelectServer, serverFd, -1);   // 阻塞模式
+    std::thread clientTh3(UdpSelectClient, cfd, serverPort);
+    clientTh3.join();
+    serverTh3.join();
+    printf("======== UDP select block mode end ========\n");
+
+    close(serverFd);
+    close(cfd);
+}
+
+TEST_F(SelectTest, TEST_HLC_SELECT_UDP)
+{
+    int clientPort = 50200;
+    int serverPort = 50201;
+    int cfd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (cfd < 0) {
+        printf("[Client] create socket failed. errno=%d\n", errno);
+        ASSERT_NE(cfd, -1);
+        return;
+    }
+    struct sockaddr_in clientAddr;
+    clientAddr.sin_family = AF_INET;
+    clientAddr.sin_port = htons(clientPort);
+    inet_pton(AF_INET, "127.0.0.1", &clientAddr.sin_addr.s_addr);
+    int rc = bind(cfd, (struct sockaddr*)&clientAddr, sizeof(clientAddr));
+    if (rc == -1) {
+        printf("[Client] bind failed. errno=%d\n", errno);
+        return;
+    }
+
+    int serverFd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (serverFd < 0) {
+        printf("[Server] create socket failed. errno=%d\n", errno);
+        ASSERT_NE(serverFd, -1);
+        return;
+    }
+    struct sockaddr_in serverAddr;
+    int flags = fcntl(serverFd, F_GETFL);
+    fcntl(serverFd, F_SETFL, flags | O_NONBLOCK);    // 设置非阻塞模式
+    serverAddr.sin_family = AF_INET;
+    serverAddr.sin_port = htons(serverPort);
+    inet_pton(AF_INET, "127.0.0.1", &serverAddr.sin_addr.s_addr);
+    rc = bind(serverFd, (struct sockaddr*)&serverAddr, sizeof(serverAddr));
+    if (rc == -1) {
+        printf("[Server] bind failed. errno=%d\n", errno);
+        return;
+    }
+
+    std::thread serverTh1(UdpSelectServer, serverFd, 0);   // 非阻塞模式
+    std::thread clientTh1(UdpSelectClient, cfd, serverPort);
+    clientTh1.join();
+    serverTh1.join();
+    printf("======== UDP select non-block mode end ========\n");
+
+    std::thread serverTh2(UdpSelectServer, serverFd, 50);   // timeout模式
+    std::thread clientTh2(UdpSelectClient, cfd, serverPort);
+    clientTh2.join();
+    serverTh2.join();
+    printf("======== UDP select timeout mode end ========\n");
+
+    std::thread serverTh3(UdpSelectServer, serverFd, -1);   // 阻塞模式
+    std::thread clientTh3(UdpSelectClient, cfd, serverPort);
+    clientTh3.join();
+    serverTh3.join();
+    printf("======== UDP select block mode end ========\n");
+
+    close(serverFd);
+    close(cfd);
 }
