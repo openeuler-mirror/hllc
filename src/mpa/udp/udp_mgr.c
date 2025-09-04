@@ -114,7 +114,6 @@ ssize_t UdpSocketSendTo(UdpSocket * const udpSock, const uint8_t *buf, const siz
         HLC_LOG_ERROR("Error occured when finding trx");
         return -1;
     }
-
     int sendSize = UbrTrxSend(sockTrx, buf, (uint32_t)size);
     if (UNLIKELY(sendSize < 0)) {
         HLC_LOG_ERROR("Failed to send the message.");
@@ -329,6 +328,7 @@ STATIC RETURN_CODE IpStr2SockAddr(const char *ipstr, struct sockaddr *addr)
         copy = NULL;
         return HLC_ERR;
     }
+    sin->sin_family = AF_INET;
 
     free(copy);
     copy = NULL;
