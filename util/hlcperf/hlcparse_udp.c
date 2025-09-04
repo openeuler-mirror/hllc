@@ -256,6 +256,49 @@ static void *DoUdpEpoll(void *arg)
     return NULL;
 }
 
+static void *DoUdpSelect()
+{
+    fd_set rdset;
+    struct timeval timeout;
+
+    while (1) {
+        FD_ZERO(&rdset);
+        FD_SET(g_sockfd, &rdset);
+
+        if (g_muxerTimeout >= 0) {
+            timeout.tv_sec = g_muxerTimeout / MSEC_TO_SEC;
+            timeout.tv_usec = (g_muxerTimeout % MSEC_TO_SEC) * MSEC_TO_SEC;
+        }
+
+        int activity = select(g_sockfd + 1, &rdset, NULL, NULL,
+                              (g_muxerTimeout < 0 ? NULL : &timeout));
+        if (activity < 0) {
+            printf("select failed, errno=%d.\n", errno);
+            break;
+        } else if (activity == 0) {
+            continue;
+        }
+
+        if (FD_ISSET(g_sockfd, &rdset)) {
+            printf("[Server] ready to recvfrom, commFd=%d. Please enter the recvfrom command.\n", g_sockfd);
+            atomic_store(&g_readlineType, SELECT_READ);   // 改变状态，交由主线程处理
+            while (atomic_load(&g_readlineType) != MAIN_READ) {  // 等待处理完成
+                sleep(1);
+            }
+        }
+    }
+
+    printf("udp select quit.");
+    return NULL;
+}
+
+static void StartUdpSelectThread()
+{
+    pthread_t selectTid;
+    pthread_create(&selectTid, NULL, DoUdpSelect, NULL);
+    pthread_detach(selectTid);
+}
+
 void ExecuteUdpSetMode(int argc, char *argv[])
 {
     if (argc < ARGS_NUM_2) {
@@ -285,6 +328,7 @@ void ExecuteUdpSetMode(int argc, char *argv[])
     }
     switch (g_muxerMode) {
         case MUXER_SELECT:
+            StartUdpSelectThread();
             break;
         case MUXER_EPOLL:
             g_epfd = epoll_create(1);
@@ -477,7 +521,7 @@ void UdpDoRecv(UdpDataExParam *p)
         printf("Calloc recv buffer failed.\n");
         return;
     }
-    
+
     struct sockaddr_in serverAddr;
     ConstructAddr(&serverAddr, p->localIp, (uint16_t)p->localPort);
     struct sockaddr_in clientAddr;
