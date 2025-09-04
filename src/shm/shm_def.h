@@ -19,8 +19,7 @@
 #define MAP_PRIVATE 0x02 /* Changes are private.  */
 #define SHM_MAX_NAME_BUFF_LEN 48 // byte, buffer size, ubsm_sdk need name to be below 48byte
 #define SHM_MAX_NAME_LEN (SHM_MAX_NAME_BUFF_LEN - 1) // byte, string length
-#define SHM_ALLOC_UNIT_SIZE (2 * 1024 * 1024) // 2MB
-#define SHM_ALLOC_SIZE (128 * 1024 * 1024) // 128MB
+#define SHM_ALLOC_UNIT_SIZE (4 * 1024 * 1024) // 4MB
 
 typedef enum { SHM_TYPE_UB, SHM_TYPE_IPC, SHM_TYPE_UBS, SHM_TYPE_UNSUPPORT } SHM_TYPE;
 
