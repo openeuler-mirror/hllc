@@ -36,6 +36,7 @@ if [ ${rack_type} == "new" ] ; then
 fi
 
 rm -rf build
+rm -rf hlc/hlc_test.log
 mkdir -p build
 mkdir -p output
 

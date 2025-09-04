@@ -826,7 +826,11 @@ void EnterCli(char *title)
                 printf("Please enter the recv command.\n");
                 continue;
             }
-            MuxerCommFdProcess(input);
+            if (strcmp(title, "tcp>") == 0) {
+                TcpCommFdProcess(input);
+            } else if (strcmp(title, "udp>") == 0) {
+                UdpCommFdProcess(input);
+            }
             atomic_store(&g_readlineType, MAIN_READ);
         }
         free(input);

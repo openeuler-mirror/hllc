@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <netinet/in.h>
 #include <fcntl.h>
+#include <arpa/inet.h>
 #include "stub.h"
 #include "gtest/gtest.h"
 #include "hlc.h"
@@ -132,7 +133,7 @@ void SysClient()
 }
 
 
-TEST_F(EpollTest, TEST_SYS_EPOLL) {
+TEST_F(EpollTest, TEST_SYS_EPOLL_TCP) {
     // server
     int listenFd = socket(AF_INET, SOCK_STREAM, 0);
     ASSERT_NE(listenFd, -1);
@@ -378,7 +379,7 @@ void HlcClient(uint32_t times)
     }
 }
 
-TEST_F(EpollTest, TEST_HLC_EPOLL) {
+TEST_F(EpollTest, TEST_HLC_EPOLL_TCP) {
     int listenFd = socket(AF_INET, SOCK_STREAM, 0);
     UbrListener *listener = UbrListenerCreate(g_listenName, listenFd);
     ASSERT_NE(listener, nullptr);
@@ -420,7 +421,6 @@ void HlcEpollSpin(int listenFd, int epfd, int epTimeout)
         return;
     }
     struct epoll_event events[1024];
-    int ioNum = 0;
     while (1) {
         int rdCnt = epoll_wait(epfd, events, 1024, epTimeout);
         if (rdCnt == -1) {
@@ -607,4 +607,190 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_LIST_FAILED) {
     EpollListInsert(epList, epItem1);
     EpollListInsert(epList, epItem2);
     EpollListDestroy(epList);
+}
+
+void HlcServerUdp(int serverFd, int epTimeout, uint8_t isEtMode, uint8_t times)
+{
+    struct epoll_event ev;
+    if (isEtMode) {
+        ev.events = EPOLLIN | EPOLLET;
+    } else {
+        ev.events = EPOLLIN;
+    }
+    ev.data.fd = serverFd;
+    int epfd = epoll_create(1);
+    ASSERT_NE(epfd, -1);
+    int rc = epoll_ctl(epfd, EPOLL_CTL_ADD, serverFd, &ev);
+    if (rc < 0) {
+        printf("[Server] epoll ctl add failed, errno=%d\n", errno);
+        ASSERT_NE(rc, -1);
+        close(epfd);
+        return;
+    }
+    struct sockaddr_in clientAddr;
+    socklen_t addrLen = (socklen_t)sizeof(struct sockaddr_in);
+    struct epoll_event events[1024];
+    int ioNum = 0;
+    while (1) {
+        int rdCnt = epoll_wait(epfd, events, 1024, epTimeout);
+        ASSERT_NE(rdCnt, -1);
+        for (uint32_t i = 0; i < rdCnt; ++i) {
+            int fd = events[i].data.fd;
+            if (fd == serverFd) {
+                char recvBuf[BUFFER_SIZE] = {0};
+                int recvLen = recvfrom(fd, recvBuf, BUFFER_SIZE, 0, (struct sockaddr*)&clientAddr, &addrLen);
+                printf("[Server] recvLen=%d\n", recvLen);
+                if (recvLen < 0) {
+                    printf("[Server] recvfrom failed. errno=%d\n", errno);
+                    ASSERT_NE(recvLen, -1);
+                    close(epfd);
+                    return;
+                }
+                // 数据校验
+                for (uint32_t i = 0; i < BUFFER_SIZE - 1; ++i) {
+                    if (recvBuf[i] != i) {
+                        printf("[Server] Data check failed. recvBuf[%d]=%d, realvalue=%d\n", i, recvBuf[i], i);
+                        ASSERT_EQ(recvBuf[i], i);
+                    }
+                }
+                printf("[Server] Data check success.\n");
+                ++ioNum;
+                if (ioNum >= times) {
+                    printf("[Server] recv total end.\n");
+                    close(epfd);
+                    return;
+                }
+            }
+        }
+    }
+}
+
+void HlcClientUdp(int cfd, uint32_t times, uint16_t serverPort)
+{
+    struct sockaddr_in serverAddr;
+    memset(&serverAddr, 0, sizeof(serverAddr));
+    serverAddr.sin_family = AF_INET;
+    serverAddr.sin_port = htons(serverPort);
+    inet_pton(AF_INET, "127.0.0.1", &serverAddr.sin_addr.s_addr);
+    char sendBuf[BUFFER_SIZE] = {0};
+    for (uint32_t i = 0; i < BUFFER_SIZE; ++i) {
+        sendBuf[i] = i;
+    }
+    for (uint32_t i = 0; i < times; ++i) {
+        int sendLen = sendto(cfd, sendBuf, BUFFER_SIZE, 0, (struct sockaddr*)&serverAddr, sizeof(serverAddr));
+        printf("[Client] sendto end. sendLen=%d, errno=%d\n", sendLen, errno);
+        if (sendLen < 0) {
+            printf("[Client] sendto failed. errno=%d\n", errno);
+            ASSERT_GE(sendLen, 0);
+            return;
+        }
+        usleep(1);
+    }
+}
+
+TEST_F(EpollTest, TEST_SYS_EPOLL_UDP) {
+    uint16_t clientPort = 22532;
+    uint16_t serverPort = 32356;
+
+    int cfd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (cfd < 0) {
+        printf("[Client] create socket failed. errno=%d\n", errno);
+        ASSERT_NE(cfd, -1);
+        return;
+    }
+    struct sockaddr_in clientAddr;
+    clientAddr.sin_family = AF_INET;
+    clientAddr.sin_port = htons(clientPort);
+    inet_pton(AF_INET, "127.0.0.1", &clientAddr.sin_addr.s_addr);
+    int rc = bind(cfd, (struct sockaddr*)&clientAddr, sizeof(clientAddr));
+    if (rc == -1) {
+        printf("[Client] bind failed. errno=%d\n", errno);
+        return;
+    }
+
+    int serverFd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (serverFd < 0) {
+        printf("[Server] create socket failed. errno=%d\n", errno);
+        ASSERT_NE(serverFd, -1);
+        return;
+    }
+    struct sockaddr_in serverAddr;
+    int flags = fcntl(serverFd, F_GETFL);
+    fcntl(serverFd, F_SETFL, flags | O_NONBLOCK);    // 设置非阻塞模式
+    serverAddr.sin_family = AF_INET;
+    serverAddr.sin_port = htons(serverPort);
+    serverAddr.sin_addr.s_addr = INADDR_ANY;
+    rc = bind(serverFd, (struct sockaddr*)&serverAddr, sizeof(serverAddr));
+    if (rc == -1) {
+        printf("[Server] bind failed. errno=%d\n", errno);
+        return;
+    }
+
+    std::thread serverTh1(HlcServerUdp, serverFd, 0, 0, SYS_IO_NUM);   // 非阻塞模式
+    std::thread clientTh1(HlcClientUdp, cfd, SYS_IO_NUM, serverPort);
+    clientTh1.join();
+    serverTh1.join();
+    printf("======== hlcepoll non-block mode end ========\n");
+
+    std::thread serverTh2(HlcServerUdp, serverFd, 50, 0, SYS_IO_NUM);   // timeout模式
+    std::thread clientTh2(HlcClientUdp, cfd, SYS_IO_NUM, serverPort);
+    clientTh2.join();
+    serverTh2.join();
+    printf("======== hlcepoll timeout mode end ========\n");
+
+    std::thread serverTh3(HlcServerUdp, serverFd, -1, 0, SYS_IO_NUM);   // 阻塞模式
+    std::thread clientTh3(HlcClientUdp, cfd, SYS_IO_NUM, serverPort);
+    clientTh3.join();
+    serverTh3.join();
+    printf("======== hlcepoll block mode end ========\n");
+    close(cfd);
+    close(serverFd);
+}
+
+TEST_F(EpollTest, TEST_HLC_EPOLL_UDP) {
+    uint16_t clientPort = 50500;
+    uint16_t serverPort = 50501;
+
+    int cfd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (cfd < 0) {
+        printf("[Client] create socket failed. errno=%d\n", errno);
+        ASSERT_NE(cfd, -1);
+        return;
+    }
+    struct sockaddr_in clientAddr;
+    clientAddr.sin_family = AF_INET;
+    clientAddr.sin_port = htons(clientPort);
+    inet_pton(AF_INET, "127.0.0.1", &clientAddr.sin_addr.s_addr);
+    int rc = bind(cfd, (struct sockaddr*)&clientAddr, sizeof(clientAddr));
+    if (rc == -1) {
+        printf("[Client] bind failed. errno=%d\n", errno);
+        return;
+    }
+
+    int serverFd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (serverFd < 0) {
+        printf("[Server] create socket failed. errno=%d\n", errno);
+        ASSERT_NE(serverFd, -1);
+        return;
+    }
+    struct sockaddr_in serverAddr;
+    int flags = fcntl(serverFd, F_GETFL);
+    fcntl(serverFd, F_SETFL, flags | O_NONBLOCK);    // 设置非阻塞模式
+    serverAddr.sin_family = AF_INET;
+    serverAddr.sin_port = htons(serverPort);
+    inet_pton(AF_INET, "127.0.0.1", &serverAddr.sin_addr.s_addr);
+    rc = bind(serverFd, (struct sockaddr*)&serverAddr, sizeof(serverAddr));
+    if (rc == -1) {
+        printf("[Server] bind failed. errno=%d\n", errno);
+        return;
+    }
+
+    std::thread serverTh1(HlcServerUdp, serverFd, 0, 0, SYS_IO_NUM);   // 非阻塞模式
+    sleep(1);
+    std::thread clientTh1(HlcClientUdp, cfd, SYS_IO_NUM, serverPort);
+    clientTh1.join();
+    serverTh1.join();
+    printf("======== hlcepoll non-block mode end ========\n");
+    close(serverFd);
+    close(cfd);
 }

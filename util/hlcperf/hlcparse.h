@@ -27,6 +27,17 @@ typedef enum {
     RTTS
 } DATA_OPERATION;
 
+typedef enum {
+    MUXER_NONE = 0,
+    MUXER_SELECT = 1,
+    MUXER_EPOLL = 2,
+} MUXER_MODE;
+
+typedef enum {
+    MUXER_TGR_LT = 0,
+    MUXER_TGR_ET = 1,
+} MUXER_TGR_MODE;
+
 #define MAIN_READ 0
 #define EPOLL_READ 1
 #define SELECT_READ 2
@@ -44,6 +55,7 @@ typedef enum {
 
 #define MAX_ARGS 10
 #define MAX_FD 1024
+#define PARAM_MAX_LENGTH 32
 
 void PrintHelp();
 int CheckIpport(char *name, char *ip, uint16_t *port, int isCheckUbr);
@@ -53,10 +65,18 @@ void AttachTcpCommand(Command **out);
 void AttachUdpCommand(Command **out);
 int ParseArgument(int argc, char *argv[]);
 int ParseInput(char *input);
-void MuxerCommFdProcess(char *input);
+void TcpCommFdProcess(char *input);
+void UdpCommFdProcess(char *input);
+int CheckSelectParams(int argc, char *argv[]);
+int CheckEpollParams(int argc, char *argv[]);
 
 extern Command *g_commands;
 extern atomic_int g_readlineType;
+extern MUXER_MODE g_muxerMode;
+extern int g_muxerTimeout;
+extern MUXER_TGR_MODE g_muxerTrgMode;
+extern int g_epfd;
+
 #ifdef __cplusplus
 }
 #endif

@@ -807,3 +807,35 @@ static RETURN_CODE CloseUdpSocketListener(UdpSocket * const udpSocket)
     }
     return HLC_OK;
 }
+
+RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent)
+{
+    if (udpSocket->listener == NULL) {
+        char ipStr[SHM_MAX_NAME_BUFF_LEN];
+        /* 将bind的地址转换为ip:port的字符串 */
+        SockAddr2IpStr(&udpSocket->sock.localAddr, ipStr, SHM_MAX_NAME_BUFF_LEN);
+        UbrListener *listener = UbrListenerCreate(ipStr, (const uint32_t)udpSocket->sock.fd);
+        if (UNLIKELY(listener == NULL)) {
+            HLC_LOG_ERROR_LIMIT("Failed to create listener for socket fd=%d.", udpSocket->sock.fd);
+            return HLC_ERR;
+        }
+        udpSocket->listener = listener;
+    }
+
+    if (IsUbrListenerNeedProcess(udpSocket->listener, epEvent) == HLC_OK) {
+        return HLC_OK;
+    }
+
+    UbrTrxLinkNode *headNode = udpSocket->trxList;
+    UbrTrxLinkNode *curNode = udpSocket->trxList;
+    if (curNode == NULL) {
+        return HLC_ERR;
+    }
+    do {
+        if (IsUbrTrxNeedProcess(curNode->ubr, epEvent) == HLC_OK) {
+            return HLC_OK;
+        }
+        curNode = curNode->next;
+    } while (curNode != headNode);
+    return HLC_ERR;
+}
