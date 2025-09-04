@@ -15,7 +15,7 @@
 
 #define BUFFER_SIZE 256
 #define SYS_IO_NUM 3
-#define SERVER_LISTEN_PORT 34256
+#define SERVER_LISTEN_PORT 34157
 extern char g_listenName[SHM_MAX_NAME_BUFF_LEN];
 extern char g_clientName[SHM_MAX_NAME_BUFF_LEN];
 extern char g_serverName[SHM_MAX_NAME_BUFF_LEN];
@@ -38,7 +38,6 @@ public:
             "%d_%s", pid, CLIENT_SHM_NAME_SUFFIX);
         snprintf_s(g_serverName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1,
             "%d_%s", pid, SERVER_SHM_NAME_SUFFIX);
-        g_hlcConfig->connectTimeout = 30;
     }
 
     static void TearDownTestCase()
@@ -83,7 +82,6 @@ void SelectServer(int listenFd, int selectTimeout)
 
         if (activity == 0) {
             // 超时，继续等待
-            printf("[SelectServer] select timeout.\n");
             continue;
         }
 
@@ -216,4 +214,184 @@ TEST_F(SelectTest, TEST_SYS_SELECT) {
     serverTh3.join();
     printf("======== select block mode end ========\n");
     close(listenFd);
+}
+
+TEST_F(SelectTest, TEST_SELECT_PARAMS_CHECK)
+{
+
+    ASSERT_EQ(select(-1, NULL, NULL, NULL, NULL), -1);
+
+    struct timeval timeout;
+    timeout.tv_sec = -1;
+    ASSERT_EQ(select(1, NULL, NULL, NULL, &timeout), -1);
+    timeout.tv_sec = 1;
+    timeout.tv_usec = 10000000U;
+    ASSERT_EQ(select(1, NULL, NULL, NULL, &timeout), -1);
+}
+
+void HlcSelectServer(int listenFd, int selectTimeout)
+{
+    fd_set readfds;
+    int maxFd = listenFd;
+    std::vector<int> clientFds;
+
+    struct timeval timeout;
+    int ioNum = 0;
+
+    while (1) {
+        FD_ZERO(&readfds);
+        FD_SET(listenFd, &readfds);
+        maxFd = listenFd;
+
+        // 添加所有客户端fd到select集合
+        for (int fd : clientFds) {
+            FD_SET(fd, &readfds);
+            if (fd > maxFd) {
+                maxFd = fd;
+            }
+        }
+
+        // 设置超时
+        if (selectTimeout >= 0) {
+            timeout.tv_sec = selectTimeout / 1000;
+            timeout.tv_usec = (selectTimeout % 1000) * 1000;
+        }
+
+        // 调用select
+        int activity = select(maxFd + 1, &readfds, NULL, NULL,
+                             (selectTimeout < 0) ? NULL : &timeout);
+
+        ASSERT_NE(activity, -1);
+
+        if (activity == 0) {
+            continue;
+        }
+
+        // 检查监听socket是否有新连接
+        if (FD_ISSET(listenFd, &readfds)) {
+            printf("[HlcSelectServer] start accept. listenFd=%d\n", listenFd);
+            Socket *sock = g_socketMgr.table[listenFd];
+            TcpListenSocket *listenSocket = (TcpListenSocket *)sock;
+            TcpComSocket *comSocket = (TcpComSocket *)malloc(sizeof(TcpComSocket));
+            comSocket->sock.sock.type = SOCKET_TYPE_TCP_SERVER;
+            comSocket->sock.sock.status = SOCKET_STATUS_CONNECTED;
+            int cfd = socket(AF_INET, SOCK_STREAM, 0);
+            ASSERT_NE(cfd, -1);
+            comSocket->sock.sock.fd = cfd;
+            RETURN_CODE rc = UbrListenerAccept(listenSocket->listener, comSocket->sock.sock.fd, &comSocket->trx);
+            ASSERT_EQ(rc, HLC_OK);
+            g_socketMgr.table[cfd] = (Socket *)comSocket;
+
+            // 设置为非阻塞模式
+            int flags = fcntl(comSocket->sock.sock.fd, F_GETFL);
+            flags |= O_NONBLOCK;
+            fcntl(comSocket->sock.sock.fd, F_SETFL, flags);
+
+            // 添加到客户端列表
+            clientFds.push_back(comSocket->sock.sock.fd);
+        }
+
+        // 检查所有客户端socket是否有数据可读
+        for (auto it = clientFds.begin(); it != clientFds.end(); ) {
+            int fd = *it;
+            if (FD_ISSET(fd, &readfds)) {
+                Socket *socket = g_socketMgr.table[fd];
+                if (socket->type != SOCKET_TYPE_TCP_SERVER) {
+                    printf("[HlcSelectServer] get socket is not SOCKET_TYPE_TCP_LISTEN.\n");
+                    return;
+                }
+                TcpComSocket *comSocket = (TcpComSocket *)socket;
+                char recvBuf[BUFFER_SIZE] = {0};
+                int recvLen = UbrTrxRecv(comSocket->trx, recvBuf, BUFFER_SIZE);
+                if (recvLen <= 0) {
+                    if (recvLen == 0) {
+                        printf("[HlcSelectServer] client fd=%d closed connection.\n", fd);
+                    } else {
+                        printf("[HlcSelectServer] recv error on fd=%d, errno=%d\n", fd, errno);
+                    }
+                    UbrTrxClose(comSocket->trx);
+                    it = clientFds.erase(it);
+                    continue;
+                }
+
+                // 数据校验
+                for (uint32_t i = 0; i < BUFFER_SIZE - 1; ++i) {
+                    if (recvBuf[i] != i) {
+                        printf("[HlcSelectServer] Data check failed. recvBuf[%d]=%d, realvalue=%d\n",
+                               i, recvBuf[i], i);
+                        UbrTrxClose(comSocket->trx);
+                        it = clientFds.erase(it);
+                        ASSERT_EQ(0, -1);
+                    }
+                }
+                printf("[HlcSelectServer] Data check success.\n");
+                ++ioNum;
+
+                if (ioNum >= SYS_IO_NUM) {
+                    printf("[HlcSelectServer] recv total end.\n");
+                    // 关闭所有客户端连接
+                    UbrTrxClose(comSocket->trx);
+                    return;
+                }
+            }
+            ++it;
+        }
+    }
+}
+
+void HlcSelectClient()
+{
+    int cfd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_NE(cfd, -1);
+    UbrTrx *trx = nullptr;
+    RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, cfd, &trx);
+    ASSERT_EQ(rc, HLC_OK);
+
+    char sendBuf[BUFFER_SIZE] = {0};
+    for (uint32_t i = 0; i < BUFFER_SIZE - 1; ++i) {
+        sendBuf[i] = i;
+    }
+
+    for (uint32_t i = 0; i < SYS_IO_NUM; ++i) {
+        int sendLen = UbrTrxSend(trx, sendBuf, BUFFER_SIZE);
+        printf("[HlcSelectClient] send end, sendLen=%d, errno=%d\n", sendLen, errno);
+        ASSERT_EQ(sendLen, BUFFER_SIZE);
+        usleep(1);
+    }
+}
+
+TEST_F(SelectTest, TEST_HLC_SELECT) {
+    // server
+    int listenFd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_NE(listenFd, -1);
+    int opt = 1;
+    setsockopt(listenFd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)); // 设置地址重用
+    UbrListener *listener = UbrListenerCreate(g_listenName, 0);
+    ASSERT_NE(listener, nullptr);
+    TcpListenSocket *lisSock = (TcpListenSocket *)malloc(sizeof(TcpListenSocket));
+    lisSock->listener = listener;
+    lisSock->sock.sock.type = SOCKET_TYPE_TCP_LISTEN;
+    lisSock->sock.sock.status = SOCKET_STATUS_LISTENED;
+    lisSock->sock.sock.fd = listenFd;
+    g_socketMgr.table[listenFd] = (Socket *)lisSock;
+
+    std::thread serverTh1(HlcSelectServer, listenFd, 0);   // 非阻塞模式
+    std::thread clientTh1(HlcSelectClient);
+    clientTh1.join();
+    serverTh1.join();
+    printf("======== select non-block mode end ========\n");
+
+    std::thread serverTh2(HlcSelectServer, listenFd, 50);   // timeout模式
+    std::thread clientTh2(HlcSelectClient);
+    clientTh2.join();
+    serverTh2.join();
+    printf("======== select timeout mode end ========\n");
+
+    // 阻塞模式流水线门禁失败，先注释掉
+    std::thread serverTh3(HlcSelectServer, listenFd, -1);   // 阻塞模式
+    std::thread clientTh3(HlcSelectClient);
+    clientTh3.join();
+    serverTh3.join();
+    printf("======== select block mode end ========\n");
+    UbrListenerDestroy(listener);
 }
