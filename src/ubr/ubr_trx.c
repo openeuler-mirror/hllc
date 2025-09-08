@@ -699,14 +699,14 @@ void *UbrTrxCloseCallback(void *args)
     do {
         if (ATOMIC_LOAD(trx->closeCnt) == 0) {
             HLC_LOG_ERROR_LIMIT("Trx close failed, exist other closing call,name%s", trx->localShm.name);
-            return NULL;
+            break;
         }
         ATOMIC_SUB(trx->closeCnt, 1);
 
         struct timespec startTime;
         if (UNLIKELY(clock_gettime(CLOCK_MONOTONIC, &startTime) == -1)) {
             HLC_LOG_ERROR("Get start time failed.errno=%d", errno);
-            return NULL;
+            break;
         }
 
         if (localTxEventQ->flag == UBR_STATE_CONNECTED || ATOMIC_LOAD(trx->closeCnt) == 1) {
@@ -715,12 +715,12 @@ void *UbrTrxCloseCallback(void *args)
         UbrEventQMsg* remoteTxEventQ = (UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr;
         if (remoteTxEventQ == NULL) {
             HLC_LOG_ERROR("remoteTxEventQ is NULL.");
-            return NULL;
+            break;
         }
         remoteTxEventQ->flag = UBR_STATE_CLOSED;  // 告诉对端，本端不发了
         if (UNLIKELY(ClearTrxResource(trx, startTime, UBR_CALL_BACK_CLOSE) != HLC_OK)) {
             HLC_LOG_ERROR("Trx close, callback clear trx resource failed.");
-            return NULL;
+            break;
         }
     } while (0);
     if (g_AfterTcpClose != NULL) {
