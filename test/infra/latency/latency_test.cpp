@@ -124,7 +124,7 @@ TEST_F(LatencyTest, PEEK_TEST) {
 TEST_F(LatencyTest, HLC_DESTROY_TEST) {
     HlcFini();
     EXPECT_EQ(NULL, g_latencyStats);
-    uint32_t ret = HlcInit();
+    int32_t ret = HlcInit();
     ASSERT_EQ(ret, HLC_OK);
     EXPECT_TRUE(g_latencyStats != NULL);
 }
