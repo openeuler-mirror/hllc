@@ -474,6 +474,9 @@ static void *DoTcpSelect(void *arg)
     int maxFd = -1;
     while (1) {
         maxFd = FillRdSet(&rdset);
+        if (maxFd < 0) {
+            continue;
+        }
 
         // 调用select
         int activity = select(maxFd + 1, &rdset, NULL, NULL,
@@ -519,23 +522,22 @@ int CheckSelectParams(int argc, char *argv[])
     }
     g_muxerTrgMode = MUXER_TGR_LT;
 
-    if (strcmp(argv[timeoutIdx], "null") != 0) {
-        char *endptr;
-        long value = strtol(argv[timeoutIdx], &endptr, 10);
-        if (endptr == argv[timeoutIdx] || *endptr != '\0' || value < -1 || value > INT32_MAX) {
-            printf("Invalid timeout value, must be greater than or equal to -1.\n");
-            return HLC_ERR;
-        }
-
-        // 设置超时，传入timeou单位为ms，转换为timeval，传入-1表示阻塞模式
-        if (value >= 0) {
-            g_selectTimeout.tv_sec = value / MSEC_TO_SEC;
-            g_selectTimeout.tv_usec = (value % MSEC_TO_SEC) * MSEC_TO_SEC;
-        } else {
-            g_selectTimeout.tv_sec = -1;
-        }
+    char *endptr;
+    long value = strtol(argv[timeoutIdx], &endptr, 10);
+    if (endptr == argv[timeoutIdx] || *endptr != '\0' || value < -1 || value > INT32_MAX) {
+        printf("Invalid timeout value, must be greater than or equal to -1.\n");
+        return HLC_ERR;
     }
 
+    // 设置超时，传入timeou单位为ms，转换为timeval，传入-1表示阻塞模式
+    if (value >= 0) {
+        g_selectTimeout.tv_sec = value / MSEC_TO_SEC;
+        g_selectTimeout.tv_usec = (value % MSEC_TO_SEC) * MSEC_TO_SEC;
+    } else {
+        g_selectTimeout.tv_sec = -1;
+    }
+
+    g_muxerTimeout = (int)value;
     g_muxerMode = MUXER_SELECT;
     return HLC_OK;
 }

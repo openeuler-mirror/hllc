@@ -228,6 +228,10 @@ static void MergeFdSets(SYS_SELECT_PARAMS *sysSelectArgs, SYS_SELECT_PARAMS *hlc
 
 int HlcSelect(SYS_SELECT_PARAMS *hlcselectArgs, HLC_FD_SET *hlcFdset)
 {
+    // maxfd为0且三个fdset都为空，直接返回0，是否为空在入参校验已经做了检查
+    if (hlcselectArgs->maxfd == 0) {
+        return 0;
+    }
     // 复制一份参数供sys_select调用
     int readyFd = 0;
     SYS_SELECT_PARAMS sysSelectArgs = {0};
@@ -276,14 +280,37 @@ int HlcSelect(SYS_SELECT_PARAMS *hlcselectArgs, HLC_FD_SET *hlcFdset)
     return readyFd;
 }
 
-RETURN_CODE ValidateSelectArgs(int maxfd, struct timeval *timeout)
+static RETURN_CODE IsFdsetNull(fd_set *fdset)
+{
+    if (fdset == NULL) {
+        return HLC_OK;
+    }
+
+    for (int fd = 0; fd < FD_SETSIZE; fd++) {
+        if (FD_ISSET(fd, fdset)) {
+            return HLC_ERR;
+        }
+    }
+    return HLC_OK;
+}
+
+RETURN_CODE ValidateSelectArgs(int maxfd, struct timeval *timeout,
+                               fd_set *rdset, fd_set *wrset, fd_set *exset)
 {
     // 检查maxfd参数
     if (maxfd < 0 || maxfd > FD_SETSIZE) {
         errno = EINVAL;
-        HLC_LOG_ERROR("invalid maxfd arg.");
+        HLC_LOG_ERROR("invalid maxfd arg, maxfd=%d", maxfd);
         return HLC_ERR;
     }
+
+    if (maxfd == 0 && (IsFdsetNull(rdset) == HLC_ERR ||
+        IsFdsetNull(wrset) == HLC_ERR || IsFdsetNull(exset) == HLC_ERR)) {
+        errno = EINVAL;
+        HLC_LOG_ERROR("invalid maxfd arg, maxfd=%d", maxfd);
+        return HLC_ERR;
+    }
+
     // fd_set可以全部为空，跳过检查
 
     // 检查timeout

@@ -21,7 +21,8 @@ typedef struct {
 } SYS_SELECT_PARAMS;
 
 int HlcSelect(SYS_SELECT_PARAMS *hlcselectArgs, HLC_FD_SET *fdset);
-RETURN_CODE ValidateSelectArgs(int maxfd, struct timeval *timeout);
+RETURN_CODE ValidateSelectArgs(int maxfd, struct timeval *timeout,
+                               fd_set *rdset, fd_set *wrset, fd_set *exset);
 void InitSelectArgs(int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exset, struct timeval *timeout,
                     SYS_SELECT_PARAMS *hlcselectArgs, HLC_FD_SET *hlcFdset);
 
