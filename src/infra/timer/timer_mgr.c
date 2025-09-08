@@ -137,7 +137,7 @@ static RETURN_CODE TimerCtxMapCompletion(void)
 
 RETURN_CODE TimerInit(void)
 {
-    if (g_epollFd > 0) {
+    if (g_timerModuleInitialized > 0) {
         return HLC_OK;
     }
 
@@ -163,6 +163,9 @@ RETURN_CODE TimerInit(void)
     RETURN_CODE ret = StartTimeEpoll();
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("Failed to start Timer Epoll. ret=%d", ret);
+        if (LIKELY(g_timerFdCtxMap != NULL)) {
+            FREE_PTR(g_timerFdCtxMap);
+        }
         return HLC_ERR;
     }
     g_timerModuleInitialized = 1;

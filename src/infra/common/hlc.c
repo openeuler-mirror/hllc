@@ -52,7 +52,7 @@ int HlcInit(void)
         if (step == 0) {
             return HLC_ERR;
         }
-        for (int32_t rollback = step - 1; rollback >= 0; rollback--) {
+        for (int32_t rollback = step - 1; rollback >= 0; rollback--, g_hlcInitLevel--) {
             void (* fini)(void) = g_hlcFunc[rollback].fini;
             // 当前不是所有step都需要finish操作，所以注册时候通过NULL表示无需fini
             if (fini == NULL) {
