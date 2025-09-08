@@ -109,13 +109,7 @@ do {                                                                  \
 
 HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
 {
-    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
-        int rc = HlcInit();
-        if (rc != HLC_OK) {
-            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
-            return HLC_ERR; // 不可降级
-        }
-    }
+    ENSURE_HLC_INIT(sys_socket, domain, type, protocol);
 
     if (IsSupportedSocket(domain, type, protocol) == 0) {
         // debug: unsupported socket.
@@ -155,13 +149,7 @@ HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
 
 HLC_INTERCEPT(int, bind, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
 {
-    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
-        int rc = HlcInit();
-        if (rc != HLC_OK) {
-            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.\n", rc);
-            return HLC_ERR; // 不可降级
-        }
-    }
+    ENSURE_HLC_INIT(sys_bind, fd, addr, len);
 
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         // debug: unsupported fd or socket is clearified.
@@ -205,13 +193,7 @@ HLC_INTERCEPT(int, bind, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
 
 HLC_INTERCEPT(int, connect, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
 {
-    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
-        int rc = HlcInit();
-        if (rc != HLC_OK) {
-            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
-            return HLC_ERR;
-        }
-    }
+    ENSURE_HLC_INIT(sys_connect, fd, addr, len);
 
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         // debug: unsupported fd or socket is clearified.
@@ -249,13 +231,7 @@ HLC_INTERCEPT(int, connect, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
 
 HLC_INTERCEPT(int, listen, (int fd, int n))
 {
-    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
-        int rc = HlcInit();
-        if (rc != HLC_OK) {
-            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
-            return HLC_ERR;
-        }
-    }
+    ENSURE_HLC_INIT(sys_listen, fd, n);
 
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         // debug: unsupported fd or socket is clearified.
@@ -267,13 +243,7 @@ HLC_INTERCEPT(int, listen, (int fd, int n))
 
 HLC_INTERCEPT(int, accept, (int fd, __SOCKADDR_ARG addr, socklen_t * addrLen))
 {
-    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
-        int rc = HlcInit();
-        if (rc != HLC_OK) {
-            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
-            return HLC_ERR;
-        }
-    }
+    ENSURE_HLC_INIT(sys_accept, fd, addr, addrLen);
 
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         // debug: unsupported fd or socket is clearified.
@@ -292,13 +262,7 @@ HLC_INTERCEPT(int, accept, (int fd, __SOCKADDR_ARG addr, socklen_t * addrLen))
 HLC_INTERCEPT(ssize_t, sendto,
     (int fd, const void *buf, size_t n, int flags, __CONST_SOCKADDR_ARG addr, socklen_t addrLen))
 {
-    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
-        int rc = HlcInit();
-        if (rc != HLC_OK) {
-            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
-            return HLC_ERR;
-        }
-    }
+    ENSURE_HLC_INIT(sys_sendto, fd, buf, n, flags, addr, addrLen);
 
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         // debug: unsupported fd or socket is clearified.
@@ -331,13 +295,7 @@ HLC_INTERCEPT(ssize_t, sendto,
 
 HLC_INTERCEPT(ssize_t, send, (int fd, const void *buf, size_t n, int flags))
 {
-    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
-        int rc = HlcInit();
-        if (rc != HLC_OK) {
-            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
-            return HLC_ERR;
-        }
-    }
+    ENSURE_HLC_INIT(sys_send, fd, buf, n, flags);
 
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         // debug: unsupported fd or socket is clearified.
@@ -371,13 +329,7 @@ HLC_INTERCEPT(ssize_t, send, (int fd, const void *buf, size_t n, int flags))
 HLC_INTERCEPT(ssize_t, recvfrom,
     (int fd, void *buf, size_t n, int flags, __SOCKADDR_ARG addr, socklen_t *addrLen))
 {
-    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
-        int rc = HlcInit();
-        if (rc != HLC_OK) {
-            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
-            return HLC_ERR;
-        }
-    }
+    ENSURE_HLC_INIT(sys_recvfrom, fd, buf, n, flags, addr, addrLen);
 
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         // debug: unsupported fd or socket is clearified.
@@ -416,13 +368,7 @@ HLC_INTERCEPT(ssize_t, recvfrom,
 
 HLC_INTERCEPT(ssize_t, recv, (int fd, void *buf, size_t n, int flags))
 {
-    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
-        int rc = HlcInit();
-        if (rc != HLC_OK) {
-            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
-            return HLC_ERR;
-        }
-    }
+    ENSURE_HLC_INIT(sys_recv, fd, buf, n, flags);
 
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         // debug: unsupported fd or socket is clearified.
@@ -454,15 +400,7 @@ HLC_INTERCEPT(ssize_t, recv, (int fd, void *buf, size_t n, int flags))
 
 HLC_INTERCEPT(int, close, (int fd))
 {
-    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_BASE)) {
-        int rc = HlcInit();
-        if (rc != HLC_OK) {
-            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
-            return HLC_ERR;
-        }
-    } else if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
-        return sys_close(fd);
-    }
+    ENSURE_HLC_INIT(sys_close, fd);
 
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) { // 需要添加epollMgr's check
         // debug: unsupported fd or socket is clearified.
@@ -609,15 +547,7 @@ HLC_INTERCEPT(int, epoll_wait, (int epfd, struct epoll_event *events, int maxeve
 
 HLC_INTERCEPT(int, select, (int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exset, struct timeval *timeout))
 {
-    int rc = -1;
-    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
-        rc = HlcInit();
-        if (rc != HLC_OK) {
-            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
-            return HLC_ERR;
-        }
-    }
-
+    ENSURE_HLC_INIT(sys_select, maxfd, rdset, wrset, exset, timeout);
     if (ValidateSelectArgs(maxfd, timeout, rdset, wrset, exset) != HLC_OK) {
         return HLC_ERR;
     }
@@ -627,7 +557,7 @@ HLC_INTERCEPT(int, select, (int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exs
     InitSelectArgs(maxfd, rdset, wrset, exset, timeout, &selectArgs, &hlcFdset);
 
     // hlc select, 包括阻塞与非阻塞模式
-    rc = HlcSelect(&selectArgs, &hlcFdset);
+    int rc = HlcSelect(&selectArgs, &hlcFdset);
     if (rc >= 0) {
         readyFd += rc;
     } else {
@@ -641,13 +571,7 @@ HLC_INTERCEPT(int, select, (int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exs
 HLC_INTERCEPT(int, setsockopt, (int socket, int level, int option_name,
     const void *option_value, socklen_t option_len))
 {
-    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
-        int rc = HlcInit();
-        if (rc != HLC_OK) {
-            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
-            return HLC_ERR; // 不可降级
-        }
-    }
+    ENSURE_HLC_INIT(sys_setsockopt, socket, level, option_name, option_value, option_len);
 
     if (UNLIKELY(IsFdOutOfCapacity(socket) || g_socketMgr.table[socket] == NULL)) {
         // debug: unsupported fd or socket is clearified.
