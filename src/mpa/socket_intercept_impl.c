@@ -618,7 +618,7 @@ HLC_INTERCEPT(int, select, (int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exs
         }
     }
 
-    if (ValidateSelectArgs(maxfd, timeout) != HLC_OK) {
+    if (ValidateSelectArgs(maxfd, timeout, rdset, wrset, exset) != HLC_OK) {
         return HLC_ERR;
     }
     HLC_FD_SET hlcFdset = {0};
