@@ -8,6 +8,7 @@
 #include "securec.h"
 #include "latency.h"
 #include "hlc_config.h"
+#include "latency_util.h"
 #include "latency_mgr.h"
 
 LatencyFdStat *g_latencyStats = NULL;

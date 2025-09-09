@@ -24,6 +24,11 @@ extern char g_listenName[SHM_MAX_NAME_BUFF_LEN];
 extern char g_clientName[SHM_MAX_NAME_BUFF_LEN];
 extern char g_serverName[SHM_MAX_NAME_BUFF_LEN];
 
+extern "C"{
+STATIC int ReadEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
+STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt);
+}
+
 class EpollTest : public ::testing::Test{
 public:
     EpollTest() {}
@@ -497,11 +502,6 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_MODE) {
     serverTh2.join();
     printf("======== hlcepoll et mode end ========\n");
     UbrListenerDestroy(listener);
-}
-
-extern "C" {
-int ReadEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
-void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt);
 }
 
 void ReturnVoid() {return;}

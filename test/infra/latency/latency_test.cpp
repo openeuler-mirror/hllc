@@ -9,6 +9,7 @@
 #include "hlc_config.h"
 #include "latency.h"
 #include "hlc.h"
+#include "latency_util.h"
 #include "latency_mgr.h"
 #include "latency_test.h"
 
