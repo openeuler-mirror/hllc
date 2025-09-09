@@ -20,6 +20,8 @@
 #include "mpa_epoll.h"
 
 #define MSEC_TO_NSEC 1000000
+STATIC int ReadEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
+STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt);
 
 int EpollCreate(int epfd)
 {
@@ -86,7 +88,7 @@ int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
     return HLC_OK;
 }
 
-STATIC int TcpListenProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+static int TcpListenProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
     if (socket->status != SOCKET_STATUS_LISTENED) {
         HLC_LOG_ERROR("Listen socket is not ready, fd=%d, fd=%d, current status=%d", socket->fd, socket->status);
@@ -108,7 +110,7 @@ STATIC int TcpListenProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
     return HLC_OK;
 }
 
-STATIC int TcpCommProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+static int TcpCommProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
     if (socket->status != SOCKET_STATUS_CONNECTED) {
         HLC_LOG_ERROR("Communication socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
@@ -130,7 +132,7 @@ STATIC int TcpCommProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
     return HLC_OK;
 }
 
-STATIC int UdpProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+static int UdpProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
     if (socket->status == SOCKET_STATUS_CLOSING || socket->status == SOCKET_STATUS_CLOSED) {
         HLC_LOG_ERROR("Communication socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
@@ -170,7 +172,7 @@ STATIC int ReadEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
     return HLC_ERR;
 }
 
-STATIC void HlcEpollProcess(EventPoll *eventPoll, int *rdCnt)
+static void HlcEpollProcess(EventPoll *eventPoll, int *rdCnt)
 {
     SPIN_LOCK_GUARD(eventPoll->waitList->spinLock);
     EpListNode *curNode = eventPoll->waitList->head->next;
