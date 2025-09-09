@@ -698,3 +698,91 @@ TEST_F(UbrTest, TEST_UBR_SYN_CLOSE_CLIENT_SERVER) {
     HLC_LOG_ERROR("TEST_UBR_SYN_CLOSE_CLIENT end.");
     sleep(1);
 }
+
+void WriteLinkMsg(UbrTrx *trx, const char *buf) {
+    // 使用 Writev 发送数据
+    printf("Write start\n");
+    struct iovec iov;
+    iov.iov_base = (void *)buf;
+    iov.iov_len = strlen(buf) + 1;
+    int sendLen = Writev(trx, &iov, 1, 0);
+    printf("write success\n");
+    assert(sendLen == (int)strlen(buf) + 1);
+
+    char recvBuf[1024];
+    int recvLen = 0;
+    while (1) {
+        struct iovec recvIov;
+        recvIov.iov_base = recvBuf;
+        recvIov.iov_len = sizeof(recvBuf);
+        recvLen = Readv(trx, &recvIov, 1, 0);
+        if (recvLen != HLC_RETRY) {
+            break;
+        }
+        printf("read retry\n");
+    }
+    assert(recvLen != HLC_ERR);
+    printf("recvLen: %d\n", recvLen);
+    assert(recvLen == (int)strlen(buf) + 1);
+    printf("Client read: %s\n", recvBuf);
+    printf("Write end\n");
+}
+
+void ReadLinkMsg(UbrTrx *trx) {
+    printf("Read start\n");
+    char recvBuf[1024];
+    int recvLen = 0;
+    while (1) {
+        struct iovec recvIov;
+        recvIov.iov_base = recvBuf;
+        recvIov.iov_len = sizeof(recvBuf);
+        recvLen = Readv(trx, &recvIov, 1, 0);
+        if (recvLen != HLC_RETRY) {
+            break;
+        }
+        printf("read retry\n");
+    }
+    assert(recvLen != HLC_ERR);
+    printf("recvLen = %d\n", recvLen);
+    printf("Server read: %s\n", recvBuf);
+
+    // 使用 Writev 发送数据
+    struct iovec sendIov;
+    sendIov.iov_base = (void *)recvBuf;
+    sendIov.iov_len = strlen(recvBuf) + 1;
+    int sendLen = Writev(trx, &sendIov, 1, 0);
+    printf("sendLen = %d\n", sendLen);
+    //assert(sendLen == recvLen);
+    printf("Read End.\n");
+}
+
+TEST_F(UbrTest, TEST_UBR_RWV) {
+    HLC_LOG_ERROR("TEST_UBR_RWV start.\n");
+    UbrTrx *clientTrx = nullptr;
+    UbrTrx *serverTrx = nullptr;
+    UbrListener *listener = UbrListenerCreate(g_listenName, 0);
+    if (listener == NULL) {
+        printf("UbrListenerCreate failed\n");
+        return;
+    }
+    char clientName[SHM_MAX_NAME_BUFF_LEN] = {0};
+    pid_t pid = getpid();
+    snprintf_s(clientName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%d_%s", pid, "127.0.0.1:25");
+    std::thread clientT(CreateLinkClient, std::ref(clientTrx), "TEST_UBR_CONNECT test", clientName);
+
+    RETURN_CODE rc = HLC_RETRY;
+    while ((rc = UbrListenerAccept(listener, 0, &serverTrx)) == HLC_RETRY) {};
+    if (rc == HLC_OK) {
+        printf("Listener accept success.\n");
+    } else {
+        printf("Listener accept failed.\n");
+    }
+
+    std::thread sendT(WriteLinkMsg, clientTrx, "TEST_UBR_CONNECT test");
+    std::thread recvT(ReadLinkMsg, serverTrx);
+    clientT.join();
+    sendT.join();
+    recvT.join();
+    UbrTrxClose(clientTrx);
+    UbrListenerDestroy(listener);
+}

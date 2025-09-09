@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/epoll.h>
 #include <stdbool.h>
@@ -672,4 +673,63 @@ HLC_INTERCEPT(int, setsockopt, (int socket, int level, int option_name,
         return HLC_OK;
     }
     return sys_setsockopt(socket, level, option_name, option_value, option_len);
+}
+
+
+HLC_INTERCEPT(ssize_t, writev, (int fd, const struct iovec *iov, int iovcnt))
+{
+    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_BASE)) {
+        int rc = HlcInit();
+        if (rc != HLC_OK) {
+            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
+            return HLC_ERR;
+        }
+    } else if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
+        return writev(fd, iov, iovcnt);
+    }
+
+    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
+        return writev(fd, iov, iovcnt);
+    }
+    Socket *sock = g_socketMgr.table[fd];
+    UbrTrx *trx = NULL;
+    int flags = fcntl(fd, F_GETFL, 0);
+    ssize_t ret = 0;
+    if (sock->type == SOCKET_TYPE_TCP) {
+        trx = ((TcpComSocket *)(sock))->trx;
+        ret = Writev(trx, iov, iovcnt, flags & SOCK_NONBLOCK);
+    } else {
+        HLC_LOG_ERROR("Socket type not supported yet.");
+    }
+
+    return ret;
+}
+
+HLC_INTERCEPT(ssize_t, readv, (int fd, const struct iovec *iov, int iovcnt))
+{
+    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_BASE)) {
+        int rc = HlcInit();
+        if (rc != HLC_OK) {
+            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
+            return HLC_ERR;
+        }
+    } else if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
+        return readv(fd, iov, iovcnt);
+    }
+
+    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
+        return readv(fd, iov, iovcnt);
+    }
+    Socket *sock = g_socketMgr.table[fd];
+    UbrTrx *trx = NULL;
+    int flags = fcntl(fd, F_GETFL, 0);
+    ssize_t ret = 0;
+    if (sock->type == SOCKET_TYPE_TCP) {
+        trx = ((TcpComSocket *)(sock))->trx;
+        ret = Readv(trx, iov, iovcnt, flags & SOCK_NONBLOCK);
+    } else {
+        HLC_LOG_ERROR("Socket type not supported yet.");
+    }
+
+    return ret;
 }
