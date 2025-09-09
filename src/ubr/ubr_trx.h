@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 #include <stdlib.h>
+#include <sys/uio.h>
 #include "shm_def.h"
 #include "common.h"
 #include "thread_lock.h"
@@ -176,6 +177,9 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen);
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
 RETURN_CODE IsUbrTrxNeedProcess(UbrTrx *trx, uint32_t epEvent);
+
+ssize_t Writev(UbrTrx* tx, const struct iovec* iov, int iovcnt, int sflag);
+ssize_t Readv(UbrTrx* rx, const struct iovec* iov, int iovcnt, int sflag);
 
 #ifdef __cplusplus
 }
