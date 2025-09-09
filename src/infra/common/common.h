@@ -67,7 +67,7 @@ static inline int Copy64Byte(int8_t *dst, int8_t *src)
         "ldr x11, [x12, #56]\n"
         "ST64B x4, [x13]\n"
         :
-        : "r" (dst), "r" (src)
+        : "r" (src), "r" (dst)
         : "memory", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13"
     );
     return EOK;
