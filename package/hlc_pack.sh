@@ -38,6 +38,9 @@ function initialize()
     cp -rf $hlc_dir/build/my_pkg_root/lib/libubsm_sdk.so $curd/tmp/hlc_rpm/lib/
     cp -rf $hlc_dir/build/my_pkg_root/lib/libmemfabric_client.so $curd/tmp/hlc_rpm/lib/
 
+    #bin文件
+    cp -rf $hlc_dir/build/my_pkg_root/bin/hlctool $curd/tmp/hlc_rpm/bin/
+    
     #conf文件
     cp -rf $hlc_dir/conf/hlc_config.json $curd/tmp/hlc_rpm/conf/
 
