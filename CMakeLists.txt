@@ -16,8 +16,6 @@ set(COMMON_LIBS
     ubsm_sdk #ubshmem_lib
 )
 
-add_subdirectory(third_party/rack_mem) # 编译libmemfabric_client.so
-
 if(PMU_ENABLE)
     add_definitions(-DPMU_ENABLE)
 endif()
@@ -42,6 +40,8 @@ if(UT)
         -DROOT_PATH="${CMAKE_SOURCE_DIR}"
     )
 endif()
+
+add_subdirectory(third_party/rack_mem) # 编译libmemfabric_client.so
 
 add_subdirectory(src)
 add_subdirectory(util)
