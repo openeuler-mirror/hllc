@@ -602,18 +602,9 @@ HLC_INTERCEPT(int, setsockopt, (int socket, int level, int option_name,
 
 HLC_INTERCEPT(ssize_t, writev, (int fd, const struct iovec *iov, int iovcnt))
 {
-    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_BASE)) {
-        int rc = HlcInit();
-        if (rc != HLC_OK) {
-            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
-            return HLC_ERR;
-        }
-    } else if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
-        return writev(fd, iov, iovcnt);
-    }
-
+    ENSURE_HLC_INIT(sys_writev, fd, iov, iovcnt);
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
-        return writev(fd, iov, iovcnt);
+        return sys_writev(fd, iov, iovcnt);
     }
     Socket *sock = g_socketMgr.table[fd];
     UbrTrx *trx = NULL;
@@ -631,18 +622,9 @@ HLC_INTERCEPT(ssize_t, writev, (int fd, const struct iovec *iov, int iovcnt))
 
 HLC_INTERCEPT(ssize_t, readv, (int fd, const struct iovec *iov, int iovcnt))
 {
-    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_BASE)) {
-        int rc = HlcInit();
-        if (rc != HLC_OK) {
-            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
-            return HLC_ERR;
-        }
-    } else if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {
-        return readv(fd, iov, iovcnt);
-    }
-
+    ENSURE_HLC_INIT(sys_readv, fd, iov, iovcnt);
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
-        return readv(fd, iov, iovcnt);
+        return sys_readv(fd, iov, iovcnt);
     }
     Socket *sock = g_socketMgr.table[fd];
     UbrTrx *trx = NULL;
