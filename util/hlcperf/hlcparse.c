@@ -60,7 +60,7 @@ Command g_ubrCommands[] = {
     {"recv", ExcuteRecv, "recv [connectfd/acceptfd] [buflen] [iops] [times]"},
     {"rttc", ExcuteRttc, "rttc [connectfd/acceptfd] [blocksize] [iops] [times]"},
     {"rtts", ExcuteRtts, "rtts [connectfd/acceptfd] [buflen] [iops] [times]"},
-    {"timeout", ExcuteTimeout, "timeout [connect/listen/close/send/recv] [time]"},
+    {"timeout", ExcuteTimeout, "timeout [connect/accept/close] [time]"},
     {NULL, NULL, NULL} // 结束标记
 };
 
@@ -240,7 +240,7 @@ void ExcuteConnect(int argc, char *argv[])
         printf("Connect to server [%s:%u] success.\n", serverIp, serverPort);
         int connectFd = AddUbrTrxFdToMap(clientTrx, NULL, g_connectInitFd, 0);
         printf("Client fd: %d\n", connectFd);
-    } else if (rc == HLC_RETRY) {
+    } else if (rc == HLC_ERR_TIMEOUT) {
         printf("Connect time out.\n");
     } else if (rc == SHM_ERR) {
         printf("ERROR Listener ip:port=%s.\n", argv[ARGS_NUM_2]);
@@ -314,7 +314,7 @@ void ExcuteAccept(int argc, char *argv[])
         PrintfConnectDelay(0);
         int acceptFd = AddUbrTrxFdToMap(serverTrx, NULL, g_acceptInitFd, 0);
         printf("Server fd: %d\n", acceptFd);
-    } else if (rc == HLC_RETRY) {
+    } else if (rc == HLC_ERR_TIMEOUT) {
         printf("Accept time out.\n");
     } else if (rc == SHM_ERR_EXIST) {
         printf("Listener accept shm exist.\n");
@@ -344,7 +344,10 @@ void ExcuteClose(int argc, char *argv[])
         rc = UbrTrxClose(trx);
         LatencyEnd(0, UBR_CLOSE_LATENCY, closeStart);
         PrintfCloseDelay(0);
-        if (rc != HLC_OK) {
+        if (rc == HLC_ERR_TIMEOUT) {
+            printf("UbrTrx close timeout.\n");
+            return;
+        } else if (rc != HLC_OK) {
             printf("UbrTrx close failed.\n");
             return;
         }
@@ -724,7 +727,24 @@ void ExcuteRtts(int argc, char *argv[])
 
 void ExcuteTimeout(int argc, char *argv[])
 {
-    printf("Not Support Yet\n");
+    if (argc != ARGS_NUM_3) {
+        printf("Invalid arg num.\n");
+        return;
+    }
+    int timeout = atoi(argv[ARGS_NUM_2]);
+    int ret = 0;
+    if (strcmp(argv[1], "connect") == 0) {
+        ret = UbrSetTimeout(UBR_TASK_CONNECT, timeout);
+    } else if (strcmp(argv[1], "accept") == 0) {
+        ret = UbrSetTimeout(UBR_TASK_ACCEPT, timeout);
+    } else if (strcmp(argv[1], "close") == 0) {
+        ret = UbrSetTimeout(UBR_TASK_CLOSE, timeout);
+    }
+    if (ret != HLC_OK) {
+        printf("Set %s timeout failed.\n", argv[1]);
+        return;
+    }
+    printf("Set %s timeout success, timeout=%d.\n", argv[1], timeout);
 }
 
 void PrintHelp()

@@ -16,6 +16,7 @@
 #include "ubr_trx.h"
 
 pthread_mutex_t g_listenerLock = PTHREAD_MUTEX_INITIALIZER;
+uint32_t g_sleepTime[UBR_TASK_STEP_NUM] = {0};
 
 static RETURN_CODE UbrTrxMapLocalShm(UbrTrx *trx, SHM *localShm)
 {
@@ -104,6 +105,7 @@ static RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm, const char
         ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
+    ((UbrDataStatusQMsg *)trx->ubrTx.localDataStatusQ.addr)->timeout = g_hlcConfig->connectTimeout;
     trx->ubrRx.capacity = (uint32_t)((localTrxShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN);
     rc = GetHlcDealMsgMaxCnt(trx->ubrRx.capacity, &trx->ubrRx.dealMsgMaxCnt);
     if (rc != HLC_OK) {
@@ -120,14 +122,12 @@ static RETURN_CODE ApplyAndMapRemoteShm(UbrTrx *trx, SHM *remoteTrxShm)
     RETURN_CODE rc = ShmRemoteMalloc(remoteTrxShm);
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Trx apply remote shared memory failed.");
-        ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
     rc = UbrTrxMapRemoteShm(trx, remoteTrxShm);
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Trx map shared memory failed.");
         ShmRemoteFree(remoteTrxShm);
-        ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
     trx->ubrTx.capacity = (uint32_t)((remoteTrxShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN);
@@ -196,7 +196,7 @@ static RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t
             HLC_LOG_ERROR("Aquire Lock failed, task time out.");
             close(*lockFd);
             *lockFd = -1;
-            return HLC_RETRY;
+            return HLC_ERR_TIMEOUT;
         }
         usleep(1);
     }
@@ -221,6 +221,52 @@ static void ReleaseFileLock(int lockFd)
     return;
 }
 
+static RETURN_CODE UbrMapRemoteShmAddTimer(SHM *localTrxShm, UbrTrx *trx, const char *localName)
+{
+    struct timespec startTime;
+    if (UNLIKELY(clock_gettime(CLOCK_MONOTONIC, &startTime) == -1)) {
+        HLC_LOG_ERROR("Get start time failed.errno=%d", errno);
+        return HLC_ERR;
+    }
+
+    size_t remoteServerLen = UBR_MSG_LEN * (((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->tail + 1) +
+        UBR_MSG_LEN * ((DATAQ_ADDR_OFFSET / UBR_MSG_LEN) + 1);
+    SHM remoteTrxShm = {NULL, remoteServerLen, 0, {0}, localTrxShm->fd};
+    int result = snprintf_s(remoteTrxShm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s",
+        localName, SERVER_SHM_NAME_SUFFIX);
+    if (UNLIKELY(result < 0)) {
+        HLC_LOG_ERROR("Copy server shared memory name failed, ret=%d.", result);
+        return HLC_ERR;
+    }
+
+    RETURN_CODE rc = ApplyAndMapRemoteShm(trx, &remoteTrxShm);  // 映射对端共享内存
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Connect Trx map shared memory failed.");
+        return rc;
+    }
+
+    rc = UbrAddCloseTimer(trx);
+    rc |= UbrAddHBTimer(trx);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Ubr add timer failed.");
+        ShmRemoteFree(&remoteTrxShm);
+        return rc;
+    }
+
+    UbrSetSleepTask(UBR_TASK_CONNECT); // 设置connect流程超时
+
+    uint32_t timeout = ((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->timeout;
+    if (timeout != 0 && HasTimedOut(&startTime, timeout) != HLC_OK) {
+        HLC_LOG_ERROR("Wait for connect remote map timeout.");
+        DeleteTimerSafe((uint32_t)trx->hbTimerFd);
+        DeleteTimerSafe((uint32_t)trx->timerFd);
+        ShmRemoteFree(&remoteTrxShm);
+        return HLC_ERR_TIMEOUT;
+    }
+
+    return HLC_OK;
+}
+
 static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx *trx, const char *localName)
 {
     LOCK_GUARD(g_listenerLock);
@@ -238,31 +284,14 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
         if (connectTimeout != 0 && HasTimedOut(&startTime, connectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("Wait for the peer to accept failed.");
             writePosListenQ->flag = UBR_MSG_CHUNK_NONE;
-            return HLC_RETRY;
+            return HLC_ERR_TIMEOUT;
         }
         usleep(1);
     }
 
-    size_t remoteServerLen = UBR_MSG_LEN * (((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->tail + 1) +
-        UBR_MSG_LEN * ((DATAQ_ADDR_OFFSET / UBR_MSG_LEN) + 1);
-    SHM remoteTrxShm = {NULL, remoteServerLen, 0, {0}, localTrxShm->fd};
-    int result = snprintf_s(remoteTrxShm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s",
-        localName, SERVER_SHM_NAME_SUFFIX);
-    if (UNLIKELY(result < 0)) {
-        HLC_LOG_ERROR("Copy server shared memory name failed, ret=%d.", result);
-        return HLC_ERR;
-    }
-
-    RETURN_CODE rc = ApplyAndMapRemoteShm(trx, &remoteTrxShm);  // 映射对端共享内存
+    RETURN_CODE rc = UbrMapRemoteShmAddTimer(localTrxShm, trx, localName);
     if (UNLIKELY(rc != HLC_OK)) {
-        return rc;
-    }
-
-    rc = UbrAddCloseTimer(trx);
-    rc |= UbrAddHBTimer(trx);
-    if (UNLIKELY(rc != HLC_OK)) {
-        HLC_LOG_ERROR("Ubr add timer failed.");
-        ShmRemoteFree(&remoteTrxShm);
+        HLC_LOG_ERROR("Connect Trx failed.");
         return rc;
     }
 
@@ -308,7 +337,6 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const
         ShmRemoteFree(&listenerQShm);
         return rc;
     }
-
     int lockfd = -1;
     rc = AcquireFileLock(listenerName, &lockfd, LOCK_FILE_MODE);
     if (UNLIKELY(rc != HLC_OK)) {
@@ -321,7 +349,7 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Trx connect request failed.");
         ShmRemoteFree(&listenerQShm);
-        ShmLocalFree(&localTrxShm);
+        UbrTrxFreeLocalShm(trx);
         ReleaseUbrTrxFromMgr(trx);
         ReleaseFileLock(lockfd);
         return rc;
@@ -516,7 +544,7 @@ static RETURN_CODE UbrClearResourceCheck(UbrTrx *trx, struct timespec startTime,
 
     UbrEventQMsg* localTxEventQ = (UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr;
     while (ATOMIC_LOAD(trx->closeCnt) == 1 && localTxEventQ->flag == UBR_STATE_CLOSING) {
-        if (g_hlcConfig->connectTimeout != 0 && HasTimedOut(&startTime, g_hlcConfig->connectTimeout) != HLC_OK) {
+        if (g_hlcConfig->disconnectTimeout != 0 && HasTimedOut(&startTime, g_hlcConfig->disconnectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("Trx close failed, wait close time out.");
             break;
         }
@@ -550,7 +578,6 @@ static RETURN_CODE ClearTrxResource(UbrTrx *trx, struct timespec startTime, UbrC
     if (rc != HLC_OK) {
         return rc;
     }
-    uint32_t disconnectTimeout = g_hlcConfig->disconnectTimeout;
     usleep(g_hlcConfig->flyingIoTimeOut);  // 等待对端可能正在发送的数据
 
     rc = ShmRemoteFree(&trx->remoteShm);
@@ -559,14 +586,11 @@ static RETURN_CODE ClearTrxResource(UbrTrx *trx, struct timespec startTime, UbrC
         return rc;
     }
 
-    while ((rc = ShmLocalFree(&trx->localShm)) == SHM_ERR_RESOURCE_ATTACHED) {   // [tmp]暂不保证delete一定成功
-        if (disconnectTimeout != 0 && HasTimedOut(&startTime, disconnectTimeout) != HLC_OK) {
-            HLC_LOG_ERROR("Wait for local shm free fail.");
-            ReleaseUbrTrxFromMgr(trx);
-            ReleaseLinkInfoFromMgr(trx);
-            return HLC_ERR;
-        }
-        usleep(1);
+    if ((rc = UbrTrxFreeLocalShm(trx)) != HLC_OK) {
+        HLC_LOG_ERROR("Wait for local shm free fail.");
+        ReleaseUbrTrxFromMgr(trx);
+        ReleaseLinkInfoFromMgr(trx);
+        return HLC_ERR;
     }
 
     if (rc != HLC_OK) {
@@ -627,10 +651,11 @@ RETURN_CODE UbrTrxClose(UbrTrx *trx)
     ((UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr)->flag = UBR_STATE_CLOSED;  // 告诉对端，本端不发了
     while (((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag != UBR_STATE_CLOSED) {  // 对端也不发了
         HLC_LOG_INFO_LIMIT("Wait for the peer to be closed.");
+        UbrSetSleepTask(UBR_TASK_CLOSE);
         if (disconnectTimeout != 0 && HasTimedOut(&startTime, disconnectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("Waiting for the peer to close the connection failed.");
             ClearTrxResource(trx, startTime, UBR_SEND_CLOSE);
-            return HLC_ERR;
+            return HLC_ERR_TIMEOUT;
         }
         usleep(1);
     }
@@ -804,6 +829,11 @@ void *UbrTrxHBCallback(void *args)
     UbrDataStatusQMsg* remoteDataStatus = (UbrDataStatusQMsg *)trx->ubrRx.remoteDataStatusQ.addr;
     if (localDataStatus == NULL || remoteDataStatus == NULL) {
         HLC_LOG_ERROR("Heartbeat error, datastatus is NULL.");
+        return NULL;
+    }
+
+    if (((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag != UBR_STATE_CONNECTED) {
+        HLC_LOG_ERROR_LIMIT("Heartbeat error, wait connected state");
         return NULL;
     }
 
@@ -1032,4 +1062,46 @@ ssize_t Readv(UbrTrx* trx, const struct iovec* iov, int iovcnt, int sflag)
         return HLC_RETRY;
     }
     return HandleReadv(trx, iov, iovcnt, readPosEnd);
+}
+
+RETURN_CODE UbrSetTimeout(UbrTaskStep taskType, int timeout)
+{
+    if (taskType >= UBR_TASK_STEP_NUM) {
+        HLC_LOG_ERROR("Set timeout failed, invalid task type.");
+        return HLC_ERR;
+    }
+
+    if (timeout >= 0) {
+        g_sleepTime[taskType] = (uint32_t)timeout;
+        HLC_LOG_INFO("Set timeout success, taskType=%d, timeout=%d.", taskType, timeout);
+        return HLC_OK;
+    }
+    return HLC_ERR;
+}
+
+RETURN_CODE UbrTrxFreeLocalShm(UbrTrx *trx)
+{
+    if (trx == NULL) {
+        HLC_LOG_ERROR("Trx is NULL.");
+        return HLC_ERR;
+    }
+
+    if (g_hlcConfig == NULL) {
+        HLC_LOG_ERROR("HLC config is NULL.");
+        return HLC_ERR;
+    }
+    struct timespec startTime;
+    if (UNLIKELY(clock_gettime(CLOCK_MONOTONIC, &startTime) == -1)) {
+        HLC_LOG_ERROR("Get start time failed.errno=%d", errno);
+        return HLC_ERR;
+    }
+    uint32_t waitTime = g_hlcConfig->ubrclearWaitTime;
+    while (ShmLocalFree(&trx->localShm) == SHM_ERR_RESOURCE_ATTACHED) {   // [tmp]暂不保证delete一定成功
+        if (HasTimedOut(&startTime, waitTime) != HLC_OK) {
+            HLC_LOG_ERROR("Wait for local shm free fail.");
+            return HLC_ERR;
+        }
+        usleep(1);
+    }
+    return HLC_OK;
 }

@@ -115,21 +115,28 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
 
     ((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->tail = remoteDataMsgCap - 1;
     ((UbrDataStatusQMsg *)(trx->ubrRx.remoteDataStatusQ.addr))->tail = localDataMsgCap - 1;
+
+    uint32_t connectTimeout = ((UbrDataStatusQMsg *)(remoteShm->addr + DATASTATUSQ_ADDR_OFFSET))->timeout;
+    uint32_t acceptTimeout = g_hlcConfig->connectTimeout;
+    uint32_t timeout = (acceptTimeout > connectTimeout) ? connectTimeout : acceptTimeout;
+    ((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->timeout = timeout;
+    ((UbrDataStatusQMsg *)(trx->ubrRx.remoteDataStatusQ.addr))->timeout = timeout;
+
+    UbrSetSleepTask(UBR_TASK_ACCEPT);  //  设置ACCEPT流程超时
     ((UbrEventQMsg *)(trx->ubrRx.remoteTxEventQ.addr))->flag = UBR_STATE_CONNECTED;
-    uint32_t connectTimeout = g_hlcConfig->connectTimeout;
     struct timespec startTime;
     if (UNLIKELY(clock_gettime(CLOCK_MONOTONIC, &startTime) == -1)) {
         HLC_LOG_ERROR("Get start time failed.errno=%d", errno);
         return HLC_ERR;
     }
     while (((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED) {
-        if (connectTimeout != 0 && HasTimedOut(&startTime, connectTimeout) != HLC_OK) {
+        if (timeout != 0 && HasTimedOut(&startTime, timeout) != HLC_OK) {
             HLC_LOG_ERROR("Wait for the peer to connnect failed.");
-            return HLC_RETRY;
+            return HLC_ERR_TIMEOUT;
         }
         usleep(1);
     }
-
+    ((UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr)->flag = UBR_STATE_CONNECTED;
     ((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag = UBR_STATE_CONNECTED;
     rc = UbrAddCloseTimer(trx);
     rc |= UbrAddHBTimer(trx);
@@ -178,15 +185,15 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
 
     if (UNLIKELY((rc = AcquireUbrTrxFromMgr(ubrTrxPtr)) != HLC_OK)) {
         HLC_LOG_ERROR("Acquire ubrtrx failed.");
-        ShmLocalFree(&localTrxShm);
         ShmRemoteFree(&remoteTrxShm);
+        ShmLocalFree(&localTrxShm);
         return rc;
     }
     UbrTrx *trx = *ubrTrxPtr;
     if (UNLIKELY((rc = UbrServerTrxInit(trx, &localTrxShm, &remoteTrxShm)) != HLC_OK)) {
         HLC_LOG_ERROR("Server trx init failed.");
-        ShmLocalFree(&localTrxShm);
         ShmRemoteFree(&remoteTrxShm);
+        UbrTrxFreeLocalShm(trx);
         ReleaseUbrTrxFromMgr(trx);
         return rc;
     }

@@ -22,6 +22,7 @@
         "event_queue_timer_interval": 100,
         "connect_timeout": 1,
         "disconnect_timeout": 1,
+        "clear_resource_max_wait_time": 5,
         "ubr_max_managed_num": 1024,
         "ubr_max_listener_num": 16
     },

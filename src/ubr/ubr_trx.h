@@ -70,8 +70,16 @@ typedef enum {
     UBR_CLOSE_END
 } UbrCloseCount;
 
+typedef enum {
+    UBR_TASK_CONNECT,
+    UBR_TASK_ACCEPT,
+    UBR_TASK_CLOSE,
+    UBR_TASK_STEP_NUM
+} UbrTaskStep;
+
 typedef struct TagUbrDataStatusQMsg {
     uint32_t tail;
+    uint32_t timeout;
     uint8_t heartBeat;
 } UbrDataStatusQMsg;
 
@@ -129,6 +137,7 @@ typedef struct TagUbrLinkLock {
     FileLock* fileLock;
 } UbrLinkLock;
 
+extern uint32_t g_sleepTime[UBR_TASK_STEP_NUM];
 /**
  * @description: 为trx映射本端共享内存和对端共享内存
  * @param *trx [in/out] 待映射的trx
@@ -190,6 +199,24 @@ RETURN_CODE IsUbrTrxNeedProcess(UbrTrx *trx, uint32_t epEvent);
 
 ssize_t Writev(UbrTrx* tx, const struct iovec* iov, int iovcnt, int sflag);
 ssize_t Readv(UbrTrx* rx, const struct iovec* iov, int iovcnt, int sflag);
+RETURN_CODE UbrSetTimeout(UbrTaskStep taskType, int timeout);
+
+static inline void UbrSetSleepTask(UbrTaskStep taskType)
+{
+    if (taskType >= UBR_TASK_STEP_NUM || taskType < 0) {
+        return;
+    }
+    uint32_t type = (uint32_t)taskType;
+    sleep(g_sleepTime[type]);
+    return;
+}
+
+/**
+ * @description: 释放创建的共享内存
+ * @param *trx [in] 通信的trx
+ * @return RETURN_CODE 成功返回0，失败返回对应错误码
+ */
+RETURN_CODE UbrTrxFreeLocalShm(UbrTrx *trx);
 
 #ifdef __cplusplus
 }
