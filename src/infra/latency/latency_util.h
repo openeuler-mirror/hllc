@@ -13,7 +13,6 @@ extern "C"{
 
 STATIC uint32_t SortSlots(LatencyStatSlot *slots);
 STATIC void FreeStats(void);
-
 #ifdef __cplusplus
 }
 #endif

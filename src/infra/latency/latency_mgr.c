@@ -153,7 +153,29 @@ RETURN_CODE InitFdStats(int32_t fd)
             return HLC_ERR;
         }
         g_latencyStats[fd].tasks[j].cur = 0;
+        g_latencyStats[fd].tasks[j].capacity = latencyMaxNum;
     }
+    return HLC_OK;
+}
+
+RETURN_CODE EnlargeFdStats(uint32_t fd, LatencyTaskType type, uint32_t size)
+{
+    if (UNLIKELY(LATENCY_TYPE_ATTR[type].variableSize == 0)) {
+        HLC_LOG_ERROR("Enlarging %s's stat table is not supported. fd=%d", LATENCY_TYPE_ATTR[type].name, fd);
+        return HLC_ERR;
+    }
+
+    LatencyTaskStat *task = &g_latencyStats[fd].tasks[type];
+    FREE_PTR(task->slots);
+
+    task->slots = calloc(size, sizeof(LatencyStatSlot));
+    if (task->slots == NULL) {
+        HLC_LOG_ERROR("Failed to allocate new space for fd:%d task:%s, size:%d.", fd,
+            LATENCY_TYPE_ATTR[type].name, size);
+        return HLC_ERR;
+    }
+    task->cur = 0;
+    task->capacity = size;
     return HLC_OK;
 }
 
@@ -243,4 +265,20 @@ uint64_t LatencyPeek(const LatencyTaskType type, const uint32_t fd)
     }
 
     return g_latencyStats[fd].tasks[type].slots[0].latency;
+}
+
+LatencyStatSlot *LatencyPopFullData(const LatencyTaskType type, const uint32_t fd, uint32_t *size)
+{
+    LatencyTaskStat *task = &g_latencyStats[fd].tasks[type];
+    LatencyStatSlot *newSlots = calloc(task->capacity, sizeof(LatencyStatSlot));
+    if (UNLIKELY(newSlots == NULL)) {
+        HLC_LOG_ERROR("Failed to create space for new slots. errno=%d.", errno);
+        return NULL;
+    }
+
+    LatencyStatSlot *oldSlot = task->slots;
+    task->slots = newSlots;
+    task->cur = 0;
+    *size = task->capacity;
+    return oldSlot;
 }
