@@ -20,14 +20,23 @@ int RackMemShmLookupRegionInfo(const SHMRegionDesc *region, SHMRegionInfo *info)
     return 0;
 }
 
-int RackMemShmCreate(const char *name, uint64_t size, const char *baseNid, const SHMRegionDesc *shmRegion)
+#ifdef NEW_RACK_SHM
+int RackMemShmCreate(const char* name, uint64_t size, const char* baseNid, const SHMRegionDesc* shmRegion,
+    int affinity[MEM_TOPOLOGY_MAX_HOSTS])
+#else
+int RackMemShmCreate(const char* name, uint64_t size, const char* baseNid, const SHMRegionDesc* shmRegion)
+#endif
 {
     return 0;
 }
 
-void *RackMemShmMmap(void *start, size_t length, int prot, int flags, const char *name, off_t offset)
+#ifdef NEW_RACK_SHM
+void* RackMemShmMmap(void* start, size_t length, int prot, int flags, int open_flag, const char* name, off_t offset)
+#else
+void* RackMemShmMmap(void* start, size_t length, int prot, int flags, const char* name, off_t offset)
+#endif
 {
-    return NULL;
+    return 0;
 }
 
 int RackMemShmUnmmap(void *start, size_t length)
