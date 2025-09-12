@@ -132,8 +132,9 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
 
     ((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag = UBR_STATE_CONNECTED;
     rc = UbrAddCloseTimer(trx);
+    rc |= UbrAddHBTimer(trx);
     if (UNLIKELY(rc != HLC_OK)) {
-        HLC_LOG_ERROR("Ubr add close timer failed.");
+        HLC_LOG_ERROR("Ubr add timer failed.");
         return rc;
     }
     return HLC_OK;

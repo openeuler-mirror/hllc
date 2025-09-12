@@ -662,7 +662,7 @@ TEST_F(UbrTest, TEST_UBR_SYN_CLOSE_CLIENT) {
     UbrTrx *serverTrx = nullptr;
     uint32_t timerNum = GetActiveTimerNum();
     CreateLink(&clientTrx, &serverTrx, &listener);
-    ASSERT_EQ(GetActiveTimerNum(), timerNum + 2);
+    ASSERT_EQ(GetActiveTimerNum(), timerNum + 4);
  
     RETURN_CODE rc, rc1;
     std::thread closeT(CloseMsg, clientTrx, std::ref(rc));

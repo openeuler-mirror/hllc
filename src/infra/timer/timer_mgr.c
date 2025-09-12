@@ -252,12 +252,12 @@ void DeleteTimerSafe(uint32_t fd)
     }
 
     if (g_timerFdCtxMap[fd].status == TIMER_CONTEXT_NOT_USING) {
-        HLC_LOG_WARN("The timer is not using.");
+        HLC_LOG_WARN("The timer is not using, timerFd=%d", fd);
         pthread_spin_unlock(&g_timerFdCtxMap[fd].spinLock);
         return;
     }
 
-    if (epoll_ctl(g_epollFd, EPOLL_CTL_DEL, (int)fd, NULL) != 0) {
+    if (sys_epoll_ctl(g_epollFd, EPOLL_CTL_DEL, (int)fd, NULL) != 0) {
         HLC_LOG_ERROR("Failed to delete the timer fd=%d with errno=%d.", fd, errno);
     }
 
@@ -275,11 +275,11 @@ void DeleteTimer(uint32_t fd)
     }
 
     if (g_timerFdCtxMap[fd].status == TIMER_CONTEXT_NOT_USING) {
-        HLC_LOG_WARN("The timer is not using.");
+        HLC_LOG_WARN("The timer is not using, timerFd=%d", fd);
         return;
     }
 
-    if (epoll_ctl(g_epollFd, EPOLL_CTL_DEL, (int)fd, NULL) != 0) {
+    if (sys_epoll_ctl(g_epollFd, EPOLL_CTL_DEL, (int)fd, NULL) != 0) {
         HLC_LOG_ERROR("Failed to delete the timer fd=%d with errno=%d.", fd, errno);
     }
 
@@ -314,7 +314,7 @@ int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *arg
         .data = {.fd = timerFd}
     };
 
-    int32_t ret = epoll_ctl(g_epollFd, EPOLL_CTL_ADD, timerFd, &event);
+    int32_t ret = sys_epoll_ctl(g_epollFd, EPOLL_CTL_ADD, timerFd, &event);
     if (UNLIKELY(ret != 0)) {
         CloseTimerFd((uint32_t)timerFd);
         HLC_LOG_ERROR("Failed to add event to epoll. errno=%d", errno);
@@ -325,7 +325,7 @@ int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *arg
 
     ret = timerfd_settime(timerFd, 0, time, NULL);
     if (UNLIKELY(ret != 0)) {
-        if (epoll_ctl(g_epollFd, EPOLL_CTL_DEL, timerFd, NULL) != 0) {
+        if (sys_epoll_ctl(g_epollFd, EPOLL_CTL_DEL, timerFd, NULL) != 0) {
             HLC_LOG_ERROR("Failed to delete the timer fd=%d with errno=%d.", timerFd, errno);
         }
         CloseTimerFd((uint32_t)timerFd);

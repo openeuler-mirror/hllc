@@ -475,7 +475,7 @@ HLC_INTERCEPT(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *eve
         errno = EBADF;
         return HLC_ERR;
     }
-    if (UNLIKELY(event == NULL)) {
+    if (UNLIKELY(op != EPOLL_CTL_DEL && event == NULL)) {
         HLC_LOG_ERROR("The input event is NULL.");
         errno = EFAULT;
         return HLC_ERR;
