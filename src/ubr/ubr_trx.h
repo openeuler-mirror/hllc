@@ -33,6 +33,9 @@ extern "C" {
 #define MAX_CLOSE_COUNT 2
 #define SHM_ALLOC_SIZE (4 * 1024 * 1024) // 4MB 最小粒度
 
+#define HB_TIMER_INTERVAL_SEC 1
+#define HB_TIMER_RETRY 3
+
 #define SERVER_SHM_NAME_SUFFIX "S"
 #define CLIENT_SHM_NAME_SUFFIX "C"
 
@@ -69,6 +72,7 @@ typedef enum {
 
 typedef struct TagUbrDataStatusQMsg {
     uint32_t tail;
+    uint8_t heartBeat;
 } UbrDataStatusQMsg;
 
 typedef struct TagUbrEventQMsg {
@@ -87,6 +91,7 @@ typedef struct TagUbrTx {
     UbrAddrInfo localTxEventQ;
     uint32_t writePos;
     uint32_t capacity;
+    uint32_t hbRetryCnt;
 } UbrTx;
 
 typedef struct TagUbrRx {
@@ -109,6 +114,7 @@ typedef struct TagUbrTrx {
     SHM localShm;
     SHM remoteShm;
     int timerFd;
+    int hbTimerFd;  // 心跳定时器fd
     AtomicInt closeCnt;
     AtomicInt closeState;
 } UbrTrx;
@@ -151,6 +157,10 @@ RETURN_CODE UbrTrxClose(UbrTrx *trx);
 RETURN_CODE UbrAddCloseTimer(UbrTrx *trx);
 
 void *UbrTrxCloseCallback(void *args);
+
+RETURN_CODE UbrAddHBTimer(UbrTrx *trx);
+
+void *UbrTrxHBCallback(void *args);
 
 /**
  * @description: 将buf数据写入到tx的remoteDataQ中

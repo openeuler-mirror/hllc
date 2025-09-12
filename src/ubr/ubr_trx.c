@@ -259,8 +259,9 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
     }
 
     rc = UbrAddCloseTimer(trx);
+    rc |= UbrAddHBTimer(trx);
     if (UNLIKELY(rc != HLC_OK)) {
-        HLC_LOG_ERROR("Ubr add close timer failed.");
+        HLC_LOG_ERROR("Ubr add timer failed.");
         ShmRemoteFree(&remoteTrxShm);
         return rc;
     }
@@ -539,6 +540,7 @@ static RETURN_CODE UbrClearResourceCheck(UbrTrx *trx, struct timespec startTime,
     } else {
         DeleteTimer((uint32_t)trx->timerFd);
     }
+    DeleteTimer((uint32_t)trx->hbTimerFd);
     return HLC_OK;
 }
 
@@ -580,7 +582,7 @@ static RETURN_CODE ClearTrxResource(UbrTrx *trx, struct timespec startTime, UbrC
     return HLC_OK;
 }
 
-RETURN_CODE UbrTrxClose(UbrTrx *trx)
+static RETURN_CODE UbrTrxCloseCheck(UbrTrx *trx)
 {
     if (UNLIKELY(trx == NULL)) {
         HLC_LOG_ERROR("Trx close failed, client trx is null.");
@@ -598,6 +600,14 @@ RETURN_CODE UbrTrxClose(UbrTrx *trx)
 
     if (UNLIKELY(trx->ubrTx.localTxEventQ.addr == NULL)) {
         HLC_LOG_ERROR("Trx close failed, localTxEventQ addr is NULL.");
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+RETURN_CODE UbrTrxClose(UbrTrx *trx)
+{
+    if (UNLIKELY(UbrTrxCloseCheck(trx) != HLC_OK)) {
         return HLC_ERR;
     }
 
@@ -652,14 +662,14 @@ RETURN_CODE UbrAddCloseTimer(UbrTrx *trx)
     };
     int timerFd = TimerStart(&timeSpec, UbrTrxCloseCallback, (void*)trx);
     if (UNLIKELY(timerFd == -1)) {
-        HLC_LOG_WARN("Start ubr close timer failed.");
+        HLC_LOG_ERROR("Start ubr close timer failed.");
         return HLC_ERR;
     }
     trx->timerFd = timerFd;
     return HLC_OK;
 }
 
-static RETURN_CODE UbrTrxCloseCallbackCheck(UbrTrx *trx)
+static RETURN_CODE UbrTrxCallbackCheck(UbrTrx *trx)
 {
     if (trx == NULL) {
         HLC_LOG_ERROR("Trx close callback failed, trx is null.");
@@ -680,7 +690,7 @@ static RETURN_CODE UbrTrxCloseCallbackCheck(UbrTrx *trx)
 void *UbrTrxCloseCallback(void *args)
 {
     UbrTrx *trx = (UbrTrx *)args;
-    if (UNLIKELY(UbrTrxCloseCallbackCheck(trx) != HLC_OK)) {
+    if (UNLIKELY(UbrTrxCallbackCheck(trx) != HLC_OK)) {
         return NULL;
     }
 
@@ -728,6 +738,94 @@ void *UbrTrxCloseCallback(void *args)
     if (g_AfterTcpClose != NULL) {
         g_AfterTcpClose(fd);
     }
+    return NULL;
+}
+
+RETURN_CODE UbrAddHBTimer(UbrTrx *trx)
+{
+    if (UNLIKELY(trx == NULL)) {
+        HLC_LOG_ERROR("Trx add heartbeat timer failed, trx is null.");
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY(g_hlcConfig == NULL)) {
+        HLC_LOG_ERROR("Trx add heartbeat timer failed, hlc config is null.");
+        return HLC_ERR;
+    }
+
+    struct itimerspec timeSpec = {
+        .it_interval = {.tv_sec = HB_TIMER_INTERVAL_SEC, .tv_nsec = 0},
+        .it_value = {.tv_sec = 0, .tv_nsec = 1}
+    };
+    int timerFd = TimerStart(&timeSpec, UbrTrxHBCallback, (void*)trx);
+    if (UNLIKELY(timerFd == -1)) {
+        HLC_LOG_ERROR("Start ubr heartbeat timer failed.");
+        return HLC_ERR;
+    }
+    trx->hbTimerFd = timerFd;
+    return HLC_OK;
+}
+
+static void UbrHBClearTrx(UbrTrx *trx, int fd)
+{
+    if (g_BeforeTcpClose != NULL) {
+        g_BeforeTcpClose(fd);
+    }
+    ((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag = UBR_STATE_CLOSED;  // 本端要关闭了，停止send
+    ((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag = UBR_STATE_CLOSED;  // 本端要关闭了，停止recv
+    DeleteTimerSafe((uint32_t)trx->timerFd);
+    DeleteTimer((uint32_t)trx->hbTimerFd);
+    usleep(g_hlcConfig->flyingIoTimeOut);  // 等待本端可能正在使用trx的操作结束
+
+    int rc = ShmLocalFree(&trx->remoteShm);
+    if (rc != HLC_OK) {
+        HLC_LOG_ERROR("Trx heartbeat, delete remote shm failed. ret=%d", rc);
+    }
+    rc = ShmLocalFree(&trx->localShm);
+    if (rc != HLC_OK) {
+        HLC_LOG_ERROR("Trx heartbeat, delete local shm failed. ret=%d", rc);
+    }
+
+    ReleaseLinkInfoFromMgr(trx);
+    ReleaseUbrTrxFromMgr(trx);
+    if (g_AfterTcpClose != NULL) {
+        g_AfterTcpClose(fd);
+    }
+}
+
+void *UbrTrxHBCallback(void *args)
+{
+    UbrTrx *trx = (UbrTrx *)args;
+    if (UNLIKELY(UbrTrxCallbackCheck(trx) != HLC_OK)) {
+        return NULL;
+    }
+
+    UbrDataStatusQMsg* localDataStatus = (UbrDataStatusQMsg *)trx->ubrTx.localDataStatusQ.addr;
+    UbrDataStatusQMsg* remoteDataStatus = (UbrDataStatusQMsg *)trx->ubrRx.remoteDataStatusQ.addr;
+    if (localDataStatus == NULL || remoteDataStatus == NULL) {
+        HLC_LOG_ERROR("Heartbeat error, datastatus is NULL.");
+        return NULL;
+    }
+
+    remoteDataStatus->heartBeat = 1;  // 告知对端，本端存活
+    if (localDataStatus->heartBeat == 1) {  // 感知对端存活状态
+        localDataStatus->heartBeat = 0;  // 重置本端心跳状态
+        trx->ubrTx.hbRetryCnt = 0;  // 重置本端重试次数
+        return NULL;
+    }
+
+    ++trx->ubrTx.hbRetryCnt;
+    if (trx->ubrTx.hbRetryCnt <= HB_TIMER_RETRY) {
+        return NULL;
+    }
+
+    int fd = (int)trx->localShm.fd;
+    HLC_LOG_INFO("Hlc heartbeat, start to clear trx resource. hbTimerFd=%d, shmName=%s", fd, trx->localShm.name);
+    if (UNLIKELY(UbrTrxCloseCheck(trx) != HLC_OK)) {
+        return NULL;
+    }
+    UbrHBClearTrx(trx, fd);
+    HLC_LOG_INFO("Hlc heartbeat clear trx resource finish.");
     return NULL;
 }
 

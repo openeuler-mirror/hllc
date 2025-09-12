@@ -15,6 +15,7 @@
 #include "common.h"
 #include "hlc.h"
 #include "stub.h"
+#include "sock_unix.h"
 #include "timer_test.h"
 
 #define TIMER_SEC_VALUE 1
@@ -99,9 +100,9 @@ TEST_F(TimerTest, TEST_TIMER_CALLBACK_TEST_EPOLL_CTL_FAIL) {
 
     std::string args = "This is a callback args";
     Stub stub;
-    stub.set(epoll_ctl, EpollCtlErrMock);
+    stub.set(sys_epoll_ctl, EpollCtlErrMock);
     TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str());
-    stub.reset(epoll_ctl);
+    stub.reset(sys_epoll_ctl);
     EXPECT_EQ(GetActiveTimerNum(), 0);
 }
 
