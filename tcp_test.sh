@@ -5,8 +5,8 @@ set -e
 
 # 定义变量
 LIB_PATH="./build/my_pkg_root/lib"
-SERVER_CORE=100
-CLIENT_CORE=101
+SERVER_CORE=0
+CLIENT_CORE=4
 SERVER_APP_CMD="taskset -c ${SERVER_CORE} ./build/my_pkg_root/bin/hlcperf tcp"
 CLIENT_APP_CMD="taskset -c ${CLIENT_CORE} ./build/my_pkg_root/bin/hlcperf tcp"
 TCP_SERVER="127.0.0.1:50010"
