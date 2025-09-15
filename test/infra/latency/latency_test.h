@@ -20,14 +20,12 @@ public:
     {
         HlcFini();
     }
-    static int32_t IsSorted(LatencyStatSlot *slots)
+    static int32_t IsSorted(LatencyStatSlot *slots, uint32_t cap)
     {
-        uint32_t maxStat = g_hlcConfig->latencyStatNum;
-        if (maxStat <= 1) {
+        if (cap <= 1) {
             return HLC_OK;
         }
-
-        for (uint32_t i = 0; i < maxStat - 1; i++) {
+        for (uint32_t i = 0; i < cap - 1; i++) {
             if ((slots + i + 1)->latency == 0) {
                 continue;
             }

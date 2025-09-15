@@ -13,14 +13,13 @@
 
 LatencyFdStat *g_latencyStats = NULL;
 uint64_t g_cntFrq = 0;
-static uint32_t GetTotalSlotsNum(const LatencyStatSlot *slots)
+static uint32_t GetTotalSlotsNum(const LatencyStatSlot *slots, uint32_t cap)
 {
-    uint32_t latencyMaxNum = g_hlcConfig->latencyStatNum;
     if (!slots) {
         return 0;
     }
     uint32_t count = 0;
-    for (uint32_t i = 0; i < latencyMaxNum; i++) {
+    for (uint32_t i = 0; i < cap; i++) {
         if (slots[i].latency > 0) {
             count++;
         }
@@ -32,14 +31,12 @@ static uint32_t GetTotalSlotsNum(const LatencyStatSlot *slots)
 *   排序由小到大，并将not using的slot 放在最后
 *   在一次排序后，序列基本为有序，故此处采用插入排序。
 */
-STATIC uint32_t SortSlots(LatencyStatSlot *slots)
+STATIC uint32_t SortSlots(LatencyStatSlot *slots, uint32_t cap)
 {
-    int32_t maxStat = (int32_t)g_hlcConfig->latencyStatNum;
-
-    for (int32_t i = 1; i < maxStat; i++) {
+    for (int64_t i = 1; i < (int64_t)cap; i++) {
         LatencyStatSlot tmp = {0};
         LatencySlotCopy(&tmp, slots + i);
-        int32_t j = i - 1;
+        int64_t j = i - 1;
         uint8_t greater = !(slots[j].latency) || (tmp.latency != 0 && slots[j].latency > tmp.latency);
         while (j >= 0 && greater) {
             LatencySlotCopy(slots + (j + 1), slots + j);
@@ -139,7 +136,7 @@ RETURN_CODE InitFdStats(int32_t fd)
     for (uint32_t j = 0; j < LATENCY_TASK_TYPE_NUM; j++) {
         uint32_t slotSize = LATENCY_TYPE_ATTR[j].runTimeSlotSize ? LATENCY_TYPE_ATTR[j].runTimeSlotSize : latencyMaxNum;
 
-        g_latencyStats[fd].tasks[j].slots = (LatencyStatSlot *)malloc(latencyMaxNum * sizeof(LatencyStatSlot));
+        g_latencyStats[fd].tasks[j].slots = (LatencyStatSlot *)malloc(slotSize * sizeof(LatencyStatSlot));
         if (g_latencyStats[fd].tasks[j].slots == NULL) {
             HLC_LOG_ERROR("Failed to malloc g_latencyStats slot during init. errno=%d", errno);
             FreeStats();
@@ -153,7 +150,7 @@ RETURN_CODE InitFdStats(int32_t fd)
             return HLC_ERR;
         }
         g_latencyStats[fd].tasks[j].cur = 0;
-        g_latencyStats[fd].tasks[j].capacity = latencyMaxNum;
+        g_latencyStats[fd].tasks[j].capacity = slotSize;
     }
     return HLC_OK;
 }
@@ -221,12 +218,13 @@ uint64_t LatencyFetchByPercentile(const LatencyTaskType type, const float percen
         return 0;
     }
 
-    uint32_t ret = SortSlots(g_latencyStats[fd].tasks[type].slots);
+    uint32_t cap = g_latencyStats[fd].tasks[type].capacity;
+    uint32_t ret = SortSlots(g_latencyStats[fd].tasks[type].slots, cap);
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("Sort task slots failed. fd(%d) task(%s)", fd, LATENCY_TYPE_ATTR[type].name);
         return 0;
     }
-    uint32_t slots = GetTotalSlotsNum(g_latencyStats[fd].tasks[type].slots);
+    uint32_t slots = GetTotalSlotsNum(g_latencyStats[fd].tasks[type].slots, cap);
     uint32_t position = (uint32_t)((double)slots * percentile);
     return g_latencyStats[fd].tasks[type].slots[position].latency;
 }
@@ -242,10 +240,10 @@ uint64_t LatencyFetchAvg(const LatencyTaskType type, const uint32_t fd)
         return 0;
     }
 
-    uint32_t latencyMaxNum = g_hlcConfig->latencyStatNum;
+    uint32_t cap = g_latencyStats[fd].tasks[type].capacity;
     uint32_t count = 0;
     uint64_t sum = 0;
-    for (uint32_t k = 0; k < latencyMaxNum; k++) {
+    for (uint32_t k = 0; k < cap; k++) {
         LatencyStatSlot *slot = &g_latencyStats[fd].tasks[type].slots[k];
         count = slot->latency > 0 ? count + 1 : count;
         sum = slot->latency > 0 ? sum + slot->latency : sum;

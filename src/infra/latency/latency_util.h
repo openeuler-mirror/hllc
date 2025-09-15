@@ -11,7 +11,7 @@
 extern "C"{
 #endif
 
-STATIC uint32_t SortSlots(LatencyStatSlot *slots);
+STATIC uint32_t SortSlots(LatencyStatSlot *slots, uint32_t cap);
 STATIC void FreeStats(void);
 #ifdef __cplusplus
 }
