@@ -60,8 +60,7 @@ cleanup() {
     fi
     
     rm -f "$SERVER_OUTPUT" "$CLIENT_OUTPUT" "$SERVER_PID_FILE" "$CLIENT_PID_FILE"
-    pkill -f "/opt/hlc/bin/hlc" 2>/dev/null || true
-    pkill -f "/opt/hlc/bin/hlcperf" 2>/dev/null || true
+    pkill -f "./build/my_pkg_root/bin/hlcperf" 2>/dev/null || true
 }
 trap cleanup EXIT
 
