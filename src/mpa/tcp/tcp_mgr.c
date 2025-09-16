@@ -289,7 +289,7 @@ static void *ConnectThreadFunc(void* arg)
         FormatIPv4Address((struct sockaddr*)&tcpSock->sock.localAddr),
         (uint32_t)params->fd,
         &trx);
-    if (status == HLC_RETRY) {
+    if (status == HLC_ERR_TIMEOUT) {
         // 超时
         tcpSock->sock.bgErrno = ETIMEDOUT;
         HLC_LOG_ERROR("UbrTrx Connect timeout (fd=%d, status=%d, errno=%d %s)",
@@ -413,7 +413,7 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
         int status = UbrTrxConnect(FormatIPv4Address(addr),
             FormatIPv4Address((const struct sockaddr*)&tcpSock->sock.localAddr),
             (uint32_t)tcpSock->sock.fd, &trx);
-        if (status == HLC_RETRY) {
+        if (status == HLC_ERR_TIMEOUT) {
             errno = ETIMEDOUT;
             return HLC_ERR;
         }

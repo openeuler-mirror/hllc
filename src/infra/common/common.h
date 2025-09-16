@@ -104,6 +104,7 @@ typedef enum {
     HLC_ERR = -1,
     HLC_RETRY = -2,
     HLC_REENTRY = -3,
+    HLC_ERR_TIMEOUT = -4,
     // SHM模块
     SHM_ERR = -100,
     SHM_ERR_INPUT_INVALID = -101,

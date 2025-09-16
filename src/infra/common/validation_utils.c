@@ -147,7 +147,7 @@ RETURN_CODE HasTimedOut(const struct timespec* startTime, const uint32_t timeout
     uint64_t elapsed = secDiffUint * secToNs + nsecDiffUint;
     uint64_t timeoutNsec = (uint64_t)timeout * secToNs;
     if (elapsed > timeoutNsec) {  // 单位ns
-        HLC_LOG_ERROR("task time out=%d seconds.", timeout);
+        HLC_LOG_ERROR("task time out %u seconds.", timeout);
         return HLC_ERR;
     }
     return HLC_OK;

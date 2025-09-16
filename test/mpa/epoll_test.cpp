@@ -133,7 +133,7 @@ void SysClient()
         int sendLen = send(cfd, sendBuf, BUFFER_SIZE, 0);
         printf("[Client] send end. sendLen=%d, errno=%d\n", sendLen, errno);
         ASSERT_EQ(sendLen, BUFFER_SIZE);
-        usleep(1);
+        usleep(10);
     }
 }
 

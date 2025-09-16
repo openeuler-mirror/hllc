@@ -231,6 +231,8 @@ RETURN_CODE HlcConfigParse(cJSON **json)
         {"shm_type", "shm", HLC_CONFIG_TYPE_INT, &g_hlcConfig->shmType, 0, 0, 0, ValidateShmType},
         {"shm_wr_delay_comp_switch", "shm", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->shmWrDelayComp, SHM_WR_DELAY_COMP_OFF,
             SHM_WR_DELAY_COMP_ON, 0, ValidateNumberRange},
+        {"clear_resource_max_wait_time", "ubr", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->ubrclearWaitTime,
+            UBR_CLEAR_RESOURCE_MIN_SEC, UBR_CLEAR_RESOURCE_MAX_SEC, 0, ValidateNumberRange},
         {NULL}
     };
     for (ConfigItem* item = configItems; item->key != NULL; item++) {

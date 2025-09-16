@@ -21,7 +21,7 @@ static int CreateHlcLogPath(const char * hlcLogPath)
         printf("Hlc test log path is null.\n");
         return HLC_ERR;
     }
- 
+
     struct stat st;
     if (stat(hlcLogPath, &st) == 0 && S_ISDIR(st.st_mode)) {  // 目录已存在
         return HLC_OK;

@@ -54,6 +54,8 @@
 #define UNDEFINE_NUM 0
 #define SHM_WR_DELAY_COMP_ON 1
 #define SHM_WR_DELAY_COMP_OFF 0
+#define UBR_CLEAR_RESOURCE_MAX_SEC 3600
+#define UBR_CLEAR_RESOURCE_MIN_SEC 1
 
 #ifdef __cplusplus
 extern "C"
@@ -85,6 +87,7 @@ typedef struct TagHlcConfig {
     uint32_t ubrMaxListenerNum;
     uint32_t shmType; // shm类型 0: ub, 1:ipc, 其他是unsupport
     uint32_t shmWrDelayComp; // 是否开启写接力，默认开启
+    uint32_t ubrclearWaitTime;     // 释放共享内存时最大等待时间
     char ip[IP_MAX_SIZE];
     char multicastIp[IP_MAX_SIZE];
 } HlcConfig;
