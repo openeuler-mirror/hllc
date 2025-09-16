@@ -219,16 +219,16 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST_TCP_RECV) {
 
     uint8_t rcvf[256];
     Stub stub;
-    stub.set(UbrTrxRecv, UbrTrxRecvFail);
+    stub.set(UbrTrxRecvBlockMode, UbrTrxRecvFail);
     EXPECT_EQ(TcpRecv(&sock, rcvf, 256, 0), HLC_ERR); // 阻塞失败
     EXPECT_EQ(errno, EPIPE);
-    stub.reset(UbrTrxRecv);
+    stub.reset(UbrTrxRecvBlockMode);
 
     errno = 0;
-    stub.set(UbrTrxRecv, UbrTrxRecvSuccess);
+    stub.set(UbrTrxRecvBlockMode, UbrTrxRecvSuccess);
     EXPECT_EQ(TcpRecv(&sock, rcvf, 256, 0), 256); // 阻塞成功
     EXPECT_EQ(errno, 0);
-    stub.reset(UbrTrxRecv);
+    stub.reset(UbrTrxRecvBlockMode);
 
     errno = 0;
     stub.set(UbrTrxRecv, UbrTrxRecvFail);
