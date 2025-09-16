@@ -8,6 +8,8 @@
 pthread_mutex_t g_fileWriteMutex = PTHREAD_MUTEX_INITIALIZER;
 int g_delayFd = 0;
 int g_linkFd = 0;
+LatencyTaskStat* g_printfTaskStats = NULL;
+uint32_t g_maxSize = 0;
 
 static const int PRINT_TYPES[] = {
     TCP_CONNECT_LATENCY,
@@ -19,14 +21,14 @@ static const int PRINT_TYPES[] = {
     SHM_REMOTE_FREE_LATENCY
 };
 
-STATIC RETURN_CODE HlcStatPathCreate(void)
+STATIC RETURN_CODE HlcStatPathCreate(const char* filePath)
 {
     struct stat st;
-    if (stat(HLC_STATISTICS_PATH, &st) == 0 && S_ISDIR(st.st_mode)) {
+    if (stat(filePath, &st) == 0 && S_ISDIR(st.st_mode)) {
         return HLC_OK;
     }
 
-    int ret = mkdir(HLC_STATISTICS_PATH, 0750);
+    int ret = mkdir(filePath, 0750);
     if (ret != 0) {
         HLC_LOG_ERROR("Create hlc statistics directory failed, errno=%d.", errno);
         return HLC_ERR;
@@ -76,11 +78,11 @@ STATIC RETURN_CODE UnlockAndCloseFile(FILE **filePtr, uint32_t isLock)
     return HLC_OK;
 }
 
-STATIC RETURN_CODE BackupStatFile(const char* fileBaseName)
+STATIC RETURN_CODE BackupStatFile(const char* fileBaseName, const char* fileExtension)
 {
     char oldFilePath[MAX_FILE_PATH_SIZE] = {0};
     int result = snprintf_s(oldFilePath, sizeof(oldFilePath), sizeof(oldFilePath) - 1, "%s/%s%s",
-        HLC_STATISTICS_PATH, fileBaseName, HLC_STAT_FILE_EXTENSION);
+        HLC_STATISTICS_PATH, fileBaseName, fileExtension);
     if (result < 0) {
         HLC_LOG_ERROR("Failed to format old file path. Buffer overflow.");
         return HLC_ERR;
@@ -99,7 +101,7 @@ STATIC RETURN_CODE BackupStatFile(const char* fileBaseName)
 
     char newFilePath[MAX_FILE_PATH_SIZE] = {0};
     result = snprintf_s(newFilePath, sizeof(newFilePath), sizeof(newFilePath) - 1, "%s/%s_%s%s",
-        HLC_STATISTICS_PATH, fileBaseName, timeStr, HLC_STAT_FILE_EXTENSION);
+        HLC_STATISTICS_PATH, fileBaseName, timeStr, fileExtension);
     if (result < 0) {
         HLC_LOG_ERROR("Failed to format new file path. Buffer overflow.");
         return HLC_ERR;
@@ -151,13 +153,70 @@ RETURN_CODE IsPrintPeekTypes(int type)
     return HLC_ERR;
 }
 
-RETURN_CODE HlcPrintfDelayStatInfo(FILE *delayFile)
+static void FreeFullDataInfo(LatencyTaskStat **taskStat)
 {
-    if (delayFile == NULL) {
-        HLC_LOG_ERROR("Failed to open delay file");
+    if (*taskStat == NULL) {
+        return;
+    }
+    for (LatencyTaskType type = 0; type < LATENCY_TASK_TYPE_NUM; type++) {
+        if (LATENCY_TYPE_ATTR[type].runTimeSlotSize == 1) {
+            continue;
+        }
+        LatencyTaskStat *currentStat = *taskStat + type;
+        if (currentStat == NULL || currentStat->slots == NULL) {
+            continue;
+        }
+        FREE_PTR(currentStat->slots);
+    }
+    FREE_PTR(*taskStat);
+}
+
+static RETURN_CODE HlcPrintfFullData(uint32_t fd)
+{
+    char fileDirPath[MAX_FILE_PATH_SIZE] = {0};
+    pid_t pid = getpid();
+    int ret = snprintf_s(fileDirPath, sizeof(fileDirPath), sizeof(fileDirPath) - 1, "%s/%s_%d",
+        HLC_STATISTICS_PATH, HLC_FULL_DATA_FILE_BASE_NAME, pid);
+    if (ret < 0) {
+        HLC_LOG_ERROR("Failed to format full data file dir path. Buffer overflow.");
         return HLC_ERR;
     }
 
+    if (HlcPrintfLatencyFullData(LATENCY_TASK_TYPE_NUM, fd, fileDirPath) != HLC_OK) {
+        g_hlcConfig->statPrintfSwitch = STAT_OFF;
+        HLC_LOG_ERROR("Failed to printf full data");
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
+
+static RETURN_CODE AcquireFullDelayData(LatencyTaskStat **taskStat, uint32_t fd, uint32_t *maxsize)
+{
+    if (*taskStat == NULL) {
+        HLC_LOG_ERROR("Failed to create space for taskStat. errno=%d.", errno);
+        return HLC_ERR;
+    }
+
+    for (LatencyTaskType type = 0; type < LATENCY_TASK_TYPE_NUM; type++) {
+        if (LATENCY_TYPE_ATTR[type].runTimeSlotSize == 1) {
+            continue;
+        }
+        uint32_t size = 0;
+        LatencyStatSlot *slot = LatencyPopFullData(type, fd, &size);
+        if (slot == NULL || size == 0) {
+            continue;
+        }
+        *maxsize = (size > *maxsize) ? size : *maxsize;
+        (*taskStat)[type].slots = slot;
+        (*taskStat)[type].capacity = size;
+    }
+
+    return HLC_OK;
+}
+
+static RETURN_CODE HlcPrintfDelayStat(FILE *delayFile, uint32_t fd)
+{
     char timeStr[MAX_TIME_STRING_SIZE] = {0};
     if (HlcGetTimeStr(timeStr, sizeof(timeStr), "%Y-%m-%d %H:%M:%S") == NULL) {
         HLC_LOG_ERROR("Failed to get time string");
@@ -168,28 +227,69 @@ RETURN_CODE HlcPrintfDelayStatInfo(FILE *delayFile)
         if (IsPrintPeekTypes(type) == HLC_OK) {
             continue;
         }
-        for (uint32_t fd = 0; fd < g_hlcConfig->maxSystemFd; fd++) {
-            uint32_t size = 0;
-            LatencyStatSlot *slot = LatencyPopFullData(type, fd, &size);
-            if (slot == NULL) {
-                continue;
-            }
 
-            LatencyPercentileData data = {0};
-            RETURN_CODE ret = LatencyFetchByPercentile(slot, size, &data);
-            if (ret != HLC_OK) {
-                HLC_LOG_ERROR("Failed to fetch percentile data ret=%d.", ret);
-                return ret;
-            }
+        uint32_t size = g_printfTaskStats[type].capacity;
+        LatencyStatSlot *slot = g_printfTaskStats[type].slots;
+        if (slot == NULL) {
+            continue;
+        }
 
-            uint64_t delayDataAvg = LatencyFetchAvg(slot, size);
-            const char* typeName = LATENCY_TYPE_ATTR[type].name;
-            if (fprintf(delayFile, "[%s][HLC][%d][%s]%s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns)\n",
-                timeStr, fd, typeName, "P50", data.p50, "P90", data.p90, "P95", data.p95,
-                "P99", data.p99, "AVG", delayDataAvg) < 0) {
-                HLC_LOG_ERROR("Failed to write to delay file, errno=%d", errno);
-                return HLC_ERR;
-            }
+        LatencyPercentileData data = {0};
+        RETURN_CODE ret = LatencyFetchByPercentile(slot, size, &data);
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Failed to fetch percentile data ret=%d.", ret);
+            return ret;
+        }
+
+        uint64_t delayDataAvg = LatencyFetchAvg(slot, size);
+        if (delayDataAvg == 0) {
+            continue;
+        }
+        const char* typeName = LATENCY_TYPE_ATTR[type].name;
+        if (fprintf(delayFile, "[%s][HLC][%d][%s]%s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns)\n",
+            timeStr, fd, typeName, "P50", data.p50, "P90", data.p90, "P95", data.p95,
+            "P99", data.p99, "AVG", delayDataAvg) < 0) {
+            HLC_LOG_ERROR("Failed to write to delay file, errno=%d", errno);
+            return HLC_ERR;
+        }
+    }
+    return HLC_OK;
+}
+
+RETURN_CODE HlcPrintfDelayStatInfo(FILE *delayFile)
+{
+    if (delayFile == NULL) {
+        HLC_LOG_ERROR("Failed to open delay file");
+        return HLC_ERR;
+    }
+
+    for (uint32_t fd = 0; fd < g_hlcConfig->maxSystemFd; fd++) {
+        if (g_latencyStats[fd].tasks == NULL) {
+            continue;
+        }
+
+        g_maxSize = 0;
+        g_printfTaskStats = calloc(LATENCY_TASK_TYPE_NUM, sizeof(LatencyTaskStat));
+        if (g_printfTaskStats == NULL) {
+            HLC_LOG_ERROR("Failed to create space for taskStat. errno=%d.", errno);
+            return HLC_ERR;
+        }
+        if (UNLIKELY(AcquireFullDelayData(&g_printfTaskStats, fd, &g_maxSize) != HLC_OK)) {
+            HLC_LOG_ERROR("Failed to acquire full delay data");
+            FreeFullDataInfo(&g_printfTaskStats);
+            return HLC_ERR;
+        }
+
+        if (UNLIKELY(HlcPrintfFullData(fd) != HLC_OK)) {
+            HLC_LOG_ERROR("Failed to printf full data");
+            FreeFullDataInfo(&g_printfTaskStats);
+            return HLC_ERR;
+        }
+
+        if (UNLIKELY(HlcPrintfDelayStat(delayFile, fd) != HLC_OK)) {
+            HLC_LOG_ERROR("Failed to printf delay stat");
+            FreeFullDataInfo(&g_printfTaskStats);
+            return HLC_ERR;
         }
     }
 
@@ -329,10 +429,10 @@ void *HlcPrintfLinkInfoCallBack(void *args)
     return NULL;
 }
 
-RETURN_CODE HlcStatTimerCreate(const char *fileBaseName)
+RETURN_CODE HlcStatTimerCreate(const char *fileBaseName, const char* fileExtension)
 {
-    if (BackupStatFile(fileBaseName) != HLC_OK) {
-        HLC_LOG_ERROR("Failed to backup %s file", fileBaseName);
+    if (BackupStatFile(fileBaseName, fileExtension) != HLC_OK) {
+        HLC_LOG_ERROR("Failed to backup %s%s file", fileBaseName, fileExtension);
         return HLC_ERR;
     }
 
@@ -369,17 +469,17 @@ int HlcStatInit(void)
         return HLC_OK;
     }
 
-    if (HlcStatPathCreate() != HLC_OK) {
+    if (HlcStatPathCreate(HLC_STATISTICS_PATH) != HLC_OK) {
         HLC_LOG_ERROR("Hlc create statistics path failed.");
         return HLC_ERR;
     }
 
-    if (HlcStatTimerCreate(HLC_DELAY_FILE_BASE_NAME) != HLC_OK) {
+    if (HlcStatTimerCreate(HLC_DELAY_FILE_BASE_NAME, HLC_STAT_FILE_EXTENSION) != HLC_OK) {
         HLC_LOG_ERROR("Hlc create delay timer failed.");
         return HLC_ERR;
     }
 
-    if (HlcStatTimerCreate(HLC_LINK_FILE_BASE_NAME) != HLC_OK) {
+    if (HlcStatTimerCreate(HLC_LINK_FILE_BASE_NAME, HLC_STAT_FILE_EXTENSION) != HLC_OK) {
         DeleteTimer((uint32_t)g_delayFd);
         HLC_LOG_ERROR("Hlc create link timer failed.");
         return HLC_ERR;
@@ -417,6 +517,7 @@ RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskTy
         HLC_LOG_ERROR("Printf type error");
         return HLC_ERR;
     }
+
     uint32_t size = 0;
     LatencyStatSlot *slot = LatencyPopFullData(type, fd, &size);
     uint64_t latencyData = LatencyPeek(slot);
@@ -447,6 +548,175 @@ RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskTy
 
     if (UnlockAndCloseFile(&statFile, LOCK) != HLC_OK) {
         HLC_LOG_ERROR("Failed to unlock or close delay file");
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE PrintfFullDataInfoByType(FILE *file, const LatencyTaskType type,
+    const uint32_t fd, const uint32_t isFileExist)
+{
+    uint32_t size = 0;
+    LatencyStatSlot *slot = LatencyPopFullData(type, fd, &size);
+    if (slot == NULL || size == 0) {
+        printf("slot is null or size is zero");
+        return HLC_OK;
+    }
+
+    if (isFileExist == 0 && fprintf(file, "%s\n", LATENCY_TYPE_ATTR[type].name) < 0) {
+        HLC_LOG_ERROR("Failed to write to full data file");
+        return HLC_ERR;
+    }
+
+    for (uint32_t i = 0; i < size; i++) {
+        if (slot[i].latency == 0) {
+            continue;
+        }
+        if (fprintf(file, "%lu\n", slot[i].latency) < 0) {
+            HLC_LOG_ERROR("Failed to write to full data file");
+            return HLC_ERR;
+        }
+    }
+    FREE_PTR(slot);
+    return HLC_OK;
+}
+
+static RETURN_CODE PrintfHeaderInfo(char *buffer, const LatencyTaskType type)
+{
+    if (*buffer == 0) {
+        if (snprintf_s(buffer, MAX_FILE_PATH_SIZE, MAX_FILE_PATH_SIZE-1,
+            "%s", LATENCY_TYPE_ATTR[type].name) < 0) {
+            HLC_LOG_ERROR("Failed to format full data file path. Buffer overflow.");
+            return HLC_ERR;
+        }
+        return HLC_OK;
+    }
+
+    if (snprintf_s(buffer, MAX_FILE_PATH_SIZE, MAX_FILE_PATH_SIZE-1,
+        "%s,%s", buffer, LATENCY_TYPE_ATTR[type].name) < 0) {
+        HLC_LOG_ERROR("Failed to format full data file path. Buffer overflow.");
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE PrintfDataInfo(FILE *file, uint32_t i)
+{
+    uint32_t isAllZero = 1;
+    RETURN_CODE ret = HLC_OK;
+    char dataBuffer[MAX_FILE_PATH_SIZE] = {0};
+
+    for (LatencyTaskType type = 0; type < LATENCY_TASK_TYPE_NUM; type++) {
+        if (LATENCY_TYPE_ATTR[type].runTimeSlotSize == 1) {
+            continue;
+        }
+
+        if (i >= g_printfTaskStats[type].capacity || g_printfTaskStats[type].slots[i].latency == 0) {
+            if (dataBuffer[0] == 0) {
+                ret = snprintf_s(dataBuffer, MAX_FILE_PATH_SIZE, MAX_FILE_PATH_SIZE-1, "%s%s", dataBuffer, " ");
+            } else {
+                ret = snprintf_s(dataBuffer, MAX_FILE_PATH_SIZE, MAX_FILE_PATH_SIZE-1, "%s,%s", dataBuffer, " ");
+            }
+            if (ret < 0) {
+                HLC_LOG_ERROR("Failed to format data string. Buffer overflow.");
+                return HLC_ERR;
+            }
+            continue;
+        }
+        isAllZero = 0;
+        if (dataBuffer[0] == 0) {
+            ret = snprintf_s(dataBuffer, MAX_FILE_PATH_SIZE, MAX_FILE_PATH_SIZE-1, "%s%lu",
+                dataBuffer, g_printfTaskStats[type].slots[i].latency);
+        } else {
+            ret = snprintf_s(dataBuffer, MAX_FILE_PATH_SIZE, MAX_FILE_PATH_SIZE-1, "%s,%lu",
+                dataBuffer, g_printfTaskStats[type].slots[i].latency);
+        }
+        if (ret < 0) {
+            HLC_LOG_ERROR("Failed to format data string. Buffer overflow.");
+            return HLC_ERR;
+        }
+    }
+
+    if (isAllZero == 0 && fprintf(file, "%s\n", dataBuffer) < 0) {
+        HLC_LOG_ERROR("Failed to write to full data file");
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE PrintfFullDataInfoALLType(FILE *file, const uint32_t isFileExist)
+{
+    char buffer[MAX_FILE_PATH_SIZE] = {0};
+    for (LatencyTaskType type = 0; type < LATENCY_TASK_TYPE_NUM; type++) {
+        if (LATENCY_TYPE_ATTR[type].runTimeSlotSize == 1) {
+            continue;
+        }
+
+        if (isFileExist == 0 && PrintfHeaderInfo(buffer, type) != HLC_OK) {
+            HLC_LOG_ERROR("Failed to format full data file path. Buffer overflow.");
+            return HLC_ERR;
+        };
+    }
+
+    if (isFileExist == 0 && fprintf(file, "%s\n", buffer) < 0) {
+        HLC_LOG_ERROR("Failed to write to data header file");
+        return HLC_ERR;
+    }
+
+    for (uint32_t i = 0; i < g_maxSize; i++) {
+        if (PrintfDataInfo(file, i) != HLC_OK) {
+            HLC_LOG_ERROR("Failed to printf full data info");
+            return HLC_ERR;
+        }
+    }
+    return HLC_OK;
+}
+
+RETURN_CODE HlcPrintfLatencyFullData(const LatencyTaskType type, const uint32_t fd, const char *fileDirPath)
+{
+    if (fileDirPath == NULL) {
+        HLC_LOG_ERROR("fileDirPath is null");
+        return HLC_ERR;
+    }
+    if (HlcStatPathCreate(fileDirPath) != HLC_OK) {
+        HLC_LOG_ERROR("Hlc create full data file path failed.");
+        return HLC_ERR;
+    }
+    pid_t pid = getpid();
+    char fullDataFilePath[MAX_FILE_PATH_SIZE] = {0};
+    int ret = snprintf_s(fullDataFilePath, sizeof(fullDataFilePath), sizeof(fullDataFilePath) - 1, "%s/%s_%u_%d%s",
+            fileDirPath, HLC_FULL_DATA_FILE_BASE_NAME, fd, pid, HLC_FULL_DATA_FILE_EXTENSION);
+    if (ret < 0) {
+        HLC_LOG_ERROR("Failed to format full data file path. Buffer overflow.");
+        return HLC_ERR;
+    }
+
+    uint32_t isFileExist = 0;
+    if (access(fullDataFilePath, F_OK) == 0) {
+        isFileExist = 1;
+    }
+
+    FILE *file = fopen(fullDataFilePath, "a");
+    if (file == NULL) {
+        HLC_LOG_ERROR("Create full data file error, file name=%s,errno=%d.", fullDataFilePath, errno);
+        return HLC_ERR;
+    }
+
+    if (type >= LATENCY_TASK_TYPE_NUM) {
+        ret = PrintfFullDataInfoALLType(file, isFileExist);
+    } else {
+        ret = PrintfFullDataInfoByType(file, type, fd, isFileExist);
+    }
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Failed to printf full data");
+        if (fclose(file) != 0) {
+            HLC_LOG_ERROR("Close full data file error, file name=%s,errno=%d.", fullDataFilePath, errno);
+        }
+        return HLC_ERR;
+    }
+
+    if (fclose(file) != 0) {
+        HLC_LOG_ERROR("Close full data file error, file name=%s,errno=%d.", fullDataFilePath, errno);
         return HLC_ERR;
     }
     return HLC_OK;

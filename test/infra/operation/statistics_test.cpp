@@ -81,9 +81,10 @@ FILE *FOpenMock(const char *__restrict __filename, const char *__restrict __mode
     return NULL;
 }
 
-STATIC RETURN_CODE BackupStatFileMock(char* fileBaseName)
+STATIC RETURN_CODE BackupStatFileMock(char* fileBaseName, const char* fileExtension)
 {
     UNREFERENCE_PARAM(fileBaseName);
+    UNREFERENCE_PARAM(fileExtension);
     return HLC_ERR;
 }
 
@@ -117,7 +118,7 @@ TEST_F(StatisticsTest, STAT_INIT_SUCCESS) {
     DeleteTimerSafe(g_delayFd);
     DeleteTimerSafe(g_linkFd);
     EXPECT_EQ(GetActiveTimerNum(), 0);
-
+    DestroyFdStats(1);
 }
 
 TEST_F(StatisticsTest, LINK_STAT_SUCCESS) {
@@ -131,13 +132,14 @@ TEST_F(StatisticsTest, LINK_STAT_SUCCESS) {
     LatencyEnd(2, UBR_CLOSE_LATENCY, start);
     ret = HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, UBR_CLOSE_LATENCY, 2);
     EXPECT_EQ(ret, 0);
+    DestroyFdStats(2);
 }
 
 TEST_F(StatisticsTest, MKDIR_MOCK) {
     Stub stub;
     stub.set(stat, StatMock);
     stub.set(mkdir, MkdirMock);
-    EXPECT_EQ(HlcStatPathCreate(), HLC_ERR);
+    EXPECT_EQ(HlcStatPathCreate(HLC_STATISTICS_PATH), HLC_ERR);
     stub.reset(mkdir);
     stub.reset(stat);
 }
@@ -179,6 +181,10 @@ TEST_F(StatisticsTest, PRINTF_LINK_DELAY_INFO_FAIL) {
 }
 
 TEST_F(StatisticsTest, PRINTF_FAIL) {
+    InitFdStats(1);
+    uint64_t start = LatencyStart();
+    usleep(1);
+    LatencyEnd(1, TCP_RTT_LATENCY, start);
     const char *fileBaseName = HLC_DELAY_FILE_BASE_NAME;
     FILE* filePtr = NULL;
     EXPECT_EQ(HlcPrintfDelayStatInfo(filePtr), HLC_ERR);
@@ -189,7 +195,7 @@ TEST_F(StatisticsTest, PRINTF_FAIL) {
     stub.reset(snprintf_s);
 
     stub.set(fprintf, FprintfMock);
-    uint64_t start = LatencyStart();
+    start = LatencyStart();
     usleep(1);
     LatencyEnd(1, TCP_RTT_LATENCY, start);
     EXPECT_EQ(HlcPrintfDelayStatInfo(filePtr), HLC_ERR);
@@ -197,6 +203,7 @@ TEST_F(StatisticsTest, PRINTF_FAIL) {
     EXPECT_EQ(HlcPrintfLinkInfo(filePtr), HLC_ERR);
     g_linkInfoMgr.linkNum = 0;
     stub.reset(fprintf);
+    DestroyFdStats(1);
 }
 
 /* ****************************************************************************
@@ -290,7 +297,7 @@ TEST_F(StatisticsTest, BACKUP_FILE_FAIL) {
     const char *fileBaseName = HLC_DELAY_FILE_BASE_NAME;
     Stub stub;
     stub.set(BackupStatFile, BackupStatFileMock);
-    EXPECT_EQ(HlcStatTimerCreate(fileBaseName), HLC_ERR);
+    EXPECT_EQ(HlcStatTimerCreate(fileBaseName, HLC_STAT_FILE_EXTENSION), HLC_ERR);
     stub.reset(BackupStatFile);
 }
 
@@ -299,7 +306,17 @@ TEST_F(StatisticsTest, TIMER_START_FAIL) {
     const char *linkBaseName = HLC_LINK_FILE_BASE_NAME;
     Stub stub;
     stub.set(TimerStart, TimerStartMock);
-    EXPECT_EQ(HlcStatTimerCreate(delayBaseName), HLC_ERR);
-    EXPECT_EQ(HlcStatTimerCreate(linkBaseName), HLC_ERR);
+    EXPECT_EQ(HlcStatTimerCreate(delayBaseName, HLC_STAT_FILE_EXTENSION), HLC_ERR);
+    EXPECT_EQ(HlcStatTimerCreate(linkBaseName, HLC_STAT_FILE_EXTENSION), HLC_ERR);
     stub.reset(TimerStart);
+}
+
+TEST_F(StatisticsTest, HLC_FULL_DATA_PRINTF) {
+    InitFdStats(0);
+    for (uint32_t i = 0; i < 10000; i++) {
+        uint64_t start = LatencyStart();
+        LatencyEnd(0, TCP_RTT_LATENCY, start);
+    }
+    HlcPrintfLatencyFullData(TCP_RTT_LATENCY, 0, HLC_STATISTICS_PATH);
+    DestroyFdStats(0);
 }

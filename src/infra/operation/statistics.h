@@ -25,8 +25,11 @@ extern "C" {
 #define HLC_DELAY_FILE_BASE_NAME "delay_info"
 #define HLC_LINK_FILE_BASE_NAME  "link_info"
 #define HLC_STAT_FILE_EXTENSION ".txt"
+#define HLC_FULL_DATA_FILE_BASE_NAME  "full_delay_info"
+#define HLC_FULL_DATA_FILE_EXTENSION ".csv"
 #define MAX_TIME_STRING_SIZE 32
-#define MAX_FILE_PATH_SIZE 128
+#define MAX_FILE_PATH_SIZE 256
+
 #define LOCK 1
 #define UNLOCK 0
 
@@ -40,18 +43,19 @@ extern int g_linkFd;
 int HlcStatInit(void);
 void HlcStatDeInit(void);
 RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskType type, uint32_t fd);
-RETURN_CODE HlcStatTimerCreate(const char *fileBaseName);
+RETURN_CODE HlcStatTimerCreate(const char *fileBaseName, const char* fileExtension);
 RETURN_CODE HlcPrintfDelayStatInfo(FILE *delayFile);
 RETURN_CODE HlcPrintfLinkInfo(FILE *delayFile);
 RETURN_CODE IsPrintPeekTypes(int type);
+RETURN_CODE HlcPrintfLatencyFullData(const LatencyTaskType type, const uint32_t fd, const char *fileDirPath);
 
 void *HlcPrintfDelayStatInfoCallBack(void *args);
 void *HlcPrintfLinkInfoCallBack(void *args);
 
 #ifdef UT
-STATIC RETURN_CODE HlcStatPathCreate(void);
+STATIC RETURN_CODE HlcStatPathCreate(const char* filePath);
 STATIC char* HlcGetTimeStr(char *timeStr, size_t size, const char* format);
-STATIC RETURN_CODE BackupStatFile(const char* fileBaseName);
+STATIC RETURN_CODE BackupStatFile(const char* fileBaseName, const char* fileExtension);
 STATIC RETURN_CODE OpenAndLockFile(const char *fileBaseName, FILE **filePtr, uint32_t isLock);
 STATIC RETURN_CODE UnlockAndCloseFile(FILE **filePtr, uint32_t isLock);
 #endif
