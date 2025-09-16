@@ -26,28 +26,32 @@ typedef enum {
     SHM_REMOTE_MALLOC_LATENCY,
     SHM_REMOTE_FREE_LATENCY,
 
+    CUSTOMIZE_1,
     LATENCY_TASK_TYPE_NUM
 } LatencyTaskType;
 
 typedef struct {
     char name[MAX_TYPE_NAME_LENGTH];
     uint32_t runTimeSlotSize;               // 0代表运行时大小由配置文件决定， 其他则指明大小
+    uint32_t variableSize;                       // 0代表运行时不能扩表，1则表示能调用接口扩大
 } LatencyTaskTypeAttr;
 
 static const LatencyTaskTypeAttr LATENCY_TYPE_ATTR[] = {
-    {"TCP_CONNECT_LATENCY", 1},
-    {"TCP_RTT_LATENCY", 0},
-    {"UDP_RTT_LATENCY", 0},
-    {"UDP_MULTI_RTT_LATENCY", 0},
-    {"SEND_LATENCY", 0},
-    {"RECV_LATENCY", 0},
-    {"UBR_CONNECT_LATENCY", 1},
-    {"UBR_CLOSE_LATENCY", 1},
-    {"UBR_RTT_LATENCY", 0},
-    {"SHM_LOCAL_MALLOC_LATENCY", 1},
-    {"SHM_LOCAL_FREE_LATENCY", 1},
-    {"SHM_REMOTE_MALLOC_LATENCY", 1},
-    {"SHM_REMOTE_FREE_LATENCY", 1},
+    {"TCP_CONNECT_LATENCY", 1, 0},
+    {"TCP_RTT_LATENCY", 0, 0},
+    {"UDP_RTT_LATENCY", 0, 0},
+    {"UDP_MULTI_RTT_LATENCY", 0, 0},
+    {"SEND_LATENCY", 0, 0},
+    {"RECV_LATENCY", 0, 0},
+    {"UBR_CONNECT_LATENCY", 1, 0},
+    {"UBR_CLOSE_LATENCY", 1, 0},
+    {"UBR_RTT_LATENCY", 0, 0},
+    {"SHM_LOCAL_MALLOC_LATENCY", 1, 0},
+    {"SHM_LOCAL_FREE_LATENCY", 1, 0},
+    {"SHM_REMOTE_MALLOC_LATENCY", 1, 0},
+    {"SHM_REMOTE_FREE_LATENCY", 1, 0},
+
+    {"CUSTOMIZE_1", 0, 1},
 };
 
 typedef struct {
@@ -62,11 +66,13 @@ static inline void LatencySlotCopy(LatencyStatSlot *dest, LatencyStatSlot *src)
 typedef struct {
     LatencyStatSlot *slots;
     uint32_t cur;
+    uint32_t capacity;
 } LatencyTaskStat;
 
 typedef struct {
     LatencyTaskStat *tasks;
 } LatencyFdStat;
+
 #ifdef __cplusplus
 }
 #endif

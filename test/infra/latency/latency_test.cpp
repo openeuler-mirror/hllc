@@ -47,6 +47,35 @@ TEST_F(LatencyTest, LATENCY_FILLING_TEST) {
     printf("Avg latency : %d\n", ret);
 }
 
+TEST_F(LatencyTest, LATENCY_ENLARGE_PRINT_ALL_TEST) {
+    InitFdStats(0);
+    ASSERT_EQ(g_latencyStats[0].tasks[CUSTOMIZE_1].capacity, 1024);
+
+    int32_t enlargeSize = 10;
+    EnlargeFdStats(0, CUSTOMIZE_1, enlargeSize);
+    ASSERT_EQ(g_latencyStats[0].tasks[CUSTOMIZE_1].capacity, enlargeSize);
+
+    for (uint32_t i = 0; i < enlargeSize - 1; i++) {
+        uint64_t start = LatencyStart();
+        usleep(10);
+        LatencyEnd(0, CUSTOMIZE_1, start);
+    }
+    EXPECT_EQ(g_latencyStats[0].tasks[CUSTOMIZE_1].cur, enlargeSize - 1);
+
+    uint32_t size = 0;
+    LatencyStatSlot *slot = LatencyPopFullData(CUSTOMIZE_1, 0, &size);
+    EXPECT_EQ(size, enlargeSize);
+    ASSERT_TRUE(slot != NULL);
+    EXPECT_EQ(g_latencyStats[0].tasks[CUSTOMIZE_1].cur, 0);
+
+    for (int32_t i = 0; i < size; i ++) {
+        printf("%d: %d ",i, slot[i]);
+    }
+    
+    printf("\n");
+    FREE_PTR(slot);
+}
+
 TEST_F(LatencyTest, SORT_TEST) {
     InitFdStats(0);
     for (uint32_t i = 0; i < LATENCY_TEST_NUM; i++) {
@@ -55,8 +84,9 @@ TEST_F(LatencyTest, SORT_TEST) {
         LatencyEnd(0, TCP_RTT_LATENCY, start);
     }
 
-    SortSlots(g_latencyStats[0].tasks[TCP_RTT_LATENCY].slots);
-    EXPECT_EQ(LatencyTest::IsSorted(g_latencyStats[0].tasks[TCP_RTT_LATENCY].slots), HLC_OK);
+    uint32_t cap = g_latencyStats[0].tasks[TCP_RTT_LATENCY].capacity;
+    SortSlots(g_latencyStats[0].tasks[TCP_RTT_LATENCY].slots, cap);
+    EXPECT_EQ(LatencyTest::IsSorted(g_latencyStats[0].tasks[TCP_RTT_LATENCY].slots, cap), HLC_OK);
     
     uint64_t ret = LatencyFetchAvg(TCP_RTT_LATENCY, 0);
     printf("Avg latency : %d\n", ret);
@@ -73,8 +103,9 @@ TEST_F(LatencyTest, SORT_SMALL_AMOUNT_TEST) {
         LatencyEnd(0, TCP_RTT_LATENCY, start);
     }
 
-    SortSlots(g_latencyStats[0].tasks[TCP_RTT_LATENCY].slots);
-    EXPECT_EQ(LatencyTest::IsSorted(g_latencyStats[0].tasks[TCP_RTT_LATENCY].slots), HLC_OK);
+    uint32_t cap = g_latencyStats[0].tasks[TCP_RTT_LATENCY].capacity;
+    SortSlots(g_latencyStats[0].tasks[TCP_RTT_LATENCY].slots, cap);
+    EXPECT_EQ(LatencyTest::IsSorted(g_latencyStats[0].tasks[TCP_RTT_LATENCY].slots, cap), HLC_OK);
 
     uint64_t ret = LatencyFetchAvg(TCP_RTT_LATENCY, 0);
     printf("Avg latency : %d\n", ret);

@@ -26,6 +26,7 @@ int LatencyInit(void);
 void LatencyDestroy(void);
 
 RETURN_CODE InitFdStats(int32_t fd);
+RETURN_CODE EnlargeFdStats(uint32_t fd, LatencyTaskType type, uint32_t size);
 RETURN_CODE DestroyFdStats(int32_t fd);
 static inline uint64_t GetCurrentTimeValue(void)
 {
@@ -58,7 +59,7 @@ static inline void LatencyEnd(const uint32_t fd, const LatencyTaskType type, uin
     LatencyTaskStat *taskStat = &g_latencyStats[fd].tasks[type];
     taskStat->slots[taskStat->cur].latency = end - startVal;
 
-    if (UNLIKELY(taskStat->cur + 1 >= g_hlcConfig->latencyStatNum)) {
+    if (UNLIKELY(taskStat->cur + 1 >= taskStat->capacity)) {
         taskStat->cur = 0;
     } else {
         taskStat->cur++;
@@ -73,6 +74,7 @@ static inline void LatencyEnd(const uint32_t fd, const LatencyTaskType type, uin
 uint64_t LatencyFetchByPercentile(const LatencyTaskType type, const float percentile, const uint32_t fd);
 uint64_t LatencyFetchAvg(const LatencyTaskType type, const uint32_t fd);
 uint64_t LatencyPeek(const LatencyTaskType type, const uint32_t fd);
+LatencyStatSlot *LatencyPopFullData(const LatencyTaskType type, const uint32_t fd, uint32_t *size);
 
 #ifdef __cplusplus
 }
