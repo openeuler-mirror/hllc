@@ -72,3 +72,14 @@ int ubsmem_shmem_unmap(void *local_ptr, size_t length)
 {
     return UBSM_OK;
 }
+
+int ubsmem_shmem_faults_register(shmem_faults_func registerFunc)
+{
+    return UBSM_OK;
+}
+
+int ubsmem_local_nid_query(uint32_t *nid)
+{
+    *nid = 1; // stub
+    return UBSM_OK;
+}
