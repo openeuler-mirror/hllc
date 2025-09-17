@@ -6,7 +6,7 @@
 #define UBR_MGR_H_
 
 #include <stdint.h>
-
+#include <pthread.h>
 #include "ubr_trx.h"
 #include "ubr_listener.h"
 #include "common.h"
@@ -42,6 +42,8 @@ typedef struct TagUbrLinkInfoMgr {
     UbrMgrUnitStatus *linkMgrUnitStatus;
 } UbrLinkInfoMgr;
 
+extern pthread_mutex_t g_ubrTrxMgrMtx;
+extern pthread_mutex_t g_ubrListenerMgrMtx;
 extern UbrMgr g_ubrMgr;
 extern UbrLinkInfoMgr g_linkInfoMgr;
  /**

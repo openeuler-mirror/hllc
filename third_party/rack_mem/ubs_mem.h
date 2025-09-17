@@ -173,6 +173,12 @@ SHMEM_API int ubsmem_lease_malloc(const char *region_name, size_t size, ubsmem_d
  */
 SHMEM_API int ubsmem_lease_free(void *local_ptr);
 
+typedef int32_t (*shmem_faults_func)(const char *shm_name);
+
+SHMEM_API int ubsmem_shmem_faults_register(shmem_faults_func registerFunc);
+
+SHMEM_API int ubsmem_local_nid_query(uint32_t *nid);
+
 #ifdef __cplusplus
 }  // end of extern "C"
 #endif
