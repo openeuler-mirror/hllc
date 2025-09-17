@@ -25,7 +25,7 @@ extern char g_clientName[SHM_MAX_NAME_BUFF_LEN];
 extern char g_serverName[SHM_MAX_NAME_BUFF_LEN];
 
 extern "C"{
-STATIC int ReadEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
+STATIC int EpInEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
 STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt);
 }
 
@@ -513,17 +513,17 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_COVER) {
     Stub stub;
 
     socket.type = SOCKET_TYPE_EPOLL;
-    ASSERT_EQ(ReadEventProcess(&eventPoll, epItem, &socket), HLC_ERR);
+    ASSERT_EQ(EpInEventProcess(&eventPoll, epItem, &socket), HLC_ERR);
 
     socket.type = SOCKET_TYPE_TCP_LISTEN;
-    ASSERT_EQ(ReadEventProcess(&eventPoll, epItem, &socket), HLC_ERR);
+    ASSERT_EQ(EpInEventProcess(&eventPoll, epItem, &socket), HLC_ERR);
 
     socket.type = SOCKET_TYPE_TCP_LISTEN;
     socket.status = SOCKET_STATUS_LISTENED;
     stub.set(IsUbrListenerNeedProcess, ReturnOk);
     stub.set(IsExistInEpollList, ReturnOk);
     stub.set(EpollListModify, ReturnVoid);
-    ASSERT_EQ(ReadEventProcess(&eventPoll, epItem, &socket), HLC_OK);
+    ASSERT_EQ(EpInEventProcess(&eventPoll, epItem, &socket), HLC_OK);
     stub.reset(EpollListModify);
     stub.reset(IsExistInEpollList);
     stub.reset(IsUbrListenerNeedProcess);
@@ -531,32 +531,32 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_COVER) {
     stub.set(IsUbrListenerNeedProcess, ReturnOk);
     stub.set(IsExistInEpollList, ReturnError);
     stub.set(EpollListInsert, ReturnError);
-    ASSERT_EQ(ReadEventProcess(&eventPoll, epItem, &socket), HLC_ERR);
+    ASSERT_EQ(EpInEventProcess(&eventPoll, epItem, &socket), HLC_ERR);
     stub.reset(EpollListInsert);
     stub.reset(IsExistInEpollList);
     stub.reset(IsUbrListenerNeedProcess);
 
     socket.type = SOCKET_TYPE_TCP_SERVER;
     socket.status = SOCKET_STATUS_LISTENED;
-    ASSERT_EQ(ReadEventProcess(&eventPoll, epItem, &socket), HLC_ERR);
+    ASSERT_EQ(EpInEventProcess(&eventPoll, epItem, &socket), HLC_ERR);
 
     socket.type = SOCKET_TYPE_TCP_SERVER;
     socket.status = SOCKET_STATUS_CONNECTED;
-    stub.set(IsUbrTrxNeedProcess, ReturnOk);
+    stub.set(IsUbrTrxReadable, ReturnOk);
     stub.set(IsExistInEpollList, ReturnOk);
     stub.set(EpollListModify, ReturnVoid);
-    ASSERT_EQ(ReadEventProcess(&eventPoll, epItem, &socket), HLC_OK);
+    ASSERT_EQ(EpInEventProcess(&eventPoll, epItem, &socket), HLC_OK);
     stub.reset(EpollListModify);
     stub.reset(IsExistInEpollList);
-    stub.reset(IsUbrTrxNeedProcess);
+    stub.reset(IsUbrTrxReadable);
 
-    stub.set(IsUbrTrxNeedProcess, ReturnOk);
+    stub.set(IsUbrTrxReadable, ReturnOk);
     stub.set(IsExistInEpollList, ReturnError);
     stub.set(EpollListInsert, ReturnError);
-    ASSERT_EQ(ReadEventProcess(&eventPoll, epItem, &socket), HLC_ERR);
+    ASSERT_EQ(EpInEventProcess(&eventPoll, epItem, &socket), HLC_ERR);
     stub.reset(EpollListInsert);
     stub.reset(IsExistInEpollList);
-    stub.reset(IsUbrTrxNeedProcess);
+    stub.reset(IsUbrTrxReadable);
 
     struct epoll_event events[2];
     int rdCnt = 0;
@@ -793,4 +793,80 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_UDP) {
     printf("======== hlcepoll non-block mode end ========\n");
     close(serverFd);
     close(cfd);
+}
+
+void HlcServerEpollout(int listenFd, int &cfd)
+{
+    struct sockaddr_in remoteAddr;
+    socklen_t addrLen = (socklen_t)sizeof(struct sockaddr_in);
+    cfd = accept(listenFd, (struct sockaddr*)&remoteAddr, &addrLen);
+    ASSERT_NE(cfd, -1);
+}
+
+void HlcClientEpollout(uint8_t isEtMode, uint32_t &triggerCnt)
+{
+    int cfd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_NE(cfd, -1);
+    struct sockaddr_in serverAddr;
+    serverAddr.sin_family = AF_INET;
+    serverAddr.sin_addr.s_addr = INADDR_ANY;
+    serverAddr.sin_port = htons(50323);
+    int rc = connect(cfd, (struct sockaddr*)&serverAddr, sizeof(struct sockaddr_in));
+    ASSERT_NE(rc, -1);
+    int epfd = epoll_create(1);
+    struct epoll_event ev;
+    ev.data.fd = cfd;
+    if (isEtMode) {
+        ev.events = EPOLLOUT | EPOLLET;
+    } else {
+        ev.events = EPOLLOUT;
+    }
+    rc = epoll_ctl(epfd, EPOLL_CTL_ADD, cfd, &ev);
+    struct epoll_event events[10];
+    for (;;) {
+        int nfds = epoll_wait(epfd, events, 10, 0);
+        ASSERT_NE(nfds, -1);
+        for (int i = 0; i < nfds; ++i) {
+            if (events[i].data.fd == cfd) {
+                ++triggerCnt;
+            }
+        }
+        if (nfds == 0 || (!isEtMode && triggerCnt >= 10)) {
+            break;
+        }
+    }
+    close(cfd);
+}
+
+TEST_F(EpollTest, TEST_HLC_EPOLLOUT) {
+    int listenFd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_NE(listenFd, -1);
+    struct sockaddr_in serverAddr;
+    serverAddr.sin_family = AF_INET;
+    serverAddr.sin_addr.s_addr = INADDR_ANY;
+    serverAddr.sin_port = htons(50323);
+
+    int rc = bind(listenFd, (struct sockaddr*)&serverAddr, sizeof(serverAddr));
+    ASSERT_NE(rc, -1);
+    rc = listen(listenFd, 10);
+    ASSERT_NE(rc, -1);
+
+    int serverFd = -1;
+    std::thread serverTh1(HlcServerEpollout, listenFd, std::ref(serverFd));   // 非阻塞模式
+    uint32_t triggerCnt = 0;
+    std::thread clientTh1(HlcClientEpollout, 1, std::ref(triggerCnt));
+    clientTh1.join();
+    serverTh1.join();
+    close(serverFd);
+    ASSERT_EQ(triggerCnt, 1);
+
+    serverFd = -1;
+    std::thread serverTh2(HlcServerEpollout, listenFd, std::ref(serverFd));   // 非阻塞模式
+    triggerCnt = 0;
+    std::thread clientTh2(HlcClientEpollout, 0, std::ref(triggerCnt));
+    clientTh2.join();
+    serverTh2.join();
+    close(listenFd);
+    close(serverFd);
+    ASSERT_EQ(triggerCnt, 10);
 }
