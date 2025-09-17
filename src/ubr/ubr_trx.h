@@ -100,6 +100,7 @@ typedef struct TagUbrTx {
     uint32_t writePos;
     uint32_t capacity;
     uint32_t hbRetryCnt;
+    uint32_t epLastCap;  // epoll ET模式下指向上一次可写的capacity大小
 } UbrTx;
 
 typedef struct TagUbrRx {
@@ -195,7 +196,15 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen);
  * @param epEvent [in] epoll事件信息
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
-RETURN_CODE IsUbrTrxNeedProcess(UbrTrx *trx, uint32_t epEvent);
+RETURN_CODE IsUbrTrxReadable(UbrTrx *trx, uint32_t epEvent);
+
+/**
+ * @description: 判断当前trx是否有空间可写
+ * @param *trx [in] 通信的trx
+ * @param epEvent [in] epoll事件信息
+ * @return RETURN_CODE 成功返回0，失败返回对应错误码
+ */
+RETURN_CODE IsUbrTrxWriteable(UbrTrx *trx, uint32_t epEvent);
 
 ssize_t Writev(UbrTrx* tx, const struct iovec* iov, int iovcnt, int sflag);
 ssize_t Readv(UbrTrx* rx, const struct iovec* iov, int iovcnt, int sflag);

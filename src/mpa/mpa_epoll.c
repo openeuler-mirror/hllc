@@ -20,7 +20,8 @@
 #include "mpa_epoll.h"
 
 #define MSEC_TO_NSEC 1000000
-STATIC int ReadEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
+STATIC int EpInEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
+STATIC int EpOutEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
 STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt);
 
 int EpollCreate(int epfd)
@@ -55,10 +56,10 @@ int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
 {
     EpollSocket *epSocket = (EpollSocket *)g_socketMgr.table[epfd];
     EventPoll *eventPoll = &epSocket->ep;
-    EpItem epItem = {.fd = fd, .event = *event};
     SPIN_LOCK_GUARD(eventPoll->waitList->spinLock);
     switch (op) {
         case EPOLL_CTL_ADD: {
+            EpItem epItem = {.fd = fd, .event = *event};
             if (IsExistInEpollList(eventPoll->waitList, epItem.fd) == HLC_OK) {
                 errno = EEXIST;
                 return HLC_ERR;
@@ -73,6 +74,7 @@ int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
             return EpollListRemove(eventPoll->waitList, fd);
         }
         case EPOLL_CTL_MOD: {
+            EpItem epItem = {.fd = fd, .event = *event};
             RETURN_CODE rc = EpollListReplace(eventPoll->waitList, epItem);
             if (UNLIKELY(rc != HLC_OK)) {
                 HLC_LOG_ERROR("Hlc epoll ctl modify invalid fd. epoll fd=%d, ctl fd=%d.", epfd, fd);
@@ -88,7 +90,7 @@ int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
     return HLC_OK;
 }
 
-static int TcpListenProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+static int TcpListenEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
     if (socket->status != SOCKET_STATUS_LISTENED) {
         HLC_LOG_ERROR("Listen socket is not ready, fd=%d, fd=%d, current status=%d", socket->fd, socket->status);
@@ -110,14 +112,14 @@ static int TcpListenProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
     return HLC_OK;
 }
 
-static int TcpCommProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+static int TcpCommEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
     if (socket->status != SOCKET_STATUS_CONNECTED) {
         HLC_LOG_ERROR("Communication socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
         return HLC_ERR;
     }
     TcpComSocket *tcpComm = (TcpComSocket *)socket;
-    if (IsUbrTrxNeedProcess(tcpComm->trx, epItem.event.events) != HLC_OK) {
+    if (IsUbrTrxReadable(tcpComm->trx, epItem.event.events) != HLC_OK) {
         return HLC_ERR;
     }
     if (IsExistInEpollList(eventPoll->rdllist, epItem.fd) == HLC_OK) {
@@ -132,7 +134,7 @@ static int TcpCommProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
     return HLC_OK;
 }
 
-static int UdpProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+static int UdpEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
     if (socket->status == SOCKET_STATUS_CLOSING || socket->status == SOCKET_STATUS_CLOSED) {
         HLC_LOG_ERROR("Communication socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
@@ -154,17 +156,52 @@ static int UdpProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
     return HLC_OK;
 }
 
-STATIC int ReadEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+STATIC int EpInEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
     switch (socket->type) {
         case SOCKET_TYPE_TCP_LISTEN:
-            return TcpListenProcess(eventPoll, epItem, socket);
+            return TcpListenEpInProcess(eventPoll, epItem, socket);
         case SOCKET_TYPE_TCP_CLIENT:
         case SOCKET_TYPE_TCP_SERVER:
-            return TcpCommProcess(eventPoll, epItem, socket);
+            return TcpCommEpInProcess(eventPoll, epItem, socket);
         case SOCKET_TYPE_UDP: {
-            return UdpProcess(eventPoll, epItem, socket);
+            return UdpEpInProcess(eventPoll, epItem, socket);
         }
+        default:
+            HLC_LOG_ERROR("Invalid socket type. type=%d", socket->type);
+            return HLC_ERR;
+    }
+    return HLC_ERR;
+}
+
+static int TcpCommEpOutProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+{
+    if (socket->status != SOCKET_STATUS_CONNECTED) {
+        HLC_LOG_ERROR("Communication socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
+        return HLC_ERR;
+    }
+    TcpComSocket *tcpComm = (TcpComSocket *)socket;
+    if (IsUbrTrxWriteable(tcpComm->trx, epItem.event.events) != HLC_OK) {
+        return HLC_ERR;
+    }
+    if (IsExistInEpollList(eventPoll->rdllist, epItem.fd) == HLC_OK) {
+        EpollListModify(eventPoll->rdllist, epItem.fd, EPOLLOUT);
+        return HLC_OK;
+    }
+    RETURN_CODE rc = EpollListInsert(eventPoll->rdllist, epItem);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Failed to insert event into rdllist. fd=%d.", epItem.fd);
+        return rc;
+    }
+    return HLC_OK;
+}
+
+STATIC int EpOutEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+{
+    switch (socket->type) {
+        case SOCKET_TYPE_TCP_CLIENT:
+        case SOCKET_TYPE_TCP_SERVER:
+            return TcpCommEpOutProcess(eventPoll, epItem, socket);
         default:
             HLC_LOG_ERROR("Invalid socket type. type=%d", socket->type);
             return HLC_ERR;
@@ -187,12 +224,14 @@ static void HlcEpollProcess(EventPoll *eventPoll, int *rdCnt)
             continue;
         }
         if (curNode->epItem.event.events & EPOLLIN) {
-            if (ReadEventProcess(eventPoll, curNode->epItem, socket) == HLC_OK) {
+            if (EpInEventProcess(eventPoll, curNode->epItem, socket) == HLC_OK) {
                 ++(*rdCnt);
             }
         }
         if (curNode->epItem.event.events & EPOLLOUT) {
-            HLC_LOG_WARN_LIMIT("EPOLLOUT is not supported, fd=%d", fd);
+            if (EpOutEventProcess(eventPoll, curNode->epItem, socket) == HLC_OK) {
+                ++(*rdCnt);
+            }
         }
         if (curNode->epItem.event.events & EPOLLHUP) {
             HLC_LOG_WARN_LIMIT("EPOLLHUP is not supported, fd=%d", fd);

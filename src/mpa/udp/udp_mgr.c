@@ -832,7 +832,7 @@ RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent)
         return HLC_ERR;
     }
     do {
-        if (IsUbrTrxNeedProcess(curNode->ubr, epEvent) == HLC_OK) {
+        if (IsUbrTrxReadable(curNode->ubr, epEvent) == HLC_OK) {
             return HLC_OK;
         }
         curNode = curNode->next;

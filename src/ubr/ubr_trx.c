@@ -859,7 +859,7 @@ void *UbrTrxHBCallback(void *args)
     return NULL;
 }
 
-RETURN_CODE IsUbrTrxNeedProcess(UbrTrx *trx, uint32_t epEvent)
+RETURN_CODE IsUbrTrxReadable(UbrTrx *trx, uint32_t epEvent)
 {
     if (UNLIKELY(trx == NULL)) {
         HLC_LOG_ERROR("The trx to be checked is NULL.");
@@ -892,6 +892,47 @@ RETURN_CODE IsUbrTrxNeedProcess(UbrTrx *trx, uint32_t epEvent)
     if (epEvent & EPOLLET) {
         trx->ubrRx.epEofPos = readPosEnd;
     }
+    return HLC_OK;
+}
+
+RETURN_CODE IsUbrTrxWriteable(UbrTrx *trx, uint32_t epEvent)
+{
+    if (UNLIKELY(trx == NULL)) {
+        HLC_LOG_ERROR("The trx to be checked is NULL.");
+        return HLC_ERR;
+    }
+    if (UNLIKELY(trx->localShm.addr == NULL)) {
+        HLC_LOG_ERROR("The trx localShm to be checked is NULL.");
+        return HLC_ERR;
+    }
+    if (UNLIKELY((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr == NULL)) {
+        HLC_LOG_ERROR("The trx localTxEventQ addr is NULL.");
+        return HLC_ERR;
+    }
+    if (UNLIKELY((UbrEventQMsg *)trx->ubrTx.localDataStatusQ.addr == NULL)) {
+        HLC_LOG_ERROR("The trx localDataStatusQ addr is NULL.");
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY(((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED)) {
+        HLC_LOG_ERROR("The trx is not connected state.");
+        return HLC_ERR;
+    }
+
+    UbrDataStatusQMsg *dataStatusMsg = (UbrDataStatusQMsg *)trx->ubrTx.localDataStatusQ.addr;
+    uint32_t cap = trx->ubrTx.capacity;
+    uint32_t tail = dataStatusMsg->tail;
+    uint32_t remainChunkNum = (trx->ubrTx.writePos > tail) ? (tail + cap - trx->ubrTx.writePos) :
+        (tail - trx->ubrTx.writePos);
+    if (remainChunkNum == 0) {
+        return HLC_ERR;
+    }
+
+    if ((epEvent & EPOLLET) && trx->ubrTx.epLastCap >= remainChunkNum) {
+        trx->ubrTx.epLastCap = remainChunkNum;
+        return HLC_ERR;
+    }
+    trx->ubrTx.epLastCap = remainChunkNum;
     return HLC_OK;
 }
 

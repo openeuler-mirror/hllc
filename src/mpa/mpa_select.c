@@ -62,7 +62,7 @@ static RETURN_CODE IsFdReadable(int fd)
                 return HLC_ERR;
             }
             tcpComSocket = (TcpComSocket*)socket;
-            return IsUbrTrxNeedProcess(tcpComSocket->trx, 0);
+            return IsUbrTrxReadable(tcpComSocket->trx, 0);
         case SOCKET_TYPE_UDP:
             if (socket->status == SOCKET_STATUS_CLOSING || socket->status == SOCKET_STATUS_CLOSED) {
                 HLC_LOG_ERROR("Socket is in wrong status, status=%d, fd=%d.", socket->status, socket->fd);
