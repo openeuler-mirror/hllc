@@ -7,6 +7,7 @@
 #include <sys/timerfd.h>
 #include <time.h>
 #include <stdbool.h>
+#include <string.h>
 #include "securec.h"
 #include "shm_mgr.h"
 #include "ubr_mgr.h"
@@ -295,7 +296,8 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
         HLC_LOG_ERROR("Connect Trx failed.");
         return rc;
     }
-
+    PrewriteUbrRx(&trx->ubrRx); // 预写本端共享内存
+    PrewriteUbrTx(&trx->ubrTx); // 预写对端共享内存
     ((UbrEventQMsg *)trx->ubrRx.remoteTxEventQ.addr)->flag = UBR_STATE_CONNECTED;   // 通知对端本端已经准备好
     ((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag = UBR_STATE_CONNECTED;
     ShmRemoteFree(listenerQShm);   // 解除映射listenerQ
@@ -384,15 +386,6 @@ static RETURN_CODE CheckTrxSendParam(UbrTrx *trx, const void *buf)
     return HLC_OK;
 }
 
-static RETURN_CODE CheckTrxSendPreCheck(UbrTrx *trx)
-{
-    if (UNLIKELY(((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED)) {
-        HLC_LOG_ERROR("Trx send failed, trx is not connected state.");
-        return HLC_ERR;
-    }
-    return HLC_OK;
-}
-
 int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
 {
     RETURN_CODE rc = CheckTrxSendParam(trx, buf);
@@ -409,31 +402,30 @@ int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
     if (remainChunkNum < needMsgChunkNum) {
         return HLC_RETRY;
     }
-    UbrMsgFormat msg = {{{0}}, {0}};
+
+    UbrMsgFormat *msg = &(trx->ubrTx.localMsgSpace); // 使用堆内存，提前申请并预取
     uint32_t totalSendLen = 0;
     uint32_t remainBufLen = bufLen;
+    uint8_t isLastPkt = 0;
     while (remainBufLen > 0) {
-        msg.header[UBR_MSG_CUR_INDEX] = 0;
-        if (remainBufLen > UBR_MSG_PAYLOAD_LEN) {
-            msg.header[UBR_MSG_FLAG_INDEX] = UBR_MSG_CHUNK_EXIST;
-            msg.header[UBR_MSG_LEN_INDEX] = UBR_MSG_PAYLOAD_LEN;
-        } else {
-            msg.header[UBR_MSG_FLAG_INDEX] = UBR_MSG_CHUNK_EOF;
-            msg.header[UBR_MSG_LEN_INDEX] = (uint8_t)remainBufLen;
-        }
-        int ret = memcpy_s(msg.payload.inner, UBR_MSG_PAYLOAD_LEN,
-            (const uint8_t *)buf + totalSendLen, msg.header[UBR_MSG_LEN_INDEX]);
-        if (UNLIKELY(ret != EOK)) {
-            HLC_LOG_ERROR("Trx send failed, memcpy failed, ret=%d.", ret);
-            return HLC_ERR;
-        }
-        if (CheckTrxSendPreCheck(trx) != HLC_OK) {
-            return HLC_ERR;
-        }
-        Copy64Byte((int8_t *)&dataMsg[trx->ubrTx.writePos], (int8_t *)&msg);
+        isLastPkt = (uint8_t)(remainBufLen <= UBR_MSG_PAYLOAD_LEN);
+#ifdef UT
+        msg->header[UBR_MSG_FLAG_INDEX] = UBR_MSG_CHUNK_NONE;
+#else
+        msg->header[UBR_MSG_FLAG_INDEX] = isLastPkt ? UBR_MSG_CHUNK_EOF : UBR_MSG_CHUNK_EXIST;
+#endif
+        msg->header[UBR_MSG_LEN_INDEX] = isLastPkt ? (uint8_t)remainBufLen : UBR_MSG_PAYLOAD_LEN;
+        msg->header[UBR_MSG_CUR_INDEX] = 0;
+        // 组装payload, 此处不使用安全函数，地址保证合法，提高性能（会被优化为ldp/sdp指令）
+        memcpy(msg->payload.inner, (const uint8_t *)buf + totalSendLen, msg->header[UBR_MSG_LEN_INDEX]);
+        Copy64Byte((int8_t *)&dataMsg[trx->ubrTx.writePos], (int8_t *)msg);
+#ifdef UT
+        asm volatile("dsb sy" ::: "memory");
+        dataMsg[trx->ubrTx.writePos].header[UBR_MSG_FLAG_INDEX] = isLastPkt ? UBR_MSG_CHUNK_EOF : UBR_MSG_CHUNK_EXIST;
+#endif
         trx->ubrTx.writePos = (trx->ubrTx.writePos + 1) % cap;
-        totalSendLen += msg.header[UBR_MSG_LEN_INDEX];
-        remainBufLen -= msg.header[UBR_MSG_LEN_INDEX];
+        totalSendLen += msg->header[UBR_MSG_LEN_INDEX];
+        remainBufLen -= msg->header[UBR_MSG_LEN_INDEX];
     }
     return (int)totalSendLen;
 }
@@ -1203,4 +1195,46 @@ RETURN_CODE UbrTrxFreeLocalShm(UbrTrx *trx)
         usleep(1);
     }
     return HLC_OK;
+}
+
+static void PreWriteAddr(uint8_t *addr, size_t len)
+{
+    if (addr == NULL) {
+        return;
+    }
+
+    size_t i = 0;
+    while (i < len) {
+        if (i + sizeof(uint64_t) <= len) {
+            *(uint64_t*)(addr + i) = (uint64_t)0;
+            i += sizeof(uint64_t);
+        } else if (i + sizeof(uint32_t) < len) {
+            *(uint32_t*)(addr + i) = (uint32_t)0;
+            i += sizeof(uint32_t);
+        } else if (i + sizeof(uint16_t) < len) {
+            *(uint16_t*)(addr + i) = (uint16_t)0;
+            i += sizeof(uint16_t);
+        } else {
+            *(addr + i) = (uint8_t)0;
+            i += sizeof(uint8_t);
+        }
+    }
+}
+
+void PrewriteUbrTx(UbrTx *tx)
+{
+    if (tx == NULL) {
+        return;
+    }
+
+    PreWriteAddr(tx->remoteDataQ.addr, tx->capacity * sizeof(UbrMsgFormat));
+}
+
+void PrewriteUbrRx(UbrRx *rx)
+{
+    if (rx == NULL) {
+        return;
+    }
+
+    PreWriteAddr(rx->localDataQ.addr, rx->capacity * sizeof(UbrMsgFormat));
 }

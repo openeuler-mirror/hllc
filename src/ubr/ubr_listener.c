@@ -15,6 +15,7 @@
 #include "hlc_config.h"
 #include "validation_utils.h"
 #include "thread_lock.h"
+#include "common.h"
 #include "ubr_listener.h"
 
 UbrListener *UbrListenerCreate(const char *listenerName, const uint32_t fd)
@@ -112,6 +113,8 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
         HLC_LOG_ERROR("Get hlc deal msg max cnt.");
         return rc;
     }
+    PrewriteUbrRx(&trx->ubrRx); // 预写本端共享内存
+    PrewriteUbrTx(&trx->ubrTx); // 预写对端共享内存
 
     ((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->tail = remoteDataMsgCap - 1;
     ((UbrDataStatusQMsg *)(trx->ubrRx.remoteDataStatusQ.addr))->tail = localDataMsgCap - 1;

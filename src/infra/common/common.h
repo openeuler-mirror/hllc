@@ -51,6 +51,7 @@ typedef atomic_bool AtomicBool;
 
 #define MAX_NODE_NUM 16
 #define IPV4_FIRST_BYTE_OFFSET 24
+#define COPY_ASSIGNED_DATA_BYTES 64
 static inline int Copy64Byte(int8_t *dst, int8_t *src)
 {
 #ifdef LS64
@@ -72,8 +73,8 @@ static inline int Copy64Byte(int8_t *dst, int8_t *src)
     );
     return EOK;
 #else
-    const uint8_t copyLen = 64;
-    return memcpy_s(dst, copyLen, src, copyLen);
+    memcpy(dst, src, COPY_ASSIGNED_DATA_BYTES); // 此处不使用安全函数，src与dst地址保证合法，提高性能
+    return EOK;
 #endif
 }
 
@@ -97,7 +98,6 @@ static inline uint64_t GetCurNanoSeconds(void)
             (ptr) = NULL; \
         }             \
     } while (0)
-
 
 typedef enum {
     HLC_OK = 0,

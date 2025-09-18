@@ -75,7 +75,6 @@ uint64_t LatencyFetchByPercentile(const LatencyTaskType type, const float percen
 uint64_t LatencyFetchAvg(const LatencyTaskType type, const uint32_t fd);
 uint64_t LatencyPeek(const LatencyTaskType type, const uint32_t fd);
 LatencyStatSlot *LatencyPopFullData(const LatencyTaskType type, const uint32_t fd, uint32_t *size);
-
 #ifdef __cplusplus
 }
 #endif
