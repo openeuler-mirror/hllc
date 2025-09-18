@@ -125,9 +125,15 @@ ssize_t UdpSocketSendTo(UdpSocket * const udpSock, const uint8_t *buf, const siz
         HLC_LOG_ERROR("Error occured when finding trx");
         return -1;
     }
+
     int sendSize = UbrTrxSend(sockTrx, buf, (uint32_t)size);
+    if (sendSize == HLC_RETRY) {
+        HLC_LOG_ERROR_LIMIT("Failed to send the message. Dataq is probably full. ret=%d", sendSize);
+        errno = EAGAIN;
+        return -1;
+    }
     if (UNLIKELY(sendSize < 0)) {
-        HLC_LOG_ERROR("Failed to send the message.");
+        HLC_LOG_ERROR("Failed to send the message. ret=%d", sendSize);
         return -1;
     }
 
@@ -698,8 +704,14 @@ static ssize_t MutilcastSendto(UdpSocket *const sock, const uint8_t *buf, const 
         uint32_t portIndex = port - g_hlcConfig->hlcMinPort;
         UbrTrx *trx = &sock->multicastTrxTable[portIndex][node];
         int sendSize = UbrTrxSend(trx, buf, (uint32_t)size);
+        if (sendSize == HLC_RETRY) {
+            HLC_LOG_ERROR_LIMIT("Failed to send the message. Dataq is probably full. ret=%d", sendSize);
+            errno = EAGAIN;
+            return -1;
+        }
+
         if (sendSize < 0) {
-            HLC_LOG_ERROR("Failed to send. ubrId=%d.", trx->ubrId);
+            HLC_LOG_ERROR("Failed to send. ubrId=%d ret=%d.", trx->ubrId, sendSize);
             continue;
         }
         successFlag = 1;
