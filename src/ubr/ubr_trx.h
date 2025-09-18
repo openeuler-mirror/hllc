@@ -191,6 +191,15 @@ int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen);
 int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen);
 
 /**
+ * @description: BlockMode模式从rx的localDataQ中读取数据到buf中
+ * @param *trx [in] 通信的trx
+ * @param *buf [in/out] 接收数据的buf
+ * @param bufLen [in] buf长度
+ * @return int 成功返回发送了的字节数，失败返回-1
+ */
+int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *buf, uint32_t bufLen);
+
+/**
  * @description: 判断当前trx是否有可读数据
  * @param *trx [in] 通信的trx
  * @param epEvent [in] epoll事件信息

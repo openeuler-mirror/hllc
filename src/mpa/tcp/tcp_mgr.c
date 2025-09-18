@@ -683,7 +683,7 @@ ssize_t TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags)
     }
 
     // Block mode
-    while ((rc = UbrTrxRecv(sock->trx, buf, (uint32_t)buflen)) == HLC_RETRY) {};
+    rc = UbrTrxRecvBlockMode(sock->trx, (uint8_t *)buf, (uint32_t)buflen);
     if (UNLIKELY(rc == HLC_ERR)) {
         HLC_LOG_ERROR("Recv msg failed, connection has been closed.");
         errno = EPIPE;

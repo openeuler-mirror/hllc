@@ -844,7 +844,7 @@ void DoRtts(DataExParam *p)
     for (uint32_t i = 0; i < p->times; i++) {
         rcc = recv(p->fd, rcvf, p->buflen, p->flag);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rttc fd=%d recv fail, idx=%u, ret=%d, errno=%d.\n", p->fd, i, rcc, errno);
+            printf("Rtts fd=%d recv fail, idx=%u, ret=%d, errno=%d.\n", p->fd, i, rcc, errno);
             isFail = 1;
             break;
         }

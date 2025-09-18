@@ -6,6 +6,7 @@
 #include <sys/socket.h>
 #include <sys/timerfd.h>
 #include <time.h>
+#include <stdbool.h>
 #include "securec.h"
 #include "shm_mgr.h"
 #include "ubr_mgr.h"
@@ -480,6 +481,63 @@ static inline void UpdateDataQTail(UbrTrx *trx)
         ((UbrDataStatusQMsg *)trx->ubrRx.remoteDataStatusQ.addr)->tail = trx->ubrRx.readPos;
         trx->ubrRx.dealMsgNum = 0;
     }
+}
+
+int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
+{
+    if (UNLIKELY(CheckTrxRecvPreCheck(trx) != HLC_OK)) {
+        return HLC_ERR;
+    }
+
+    int32_t totalCopied = 0;
+    int32_t remainingLen = (int)bufLen;
+    bool notEofEncountered = true;
+
+    UbrRx* ubrRx = &trx->ubrRx;
+    UbrMsgFormat *dataMsg = (UbrMsgFormat *)ubrRx->localDataQ.addr;
+    bool needUpdateEpollEofPos = ubrRx->readPos == ubrRx->epEofPos;
+
+    // 主循环：持续读取直到缓冲区满或遇到EOF
+    while (notEofEncountered && remainingLen > 0) {
+        UbrMsgFormat *currentChunk = &dataMsg[ubrRx->readPos];
+        uint8_t flag = currentChunk->header[UBR_MSG_FLAG_INDEX];
+        if (flag == UBR_MSG_CHUNK_NONE) {
+            continue;
+        }
+        if (flag == UBR_MSG_CHUNK_EOF) {
+            notEofEncountered = false;
+        }
+        uint8_t chunkMsgLen = currentChunk->header[UBR_MSG_LEN_INDEX];
+        uint8_t curIndex = currentChunk->header[UBR_MSG_CUR_INDEX];
+        uint8_t availableData = chunkMsgLen - curIndex;
+
+        // 计算本次可拷贝的数据量
+        int32_t copyLen = (remainingLen < availableData) ? remainingLen : availableData;
+        int ret = memcpy_s(dest + totalCopied, (size_t)remainingLen,
+                           dataMsg[ubrRx->readPos].payload.inner + curIndex, (size_t)copyLen);
+        if (UNLIKELY(ret != EOK)) {
+            HLC_LOG_ERROR("Trx recv failed, memcpy failed, ret=%d.", ret);
+            return HLC_ERR;
+        }
+        // 更新状态
+        totalCopied += copyLen;
+        remainingLen -= copyLen;
+        currentChunk->header[UBR_MSG_CUR_INDEX] += (uint8_t)copyLen;
+
+        // 检查当前块是否已完全读取
+        if (LIKELY(currentChunk->header[UBR_MSG_CUR_INDEX] == chunkMsgLen)) {
+            // 标记当前块为空
+            currentChunk->header[UBR_MSG_FLAG_INDEX] = UBR_MSG_CHUNK_NONE;
+            UpdateDataQTail(trx);
+            ubrRx->readPos = (ubrRx->readPos + 1) % ubrRx->capacity;
+        }
+    }
+    // 更新EOF位置
+    if (needUpdateEpollEofPos) {
+        ubrRx->epEofPos = ubrRx->readPos;
+    }
+
+    return (int)totalCopied;
 }
 
 int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)

@@ -207,6 +207,50 @@ int UbrTrxRecvSuccess(UbrTrx *trx, void *buf, uint32_t bufLen)
     return bufLen;
 }
 
+TEST_F(TcpMgrTest, TCP_MGR_TEST_EPOLL_EOF_POSITION_MOVE_CORRECT) {
+    TcpComSocket sock{};
+    const uint32_t MSG_LEN = 256;
+    const uint32_t chunkNum = MSG_LEN / UBR_MSG_LEN;
+    UbrTrx trx{};
+    UbrEventQMsg ubrEventQMsg{UBR_STATE_CONNECTED};
+    UbrMsgFormat dataMsg[chunkNum]{};
+    UbrDataStatusQMsg ubrDataStatusQMsg{};
+    auto initSockFunc = [&]() -> void {
+        sock.sock.sock.fd = 11; // 11 : test fd
+        sock.sock.sock.domain = AF_INET;
+        sock.sock.sock.sflag = 0;
+        sock.sock.sock.type = SOCKET_TYPE_TCP_CLIENT;
+        sock.sock.sock.status = SOCKET_STATUS_CONNECTED;
+        trx.ubrRx.localRxEventQ.addr = (uint8_t *)&ubrEventQMsg;
+        // set flag
+        trx.ubrRx.localDataQ.addr = (uint8_t *)&dataMsg;
+        for (auto & i : dataMsg) {
+            i.header[UBR_MSG_FLAG_INDEX] = UBR_MSG_CHUNK_EXIST;
+            i.header[UBR_MSG_LEN_INDEX] = UBR_MSG_LEN;
+            i.header[UBR_MSG_CUR_INDEX] = 0;
+        }
+        dataMsg[chunkNum - 1].header[UBR_MSG_FLAG_INDEX] = UBR_MSG_CHUNK_EOF;
+        trx.ubrRx.remoteDataStatusQ.addr = (uint8_t *)&ubrDataStatusQMsg;
+        sock.trx = &trx;
+    };
+    uint8_t rcvf[MSG_LEN]{};
+
+    // case 1: epEofPos = readPos
+    initSockFunc();
+    sock.trx->ubrRx.epEofPos = 0;
+    sock.trx->ubrRx.readPos = 0;
+    EXPECT_EQ(UbrTrxRecvBlockMode(sock.trx, rcvf, MSG_LEN), MSG_LEN); // recv success
+    EXPECT_EQ(sock.trx->ubrRx.readPos, chunkNum);
+    EXPECT_EQ(sock.trx->ubrRx.epEofPos, chunkNum); // epEofPos move position as readPos
+    // case 2: epEofPos != readPos
+    initSockFunc();
+    sock.trx->ubrRx.epEofPos = 1; // 1 : test position
+    sock.trx->ubrRx.readPos = 0;
+    EXPECT_EQ(UbrTrxRecvBlockMode(sock.trx, rcvf, MSG_LEN), MSG_LEN); // recv success
+    EXPECT_EQ(sock.trx->ubrRx.readPos, chunkNum);
+    EXPECT_EQ(sock.trx->ubrRx.epEofPos, 1); // epEofPos not move
+}
+
 TEST_F(TcpMgrTest, TCP_MGR_TEST_TCP_RECV) {
     TcpComSocket sock;
     sock.sock.sock.fd = 11;
@@ -219,16 +263,16 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST_TCP_RECV) {
 
     uint8_t rcvf[256];
     Stub stub;
-    stub.set(UbrTrxRecv, UbrTrxRecvFail);
+    stub.set(UbrTrxRecvBlockMode, UbrTrxRecvFail);
     EXPECT_EQ(TcpRecv(&sock, rcvf, 256, 0), HLC_ERR); // 阻塞失败
     EXPECT_EQ(errno, EPIPE);
-    stub.reset(UbrTrxRecv);
+    stub.reset(UbrTrxRecvBlockMode);
 
     errno = 0;
-    stub.set(UbrTrxRecv, UbrTrxRecvSuccess);
+    stub.set(UbrTrxRecvBlockMode, UbrTrxRecvSuccess);
     EXPECT_EQ(TcpRecv(&sock, rcvf, 256, 0), 256); // 阻塞成功
     EXPECT_EQ(errno, 0);
-    stub.reset(UbrTrxRecv);
+    stub.reset(UbrTrxRecvBlockMode);
 
     errno = 0;
     stub.set(UbrTrxRecv, UbrTrxRecvFail);
