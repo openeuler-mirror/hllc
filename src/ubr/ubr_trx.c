@@ -495,6 +495,7 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
 
     UbrRx* ubrRx = &trx->ubrRx;
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)ubrRx->localDataQ.addr;
+    bool needUpdateEpollEofPos = ubrRx->readPos == ubrRx->epEofPos;
 
     // 主循环：持续读取直到缓冲区满或遇到EOF
     while (notEofEncountered && remainingLen > 0) {
@@ -530,10 +531,10 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
             UpdateDataQTail(trx);
             ubrRx->readPos = (ubrRx->readPos + 1) % ubrRx->capacity;
         }
-        // 更新EOF位置
-        if (ubrRx->readPos == ubrRx->epEofPos) {
-            ubrRx->epEofPos = ubrRx->readPos;
-        }
+    }
+    // 更新EOF位置
+    if (needUpdateEpollEofPos) {
+        ubrRx->epEofPos = ubrRx->readPos;
     }
 
     return (int)totalCopied;
