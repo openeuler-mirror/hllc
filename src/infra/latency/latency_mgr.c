@@ -201,21 +201,26 @@ RETURN_CODE DestroyFdStats(int32_t fd)
     return HLC_OK;
 }
 
-uint64_t LatencyFetchByPercentile(LatencyStatSlot *slots, const uint32_t cap, const float percentile)
+RETURN_CODE LatencyFetchByPercentile(LatencyStatSlot *slots, const uint32_t cap, LatencyPercentileData *data)
 {
     if (slots == NULL) {
         HLC_LOG_ERROR("The slot is null");
-        return 0;
+        return HLC_ERR;
     }
 
     uint32_t ret = SortSlots(slots, cap);
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("Sort task slots failed.");
-        return 0;
+        return ret;
     }
+
     uint32_t num = GetTotalSlotsNum(slots, cap);
-    uint32_t position = (uint32_t)((double)num * percentile);
-    return slots[position].latency;
+    data->p50 = slots[(uint32_t)(num * P50)].latency;
+    data->p90 = slots[(uint32_t)(num * P90)].latency;
+    data->p95 = slots[(uint32_t)(num * P95)].latency;
+    data->p99 = slots[(uint32_t)(num * P99)].latency;
+
+    return HLC_OK;
 }
 
 uint64_t LatencyFetchAvg(LatencyStatSlot *slots, const uint32_t cap)

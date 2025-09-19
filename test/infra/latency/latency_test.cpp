@@ -114,9 +114,9 @@ TEST_F(LatencyTest, SORT_SMALL_AMOUNT_TEST) {
     printf("Avg latency : %d\n", ret);
     EXPECT_GT(ret, 0);
 
-    ret = LatencyFetchByPercentile(slots, size, P90);
-    printf("Avg latency : %d\n", ret);
-    EXPECT_GT(ret, 0);
+    LatencyPercentileData data = {0};
+    RETURN_CODE retCode = LatencyFetchByPercentile(slots, size, &data);
+    EXPECT_EQ(retCode, HLC_OK);
 }
 
 TEST_F(LatencyTest, PERCENTILE_TEST) {
@@ -129,21 +129,21 @@ TEST_F(LatencyTest, PERCENTILE_TEST) {
     uint32_t size = 0;
     LatencyStatSlot *slots = LatencyPopFullData(TCP_RTT_LATENCY, 1, &size);
 
-    uint64_t ret = LatencyFetchByPercentile(slots, size, P50);
-    printf("p50 latency : %d\n", ret);
-    EXPECT_GT(ret, 0);
+    LatencyPercentileData data = {0};
+    RETURN_CODE ret = LatencyFetchByPercentile(slots, size, &data);
+    ASSERT_EQ(ret, HLC_OK);
 
-    ret = LatencyFetchByPercentile(slots, size, P90);
-    printf("P90 latency : %d\n", ret);
-    EXPECT_GT(ret, 0);
+    printf("p50 latency : %d\n", data.p50);
+    EXPECT_GT(data.p50, 0);
 
-    ret = LatencyFetchByPercentile(slots, size, P95);
-    printf("P95 latency : %d\n", ret);
-    EXPECT_GT(ret, 0);
+    printf("P90 latency : %d\n", data.p90);
+    EXPECT_GT(data.p90, 0);
 
-    ret = LatencyFetchByPercentile(slots, size, P99);
-    printf("p99 latency : %d\n", ret);
-    EXPECT_GT(ret, 0);
+    printf("P95 latency : %d\n", data.p95);
+    EXPECT_GT(data.p95, 0);
+
+    printf("p99 latency : %d\n", data.p99);
+    EXPECT_GT(data.p99, 0);
 }
 
 TEST_F(LatencyTest, PEEK_TEST) {

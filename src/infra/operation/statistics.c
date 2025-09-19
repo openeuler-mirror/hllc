@@ -175,18 +175,18 @@ RETURN_CODE HlcPrintfDelayStatInfo(FILE *delayFile)
                 continue;
             }
 
-            uint64_t delayDataP50 = LatencyFetchByPercentile(slot, size, P50);
-            if (delayDataP50 == 0) {
-                continue;
+            LatencyPercentileData data = {0};
+            RETURN_CODE ret = LatencyFetchByPercentile(slot, size, &data);
+            if (ret != HLC_OK) {
+                HLC_LOG_ERROR("Failed to fetch percentile data ret=%d.", ret);
+                return ret;
             }
-            uint64_t delayDataP90 = LatencyFetchByPercentile(slot, size, P90);
-            uint64_t delayDataP95 = LatencyFetchByPercentile(slot, size, P95);
-            uint64_t delayDataP99 = LatencyFetchByPercentile(slot, size, P99);
+
             uint64_t delayDataAvg = LatencyFetchAvg(slot, size);
             const char* typeName = LATENCY_TYPE_ATTR[type].name;
             if (fprintf(delayFile, "[%s][HLC][%d][%s]%s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns)\n",
-                timeStr, fd, typeName, "P50", delayDataP50, "P90", delayDataP90, "P95", delayDataP95,
-                "P99", delayDataP99, "AVG", delayDataAvg) < 0) {
+                timeStr, fd, typeName, "P50", data.p50, "P90", data.p90, "P95", data.p95,
+                "P99", data.p99, "AVG", delayDataAvg) < 0) {
                 HLC_LOG_ERROR("Failed to write to delay file, errno=%d", errno);
                 return HLC_ERR;
             }
@@ -420,7 +420,6 @@ RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskTy
     uint32_t size = 0;
     LatencyStatSlot *slot = LatencyPopFullData(type, fd, &size);
     uint64_t latencyData = LatencyPeek(slot);
-    printf("latency date :%ld, type=%s, fd=%d\n", latencyData, LATENCY_TYPE_ATTR[type].name, fd);
     if (latencyData == 0) {
         return HLC_OK;
     }
