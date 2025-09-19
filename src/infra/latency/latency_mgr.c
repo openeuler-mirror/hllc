@@ -201,72 +201,75 @@ RETURN_CODE DestroyFdStats(int32_t fd)
     return HLC_OK;
 }
 
-uint64_t LatencyFetchByPercentile(const LatencyTaskType type, const float percentile, const uint32_t fd)
+uint64_t LatencyFetchByPercentile(LatencyStatSlot *slots, const uint32_t cap, const float percentile)
 {
-    if (type < 0 || type > LATENCY_TASK_TYPE_NUM) {
-        HLC_LOG_ERROR("Task type is incorrect type=%d", type);
+    if (slots == NULL) {
+        HLC_LOG_ERROR("The slot is null");
         return 0;
     }
 
-    uint32_t maxFd = g_hlcConfig->maxSystemFd;
-    if (fd >= maxFd) {
-        HLC_LOG_ERROR("Wrong fd num=%d", fd);
-        return 0;
-    }
-
-    if (!g_latencyStats[fd].tasks) {
-        return 0;
-    }
-
-    uint32_t cap = g_latencyStats[fd].tasks[type].capacity;
-    uint32_t ret = SortSlots(g_latencyStats[fd].tasks[type].slots, cap);
+    uint32_t ret = SortSlots(slots, cap);
     if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Sort task slots failed. fd(%d) task(%s)", fd, LATENCY_TYPE_ATTR[type].name);
+        HLC_LOG_ERROR("Sort task slots failed.");
         return 0;
     }
-    uint32_t slots = GetTotalSlotsNum(g_latencyStats[fd].tasks[type].slots, cap);
-    uint32_t position = (uint32_t)((double)slots * percentile);
-    return g_latencyStats[fd].tasks[type].slots[position].latency;
+    uint32_t num = GetTotalSlotsNum(slots, cap);
+    uint32_t position = (uint32_t)((double)num * percentile);
+    return slots[position].latency;
 }
 
-uint64_t LatencyFetchAvg(const LatencyTaskType type, const uint32_t fd)
+uint64_t LatencyFetchAvg(LatencyStatSlot *slots, const uint32_t cap)
 {
-    uint32_t maxFd = g_hlcConfig->maxSystemFd;
-    if (fd >= maxFd) {
-        HLC_LOG_ERROR("Wrong fd num=%d", fd);
-        return 0;
-    }
-    if (!g_latencyStats[fd].tasks) {
+    if (slots == NULL) {
+        HLC_LOG_ERROR("The slot is null");
         return 0;
     }
 
-    uint32_t cap = g_latencyStats[fd].tasks[type].capacity;
     uint32_t count = 0;
     uint64_t sum = 0;
     for (uint32_t k = 0; k < cap; k++) {
-        LatencyStatSlot *slot = &g_latencyStats[fd].tasks[type].slots[k];
+        LatencyStatSlot *slot = &slots[k];
         count = slot->latency > 0 ? count + 1 : count;
         sum = slot->latency > 0 ? sum + slot->latency : sum;
     }
     return (count == 0) ? 0 : (sum / count);
 }
 
-uint64_t LatencyPeek(const LatencyTaskType type, const uint32_t fd)
+uint64_t LatencyPeek(const LatencyStatSlot *slots)
 {
-    uint32_t maxFd = g_hlcConfig->maxSystemFd;
-    if (fd >= maxFd) {
-        HLC_LOG_ERROR("Wrong fd num=%d", fd);
+    if (slots == NULL) {
+        HLC_LOG_ERROR("The slot is null");
         return 0;
     }
-    if (!g_latencyStats[fd].tasks) {
+    return slots[0].latency;
+}
+uint64_t LatencyPeekByType(const uint32_t type, const uint32_t fd)
+{
+    if (fd > g_hlcConfig->maxSystemFd) {
+        HLC_LOG_ERROR("The fd=%u exceeds the system's max fd=%u.", fd, g_hlcConfig->maxSystemFd);
+        return 0;
+    }
+
+    if (g_latencyStats[fd].tasks == NULL) {
+        HLC_LOG_ERROR("The fd=%u's latency stat is not initialized.");
         return 0;
     }
 
     return g_latencyStats[fd].tasks[type].slots[0].latency;
 }
-
 LatencyStatSlot *LatencyPopFullData(const LatencyTaskType type, const uint32_t fd, uint32_t *size)
 {
+    if (fd > g_hlcConfig->maxSystemFd) {
+        HLC_LOG_ERROR("fd=%u Exceeds max system fd=%u", fd, g_hlcConfig->maxSystemFd);
+        *size = 0;
+        return NULL;
+    }
+
+    if (g_latencyStats[fd].tasks == NULL) {
+        *size = 0;
+        return NULL;
+    }
+
     LatencyTaskStat *task = &g_latencyStats[fd].tasks[type];
     LatencyStatSlot *newSlots = calloc(task->capacity, sizeof(LatencyStatSlot));
     if (UNLIKELY(newSlots == NULL)) {

@@ -124,7 +124,7 @@ void HandlePing(SHM localShm, SHM remoteShm, RttStatistic *statistic, const char
         *(int32_t*)(remoteShm.addr + WRITE_LOCATION) = statistic->seqNum;
         ReadPingShm(localShm, statistic);  // 读本端共享内存
         LatencyEnd(fd, PING_RTT_LATENCY, startTime);
-        uint64_t costTime = LatencyPeek(PING_RTT_LATENCY, fd);
+        uint64_t costTime = LatencyPeekByType(PING_RTT_LATENCY, fd);
         HandleSinglePingRtt(costTime, ip, statistic);
         usleep(SLEEP_INTERVAL);
     }
@@ -164,7 +164,7 @@ int HlcPing(const char *ip)
     uint64_t totalStartTime = LatencyStart();
     HandlePing(localShm, remoteShm, statistic, ip, fd);
     LatencyEnd(fd, PING_TOTAL_RTT_LATENCY, totalStartTime);
-    uint64_t totalCostTime = LatencyPeek(PING_TOTAL_RTT_LATENCY, fd);
+    uint64_t totalCostTime = LatencyPeekByType(PING_TOTAL_RTT_LATENCY, fd);
     PrintPingStatistic(totalCostTime, ip, statistic);
     *(int32_t*)(remoteShm.addr + WRITE_LOCATION) = (int32_t){LINK_DOWN};
     ShmRemoteFree(&remoteShm);  // 解映射

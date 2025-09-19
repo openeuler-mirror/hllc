@@ -114,9 +114,8 @@ TEST_F(StatisticsTest, STAT_INIT_SUCCESS) {
     EXPECT_EQ(GetActiveTimerNum(), 2);
     printf("g_delayFd=%d,g_linkFd=%d\n", g_delayFd, g_linkFd);
     sleep(g_hlcConfig->statPrintfCycle + 1);
-
-    DeleteTimer(g_delayFd);
-    DeleteTimer(g_linkFd);
+    DeleteTimerSafe(g_delayFd);
+    DeleteTimerSafe(g_linkFd);
     EXPECT_EQ(GetActiveTimerNum(), 0);
 
 }
@@ -155,14 +154,23 @@ TEST_F(StatisticsTest, PRINTF_LINK_DELAY_INFO_FAIL) {
     EXPECT_EQ(HlcPrintfLinkDelayInfo(delayBaseName, TCP_RTT_LATENCY, 1), HLC_ERR);
     Stub stub;
     stub.set(OpenAndLockFile, OpenAndLockFileMock);
+    start = LatencyStart();
+    usleep(1);
+    LatencyEnd(1, UBR_CONNECT_LATENCY, start);
     EXPECT_EQ(HlcPrintfLinkDelayInfo(delayBaseName, UBR_CONNECT_LATENCY, 1), HLC_ERR);
     stub.reset(OpenAndLockFile);
 
     stub.set(fprintf, FprintfMock);
+    start = LatencyStart();
+    usleep(1);
+    LatencyEnd(1, UBR_CONNECT_LATENCY, start);
     EXPECT_EQ(HlcPrintfLinkDelayInfo(delayBaseName, UBR_CONNECT_LATENCY, 1), HLC_ERR);
     stub.reset(fprintf);
 
     stub.set(UnlockAndCloseFile, UnlockAndCloseFileMock);
+    start = LatencyStart();
+    usleep(1);
+    LatencyEnd(1, UBR_CONNECT_LATENCY, start);
     EXPECT_EQ(HlcPrintfLinkDelayInfo(delayBaseName, UBR_CONNECT_LATENCY, 1), HLC_ERR);
     stub.reset(UnlockAndCloseFile);
     FILE* filePtr = NULL;
@@ -181,6 +189,9 @@ TEST_F(StatisticsTest, PRINTF_FAIL) {
     stub.reset(snprintf_s);
 
     stub.set(fprintf, FprintfMock);
+    uint64_t start = LatencyStart();
+    usleep(1);
+    LatencyEnd(1, TCP_RTT_LATENCY, start);
     EXPECT_EQ(HlcPrintfDelayStatInfo(filePtr), HLC_ERR);
     g_linkInfoMgr.linkNum = 1;
     EXPECT_EQ(HlcPrintfLinkInfo(filePtr), HLC_ERR);
