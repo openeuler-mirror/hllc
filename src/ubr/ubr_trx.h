@@ -11,6 +11,7 @@
 #include "shm_def.h"
 #include "common.h"
 #include "thread_lock.h"
+#include "ubr_msg.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -99,6 +100,7 @@ typedef struct TagUbrTx {
     UbrAddrInfo localTxEventQ;
     uint32_t writePos;
     uint32_t capacity;
+    UbrMsgFormat localMsgSpace;
     uint32_t hbRetryCnt;
     uint32_t epLastCap;  // epoll ET模式下指向上一次可写的capacity大小
 } UbrTx;
@@ -236,6 +238,8 @@ static inline void UbrSetSleepTask(UbrTaskStep taskType)
  */
 RETURN_CODE UbrTrxFreeLocalShm(UbrTrx *trx);
 
+void PrewriteUbrTx(UbrTx *tx);
+void PrewriteUbrRx(UbrRx *rx);
 #ifdef __cplusplus
 }
 #endif

@@ -604,6 +604,7 @@ RETURN_CODE TcpSocketCreate(Socket **out, int fd, int domain, int sflag)
 
 ssize_t TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
 {
+    __builtin_prefetch((void*)&(sock->trx->ubrTx.localMsgSpace), 1, 1); // 以写方式预取，访问为顺序读写
     // 不判断指针是否为空
     int lastErrno = errno;
     Socket *innerSock = &sock->sock.sock;
@@ -636,7 +637,7 @@ ssize_t TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
     }
 
     // Block mode
-    while ((rc = UbrTrxSend(sock->trx, buf, (uint32_t)buflen)) == HLC_RETRY) {};
+    while ((rc = UbrTrxSend(sock->trx, buf, (uint32_t)buflen)) == HLC_RETRY) {}
     if (UNLIKELY(rc == HLC_ERR)) {
         HLC_LOG_ERROR("Send msg failed, connection has been closed.");
         errno = EPIPE;

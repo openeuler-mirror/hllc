@@ -87,7 +87,6 @@ uint64_t LatencyFetchAvg(LatencyStatSlot *slots, const uint32_t cap);
 uint64_t LatencyPeek(const LatencyStatSlot *slots);
 uint64_t LatencyPeekByType(const uint32_t type, const uint32_t fd);
 LatencyStatSlot *LatencyPopFullData(const LatencyTaskType type, const uint32_t fd, uint32_t *size);
-
 #ifdef __cplusplus
 }
 #endif
