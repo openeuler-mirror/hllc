@@ -499,6 +499,9 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
 
     // 主循环：持续读取直到缓冲区满或遇到EOF
     while (notEofEncountered && remainingLen > 0) {
+        if (UNLIKELY(CheckTrxRecvPreCheck(trx) != HLC_OK)) {
+            return HLC_ERR;
+        }
         UbrMsgFormat *currentChunk = &dataMsg[ubrRx->readPos];
         uint8_t flag = currentChunk->header[UBR_MSG_FLAG_INDEX];
         if (flag == UBR_MSG_CHUNK_NONE) {
