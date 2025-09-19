@@ -68,11 +68,6 @@ RETURN_CODE ShmMgrInit(void)
         return HLC_ERR;
     }
 
-    if (ubsmem_shmem_faults_register(UbEventCallback) != UBSM_OK) {
-        HLC_LOG_ERROR("Failed to register the ub event callback function.");
-        return HLC_ERR;
-    }
-
     g_shmType = (SHM_TYPE)g_hlcConfig->shmType;
     // 从配置模块加载配置
     // 初始化配置
