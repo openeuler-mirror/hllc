@@ -20,8 +20,19 @@ extern "C"{
 #define MHZ_PER_GHZ 1000
 #define HZ_PER_GHZ 1000000000
 
+#define P50 0.5
+#define P90 0.9
+#define P95 0.95
+#define P99 0.99
+
 extern LatencyFdStat *g_latencyStats;
 extern uint64_t g_cntFrq;
+typedef struct {
+    uint64_t p50;
+    uint64_t p90;
+    uint64_t p95;
+    uint64_t p99;
+} LatencyPercentileData;
 int LatencyInit(void);
 void LatencyDestroy(void);
 
@@ -71,9 +82,10 @@ static inline void LatencyEnd(const uint32_t fd, const LatencyTaskType type, uin
 #endif
 }
 
-uint64_t LatencyFetchByPercentile(const LatencyTaskType type, const float percentile, const uint32_t fd);
-uint64_t LatencyFetchAvg(const LatencyTaskType type, const uint32_t fd);
-uint64_t LatencyPeek(const LatencyTaskType type, const uint32_t fd);
+RETURN_CODE LatencyFetchByPercentile(LatencyStatSlot *slots, const uint32_t cap, LatencyPercentileData *data);
+uint64_t LatencyFetchAvg(LatencyStatSlot *slots, const uint32_t cap);
+uint64_t LatencyPeek(const LatencyStatSlot *slots);
+uint64_t LatencyPeekByType(const uint32_t type, const uint32_t fd);
 LatencyStatSlot *LatencyPopFullData(const LatencyTaskType type, const uint32_t fd, uint32_t *size);
 
 #ifdef __cplusplus

@@ -1,7 +1,7 @@
 /*
  * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
  */
-
+#include <time.h>
 #include "thread_lock.h"
 #include "statistics.h"
 
@@ -169,18 +169,24 @@ RETURN_CODE HlcPrintfDelayStatInfo(FILE *delayFile)
             continue;
         }
         for (uint32_t fd = 0; fd < g_hlcConfig->maxSystemFd; fd++) {
-            uint64_t delayDataP50 = LatencyFetchByPercentile(type, P50, fd);
-            if (delayDataP50 == 0) {
+            uint32_t size = 0;
+            LatencyStatSlot *slot = LatencyPopFullData(type, fd, &size);
+            if (slot == NULL) {
                 continue;
             }
-            uint64_t delayDataP90 = LatencyFetchByPercentile(type, P90, fd);
-            uint64_t delayDataP95 = LatencyFetchByPercentile(type, P95, fd);
-            uint64_t delayDataP99 = LatencyFetchByPercentile(type, P99, fd);
-            uint64_t delayDataAvg = LatencyFetchAvg(type, fd);
+
+            LatencyPercentileData data = {0};
+            RETURN_CODE ret = LatencyFetchByPercentile(slot, size, &data);
+            if (ret != HLC_OK) {
+                HLC_LOG_ERROR("Failed to fetch percentile data ret=%d.", ret);
+                return ret;
+            }
+
+            uint64_t delayDataAvg = LatencyFetchAvg(slot, size);
             const char* typeName = LATENCY_TYPE_ATTR[type].name;
             if (fprintf(delayFile, "[%s][HLC][%d][%s]%s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns)\n",
-                timeStr, fd, typeName, "P50", delayDataP50, "P90", delayDataP90, "P95", delayDataP95,
-                "P99", delayDataP99, "AVG", delayDataAvg) < 0) {
+                timeStr, fd, typeName, "P50", data.p50, "P90", data.p90, "P95", data.p95,
+                "P99", data.p99, "AVG", delayDataAvg) < 0) {
                 HLC_LOG_ERROR("Failed to write to delay file, errno=%d", errno);
                 return HLC_ERR;
             }
@@ -411,8 +417,9 @@ RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskTy
         HLC_LOG_ERROR("Printf type error");
         return HLC_ERR;
     }
-
-    uint64_t latencyData = LatencyPeek(type, fd);
+    uint32_t size = 0;
+    LatencyStatSlot *slot = LatencyPopFullData(type, fd, &size);
+    uint64_t latencyData = LatencyPeek(slot);
     if (latencyData == 0) {
         return HLC_OK;
     }

@@ -27,10 +27,6 @@ extern "C" {
 #define HLC_STAT_FILE_EXTENSION ".txt"
 #define MAX_TIME_STRING_SIZE 32
 #define MAX_FILE_PATH_SIZE 128
-#define P90 0.9f
-#define P95 0.95f
-#define P50 0.5f
-#define P99 0.99f
 #define LOCK 1
 #define UNLOCK 0
 

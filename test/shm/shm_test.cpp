@@ -208,9 +208,12 @@ TEST_F(ShmTest, SHM_TEST_UB_SHM_LOCAL_MALLOC) {
     stub.reset(RackMemShmLookupShareRegions);
 
     // 打印时延统计
-    uint64_t avg = LatencyFetchAvg(SHM_LOCAL_MALLOC_LATENCY, shm.fd);
-    uint64_t p90 = LatencyFetchByPercentile(SHM_LOCAL_MALLOC_LATENCY, 0.90f, shm.fd);
-    printf("Latency(shm_local_malloc): avg=%lu, p90=%lu.\n", avg, p90);
+    uint32_t size = 0;
+    LatencyStatSlot *slots = LatencyPopFullData(SHM_LOCAL_MALLOC_LATENCY, shm.fd, &size);
+    uint64_t avg = LatencyFetchAvg(slots, size);
+    LatencyPercentileData data = {0};
+    LatencyFetchByPercentile(slots, size, &data);
+    printf("Latency(shm_local_malloc): avg=%lu, p90=%lu.\n", avg, data.p90);
 }
 
 TEST_F(ShmTest, SHM_TEST_UB_SHM_LOCAL_FREE) {
@@ -242,9 +245,12 @@ TEST_F(ShmTest, SHM_TEST_UB_SHM_LOCAL_FREE) {
     stub.reset(RackMemShmUnmmap);
 
     // 打印时延统计
-    uint64_t avg = LatencyFetchAvg(SHM_LOCAL_FREE_LATENCY, shm.fd);
-    uint64_t p90 = LatencyFetchByPercentile(SHM_LOCAL_FREE_LATENCY, 0.90f, shm.fd);
-    printf("Latency(shm_local_free): avg=%lu, p90=%lu.\n", avg, p90);
+    uint32_t size = 0;
+    LatencyStatSlot *slots = LatencyPopFullData(SHM_LOCAL_FREE_LATENCY, shm.fd, &size);
+    uint64_t avg = LatencyFetchAvg(slots, size);
+    LatencyPercentileData data = {0};
+    LatencyFetchByPercentile(slots, size, &data);
+    printf("Latency(shm_local_free): avg=%lu, p90=%lu.\n", avg, data.p90);
 }
 
 TEST_F(ShmTest, SHM_TEST_UB_SHM_REMOTE_MALLOC) {
@@ -266,9 +272,12 @@ TEST_F(ShmTest, SHM_TEST_UB_SHM_REMOTE_MALLOC) {
     stub.reset(RackMemShmMmap);
 
     // 打印时延统计
-    uint64_t avg = LatencyFetchAvg(SHM_REMOTE_MALLOC_LATENCY, shm.fd);
-    uint64_t p90 = LatencyFetchByPercentile(SHM_REMOTE_MALLOC_LATENCY, 0.90f, shm.fd);
-    printf("Latency(shm_remote_malloc): avg=%lu, p90=%lu.\n", avg, p90);
+    uint32_t size = 0;
+    LatencyStatSlot *slots = LatencyPopFullData(SHM_REMOTE_MALLOC_LATENCY, shm.fd, &size);
+    uint64_t avg = LatencyFetchAvg(slots, size);
+    LatencyPercentileData data = {0};
+    LatencyFetchByPercentile(slots, size, &data);
+    printf("Latency(shm_remote_malloc): avg=%lu, p90=%lu.\n", avg, data.p90);
 }
 
 TEST_F(ShmTest, SHM_TEST_UB_SHM_REMOTE_FREE) {
@@ -291,7 +300,10 @@ TEST_F(ShmTest, SHM_TEST_UB_SHM_REMOTE_FREE) {
     stub.reset(RackMemShmUnmmap);
 
     // 打印时延统计
-    uint64_t avg = LatencyFetchAvg(SHM_REMOTE_FREE_LATENCY, shm.fd);
-    uint64_t p90 = LatencyFetchByPercentile(SHM_REMOTE_FREE_LATENCY, 0.90f, shm.fd);
-    printf("Latency(shm_remote_free): avg=%lu, p90=%lu.\n", avg, p90);
+    uint32_t size = 0;
+    LatencyStatSlot *slots = LatencyPopFullData(SHM_REMOTE_FREE_LATENCY, shm.fd, &size);
+    uint64_t avg = LatencyFetchAvg(slots, size);
+    LatencyPercentileData data = {0};
+    LatencyFetchByPercentile(slots, size, &data);
+    printf("Latency(shm_remote_free): avg=%lu, p90=%lu.\n", avg, data.p90);
 }
