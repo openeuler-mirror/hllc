@@ -240,7 +240,7 @@ static RETURN_CODE UbrMapRemoteShmAddTimer(SHM *localTrxShm, UbrTrx *trx, const 
         HLC_LOG_ERROR("Copy server shared memory name failed, ret=%d.", result);
         return HLC_ERR;
     }
-
+    UbrSetSleepTask(UBR_TASK_CONNECT_MAP_FRONT); // 设置connect流程在map对端前超时
     RETURN_CODE rc = ApplyAndMapRemoteShm(trx, &remoteTrxShm);  // 映射对端共享内存
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Connect Trx map shared memory failed.");
@@ -255,7 +255,7 @@ static RETURN_CODE UbrMapRemoteShmAddTimer(SHM *localTrxShm, UbrTrx *trx, const 
         return rc;
     }
 
-    UbrSetSleepTask(UBR_TASK_CONNECT); // 设置connect流程超时
+    UbrSetSleepTask(UBR_TASK_CONNECT_MAP_AFTER); // 设置connect流程在map对端后超时
 
     uint32_t timeout = ((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->timeout;
     if (timeout != 0 && HasTimedOut(&startTime, timeout) != HLC_OK) {
@@ -1160,7 +1160,7 @@ ssize_t Readv(UbrTrx* trx, const struct iovec* iov, int iovcnt, int sflag)
 
 RETURN_CODE UbrSetTimeout(UbrTaskStep taskType, int timeout)
 {
-    if (taskType >= UBR_TASK_STEP_NUM) {
+    if (taskType >= UBR_TASK_STEP_NUM || timeout < 0) {
         HLC_LOG_ERROR("Set timeout failed, invalid task type.");
         return HLC_ERR;
     }

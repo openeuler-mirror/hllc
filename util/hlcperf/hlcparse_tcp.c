@@ -19,6 +19,7 @@
 #include "common.h"
 #include "hlcparse.h"
 #include "securec.h"
+#include "ubr_trx.h"
 
 #define MAX_BYTE_NUM 255
 #define PARAM_MAX_LENGTH 32
@@ -70,7 +71,8 @@ Command g_tcpCommands[] = {
     {"recv", ExecuteRecv, "recv [connectfd/acceptfd] [buflen] [iops] [times] [nonblock/block]"},
     {"rttc", ExecuteRttc, "rttc [connectfd/acceptfd] [blocksize] [iops] [times] [nonblock/block]"},
     {"rtts", ExecuteRtts, "rtts [connectfd/acceptfd] [buflen] [iops] [times] [nonblock/block]"},
-    {"timeout", ExecuteTimeout, "timeout [connect/listen/close/send/recv] [time]"},
+    {"timeout", ExecuteTimeout, "timeout [0:connect front map/1:connect after map/2:accept front map"
+        "/3:connect after map/4:close] [time]"},
     {NULL, NULL, NULL} // 结束标记
 };
 
@@ -966,10 +968,22 @@ void ExecuteRtts(int argc, char *argv[])
 
 void ExecuteTimeout(int argc, char *argv[])
 {
-    UNREFERENCE_PARAM(argc);
-    UNREFERENCE_PARAM(argv);
-    InitFdStats(0);
-    uint64_t start = LatencyStart();
-    LatencyEnd(0, SEND_LATENCY, start);
-    printf("Unsupported operation!\n");
+    if (argc != ARGS_NUM_3) {
+        printf("Invalid arg num.\n");
+        return;
+    }
+    int ret = 0;
+    if (argv[1] == NULL || argv[1][0] == '\0' || !isdigit(argv[1][0]) ||
+        argv[ARGS_NUM_2] == NULL || argv[ARGS_NUM_2][0] == '\0' || !isdigit(argv[ARGS_NUM_2][0])) {
+        printf("Invalid input\n");
+        return;
+    }
+    int timeout = atoi(argv[ARGS_NUM_2]);
+    int timeoutType = atoi(argv[1]);
+    ret = UbrSetTimeout(timeoutType, timeout);
+    if (ret != HLC_OK) {
+        printf("Set timeout failed.\n");
+        return;
+    }
+    printf("Set timeout success, timeout=%d.\n", timeout);
 }

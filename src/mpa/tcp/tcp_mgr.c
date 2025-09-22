@@ -247,7 +247,7 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
             }
         }
         if (status != HLC_OK || ubrTrxPtr == NULL) {
-            errno = ECONNABORTED;
+            errno = (status == HLC_ERR_TIMEOUT) ? ETIMEDOUT : ECONNABORTED;
             HLC_LOG_ERROR("Accept failed with status=%d (system_errno=%d %s)",
                 status, errno, strerror(errno));
             sys_close(fd);

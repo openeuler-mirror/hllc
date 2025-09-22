@@ -60,7 +60,8 @@ Command g_ubrCommands[] = {
     {"recv", ExcuteRecv, "recv [connectfd/acceptfd] [buflen] [iops] [times]"},
     {"rttc", ExcuteRttc, "rttc [connectfd/acceptfd] [blocksize] [iops] [times]"},
     {"rtts", ExcuteRtts, "rtts [connectfd/acceptfd] [buflen] [iops] [times]"},
-    {"timeout", ExcuteTimeout, "timeout [connect/accept/close] [time]"},
+    {"timeout", ExcuteTimeout, "timeout [1:connect front map/2:connect after map/3:accept front map"
+        "/4:connect after map/5:close] [time]"},
     {NULL, NULL, NULL} // 结束标记
 };
 
@@ -731,20 +732,20 @@ void ExcuteTimeout(int argc, char *argv[])
         printf("Invalid arg num.\n");
         return;
     }
-    int timeout = atoi(argv[ARGS_NUM_2]);
     int ret = 0;
-    if (strcmp(argv[1], "connect") == 0) {
-        ret = UbrSetTimeout(UBR_TASK_CONNECT, timeout);
-    } else if (strcmp(argv[1], "accept") == 0) {
-        ret = UbrSetTimeout(UBR_TASK_ACCEPT, timeout);
-    } else if (strcmp(argv[1], "close") == 0) {
-        ret = UbrSetTimeout(UBR_TASK_CLOSE, timeout);
-    }
-    if (ret != HLC_OK) {
-        printf("Set %s timeout failed.\n", argv[1]);
+    if (argv[1] == NULL || argv[1][0] == '\0' || !isdigit(argv[1][0]) ||
+        argv[ARGS_NUM_2] == NULL || argv[ARGS_NUM_2][0] == '\0' || !isdigit(argv[ARGS_NUM_2][0])) {
+        printf("Invalid input\n");
         return;
     }
-    printf("Set %s timeout success, timeout=%d.\n", argv[1], timeout);
+    int timeout = atoi(argv[ARGS_NUM_2]);
+    int timeoutType = atoi(argv[1]);
+    ret = UbrSetTimeout(timeoutType, timeout);
+    if (ret != HLC_OK) {
+        printf("Set timeout failed.\n");
+        return;
+    }
+    printf("Set timeout success, timeout=%d.\n", timeout);
 }
 
 void PrintHelp()

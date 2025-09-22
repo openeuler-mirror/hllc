@@ -789,7 +789,7 @@ TEST_F(UbrTest, TEST_UBR_RWV) {
 TEST_F(UbrTest, TEST_UBR_CONNECT_TIMEOUT) {
     g_hlcConfig->connectTimeout = 1;
     g_hlcConfig->disconnectTimeout = 1;
-    UbrSetTimeout(UBR_TASK_CONNECT, 2);
+    UbrSetTimeout(UBR_TASK_CONNECT_MAP_AFTER, 2);
     uint32_t timerNum = GetActiveTimerNum();
     UbrTrx *clientTrx = nullptr;
     UbrTrx *serverTrx = nullptr;
@@ -813,13 +813,13 @@ TEST_F(UbrTest, TEST_UBR_CONNECT_TIMEOUT) {
     clientT.join();
     UbrListenerDestroy(listener);
     ASSERT_EQ(GetActiveTimerNum(), timerNum);
-    UbrSetTimeout(UBR_TASK_CONNECT, 0);
+    UbrSetTimeout(UBR_TASK_CONNECT_MAP_AFTER, 0);
 }
 
 TEST_F(UbrTest, TEST_UBR_ACCEPT_TIMEOUT) {
     g_hlcConfig->connectTimeout = 2;
     g_hlcConfig->disconnectTimeout = 2;
-    UbrSetTimeout(UBR_TASK_ACCEPT, 3);
+    UbrSetTimeout(UBR_TASK_ACCEPT_MAP_AFTER, 3);
 
     uint32_t timerNum = GetActiveTimerNum();
     UbrTrx *clientTrx = nullptr;
@@ -844,7 +844,7 @@ TEST_F(UbrTest, TEST_UBR_ACCEPT_TIMEOUT) {
     clientT.join();
     UbrListenerDestroy(listener);
     ASSERT_EQ(GetActiveTimerNum(), timerNum);
-    UbrSetTimeout(UBR_TASK_ACCEPT, 0);
+    UbrSetTimeout(UBR_TASK_ACCEPT_MAP_AFTER, 0);
 }
 
 TEST_F(UbrTest, TEST_UBR_CLOSE_TIMEOUT) {
@@ -876,5 +876,5 @@ TEST_F(UbrTest, TEST_UBR_CLOSE_TIMEOUT) {
     UbrListenerDestroy(listener);
     ASSERT_EQ(UbrTrxClose(clientTrx), HLC_ERR_TIMEOUT);
     ASSERT_EQ(GetActiveTimerNum(), timerNum);
-    UbrSetTimeout(UBR_TASK_ACCEPT, 0);
+    UbrSetTimeout(UBR_TASK_ACCEPT_MAP_AFTER, 0);
 }

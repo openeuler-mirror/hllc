@@ -72,8 +72,10 @@ typedef enum {
 } UbrCloseCount;
 
 typedef enum {
-    UBR_TASK_CONNECT,
-    UBR_TASK_ACCEPT,
+    UBR_TASK_CONNECT_MAP_FRONT,
+    UBR_TASK_CONNECT_MAP_AFTER,
+    UBR_TASK_ACCEPT_MAP_FRONT,
+    UBR_TASK_ACCEPT_MAP_AFTER,
     UBR_TASK_CLOSE,
     UBR_TASK_STEP_NUM
 } UbrTaskStep;
