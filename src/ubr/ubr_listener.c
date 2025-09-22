@@ -122,10 +122,11 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
     uint32_t connectTimeout = ((UbrDataStatusQMsg *)(remoteShm->addr + DATASTATUSQ_ADDR_OFFSET))->timeout;
     uint32_t acceptTimeout = g_hlcConfig->connectTimeout;
     uint32_t timeout = (acceptTimeout > connectTimeout) ? connectTimeout : acceptTimeout;
+    timeout = (connectTimeout == 0 || acceptTimeout == 0) ? (connectTimeout + acceptTimeout) : timeout;
     ((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->timeout = timeout;
     ((UbrDataStatusQMsg *)(trx->ubrRx.remoteDataStatusQ.addr))->timeout = timeout;
 
-    UbrSetSleepTask(UBR_TASK_ACCEPT);  //  设置ACCEPT流程超时
+    UbrSetSleepTask(UBR_TASK_ACCEPT_MAP_AFTER);  // 设置ACCEPT流程在map对端后超时
     ((UbrEventQMsg *)(trx->ubrRx.remoteTxEventQ.addr))->flag = UBR_STATE_CONNECTED;
     struct timespec startTime;
     if (UNLIKELY(clock_gettime(CLOCK_MONOTONIC, &startTime) == -1)) {
@@ -160,8 +161,8 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
     SHM remoteTrxShm = listenerData->clientData;
     remoteTrxShm.fd = fd;
     listenerData->flag = UBR_MSG_CHUNK_NONE;
-    rc = ShmRemoteMalloc(&remoteTrxShm);    // 对端共享内存
-    if (UNLIKELY(rc != HLC_OK)) {
+    UbrSetSleepTask(UBR_TASK_ACCEPT_MAP_FRONT);  // 设置ACCEPT流程在map对端前超时
+    if (UNLIKELY((rc = ShmRemoteMalloc(&remoteTrxShm)) != HLC_OK)) {  // 对端共享内存
         HLC_LOG_ERROR("Trx apply remote shared memory failed.");
         return rc;
     }
