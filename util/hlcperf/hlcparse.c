@@ -217,7 +217,7 @@ void ExcuteConnect(int argc, char *argv[])
     char serverIp[MAX_IP_LENGTH] = {0};
     uint16_t serverPort = 0;
     if ((CheckIpport(argv[1], clientIp, &clientPort, 1) != HLC_OK) ||
-        (CheckIpport(argv[2], serverIp, &serverPort, 1) != HLC_OK)) {  // 索引为2的参数
+        (CheckIpport(argv[2], serverIp, &serverPort, 0) != HLC_OK)) {  // 索引为2的参数
         printf("Invalid [ip:port] format.\n");
         return;
     }
