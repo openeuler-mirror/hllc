@@ -832,7 +832,7 @@ RETURN_CODE UbrAddHBTimer(UbrTrx *trx)
     }
 
     struct itimerspec timeSpec = {
-        .it_interval = {.tv_sec = HB_TIMER_INTERVAL_SEC, .tv_nsec = 0},
+        .it_interval = {.tv_sec = g_hlcConfig->hbTimerIntervalSec, .tv_nsec = 0},
         .it_value = {.tv_sec = 0, .tv_nsec = 1}
     };
     int timerFd = TimerStart(&timeSpec, UbrTrxHBCallback, (void*)trx);
@@ -898,7 +898,7 @@ void *UbrTrxHBCallback(void *args)
     }
 
     ++trx->ubrTx.hbRetryCnt;
-    if (trx->ubrTx.hbRetryCnt <= HB_TIMER_RETRY) {
+    if (trx->ubrTx.hbRetryCnt <= g_hlcConfig->hbRetryCnt) {
         return NULL;
     }
 

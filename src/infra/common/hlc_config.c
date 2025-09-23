@@ -233,6 +233,10 @@ RETURN_CODE HlcConfigParse(cJSON **json)
             SHM_WR_DELAY_COMP_ON, 0, ValidateNumberRange},
         {"clear_resource_max_wait_time", "ubr", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->ubrclearWaitTime,
             UBR_CLEAR_RESOURCE_MIN_SEC, UBR_CLEAR_RESOURCE_MAX_SEC, 0, ValidateNumberRange},
+        {"heartbeat_timer_interval_sec", "ubr", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->hbTimerIntervalSec,
+            HEARTBEAT_INTERVAL_MIN, HEARTBEAT_INTERVAL_MAX, 0, ValidateNumberRange},
+        {"heartbeat_timer_retry", "ubr", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->hbRetryCnt,
+            HEARTBEAT_RETRY_MIN, HEARTBEAT_RETRY_MAX, 0, ValidateNumberRange},
         {NULL}
     };
     for (ConfigItem* item = configItems; item->key != NULL; item++) {

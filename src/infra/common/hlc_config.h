@@ -56,6 +56,10 @@
 #define SHM_WR_DELAY_COMP_OFF 0
 #define UBR_CLEAR_RESOURCE_MAX_SEC 3600
 #define UBR_CLEAR_RESOURCE_MIN_SEC 1
+#define HEARTBEAT_INTERVAL_MIN 1
+#define HEARTBEAT_INTERVAL_MAX 100
+#define HEARTBEAT_RETRY_MIN 3
+#define HEARTBEAT_RETRY_MAX 10
 
 #ifdef __cplusplus
 extern "C"
@@ -88,6 +92,8 @@ typedef struct TagHlcConfig {
     uint32_t shmType; // shm类型 0: ub, 1:ipc, 其他是unsupport
     uint32_t shmWrDelayComp; // 是否开启写接力，默认开启
     uint32_t ubrclearWaitTime;     // 释放共享内存时最大等待时间
+    uint32_t hbTimerIntervalSec;
+    uint32_t hbRetryCnt;
     char ip[IP_MAX_SIZE];
     char multicastIp[IP_MAX_SIZE];
 } HlcConfig;

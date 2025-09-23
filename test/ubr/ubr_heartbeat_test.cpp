@@ -86,7 +86,7 @@ TEST_F(UbrHBTest, TEST_UBR_HEARTBEAT) {
 
     int ret = UbrListenerDestroy(listener);
     ASSERT_EQ(ret, HLC_OK);
-    clientTrx->ubrTx.hbRetryCnt = HB_TIMER_RETRY + 1;
+    clientTrx->ubrTx.hbRetryCnt = g_hlcConfig->hbRetryCnt + 1;
     UbrTrxHBCallback(clientTrx);
 }
 
