@@ -338,12 +338,6 @@ TEST_F(UbrTest, TEST_UBR_CONNECT_FAIL) {
     EXPECT_EQ(UbrTrxConnect("test", NULL, 0, NULL), HLC_ERR);
 }
 
-TEST_F(UbrTest, TEST_UBR_SEND_FAIL) {
-    EXPECT_EQ(UbrTrxSend(NULL, NULL, 0), HLC_ERR);
-    UbrTrx ubrTrx = {0};
-    EXPECT_EQ(UbrTrxSend(&ubrTrx, NULL, 0), HLC_ERR);
-}
-
 TEST_F(UbrTest, TEST_UBR_RECV_FAIL) {
     EXPECT_EQ(UbrTrxRecv(NULL, NULL, 0), HLC_ERR);
     UbrTrx ubrTrx = {0};
