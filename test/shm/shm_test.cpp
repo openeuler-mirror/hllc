@@ -32,6 +32,7 @@ public:
     }
     static void TearDownTestCase()
     {
+        SetShmType(SHM_TYPE_IPC);
         HlcFini();
     }
 };
@@ -115,6 +116,7 @@ int RackMemShmUnmmapStubErr(void *start, size_t length)
 
 int RackMemShmDeleteStub(const char *name)
 {
+    printf("this is stub\n");
     return 0;
 }
 
@@ -278,6 +280,34 @@ TEST_F(ShmTest, SHM_TEST_UB_SHM_REMOTE_MALLOC) {
     LatencyPercentileData data = {0};
     LatencyFetchByPercentile(slots, size, &data);
     printf("Latency(shm_remote_malloc): avg=%lu, p90=%lu.\n", avg, data.p90);
+}
+
+TEST_F(ShmTest, SHM_TEST_UB_SHM_MMAP) {
+    SetShmType(SHM_TYPE_UB);
+    SHM shm;
+    shm.len = SHM_ALLOC_UNIT_SIZE;
+    strcpy(shm.name, "test_shm_name");
+    shm.addr = g_stubShm;
+    shm.fd = 0;
+
+    Stub stub;
+    // map fail
+    stub.set(RackMemShmMmap, RackMemShmMmapStubErr);
+    EXPECT_EQ(ShmLocalMmap(&shm, 0), SHM_ERR);
+    stub.reset(RackMemShmMmap);
+
+    // success
+    stub.set(RackMemShmMmap, RackMemShmMmapStub);
+    EXPECT_EQ(ShmLocalMmap(&shm, 0), HLC_OK);
+    stub.reset(RackMemShmUnmmap);
+
+    // 打印时延统计
+    uint32_t size = 0;
+    LatencyStatSlot *slots = LatencyPopFullData(SHM_MMAP_LATENCY, shm.fd, &size);
+    uint64_t avg = LatencyFetchAvg(slots, size);
+    LatencyPercentileData data = {0};
+    LatencyFetchByPercentile(slots, size, &data);
+    printf("Latency(shm_remote_free): avg=%lu, p90=%lu.\n", avg, data.p90);
 }
 
 TEST_F(ShmTest, SHM_TEST_UB_SHM_REMOTE_FREE) {

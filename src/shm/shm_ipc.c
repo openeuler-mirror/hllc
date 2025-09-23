@@ -136,6 +136,33 @@ RETURN_CODE IpcShmRemoteMalloc(SHM *shm)
     return HLC_OK;
 }
 
+RETURN_CODE IpcShmLocalMmap(SHM *shm, int prot)
+{
+    // 添加前缀
+    char name[SHM_IPC_BUFF_LEN];
+    if (GetIpcShmName(name, SHM_IPC_BUFF_LEN - 1, shm->name) != HLC_OK) {
+        HLC_LOG_ERROR("Build IPC shm name failed, shm=\"%s\".", shm->name);
+        return SHM_ERR;
+    }
+
+    int fd = shm_open(name, O_RDWR, SHM_IPC_MODE);
+    if (fd < 0) {
+        HLC_LOG_ERROR("IPC open shm=\"%s\" failed, ipc_shm_name=\"%s\", ret=%d.", shm->name, name, errno);
+        return SHM_ERR;
+    }
+
+    shm->addr = (uint8_t*)mmap(NULL, shm->len, prot, MAP_SHARED, fd, 0);
+    if (shm->addr == (uint8_t*)MAP_FAILED) {
+        HLC_LOG_ERROR("IPC map shm=\"%s\" failed, ipc_shm_name=\"%s\", ret=%d.", shm->name, name, errno);
+        close(fd);
+        return SHM_ERR;
+    }
+
+    close(fd);
+    HLC_LOG_INFO("IPC mmap remote shm=\"%s\", length=%ld, ipc_shm_name=\"%s\" success.", shm->name, shm->len, name);
+    return HLC_OK;
+}
+
 RETURN_CODE IpcShmRemoteFree(SHM *shm)
 {
     // 添加前缀

@@ -122,6 +122,24 @@ RETURN_CODE UbShmRemoteMalloc(SHM *shm)
     return HLC_OK;
 }
 
+RETURN_CODE UbShmLocalMmap(SHM *shm, int prot)
+{
+/* LOCAL ONLY */
+#ifdef NEW_RACK_SHM
+    shm->addr = (uint8_t*)RackMemShmMmap(NULL, shm->len, prot, MAP_SHARED,
+        MEM_FLAG_WR_DELAY_COMP, shm->name, 0);
+#else
+    shm->addr = (uint8_t*)RackMemShmMmap(NULL, shm->len, prot, MAP_SHARED, shm->name, 0);
+#endif
+    if (shm->addr == NULL) {
+        HLC_LOG_ERROR("Map Shm=\"%s\" failed, ret=%d.", shm->name, errno);
+        return SHM_ERR;
+    }
+
+    HLC_LOG_INFO("Map remote shm=\"%s\" length=%ld success.", shm->name, shm->len);
+    return HLC_OK;
+}
+
 RETURN_CODE UbShmRemoteFree(SHM *shm)
 {
     // unmap

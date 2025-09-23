@@ -49,7 +49,7 @@ static bool CheckInputShmParam(SHM *shm)
 
 static inline void ShmLatencyEnd(SHM *shm, LatencyTaskType type, uint64_t start)
 {
-    if (UNLIKELY(g_latencyStats == NULL || shm == NULL)) {
+    if (UNLIKELY(g_latencyStats == NULL || shm == NULL || g_latencyStats[shm->fd].tasks == NULL)) {
         return; // no log here, no lat stat here
     }
 
@@ -228,5 +228,33 @@ RETURN_CODE ShmRemoteFree(SHM *shm)
     }
 
     ShmLatencyEnd(shm, SHM_REMOTE_FREE_LATENCY, ts);
+    return rc;
+}
+
+RETURN_CODE ShmLocalMmap(SHM *shm, int prot)
+{
+    uint64_t t = LatencyStart();
+    if (UNLIKELY(!CheckInputShmParam(shm))) {
+        HLC_LOG_ERROR("Input param shm is invalid.");
+        ShmLatencyEnd(shm, SHM_MMAP_LATENCY, t);
+        return SHM_ERR_INPUT_INVALID;
+    }
+
+    RETURN_CODE rc = HLC_OK;
+    switch (g_shmType) {
+        case SHM_TYPE_UB:
+            rc = UbShmLocalMmap(shm, prot);
+            break;
+        case SHM_TYPE_IPC:
+            rc = IpcShmLocalMmap(shm, prot);
+            break;
+        case SHM_TYPE_UBS:
+            rc = UbsShmLocalMmap(shm, prot);
+            break;
+        default:
+            rc = SHM_ERR;
+            HLC_LOG_ERROR("Unsupported shm type.");
+    }
+    ShmLatencyEnd(shm, SHM_MMAP_LATENCY, t);
     return rc;
 }

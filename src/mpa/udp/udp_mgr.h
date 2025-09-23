@@ -16,6 +16,7 @@ extern "C" {
 #define CONNECT_RETRY 10
 #define ACCEPT_RETRY 5
 #define LISTENER_DESTROY_RETRY_INTERVAL 10 // us
+#define MULTICAST_STATUS_TABLE_MAX_SIZE_BYTE 4194304
 RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag);
 RETURN_CODE UdpSocketConnect(UdpSocket *udpSock, const struct sockaddr *addr, socklen_t addrLen);
 ssize_t UdpSocketSend(UdpSocket * const udpSock, const uint8_t *buf, const size_t size, int flags);
@@ -28,6 +29,8 @@ RETURN_CODE UdpSetSockOpt(UdpSocket * const udpSocket, int level, int optionName
     const void *optionValue, socklen_t optionLen);
 RETURN_CODE UdpClose(UdpSocket *const udpSocket);
 RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent);
+RETURN_CODE CreateMulticastStatusTable(void);
+void DestroyMulticastStatusTable(void);
 #ifdef __cplusplus
 }
 #endif

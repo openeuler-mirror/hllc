@@ -21,6 +21,7 @@ RETURN_CODE IpcShmLocalMalloc(SHM *shm);
 RETURN_CODE IpcShmLocalFree(SHM *shm);
 RETURN_CODE IpcShmRemoteMalloc(SHM *shm);
 RETURN_CODE IpcShmRemoteFree(SHM *shm);
+RETURN_CODE IpcShmLocalMmap(SHM *shm, int prot);
 #ifdef __cplusplus
 }
 #endif

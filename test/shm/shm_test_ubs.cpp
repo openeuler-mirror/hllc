@@ -33,6 +33,7 @@ public:
     }
     static void TearDownTestCase()
     {
+        SetShmType(SHM_TYPE_IPC);
         HlcFini();
     }
 };
@@ -275,7 +276,23 @@ TEST_F(ShmTestUbs, SHM_TEST_UBS_INIT) {
     stub.reset(ubsmem_init_attributes);
     g_hlcConfig->shmType = type;
 }
-
+TEST_F(ShmTestUbs, SHM_TEST_UBS_LOCAL_MMAP) {
+    uint32_t type = g_hlcConfig->shmType;
+    g_hlcConfig->shmType = (uint32_t)SHM_TYPE_UBS;
+    Stub stub;
+    SHM shm = {0};
+    strcpy(shm.name, "test_ubs_shm_name");
+    shm.len = SHM_ALLOC_UNIT_SIZE;
+    shm.fd = 0;
+    shm.addr = NULL;
+    stub.set(ubsmem_shmem_map, ubsmem_shmem_map_fail);
+    EXPECT_EQ(ShmLocalMmap(&shm, 0), SHM_ERR);
+    stub.reset(ubsmem_shmem_map);
+    stub.set(ubsmem_shmem_map, ubsmem_shmem_map_success);
+    EXPECT_EQ(ShmLocalMmap(&shm, 0), HLC_OK);
+    stub.reset(ubsmem_shmem_map);
+    g_hlcConfig->shmType = type;
+}
 TEST_F(ShmTestUbs, SHM_TEST_UBS_FINI) {
     uint32_t type = g_hlcConfig->shmType;
     g_hlcConfig->shmType = (uint32_t)SHM_TYPE_UBS;

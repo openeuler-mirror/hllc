@@ -121,6 +121,18 @@ RETURN_CODE UbsShmRemoteMalloc(SHM *shm)
     return HLC_OK;
 }
 
+RETURN_CODE UbsShmLocalMmap(SHM *shm, int prot)
+{
+    int ret = ubsmem_shmem_map(NULL, shm->len, prot, MAP_SHARED, shm->name, 0, (void**)&(shm->addr));
+    if (ret != UBSM_OK) {
+        HLC_LOG_ERROR("Ubs map Shm=\"%s\" failed, ret=%d.", shm->name, ret);
+        return SHM_ERR;
+    }
+
+    HLC_LOG_INFO("Ubs mmap remote shm=\"%s\" length=%ld success.", shm->name, shm->len);
+    return HLC_OK;
+}
+
 RETURN_CODE UbsShmRemoteFree(SHM *shm)
 {
     // unmap

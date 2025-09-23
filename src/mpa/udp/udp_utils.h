@@ -38,6 +38,8 @@ static RETURN_CODE LeaveMulticastGroup(UdpSocket * const sock);
 static RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
     uint32_t maxTry, uint32_t isMulticast);
 static RETURN_CODE CloseUdpSocketListener(UdpSocket * const udpSocket);
+static RETURN_CODE MulticastNotifyNode(uint32_t nodeNum, uint32_t port);
+static RETURN_CODE CheckJoinedStatus(uint32_t nodeNum, uint32_t port);
 #ifdef __cplusplus
 }
 #endif
