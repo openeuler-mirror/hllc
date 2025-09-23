@@ -187,7 +187,7 @@ static void SelectEventProcess(SYS_SELECT_PARAMS *sysSelectArgs, SYS_SELECT_PARA
     int rc = sys_select(sysSelectArgs->maxfd, sysSelectArgs->rdset, sysSelectArgs->wrset,
                         sysSelectArgs->exset, &timeout);
     if (rc < 0) {
-        HLC_LOG_ERROR("Epoll wait system call failed. errno=%d", rc);
+        HLC_LOG_ERROR("Select wait system call failed. errno=%d", rc);
         *readyFd = rc;
         return;
     }
