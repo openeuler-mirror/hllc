@@ -59,7 +59,7 @@ void PrintHelp()
 
 static void HandleSinglePingRtt(uint64_t costTime, const char *ip, RttStatistic *statistic)
 {
-    double costMicroSec = (double)costTime / MSEC_TO_NSEC;
+    double costMicroSec = (double)costTime / USEC_TO_NSEC;
     if (!statistic->isSuccess) {
         return;
     }
@@ -72,7 +72,7 @@ static void HandleSinglePingRtt(uint64_t costTime, const char *ip, RttStatistic 
     statistic->sumRtt += costMicroSec;
     statistic->sumRttSq += costMicroSec * costMicroSec;
     statistic->isSuccess = false;
-    printf("64 bytes from %s: seq=%d time=%.3f ms\n", ip, statistic->seqNum, costMicroSec);
+    printf("64 bytes from %s: seq=%d time=%.3f us\n", ip, statistic->seqNum, costMicroSec);
 }
 
 static void PrintPingStatistic(uint64_t totalTime, const char *ip, RttStatistic *statistic)
@@ -87,7 +87,7 @@ static void PrintPingStatistic(uint64_t totalTime, const char *ip, RttStatistic 
         lossRate = (double)failedNum / statistic->seqNum * TO_PERCENT;
     }
     printf("\n--- %s ping statistics ---\n", ip);
-    printf("%d packets transmitted, %d received, %.2f%% packet loss, time %.3f ms\n",
+    printf("%d packets transmitted, %d received, %.0f%% packet loss, time %.3f ms\n",
         statistic->seqNum, statistic->successNum, lossRate, totalCostMicroSec);
     if (statistic->seqNum != 0) {
         double avgRtt = 0.0;
@@ -98,31 +98,56 @@ static void PrintPingStatistic(uint64_t totalTime, const char *ip, RttStatistic 
     }
 }
 
-static void ReadPingShm(SHM localShm, RttStatistic *statistic)
+static RETURN_CODE ReadPingShm(SHM *localShm, SHM *remoteShm, RttStatistic *statistic)
 {
     uint32_t connectTimeout = 1;
     struct timespec startTime;
     if (UNLIKELY(clock_gettime(CLOCK_MONOTONIC, &startTime) == -1)) {
         HLC_LOG_ERROR("Get start time failed.errno=%d", errno);
-        return;
+        return HLC_ERR;
     }
     while (connectTimeout != 0 && HasTimedOut(&startTime, connectTimeout) == HLC_OK) {
-        int32_t recvNum = *(int32_t*)(localShm.addr + WRITE_LOCATION);
+        int32_t recvNum = *(int32_t*)(localShm->addr + WRITE_LOCATION);
+        if (recvNum == (int32_t)LINK_DOWN) {
+            ShmRemoteFree(remoteShm);
+            g_remoteLinkFlag = (int32_t)NO_LINK;
+            return HLC_ERR;
+        }
         if (recvNum > statistic->seqNum) {
             statistic->successNum++;
             statistic->isSuccess = true;
-            return;
+            return HLC_OK;
         }
     }
+
+    return HLC_ERR_TIMEOUT;
 }
 
-void HandlePing(SHM localShm, SHM remoteShm, RttStatistic *statistic, const char *ip, int fd)
+static RETURN_CODE WriteRemoteShm(SHM *remoteShm, uint32_t nextSeqNum)
+{
+    // 映射对端共享内存
+    if (g_remoteLinkFlag == NO_LINK) {
+        if (UNLIKELY(ShmRemoteMalloc(remoteShm) != HLC_OK)) {
+            HLC_LOG_ERROR("apply remote shared memory failed.");
+            return HLC_ERR;
+        }
+        g_remoteLinkFlag = LINK_SUCCESS;
+    }
+    *(int32_t*)(remoteShm->addr + WRITE_LOCATION) = nextSeqNum;
+    return HLC_OK;
+}
+
+void HandlePing(SHM *localShm, SHM *remoteShm, RttStatistic *statistic, const char *ip, int fd)
 {
     while (g_runningFlag == RUNNING) {
+        int32_t seqNum = *(int32_t*)(localShm->addr + WRITE_LOCATION);
         uint64_t startTime = LatencyStart();
         statistic->seqNum++;
-        *(int32_t*)(remoteShm.addr + WRITE_LOCATION) = statistic->seqNum;
-        ReadPingShm(localShm, statistic);  // 读本端共享内存
+        WriteRemoteShm(remoteShm, statistic->seqNum);
+        if (ReadPingShm(localShm, remoteShm, statistic) != HLC_OK) { // 读本端共享内存
+            usleep(SLEEP_INTERVAL);
+            continue;
+        }
         LatencyEnd(fd, PING_RTT_LATENCY, startTime);
         uint64_t costTime = LatencyPeekByType(PING_RTT_LATENCY, fd);
         HandleSinglePingRtt(costTime, ip, statistic);
@@ -130,20 +155,36 @@ void HandlePing(SHM localShm, SHM remoteShm, RttStatistic *statistic, const char
     }
 }
 
-int HlcPing(const char *ip)
+RttStatistic *InitRttStatistic()
 {
     RttStatistic *statistic = (RttStatistic *)malloc(sizeof(RttStatistic));
     if (UNLIKELY(statistic == NULL)) {
         HLC_LOG_ERROR("Create statistic allocate memory failed.");
-        return HLC_ERR;
+        return NULL;
     }
-    errno_t err = memset_s(statistic, sizeof(RttStatistic), 0, sizeof(RttStatistic));
-    if (err != EOK) {
+    if (memset_s(statistic, sizeof(RttStatistic), 0, sizeof(RttStatistic)) != EOK) {
         HLC_LOG_ERROR("Init RttStatistic failed.");
         FREE_PTR(statistic);
-        return HLC_ERR;
+        return NULL;
     }
     statistic->minRtt = DBL_MAX;
+    return statistic;
+}
+
+static void FreeResources(SHM *localShm, SHM *remoteShm, int fd, RttStatistic *statistic)
+{
+    ShmRemoteFree(remoteShm); // 解映射
+    ShmLocalFree(localShm); // 共享内存释放
+    close(fd);
+    FREE_PTR(statistic);
+}
+
+int HlcPing(const char *ip)
+{
+    RttStatistic *statistic = InitRttStatistic();
+    if (UNLIKELY(statistic == NULL)) {
+        return HLC_ERR;
+    }
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     SHM localShm = {NULL, SHM_ALLOC_SIZE, 0, "pong_peer_ip", fd};  // 创建共享内存
     RETURN_CODE res = ShmLocalCalloc(&localShm);
@@ -161,30 +202,27 @@ int HlcPing(const char *ip)
         close(fd);
         return res;
     }
-    uint64_t totalStartTime = LatencyStart();
-    HandlePing(localShm, remoteShm, statistic, ip, fd);
-    LatencyEnd(fd, PING_TOTAL_RTT_LATENCY, totalStartTime);
-    uint64_t totalCostTime = LatencyPeekByType(PING_TOTAL_RTT_LATENCY, fd);
-    PrintPingStatistic(totalCostTime, ip, statistic);
-    *(int32_t*)(remoteShm.addr + WRITE_LOCATION) = (int32_t){LINK_DOWN};
-    ShmRemoteFree(&remoteShm);  // 解映射
-    ShmLocalFree(&localShm);  // 共享内存释放
-    close(fd);
-    FREE_PTR(statistic);
-    return HLC_OK;
-}
-
-static RETURN_CODE WriteRemoteShm(SHM *remoteShm, uint32_t nextSeqNum)
-{
-    // 映射对端共享内存
-    if (g_remoteLinkFlag == NO_LINK) {
-        if (UNLIKELY(ShmRemoteMalloc(remoteShm) != HLC_OK)) {
-            HLC_LOG_ERROR("Pong apply remote shared memory failed.");
-            return HLC_ERR;
-        }
-        g_remoteLinkFlag = LINK_SUCCESS;
+    g_remoteLinkFlag = LINK_SUCCESS;
+    struct timespec totalStartTime;
+    if (UNLIKELY(clock_gettime(CLOCK_MONOTONIC, &totalStartTime) == -1)) {
+        FreeResources(&localShm, &remoteShm, fd, statistic);
+        HLC_LOG_ERROR("Get total start time failed.errno=%d", errno);
+        return HLC_ERR;
     }
-    *(int32_t*)(remoteShm->addr + WRITE_LOCATION) = nextSeqNum;
+    HandlePing(&localShm, &remoteShm, statistic, ip, fd);
+    struct timespec totalEndTime;
+    if (UNLIKELY(clock_gettime(CLOCK_MONOTONIC, &totalEndTime) == -1)) {
+        FreeResources(&localShm, &remoteShm, fd, statistic);
+        HLC_LOG_ERROR("Get total end time failed.errno=%d", errno);
+        return HLC_ERR;
+    }
+    uint64_t totalCostTime = (totalEndTime.tv_sec - totalStartTime.tv_sec) * SEC_TO_NSEC +
+                             (totalEndTime.tv_nsec - totalStartTime.tv_nsec);
+    PrintPingStatistic(totalCostTime, ip, statistic);
+    if (g_remoteLinkFlag == LINK_SUCCESS) {
+        *(int32_t*)(remoteShm.addr + WRITE_LOCATION) = (int32_t){LINK_DOWN};
+    }
+    FreeResources(&localShm, &remoteShm, fd, statistic);
     return HLC_OK;
 }
 
@@ -206,6 +244,7 @@ int HlcPong()
         int32_t seqNum = *(int32_t*)(localShm.addr + WRITE_LOCATION);
         if (seqNum == (int32_t)LINK_DOWN) {
             ShmRemoteFree(&remoteShm);  // 解映射
+            *(int32_t*)(localShm.addr + WRITE_LOCATION) = (int32_t)NO_LINK;
             g_remoteLinkFlag = NO_LINK;
             currSeqNum = 0;
             continue;
@@ -218,7 +257,10 @@ int HlcPong()
                 continue;
             }
         }
-        usleep(1);
+    }
+    // 写远端标记位
+    if (g_remoteLinkFlag == LINK_SUCCESS) {
+        *(int32_t*)(remoteShm.addr + WRITE_LOCATION) = (int32_t)LINK_DOWN;
     }
     ShmRemoteFree(&remoteShm);  // 解映射
     ShmLocalFree(&localShm);  // 共享内存释放
