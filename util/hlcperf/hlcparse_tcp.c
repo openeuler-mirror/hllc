@@ -126,23 +126,6 @@ static inline void SpinSleep(uint64_t timeNs, struct timespec *t)
     }; // spin
 }
 
-static RETURN_CODE DataCheck(int fd, uint8_t *sntf, ssize_t sntlen, uint8_t *rcvf, ssize_t rcvlen)
-{
-    if (UNLIKELY(sntf == NULL || rcvf == NULL)) {
-        return HLC_ERR;
-    }
-    for (ssize_t i = 0; i < sntlen && i < rcvlen; i++) {
-        if (sntf[i] != rcvf[i]) {
-            printf("[fd=%d]Data check error.\n", fd);
-            printf("[fd=%d]Error data: send uint8_t=%u, recv uint8_t=%u, idx=%u.\n", fd, sntf[i], rcvf[i], i);
-            printf("[fd=%d]Send buffer len: %d\n", fd, sntlen);
-            printf("[fd=%d]Recv buffer len: %d\n", fd, rcvlen);
-            return HLC_ERR;
-        }
-    }
-    return HLC_OK;
-}
-
 static int CreateTcpSocketAndBind(struct sockaddr_in *addr)
 {
     // assert addr != NULL, 内部使用传参用栈变量，不会为空
@@ -779,7 +762,7 @@ void DoRecv(DataExParam *p)
     }
 }
 
-RETURN_CODE ConstructRttcData(uint8_t **sntf, uint8_t **rcvf, int buflen)
+static RETURN_CODE ConstructRttcData(uint8_t **sntf, uint8_t **rcvf, int buflen)
 {
     if (sntf == NULL || rcvf == NULL) {
         return HLC_ERR;
@@ -834,7 +817,7 @@ void DoRttc(DataExParam *p)
             break;
         }
         LatencyEnd(p->fd, TCP_RTT_LATENCY, startT);
-        if (g_dataCheckSwitch == DATA_CHECK_ON && DataCheck(p->fd, sntf, rcs, rcvf, rcc) != HLC_OK) {
+        if (g_dataCheckSwitch == DATA_CHECK_ON && DataCheckWithFd(p->fd, sntf, rcs, rcvf, rcc) != HLC_OK) {
             isFail = 1;
             break;
         }
