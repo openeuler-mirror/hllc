@@ -34,9 +34,6 @@ extern "C" {
 #define MAX_CLOSE_COUNT 2
 #define SHM_ALLOC_SIZE (4 * 1024 * 1024) // 4MB 最小粒度
 
-#define HB_TIMER_INTERVAL_SEC 1
-#define HB_TIMER_RETRY 3
-
 #define SERVER_SHM_NAME_SUFFIX "S"
 #define CLIENT_SHM_NAME_SUFFIX "C"
 
