@@ -386,29 +386,43 @@ static RETURN_CODE CheckTrxSendParam(UbrTrx *trx, const void *buf)
     return HLC_OK;
 }
 
-int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
+static inline RETURN_CODE CheckTrxSendPreCheck(UbrTrx *trx)
 {
-    RETURN_CODE rc = CheckTrxSendParam(trx, buf);
-    if (UNLIKELY(rc != HLC_OK)) {
+    if (UNLIKELY(((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED)) {
+        HLC_LOG_ERROR("Trx send failed, trx is not connected state.");
         return HLC_ERR;
     }
-    UbrDataStatusQMsg *dataStatusMsg = (UbrDataStatusQMsg *)trx->ubrTx.localDataStatusQ.addr;
-    UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrTx.remoteDataQ.addr;
+
+    return HLC_OK;
+}
+
+int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
+{
+    // 1. 计算并等待空间
+    // 1.1 校验状态
+    if (UNLIKELY(CheckTrxSendPreCheck(trx) != HLC_OK)) {
+        return HLC_ERR;
+    }
+    // 1.2 计算空间
+    UbrDataStatusQMsg *dataStatusMsg = (UbrDataStatusQMsg *)trx->ubrTx.localDataStatusQ.addr; // 状态共享内存地址
+    UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrTx.remoteDataQ.addr; // 数据共享内存地址
     uint32_t cap = trx->ubrTx.capacity;
     uint32_t tail = dataStatusMsg->tail;
     uint32_t remainChunkNum = (trx->ubrTx.writePos > tail) ? (tail + cap - trx->ubrTx.writePos) :
         (tail - trx->ubrTx.writePos);
     uint32_t needMsgChunkNum = CalcUbrMsgChunkCnt(bufLen);
+    // 1.3 重试
     if (remainChunkNum < needMsgChunkNum) {
         return HLC_RETRY;
     }
-
+    // 2. 数据拷贝：从用户buffer拷贝向共享内存
     UbrMsgFormat *msg = &(trx->ubrTx.localMsgSpace); // 使用堆内存，提前申请并预取
     uint32_t totalSendLen = 0;
     uint32_t remainBufLen = bufLen;
     uint8_t isLastPkt = 0;
     while (remainBufLen > 0) {
         isLastPkt = (uint8_t)(remainBufLen <= UBR_MSG_PAYLOAD_LEN);
+        // 2.1 本地组装64字节数据包
 #ifdef UT
         msg->header[UBR_MSG_FLAG_INDEX] = UBR_MSG_CHUNK_NONE;
 #else
@@ -418,11 +432,13 @@ int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
         msg->header[UBR_MSG_CUR_INDEX] = 0;
         // 组装payload, 此处不使用安全函数，地址保证合法，提高性能（会被优化为ldp/sdp指令）
         memcpy(msg->payload.inner, (const uint8_t *)buf + totalSendLen, msg->header[UBR_MSG_LEN_INDEX]);
+        // 2.2 发送数据包
         Copy64Byte((int8_t *)&dataMsg[trx->ubrTx.writePos], (int8_t *)msg);
 #ifdef UT
         asm volatile("dsb sy" ::: "memory");
         dataMsg[trx->ubrTx.writePos].header[UBR_MSG_FLAG_INDEX] = isLastPkt ? UBR_MSG_CHUNK_EOF : UBR_MSG_CHUNK_EXIST;
 #endif
+        // 2.3 更新标志位与发送数据量
         trx->ubrTx.writePos = (trx->ubrTx.writePos + 1) % cap;
         totalSendLen += msg->header[UBR_MSG_LEN_INDEX];
         remainBufLen -= msg->header[UBR_MSG_LEN_INDEX];
@@ -477,20 +493,22 @@ static inline void UpdateDataQTail(UbrTrx *trx)
 
 int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
 {
+    // 1. ubr状态判断
     if (UNLIKELY(CheckTrxRecvPreCheck(trx) != HLC_OK)) {
         return HLC_ERR;
     }
 
     int32_t totalCopied = 0;
-    int32_t remainingLen = (int)bufLen;
+    int32_t remainingLen = (int32_t)bufLen;
     bool notEofEncountered = true;
 
     UbrRx* ubrRx = &trx->ubrRx;
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)ubrRx->localDataQ.addr;
     bool needUpdateEpollEofPos = ubrRx->readPos == ubrRx->epEofPos;
 
-    // 主循环：持续读取直到缓冲区满或遇到EOF
+    // 2.主循环：持续读取直到缓冲区满或遇到EOF
     while (notEofEncountered && remainingLen > 0) {
+        // 2.1 状态判断
         if (UNLIKELY(CheckTrxRecvPreCheck(trx) != HLC_OK)) {
             return HLC_ERR;
         }
@@ -502,24 +520,20 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
         if (flag == UBR_MSG_CHUNK_EOF) {
             notEofEncountered = false;
         }
+        // 2.2 数据拷贝，接收数据包
         uint8_t chunkMsgLen = currentChunk->header[UBR_MSG_LEN_INDEX];
         uint8_t curIndex = currentChunk->header[UBR_MSG_CUR_INDEX];
         uint8_t availableData = chunkMsgLen - curIndex;
 
         // 计算本次可拷贝的数据量
         int32_t copyLen = (remainingLen < availableData) ? remainingLen : availableData;
-        int ret = memcpy_s(dest + totalCopied, (size_t)remainingLen,
-                           dataMsg[ubrRx->readPos].payload.inner + curIndex, (size_t)copyLen);
-        if (UNLIKELY(ret != EOK)) {
-            HLC_LOG_ERROR("Trx recv failed, memcpy failed, ret=%d.", ret);
-            return HLC_ERR;
-        }
+        memcpy(dest + totalCopied, dataMsg[ubrRx->readPos].payload.inner + curIndex, (size_t)copyLen);
         // 更新状态
         totalCopied += copyLen;
         remainingLen -= copyLen;
         currentChunk->header[UBR_MSG_CUR_INDEX] += (uint8_t)copyLen;
 
-        // 检查当前块是否已完全读取
+        // 2.3 非对其接收包判断，检查当前块是否已完全读取
         if (LIKELY(currentChunk->header[UBR_MSG_CUR_INDEX] == chunkMsgLen)) {
             // 标记当前块为空
             currentChunk->header[UBR_MSG_FLAG_INDEX] = UBR_MSG_CHUNK_NONE;
