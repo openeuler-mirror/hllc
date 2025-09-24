@@ -222,6 +222,7 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST_EPOLL_EOF_POSITION_MOVE_CORRECT) {
         sock.sock.sock.type = SOCKET_TYPE_TCP_CLIENT;
         sock.sock.sock.status = SOCKET_STATUS_CONNECTED;
         trx.ubrRx.localRxEventQ.addr = (uint8_t *)&ubrEventQMsg;
+        trx.ubrRx.trxState = UBR_STATE_CONNECTED;
         // set flag
         trx.ubrRx.localDataQ.addr = (uint8_t *)&dataMsg;
         for (auto & i : dataMsg) {

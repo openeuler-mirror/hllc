@@ -407,8 +407,8 @@ HLC_INTERCEPT(int, close, (int fd))
         // debug: unsupported fd or socket is clearified.
         return sys_close(fd);
     }
-    Socket *socket = g_socketMgr.table[fd];
-    if (socket->type == SOCKET_TYPE_EPOLL) {
+    Socket *sock = g_socketMgr.table[fd];
+    if (sock->type == SOCKET_TYPE_EPOLL) {
         EpollSocket *epSocket = (EpollSocket*)g_socketMgr.table[fd];
         // 2. 等待所有尝试获取锁的操作退出
         ATOMIC_STORE(epSocket->ep.quit, true);
@@ -423,7 +423,6 @@ HLC_INTERCEPT(int, close, (int fd))
         return HLC_OK;
     }
 
-    Socket *sock = g_socketMgr.table[fd];
     if (sock->type == SOCKET_TYPE_UDP) {
         RETURN_CODE ret = UdpClose((UdpSocket *)sock);
         if (ret != HLC_OK) {

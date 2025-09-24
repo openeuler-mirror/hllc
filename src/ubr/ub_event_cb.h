@@ -7,6 +7,13 @@
 
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 int32_t UbEventCallback(const char *shmName);
 
+#ifdef __cplusplus
+}
+#endif
 #endif // UB_EVENT_CB_H_
