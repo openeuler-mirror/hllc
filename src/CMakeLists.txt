@@ -189,3 +189,10 @@ endif()
  
 string(JOIN ";" HLC_COMPILE_OPTIONS_STRING "${HLC_COMPILE_OPTIONS}")
 set_source_files_properties(${src} PROPERTIES COMPILE_OPTIONS "${HLC_COMPILE_OPTIONS_STRING}")
+
+# 增加asan编译选项
+if (${USE_ASAN})
+    message(STATUS "hlc USE_ASAN")
+    target_compile_options(hlc PRIVATE -g -fsanitize=address -fsanitize=leak -fsanitize=undefined -fno-omit-frame-pointer -fno-common -fsanitize-recover=address)
+    target_link_options(hlc PRIVATE -g -fsanitize=address -fsanitize=leak -fsanitize=undefined -fno-omit-frame-pointer -fno-common -fsanitize-recover=address)
+endif()

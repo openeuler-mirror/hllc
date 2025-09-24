@@ -39,3 +39,10 @@ target_compile_options(hlctool PRIVATE
     -g
     -ggdb
 )
+
+# 增加asan编译选项
+if (${USE_ASAN})
+    message(STATUS "hlctool USE_ASAN")
+    target_compile_options(hlctool PRIVATE -g -fsanitize=address -fsanitize=leak -fsanitize=undefined -fno-omit-frame-pointer -fno-common)
+    target_link_options(hlctool PRIVATE -g -fsanitize=address -fsanitize=leak -fsanitize=undefined -fno-omit-frame-pointer -fno-common)
+endif()
