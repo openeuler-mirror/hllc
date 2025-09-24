@@ -39,6 +39,7 @@ typedef struct {
     DATA_OPERATION operation;
 } DataExParam;
 
+DataCheckSwitch g_dataCheckSwitch = DATA_CHECK_OFF;
 SOCK_MODE g_sockMode = SOCK_MODE_BLOCK;
 MUXER_MODE g_muxerMode = MUXER_NONE;
 int g_muxerTimeout = 0;
@@ -48,6 +49,7 @@ uint8_t g_lstFds[FD_SETSIZE] = {0};
 uint8_t g_commFds[FD_SETSIZE] = {0};
 struct timeval g_selectTimeout = {0};
 
+void ExecuteSwitchDataCheck(int argc, char *argv[]);
 void ExecuteSetSockMode(int argc, char *argv[]);
 void ExecuteConnect(int argc, char *argv[]);
 void ExecuteListen(int argc, char *argv[]);
@@ -61,6 +63,7 @@ void ExecuteRtts(int argc, char *argv[]);
 void ExecuteTimeout(int argc, char *argv[]);
 
 Command g_tcpCommands[] = {
+    {"switchcheck", ExecuteSwitchDataCheck, "switchcheck [on/off]"},
     {"setsockmode", ExecuteSetSockMode, "setsockmode [nonblock/block]"},
     {"connect", ExecuteConnect, "connect [client_ip:client_port] [server_ip:server_port]->connectfd"},
     {"listen", ExecuteListen, "listen [server_ip:server_port]->listenfd"},
@@ -192,6 +195,25 @@ void ExecuteSetSockMode(int argc, char *argv[])
     }
 
     printf("Set socket mode to \"%s\".\n", argv[1]);
+}
+
+void ExecuteSwitchDataCheck(int argc, char *argv[])
+{
+    if (argc != ARGS_NUM_2) {
+        printf("Invalid arg num.\n");
+        return;
+    }
+
+    if (strcmp(argv[1], "on") == 0) {
+        g_dataCheckSwitch = DATA_CHECK_ON;
+    } else if (strcmp(argv[1], "off") == 0) {
+        g_dataCheckSwitch = DATA_CHECK_OFF;
+    } else {
+        printf("Invalid status, \"on\" or \"off\" are needed.\n");
+        return;
+    }
+
+    printf("Data Check switch is \"%s\".\n", argv[1]);
 }
 
 void ExecuteConnect(int argc, char *argv[])
@@ -812,7 +834,7 @@ void DoRttc(DataExParam *p)
             break;
         }
         LatencyEnd(p->fd, TCP_RTT_LATENCY, startT);
-        if (DataCheck(p->fd, sntf, rcs, rcvf, rcc) != HLC_OK) {
+        if (g_dataCheckSwitch == DATA_CHECK_ON && DataCheck(p->fd, sntf, rcs, rcvf, rcc) != HLC_OK) {
             isFail = 1;
             break;
         }

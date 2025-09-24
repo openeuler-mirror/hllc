@@ -38,6 +38,11 @@ typedef enum {
     MUXER_TGR_ET = 1,
 } MUXER_TGR_MODE;
 
+typedef enum {
+    DATA_CHECK_OFF = 0,
+    DATA_CHECK_ON = 1,
+} DataCheckSwitch;
+
 #define MAIN_READ 0
 #define EPOLL_READ 1
 #define SELECT_READ 2
@@ -70,6 +75,7 @@ void UdpCommFdProcess(char *input);
 int CheckSelectParams(int argc, char *argv[]);
 int CheckEpollParams(int argc, char *argv[]);
 
+extern DataCheckSwitch g_dataCheckSwitch;
 extern Command *g_commands;
 extern atomic_int g_readlineType;
 extern MUXER_MODE g_muxerMode;
