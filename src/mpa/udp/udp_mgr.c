@@ -455,7 +455,7 @@ STATIC RETURN_CODE AcceptNewConnection(UdpSocket * const udpSock)
 
     RETURN_CODE ret = TryAccept(udpSock->listener, udpSock, ACCEPT_RETRY, 0);
     if (ret == HLC_RETRY) {
-        HLC_LOG_ERROR("Failed to accept a connection after %d tries.", ACCEPT_RETRY);
+        HLC_LOG_WARN_LIMIT("Failed to accept a connection after %d tries.", ACCEPT_RETRY);
     } else if (ret == HLC_ERR) {
         HLC_LOG_ERROR("Internal error when accept a new connection");
         return HLC_ERR;
@@ -767,7 +767,7 @@ static RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
         break;
     }
     if (retry > ACCEPT_RETRY) {
-        HLC_LOG_ERROR("Failed to accept a connection after %d retries.", retry);
+        HLC_LOG_WARN_LIMIT("Failed to accept a connection after %d retries.", retry);
         return HLC_RETRY;
     }
     return HLC_OK;

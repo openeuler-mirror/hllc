@@ -12,7 +12,6 @@
 #include <limits.h>
 #include <pthread.h>
 #include "securec.h"
-#include "common.h"
 #include "hlc.h"
 #include "hlc_config.h"
 #include "ubr_trx.h"
@@ -889,4 +888,22 @@ int ParseArgument(int argc, char *argv[])
         return HLC_OK;
     }
     return HLC_ERR;
+}
+
+
+RETURN_CODE DataCheckWithFd(int fd, uint8_t *sntf, ssize_t sntlen, uint8_t *rcvf, ssize_t rcvlen)
+{
+    if (UNLIKELY((sntf == NULL) || (rcvf == NULL) || (sntlen < 0) || (rcvlen < 0))) {
+        return HLC_ERR;
+    }
+    for (ssize_t i = 0; i < sntlen && i < rcvlen; i++) {
+        if (sntf[i] != rcvf[i]) { /* 比较发送&接收数据是否一致 */
+            printf("[fd=%d]Data check error.\n", fd);
+            printf("[fd=%d]Error data: send uint8_t=%u, recv uint8_t=%u, idx=%u.\n", fd, sntf[i], rcvf[i], i);
+            printf("[fd=%d]Send buffer len: %d\n", fd, sntlen);
+            printf("[fd=%d]Recv buffer len: %d\n", fd, rcvlen);
+            return HLC_ERR;
+        }
+    }
+    return HLC_OK;
 }

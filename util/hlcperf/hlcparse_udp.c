@@ -32,7 +32,9 @@ typedef enum {
     SENDTO,
     UDP_RECV,
     RECVFROM,
-    DATA_OPERATION_CNT
+    DATA_OPERATION_CNT,
+    NORMAL_RTTC,
+    NORMAL_RTTS,
 } UDP_DATA_OPERATION;
 
 typedef struct {
@@ -59,6 +61,8 @@ void ExecuteUdpRecv(int argc, char *argv[]);
 void ExecuteUdpRecvFrom(int argc, char *argv[]);
 void ExecuteUdpClose(int argc, char *argv[]);
 void ExecuteBind(int argc, char *argv[]);
+void ExecuteUdpNormalRttc(int argc, char *argv[]);
+void ExecuteUdpNormalRtts(int argc, char *argv[]);
 
 static RETURN_CODE IpStr2SockAddr(const char *ipstr, struct sockaddr *addr);
 static inline int SockAddrCmp(const struct sockaddr *addr1, const struct sockaddr *addr2);
@@ -73,6 +77,8 @@ Command g_udpCommands[] = {
     {"recv", ExecuteUdpRecv, "recv [remote_ip:remote_port] [blocksize] [iops] [times]"},
     {"recvfrom", ExecuteUdpRecvFrom, "recvfrom [blocksize] [iops] [times]"},
     {"close", ExecuteUdpClose, "close"},
+    {"rttc", ExecuteUdpNormalRttc, "rttc [remote_ip:remote_port] [blocksize] [iops] [times]"},
+    {"rtts", ExecuteUdpNormalRtts, "rtts [buflen] [iops] [times]"},
     {NULL, NULL, NULL} // 结束标记
 };
 
@@ -616,6 +622,114 @@ void UdpDoRecvFrom(UdpDataExParam *p)
     }
 }
 
+static void UdpDoNormalRttc(const UdpDataExParam *p)
+{
+    // 构造&初始化数据：
+    uint8_t *sntf = (uint8_t*)calloc(1, p->buflen);
+    if (sntf == NULL) {
+        return;
+    }
+    for (int i = 0; i < p->buflen; i++) {
+        sntf[i] = (uint8_t)(i & MAX_BYTE_NUM);
+    }
+
+    uint8_t *rcvf = (uint8_t*)calloc(1, p->buflen);
+    if (rcvf == NULL) {
+        FREE_PTR(sntf);
+        return;
+    }
+
+    struct sockaddr_in serverAddr;
+    ConstructAddr(&serverAddr, p->remoteIp, p->remotePort);
+
+    uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
+    struct timespec t;
+    ssize_t rcc = 0;
+    int isFail = 0;
+    for (uint32_t i = 0; i < p->times; i++) {
+        uint64_t startT = LatencyStart(); // 计时起始
+        ssize_t rcs = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
+            (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
+        if (UNLIKELY(rcs < 0)) {
+            printf("Rttc fd=%d send fail, idx=%u, ret=%d, errno=%d.\n", g_sockfd, i, rcs, errno);
+            isFail = 1;
+            break;
+        }
+
+        do {
+            rcc = recv(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT);
+        } while (rcc == 0);
+        if (UNLIKELY(rcc < 0)) {
+            printf("Rtts fd=%d recv fail, idx=%u, ret=%d, errno=%d.\n", g_sockfd, i, rcc, errno);
+            isFail = 1;
+            break;
+        }
+
+        LatencyEnd(g_sockfd, UDP_RTT_LATENCY, startT); // 结束起始&时延记录
+        if (i + 1 < p->times) {
+            SpinSleep(timeInterval, &t);
+        }
+    }
+
+    FREE_PTR(sntf);
+    FREE_PTR(rcvf);
+    if (isFail) {
+        printf("Rttc failed.\n");
+    } else {
+        printf("Rttc success.\n");
+    }
+}
+
+static void UdpDoNormalRtts(const UdpDataExParam *p)
+{
+    uint8_t *rcvf = (uint8_t*)calloc(1, p->buflen);
+    if (rcvf == NULL) {
+        printf("calloc recv buffer failed.\n");
+        return;
+    }
+
+    if (g_sockStatus < SOCKET_STATUS_BIND) {
+        printf("Please bind the socket first.\n");
+        return;
+    }
+
+    struct sockaddr_in clientAddr = {0};
+    socklen_t len = sizeof(struct sockaddr_in);
+    uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
+    struct timespec t;
+    ssize_t rcc = 0;
+    int isFail = 0;
+    for (uint32_t i = 0; i < p->times; i++) {
+        do {
+            rcc = recvfrom(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT, (struct sockaddr *)&clientAddr, &len);
+        } while (rcc == 0);
+        if (UNLIKELY(rcc < 0)) {
+            printf("Rtts fd=%d recv fail, idx=%u, ret=%d, errno=%d.\n", g_sockfd, i, rcc, errno);
+            isFail = 1;
+            break;
+        }
+
+        ssize_t rcs = sendto(g_sockfd, rcvf, (rcc <= p->buflen ? rcc : p->buflen), MSG_DONTWAIT,
+            (const struct sockaddr *)&clientAddr, sizeof(struct sockaddr_in));
+        if (UNLIKELY(rcs < 0)) {
+            printf("Rtts fd=%d send fail, idx=%u, ret=%d, errno=%d\n", g_sockfd, i, rcs, errno);
+            isFail = 1;
+            break;
+        }
+
+        if (i + 1 < p->times) {
+            SpinSleep(timeInterval, &t);
+        }
+    }
+
+    FREE_PTR(rcvf);
+    if (isFail) {
+        printf("Rtts failed.\n");
+    } else {
+        printf("Rtts success.\n");
+    }
+}
+
 void *UdpExecuteDataExchange(void *args)
 {
     UdpDataExParam *p = (UdpDataExParam*)args;
@@ -631,6 +745,12 @@ void *UdpExecuteDataExchange(void *args)
             break;
         case RECVFROM:
             UdpDoRecvFrom(p);
+            break;
+        case NORMAL_RTTC:
+            UdpDoNormalRttc(p);
+            break;
+        case NORMAL_RTTS:
+            UdpDoNormalRtts(p);
             break;
         default:
             printf("Unsupported operation.\n");
@@ -779,4 +899,24 @@ static inline int SockAddrCmp(const struct sockaddr *addr1, const struct sockadd
     }
 
     return 1;
+}
+
+void ExecuteUdpNormalRttc(int argc, char *argv[])
+{
+    UdpDataExParam arg = {0};
+    if (CheckDataExchangeParam(argc, argv, &arg) != HLC_OK) {
+        return;
+    }
+    arg.operation = NORMAL_RTTC;
+    UdpExecuteDataExchange(&arg);
+}
+
+void ExecuteUdpNormalRtts(int argc, char *argv[])
+{
+    UdpDataExParam arg = {0};
+    if (CheckDataExchangeParam(argc, argv, &arg) != HLC_OK) {
+        return;
+    }
+    arg.operation = NORMAL_RTTS;
+    UdpExecuteDataExchange(&arg);
 }

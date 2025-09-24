@@ -9,6 +9,7 @@
 
 #include <stdint.h>
 #include <stdatomic.h>
+#include "common.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -74,6 +75,7 @@ void TcpCommFdProcess(char *input);
 void UdpCommFdProcess(char *input);
 int CheckSelectParams(int argc, char *argv[]);
 int CheckEpollParams(int argc, char *argv[]);
+RETURN_CODE DataCheckWithFd(int fd, uint8_t *sntf, ssize_t sntlen, uint8_t *rcvf, ssize_t rcvlen);
 
 extern DataCheckSwitch g_dataCheckSwitch;
 extern Command *g_commands;
