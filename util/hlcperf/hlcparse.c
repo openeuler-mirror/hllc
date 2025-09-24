@@ -33,6 +33,7 @@ static uint32_t g_connectInitFd = 120;
 static uint32_t g_acceptInitFd = 140;
 atomic_int g_readlineType;
 
+void ExecuteSwitchDataCheck(int argc, char *argv[]);
 void ExcuteConnect(int argc, char *argv[]);
 void ExcuteListen(int argc, char *argv[]);
 void ExcuteAccept(int argc, char *argv[]);
@@ -52,6 +53,7 @@ Command g_commonCmds[] = {
 };
 
 Command g_ubrCommands[] = {
+    {"switchcheck", ExecuteSwitchDataCheck, "switchcheck [on/off]"},
     {"connect", ExcuteConnect, "connect [client_ip:client_port] [server_ip:server_port]->connectfd"},
     {"listen", ExcuteListen, "listen [server_ip:server_port]->listenfd"},
     {"accept", ExcuteAccept, "accept [listenfd]->acceptfd"},
@@ -442,7 +444,7 @@ void RecvData(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
             failFlag = 1;
             break;
         }
-        if (RecvDataCheck(totalRecvLen, recvBuf, recvLen) != HLC_OK) {
+        if (g_dataCheckSwitch == DATA_CHECK_ON && RecvDataCheck(totalRecvLen, recvBuf, recvLen) != HLC_OK) {
             failFlag = 1;
             break;
         }
@@ -537,7 +539,7 @@ void RttC(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
         LatencyEnd(0, RECV_LATENCY, recvStart);
         LatencyEnd(0, UBR_RTT_LATENCY, sendStart);
 
-        if (DataCheck(sendBuf, buflen, recvBuf, recvLen) != HLC_OK) {
+        if (g_dataCheckSwitch == DATA_CHECK_ON && DataCheck(sendBuf, buflen, recvBuf, recvLen) != HLC_OK) {
             failFlag = 1;
             break;
         }
