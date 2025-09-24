@@ -52,13 +52,12 @@ RETURN_CODE UbrListenerDestroy(UbrListener *listener)
         HLC_LOG_ERROR("The listener is null.");
         return HLC_ERR;
     }
-    RETURN_CODE rc = HLC_OK;
-    if (UNLIKELY((rc = ShmLocalFree(&listener->listenerShm)) != HLC_OK)) {
+    RETURN_CODE rc = ShmLocalFree(&listener->listenerShm);
+    if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Free listener shared memory failed, ret=%d.", rc);
-        return rc;
     }
     ReleaseUbrListenerFromMgr(listener);
-    return HLC_OK;
+    return rc;
 }
 
 static RETURN_CODE CheckListenerAcceptParam(UbrListener *listener, UbrListenerData **listenerData)
@@ -142,11 +141,11 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
     }
     ((UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr)->flag = UBR_STATE_CONNECTED;
     ((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag = UBR_STATE_CONNECTED;
-    rc = UbrAddCloseTimer(trx);
-    rc |= UbrAddHBTimer(trx);
-    if (UNLIKELY(rc != HLC_OK)) {
+    trx->ubrTx.trxState = UBR_STATE_CONNECTED;  //  设置ubrtrx状态为已连接
+    trx->ubrRx.trxState = UBR_STATE_CONNECTED;
+    if (UNLIKELY(UbrAddCloseTimer(trx) != HLC_OK || UbrAddHBTimer(trx) != HLC_OK)) {
         HLC_LOG_ERROR("Ubr add timer failed.");
-        return rc;
+        return HLC_ERR;
     }
     return HLC_OK;
 }

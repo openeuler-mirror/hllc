@@ -26,6 +26,7 @@ RETURN_CODE TcpGetsockopt(TcpSocket *sock, int level, int optname, void *optval,
 RETURN_CODE TcpSocketClose(TcpSocket *tcpSock);
 RETURN_CODE BeforeTcpSocketClose(int fd);
 RETURN_CODE AfterTcpSocketClose(int fd);
+RETURN_CODE TcpListenSocketClose(TcpListenSocket *tcpListenSock);
 
 #ifdef __cplusplus
 }

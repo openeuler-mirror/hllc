@@ -102,6 +102,7 @@ typedef struct TagUbrTx {
     UbrMsgFormat localMsgSpace;
     uint32_t hbRetryCnt;
     uint32_t epLastCap;  // epoll ET模式下指向上一次可写的capacity大小
+    EventQState trxState;    // 异常断链场景下不能访问共享内存（会触发新的故障），使用私有内存作为状态标志
 } UbrTx;
 
 typedef struct TagUbrRx {
@@ -114,6 +115,7 @@ typedef struct TagUbrRx {
     uint32_t dealMsgNum;
     uint32_t dealMsgMaxCnt;
     uint32_t epEofPos;  // epoll ET模式下指向当前未读数据, 最后一个eof位置的后一个位置
+    EventQState trxState;   // 异常断链场景下不能访问共享内存（会触发新的故障），使用私有内存作为状态标志
 } UbrRx;
 
 typedef struct TagUbrTrx {
@@ -138,6 +140,11 @@ typedef struct TagUbrLinkLock {
     int fileLockNum;
     FileLock* fileLock;
 } UbrLinkLock;
+
+typedef enum {
+    UBR_UB_EVENT,
+    UBR_HEARTBEAT,
+}PASSIVE_DISC_TYPE;
 
 extern uint32_t g_sleepTime[UBR_TASK_STEP_NUM];
 /**
@@ -172,6 +179,8 @@ void *UbrTrxCloseCallback(void *args);
 RETURN_CODE UbrAddHBTimer(UbrTrx *trx);
 
 void *UbrTrxHBCallback(void *args);
+
+RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type);
 
 /**
  * @description: 将buf数据写入到tx的remoteDataQ中

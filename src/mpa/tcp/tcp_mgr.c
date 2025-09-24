@@ -455,20 +455,24 @@ RETURN_CODE AfterTcpSocketClose(int fd)
     return HLC_OK;
 }
 
-static RETURN_CODE TcpListenSocketClose(TcpListenSocket *tcpListenSock)
+RETURN_CODE TcpListenSocketClose(TcpListenSocket *tcpListenSock)
 {
+    if (tcpListenSock->sock.sock.status == SOCKET_STATUS_CLOSING ||
+        tcpListenSock->sock.sock.status == SOCKET_STATUS_CLOSED) {
+        HLC_LOG_INFO("Socket already closing or closed (fd=%d, status=%d).",
+            tcpListenSock->sock.sock.fd, tcpListenSock->sock.sock.status);
+        return HLC_OK;
+    }
     tcpListenSock->sock.sock.status = SOCKET_STATUS_CLOSING;
     if (tcpListenSock->listener != NULL) {
         if (UbrListenerDestroy(tcpListenSock->listener) != HLC_OK) {
             HLC_LOG_ERROR("Failed to destroy listener (fd=%d)", tcpListenSock->sock.sock.fd);
             tcpListenSock->sock.sock.status = SOCKET_STATUS_CLOSED;
-            FREE_PTR(tcpListenSock);
             return HLC_ERR;
         }
         tcpListenSock->listener = NULL;
     }
     tcpListenSock->sock.sock.status = SOCKET_STATUS_CLOSED;
-    FREE_PTR(tcpListenSock);
     return HLC_OK;
 }
 
@@ -485,13 +489,11 @@ static RETURN_CODE TcpComSocketClose(TcpComSocket *tcpComSock)
         if (UbrTrxClose(tcpComSock->trx) != HLC_OK) {
             HLC_LOG_ERROR("Failed to close UbrTrx (fd=%d)", tcpComSock->sock.sock.fd);
             tcpComSock->sock.sock.status = SOCKET_STATUS_CLOSED;
-            FREE_PTR(tcpComSock);
             return HLC_ERR;
         }
         tcpComSock->trx = NULL;
     }
     tcpComSock->sock.sock.status = SOCKET_STATUS_CLOSED;
-    FREE_PTR(tcpComSock);
     return HLC_OK;
 }
 
@@ -516,6 +518,7 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
             if (TcpListenSocketClose(tcpListenSock) != HLC_OK) {
                 ret = HLC_ERR;
             }
+            FREE_PTR(tcpListenSock);
             break;
         }
         case SOCKET_TYPE_TCP_SERVER:
@@ -524,6 +527,7 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
             if (TcpComSocketClose(tcpComSock) != HLC_OK) {
                 ret = HLC_ERR;
             }
+            FREE_PTR(tcpComSock);
             break;
         }
         case SOCKET_TYPE_TCP:{

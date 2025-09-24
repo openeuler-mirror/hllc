@@ -1,0 +1,67 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+ */
+
+#include <string.h>
+#include <stdint.h>
+#include <unistd.h>
+#include "common.h"
+#include "thread_lock.h"
+#include "ubr_mgr.h"
+#include "socket_mgr.h"
+#include "tcp_mgr.h"
+#include "ubr_trx.h"
+#include "ub_event_cb.h"
+
+uint64_t g_ubEventCnt = 0;
+
+static RETURN_CODE UbEventClearListenerResource(UbrListener *listener)
+{
+    int fd = (int)listener->listenerShm.fd;
+    HLC_LOG_INFO("Ub event callback, the fd of the faulty link is %d.", fd);
+    TcpSocket *tcpSock = GET_TCP_SOCKET(g_socketMgr.table[fd]);
+    TcpListenSocket *tcpListenSock = GET_TCP_LISTEN_SOCKET(&tcpSock->sock);
+    return TcpListenSocketClose(tcpListenSock);
+}
+
+int32_t UbEventCallback(const char *shmName)
+{
+    if (UNLIKELY(shmName == NULL)) {
+        HLC_LOG_ERROR("Ub event callback failed, shm name is null.");
+        return HLC_ERR;
+    }
+    if (UNLIKELY(g_ubrMgr.trxMgr == NULL)) {
+        HLC_LOG_ERROR("Ub event callback failed, trx mgr is null.");
+        return HLC_ERR;
+    }
+    if (UNLIKELY(g_ubrMgr.listenerMgr == NULL)) {
+        HLC_LOG_ERROR("Ub event callback failed, listener mgr is null.");
+        return HLC_ERR;
+    }
+    HLC_LOG_INFO("Ub event callback is processing. shm name is \"%s\".", shmName);
+
+    for (uint32_t i = 0; i < g_ubrMgr.trxCap; ++i) {
+        if (g_ubrMgr.trxMgrUnitStatus[i] == UBR_MGR_UNIT_FREE) {
+            continue;
+        }
+
+        if (strcmp(g_ubrMgr.trxMgr[i].localShm.name, shmName) == 0 ||   // 故障链路为该trx的本端shm
+            strcmp(g_ubrMgr.trxMgr[i].remoteShm.name, shmName) == 0) {  // 故障链路为该trx的对端shm
+            ++g_ubEventCnt;
+            int fd = (int)g_ubrMgr.trxMgr[i].localShm.fd;
+            HLC_LOG_INFO("Ub event callback, the fd of the faulty link is %d.", fd);
+            return UbrPassiveClearTrx(&g_ubrMgr.trxMgr[i], fd, UBR_UB_EVENT);
+        }
+    }
+    for (uint32_t i = 0; i < g_ubrMgr.listenerCap; ++i) {
+        if (g_ubrMgr.listenerMgrUnitStatus[i] == UBR_MGR_UNIT_FREE) {
+            continue;
+        }
+
+        if (strcmp(g_ubrMgr.listenerMgr[i].listenerShm.name, shmName) == 0) {
+            ++g_ubEventCnt;
+            return UbEventClearListenerResource(&g_ubrMgr.listenerMgr[i]);
+        }
+    }
+    return HLC_ERR;
+}
