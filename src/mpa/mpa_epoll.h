@@ -8,6 +8,7 @@
 #include <sys/epoll.h>
 #include <stdint.h>
 #include <pthread.h>
+#include <stdbool.h>
 #include "common.h"
 #include "socket_def.h"
 
@@ -30,6 +31,7 @@ typedef struct {
     EpListNode *head;   // 头哨兵节点 (不存储数据)
     EpListNode *tail;   // 尾哨兵节点 (不存储数据)
     pthread_spinlock_t spinLock;    // 业务互斥量
+    uint32_t length;
 } EpList;
 
 typedef struct {
