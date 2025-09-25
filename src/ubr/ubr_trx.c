@@ -566,11 +566,11 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
             break;
         }
     }
-    if (trx->ubrRx.readPos == trx->ubrRx.epEofPos) {
-        trx->ubrRx.epEofPos = readPosEnd;
-    }
     if (!eof) {
         return HLC_RETRY;
+    }
+    if (trx->ubrRx.readPos == trx->ubrRx.epEofPos) {
+        trx->ubrRx.epEofPos = readPosEnd;
     }
 
     uint32_t totalRecvLen = 0;
@@ -1181,11 +1181,11 @@ ssize_t Readv(UbrTrx* trx, const struct iovec* iov, int iovcnt, int sflag)
             break;
         }
     }
-    if (trx->ubrRx.readPos == trx->ubrRx.epEofPos) {
-        trx->ubrRx.epEofPos = readPosEnd;
-    }
     if (!eof) {
         return HLC_RETRY;
+    }
+    if (trx->ubrRx.readPos == trx->ubrRx.epEofPos) {
+        trx->ubrRx.epEofPos = readPosEnd;
     }
     return HandleReadv(trx, iov, iovcnt, readPosEnd);
 }

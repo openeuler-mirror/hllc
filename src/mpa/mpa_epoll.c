@@ -90,6 +90,21 @@ int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
     return HLC_OK;
 }
 
+static RETURN_CODE AddEventIntoRdList(EpList *rdllist, EpItem epItem, uint32_t epEvent)
+{
+    if (IsExistInEpollList(rdllist, epItem.fd) == HLC_OK) {
+        EpollListModify(rdllist, epItem.fd, epEvent);
+        return HLC_OK;
+    }
+    EpItem retEpItem = {.fd = epItem.fd, .event.events = epEvent, .event.data = epItem.event.data};
+    RETURN_CODE rc = EpollListInsert(rdllist, retEpItem);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Failed to insert event into rdllist. fd=%d.", epItem.fd);
+        return rc;
+    }
+    return HLC_OK;
+}
+
 static int TcpListenEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
     if (socket->status != SOCKET_STATUS_LISTENED) {
@@ -100,16 +115,11 @@ static int TcpListenEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *soc
     if (IsUbrListenerNeedProcess(tcpListen->listener, epItem.event.events) != HLC_OK) {
         return HLC_ERR;
     }
-    if (IsExistInEpollList(eventPoll->rdllist, epItem.fd) == HLC_OK) {
-        EpollListModify(eventPoll->rdllist, epItem.fd, EPOLLIN);
-        return HLC_OK;
-    }
-    RETURN_CODE rc = EpollListInsert(eventPoll->rdllist, epItem);
+    RETURN_CODE rc = AddEventIntoRdList(eventPoll->rdllist, epItem, EPOLLIN);
     if (UNLIKELY(rc != HLC_OK)) {
-        HLC_LOG_ERROR("Failed to insert event into rdllist. fd=%d.", epItem.fd);
-        return rc;
+        HLC_LOG_ERROR("Add epoll event into rdllist failed. fd=%d.", epItem.fd);
     }
-    return HLC_OK;
+    return rc;
 }
 
 static int TcpCommEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
@@ -122,16 +132,11 @@ static int TcpCommEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socke
     if (IsUbrTrxReadable(tcpComm->trx, epItem.event.events) != HLC_OK) {
         return HLC_ERR;
     }
-    if (IsExistInEpollList(eventPoll->rdllist, epItem.fd) == HLC_OK) {
-        EpollListModify(eventPoll->rdllist, epItem.fd, EPOLLIN);
-        return HLC_OK;
-    }
-    RETURN_CODE rc = EpollListInsert(eventPoll->rdllist, epItem);
+    RETURN_CODE rc = AddEventIntoRdList(eventPoll->rdllist, epItem, EPOLLIN);
     if (UNLIKELY(rc != HLC_OK)) {
-        HLC_LOG_ERROR("Failed to insert event into rdllist. fd=%d.", epItem.fd);
-        return rc;
+        HLC_LOG_ERROR("Add epoll event into rdllist failed. fd=%d.", epItem.fd);
     }
-    return HLC_OK;
+    return rc;
 }
 
 static int UdpEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
@@ -144,16 +149,11 @@ static int UdpEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
     if (UdpSocketInEventReady(udpSocket, epItem.event.events) != HLC_OK) {
         return HLC_ERR;
     }
-    if (IsExistInEpollList(eventPoll->rdllist, epItem.fd) == HLC_OK) {
-        EpollListModify(eventPoll->rdllist, epItem.fd, EPOLLIN);
-        return HLC_OK;
-    }
-    RETURN_CODE rc = EpollListInsert(eventPoll->rdllist, epItem);
+    RETURN_CODE rc = AddEventIntoRdList(eventPoll->rdllist, epItem, EPOLLIN);
     if (UNLIKELY(rc != HLC_OK)) {
-        HLC_LOG_ERROR("Failed to insert event into rdllist. fd=%d.", epItem.fd);
-        return rc;
+        HLC_LOG_ERROR("Add epoll event into rdllist failed. fd=%d.", epItem.fd);
     }
-    return HLC_OK;
+    return rc;
 }
 
 STATIC int EpInEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
@@ -184,16 +184,11 @@ static int TcpCommEpOutProcess(EventPoll *eventPoll, EpItem epItem, Socket *sock
     if (IsUbrTrxWriteable(tcpComm->trx, epItem.event.events) != HLC_OK) {
         return HLC_ERR;
     }
-    if (IsExistInEpollList(eventPoll->rdllist, epItem.fd) == HLC_OK) {
-        EpollListModify(eventPoll->rdllist, epItem.fd, EPOLLOUT);
-        return HLC_OK;
-    }
-    RETURN_CODE rc = EpollListInsert(eventPoll->rdllist, epItem);
+    RETURN_CODE rc = AddEventIntoRdList(eventPoll->rdllist, epItem, EPOLLOUT);
     if (UNLIKELY(rc != HLC_OK)) {
-        HLC_LOG_ERROR("Failed to insert event into rdllist. fd=%d.", epItem.fd);
-        return rc;
+        HLC_LOG_ERROR("Add epoll event into rdllist failed. fd=%d.", epItem.fd);
     }
-    return HLC_OK;
+    return rc;
 }
 
 STATIC int EpOutEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
@@ -209,7 +204,7 @@ STATIC int EpOutEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket
     return HLC_ERR;
 }
 
-static void HlcEpollProcess(EventPoll *eventPoll, int *rdCnt)
+static void HlcEpollProcess(EventPoll *eventPoll)
 {
     SPIN_LOCK_GUARD(eventPoll->waitList->spinLock);
     EpListNode *curNode = eventPoll->waitList->head->next;
@@ -224,14 +219,10 @@ static void HlcEpollProcess(EventPoll *eventPoll, int *rdCnt)
             continue;
         }
         if (curNode->epItem.event.events & EPOLLIN) {
-            if (EpInEventProcess(eventPoll, curNode->epItem, socket) == HLC_OK) {
-                ++(*rdCnt);
-            }
+            EpInEventProcess(eventPoll, curNode->epItem, socket);
         }
         if (curNode->epItem.event.events & EPOLLOUT) {
-            if (EpOutEventProcess(eventPoll, curNode->epItem, socket) == HLC_OK) {
-                ++(*rdCnt);
-            }
+            EpOutEventProcess(eventPoll, curNode->epItem, socket);
         }
         if (curNode->epItem.event.events & EPOLLHUP) {
             HLC_LOG_WARN_LIMIT("EPOLLHUP is not supported, fd=%d", fd);
@@ -242,10 +233,11 @@ static void HlcEpollProcess(EventPoll *eventPoll, int *rdCnt)
 
 STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt)
 {
-    HlcEpollProcess(eventPoll, rdCnt);
-    *rdCnt = *rdCnt > maxevents ? maxevents : *rdCnt;
+    HlcEpollProcess(eventPoll);
+    uint32_t readyNum = eventPoll->rdllist->length;
+    readyNum = readyNum > (uint32_t)maxevents ? (uint32_t)maxevents : readyNum;
     EpListNode *curNode = eventPoll->rdllist->head->next;
-    for (int i = 0; i < *rdCnt && curNode != eventPoll->rdllist->tail; ++i) {
+    for (uint32_t i = 0; i < readyNum && curNode != eventPoll->rdllist->tail; ++i, ++(*rdCnt)) {
         // 从就绪队列中copy到用户的events中去
         events[i] = curNode->epItem.event;
         EpListNode *delNode = curNode;
@@ -321,6 +313,7 @@ EpList *EpollListInit(void)
     epList->head->next = epList->tail;
     epList->tail->prev = epList->head;
     epList->tail->next = NULL;
+    epList->length = 0;
     return epList;
 }
 
@@ -360,6 +353,7 @@ RETURN_CODE EpollListInsert(EpList *epList, EpItem epItem)
     newNode->next = epList->tail;
     epList->tail->prev->next = newNode;
     epList->tail->prev = newNode;
+    epList->length++;
     return HLC_OK;
 }
 
@@ -379,6 +373,7 @@ RETURN_CODE EpollListRemove(EpList *epList, int fd)
         curNode->prev->next = curNode->next;
         curNode->next->prev = curNode->prev;
         FREE_PTR(curNode);
+        epList->length--;
         return HLC_OK;
     }
     errno = ENOENT;
