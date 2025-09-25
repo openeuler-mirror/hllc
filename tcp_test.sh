@@ -1,23 +1,59 @@
 #!/bin/bash
-
-# 设置错误处理
 set -e
 
 # 定义变量
-LIB_PATH="./build/my_pkg_root/lib"
-SERVER_CORE=0
-CLIENT_CORE=4
-SERVER_APP_CMD="taskset -c ${SERVER_CORE} ./build/my_pkg_root/bin/hlcperf tcp"
-CLIENT_APP_CMD="taskset -c ${CLIENT_CORE} ./build/my_pkg_root/bin/hlcperf tcp"
+PMU="./output/driver/pmu_driver.ko"
+RPM1="./output/release/hlc-1.0.0-1.aarch64.rpm"
+RPM2="./output/release/hlcperf-1.0.0-1.aarch64.rpm"
+LIB_PATH="/opt/hlc/lib"
+SERVER_CORE=4
+CLIENT_CORE=5
+BUILD_SH="./build.sh"
+SERVER_APP_CMD="taskset -c ${SERVER_CORE} /opt/hlc/bin/hlc /opt/hlc/bin/hlcperf tcp"
+CLIENT_APP_CMD="taskset -c ${CLIENT_CORE} /opt/hlc/bin/hlc /opt/hlc/bin/hlcperf tcp"
 TCP_SERVER="127.0.0.1:50010"
 TCP_CLIENT="127.0.0.1:50015"
 BLOCK_SIZE=240
 IOPS=0
 TIMES=10000
 BLOCK_MODE="block"
-OUTPUT_DIR="./hlc/run"
-CONFIG_FILE="./conf/hlc_config.json"
+OUTPUT_DIR="/opt/hlc/run"
+CONFIG_FILE="/opt/hlc/conf/hlc_config.json"
 RTT_OUTPUT_FILE="./tcp_rtt_info.txt"
+
+sh "$BUILD_SH" release rpm
+
+# 移除 PMU 驱动（如果已加载）
+echo "Removing PMU driver if loaded..."
+if lsmod | grep -q "pmu_driver"; then
+    rmmod "$PMU" 2>/dev/null
+    if [ $? -ne 0 ]; then
+        echo "Warning: Failed to remove PMU driver, but continuing..."
+    else
+        echo "PMU driver removed successfully"
+    fi
+else
+    echo "PMU driver not currently loaded"
+fi
+
+# 插入 PMU 驱动
+echo "Inserting PMU driver..."
+insmod "$PMU"
+if [ $? -eq 0 ]; then
+    echo "PMU driver inserted successfully"
+else
+    echo "Error: Failed to insert PMU driver"
+    exit 1
+fi
+
+# 安装 RPM 包
+echo "Installing RPM packages..."
+rpm -ivh "$RPM1" --force
+rpm -ivh "$RPM2" --force
+
+# 测试前清理共享内存
+echo "Cleaning shared memory before test..."
+rm -rf /dev/shm/*
 
 # 修改配置文件，将 stat_printf_switch 改为 1
 echo "Modifying configuration file..."
@@ -51,16 +87,20 @@ CLIENT_PID_FILE=$(mktemp)
 # 清理函数
 cleanup() {
     echo "Cleaning up..."
-    
+
+    # 测试后清理共享内存
+    echo "Cleaning shared memory after test..."
+    rm -rf /dev/shm/*
+
     # 恢复配置文件，将 stat_printf_switch 改回 0
     if [ -f "${CONFIG_FILE}.bak" ]; then
         cp "${CONFIG_FILE}.bak" "$CONFIG_FILE"
         echo "Configuration file restored: stat_printf_switch set to 0"
         rm -f "${CONFIG_FILE}.bak"
     fi
-    
+
     rm -f "$SERVER_OUTPUT" "$CLIENT_OUTPUT" "$SERVER_PID_FILE" "$CLIENT_PID_FILE"
-    pkill -f "./build/my_pkg_root/bin/hlcperf" 2>/dev/null || true
+    pkill -f "/opt/hlc/bin/hlcperf" 2>/dev/null || true
 }
 trap cleanup EXIT
 
@@ -145,7 +185,16 @@ expect {
         exec echo \$client_pid > $CLIENT_PID_FILE
         send_user "Client PID: \$client_pid\n"
         expect "tcp>"
-        
+
+        # 添加 switchcheck off 指令
+        send "switchcheck off\r"
+        expect "Data Check switch is \"off\"." {
+            send_user "Data check switch set successfully\n"
+        } timeout {
+            send_user "Timeout waiting for switchcheck response\n"
+            exit 1
+        }
+
         # connect
         send "connect $TCP_CLIENT $TCP_SERVER\r"
         expect -re {fd=([0-9]+)}
@@ -205,11 +254,17 @@ echo "Collecting latency data..."
 if [ -n "$CLIENT_PID" ]; then
     CLIENT_DELAY_FILE="$OUTPUT_DIR/delay_info_$CLIENT_PID.txt"
     if [ -f "$CLIENT_DELAY_FILE" ]; then
-        echo "Tcp latency data:" | tee -a "$RTT_OUTPUT_FILE"
-        cat "$CLIENT_DELAY_FILE" | tee -a "$RTT_OUTPUT_FILE"
+        # 清空输出文件并写入新的内容，同时显示在终端
+        echo "Tcp latency data:" | tee "$RTT_OUTPUT_FILE"
+        
+        # 只提取包含 TCP_RTT_LATENCY 的行，同时追加到文件和显示在终端
+        grep "TCP_RTT_LATENCY" "$CLIENT_DELAY_FILE" | tee -a "$RTT_OUTPUT_FILE"
+        
         echo "" | tee -a "$RTT_OUTPUT_FILE"
+        echo "Filtered TCP latency data has been written to $RTT_OUTPUT_FILE"
     else
-        echo "Warning: Client delay file not found: $CLIENT_DELAY_FILE" | tee -a "$RTT_OUTPUT_FILE"
+        # 清空输出文件并写入警告信息，同时显示在终端
+        echo "Warning: Client delay file not found: $CLIENT_DELAY_FILE" | tee "$RTT_OUTPUT_FILE"
     fi
 fi
 
