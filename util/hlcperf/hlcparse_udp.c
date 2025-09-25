@@ -305,15 +305,26 @@ static void StartUdpSelectThread()
     pthread_detach(selectTid);
 }
 
-void ExecuteUdpSetMode(int argc, char *argv[])
+static RETURN_CODE UdpSetModeCheck(int argc, char *argv[])
 {
+    if (g_sockStatus < SOCKET_STATUS_BIND) {
+        printf("Please bind the socket first.\n");
+        return HLC_ERR;
+    }
     if (argc < ARGS_NUM_2) {
         printf("Invalid arg num.\n");
-        return;
+        return HLC_ERR;
     }
-
     if (g_muxerMode != MUXER_NONE) {
         printf("Not support switching muxer mode.\n");
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+void ExecuteUdpSetMode(int argc, char *argv[])
+{
+    if (UdpSetModeCheck(argc, argv) != HLC_OK) {
         return;
     }
 
