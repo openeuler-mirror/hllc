@@ -36,6 +36,7 @@ public:
     static void TearDownTestCase()
     {
         HlcFini();
+        SetShmType(SHM_TYPE_UB);
     }
 };
 
@@ -198,6 +199,36 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_LOCAL_FREE_BY_SHM_UNLINK_FAIL) {
     SetShmType(SHM_TYPE_UB);
 }
 
+TEST_F(ShmTestIpc, SHM_TEST_IPC_MMAP) {
+    SetShmType(SHM_TYPE_IPC);
+    SHM shm;
+    strcpy(shm.name, "test_case_shm_name_mmap");
+    shm.len = SHM_ALLOC_UNIT_SIZE;
+    shm.fd = 0;
+    DeleteIpcShm(shm.name);
+
+    ASSERT_EQ(IpcShmLocalMalloc(&shm), HLC_OK);
+    EXPECT_EQ(ShmLocalMmap(&shm, 0), HLC_OK);
+    EXPECT_NE(shm.addr, nullptr);
+
+    SHM shmr;
+    strcpy(shmr.name, shm.name);
+    shmr.len = SHM_ALLOC_UNIT_SIZE;
+    shmr.fd = 1;
+
+    Stub stub;
+    stub.set(shm_open, shm_open_Stub);
+    EXPECT_EQ(ShmLocalMmap(&shmr, 0), SHM_ERR);
+    stub.reset(shm_open);
+
+    stub.set(mmap, mmap_Stub);
+    EXPECT_EQ(ShmLocalMmap(&shmr, 0), SHM_ERR);
+    stub.reset(mmap);
+
+    DeleteIpcShm(shm.name);
+    SetShmType(SHM_TYPE_UB);
+}
+
 TEST_F(ShmTestIpc, SHM_TEST_IPC_REMOTE_MALLOC) {
     SetShmType(SHM_TYPE_IPC);
     SHM shm;
@@ -257,6 +288,5 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_REMOTE_FREE) {
     EXPECT_EQ(ShmRemoteFree(&shmr), HLC_OK);
 
     DeleteIpcShm(shm.name);
-    SetShmType(SHM_TYPE_UB);
 }
 

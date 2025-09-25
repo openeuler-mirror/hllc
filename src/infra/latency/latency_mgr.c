@@ -134,7 +134,7 @@ RETURN_CODE InitFdStats(int32_t fd)
         return HLC_ERR;
     }
     for (uint32_t j = 0; j < LATENCY_TASK_TYPE_NUM; j++) {
-        uint32_t slotSize = LATENCY_TYPE_ATTR[j].runTimeSlotSize ? LATENCY_TYPE_ATTR[j].runTimeSlotSize : latencyMaxNum;
+        uint32_t slotSize = LATENCY_TYPE_ATTR[j].runtimeSlotSize ? LATENCY_TYPE_ATTR[j].runtimeSlotSize : latencyMaxNum;
 
         g_latencyStats[fd].tasks[j].slots = (LatencyStatSlot *)malloc(slotSize * sizeof(LatencyStatSlot));
         if (g_latencyStats[fd].tasks[j].slots == NULL) {

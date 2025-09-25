@@ -11,6 +11,7 @@
 #include "udp_mgr.h"
 #include "validation_utils.h"
 #include "socket_def.h"
+#include "latency_mgr.h"
 #include "ubs_mem_def.h"
 #include "socket_mgr.h"
 #include "stub.h"
@@ -325,6 +326,7 @@ TEST_F(UdpTest, UDP_MOCK_MULTI_RECV_TEST) {
 }
 
 TEST_F(UdpTest, UDP_MOCK_ADD_MEMERSHIP_RECV_TEST) {
+    InitFdStats(0);
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
 
     struct sockaddr_in sin;

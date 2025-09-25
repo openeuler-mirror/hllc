@@ -18,7 +18,8 @@ static const int PRINT_TYPES[] = {
     SHM_LOCAL_MALLOC_LATENCY,
     SHM_LOCAL_FREE_LATENCY,
     SHM_REMOTE_MALLOC_LATENCY,
-    SHM_REMOTE_FREE_LATENCY
+    SHM_REMOTE_FREE_LATENCY,
+    SHM_MMAP_LATENCY
 };
 
 STATIC RETURN_CODE HlcStatPathCreate(const char* filePath)
@@ -159,7 +160,7 @@ static void FreeFullDataInfo(LatencyTaskStat **taskStat)
         return;
     }
     for (LatencyTaskType type = 0; type < LATENCY_TASK_TYPE_NUM; type++) {
-        if (LATENCY_TYPE_ATTR[type].runTimeSlotSize == 1) {
+        if (LATENCY_TYPE_ATTR[type].runtimeSlotSize == 1) {
             continue;
         }
         LatencyTaskStat *currentStat = *taskStat + type;
@@ -199,7 +200,7 @@ static RETURN_CODE AcquireFullDelayData(LatencyTaskStat **taskStat, uint32_t fd,
     }
 
     for (LatencyTaskType type = 0; type < LATENCY_TASK_TYPE_NUM; type++) {
-        if (LATENCY_TYPE_ATTR[type].runTimeSlotSize == 1) {
+        if (LATENCY_TYPE_ATTR[type].runtimeSlotSize == 1) {
             continue;
         }
         uint32_t size = 0;
@@ -607,7 +608,7 @@ static RETURN_CODE PrintfDataInfo(FILE *file, uint32_t i)
     char dataBuffer[MAX_FILE_PATH_SIZE] = {0};
 
     for (LatencyTaskType type = 0; type < LATENCY_TASK_TYPE_NUM; type++) {
-        if (LATENCY_TYPE_ATTR[type].runTimeSlotSize == 1) {
+        if (LATENCY_TYPE_ATTR[type].runtimeSlotSize == 1) {
             continue;
         }
 
@@ -648,7 +649,7 @@ static RETURN_CODE PrintfFullDataInfoALLType(FILE *file, const uint32_t isFileEx
 {
     char buffer[MAX_FILE_PATH_SIZE] = {0};
     for (LatencyTaskType type = 0; type < LATENCY_TASK_TYPE_NUM; type++) {
-        if (LATENCY_TYPE_ATTR[type].runTimeSlotSize == 1) {
+        if (LATENCY_TYPE_ATTR[type].runtimeSlotSize == 1) {
             continue;
         }
 

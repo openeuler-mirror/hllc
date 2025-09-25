@@ -73,6 +73,7 @@ RETURN_CODE ShmRemoteMalloc(SHM *shm);
  */
 RETURN_CODE ShmRemoteFree(SHM *shm);
 
+RETURN_CODE ShmLocalMmap(SHM *shm, int prot);
 #ifdef __cplusplus
 }
 #endif

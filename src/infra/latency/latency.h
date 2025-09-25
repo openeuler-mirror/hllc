@@ -27,6 +27,7 @@ typedef enum {
     SHM_REMOTE_FREE_LATENCY,
     PING_RTT_LATENCY,
     PING_TOTAL_RTT_LATENCY,
+    SHM_MMAP_LATENCY,
 
     CUSTOMIZE_1,
     LATENCY_TASK_TYPE_NUM
@@ -34,7 +35,7 @@ typedef enum {
 
 typedef struct {
     char name[MAX_TYPE_NAME_LENGTH];
-    uint32_t runTimeSlotSize;               // 0代表运行时大小由配置文件决定， 其他则指明大小
+    uint32_t runtimeSlotSize;               // 0代表运行时大小由配置文件决定， 其他则指明大小
     uint32_t variableSize;                       // 0代表运行时不能扩表，1则表示能调用接口扩大
 } LatencyTaskTypeAttr;
 
@@ -54,6 +55,7 @@ static const LatencyTaskTypeAttr LATENCY_TYPE_ATTR[] = {
     {"SHM_REMOTE_FREE_LATENCY", 1, 0},
     {"PING_RTT_LATENCY", 1, 0},
     {"PING_TOTAL_RTT_LATENCY", 1, 0},
+    {"SHM_MMAP_LATENCY", 1, 0},
 
     {"CUSTOMIZE_1", 0, 1},
 };

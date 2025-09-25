@@ -6,6 +6,7 @@
 
 #ifndef UDP_TEST_H_
 #define UDP_TEST_H_
+#include "latency.h"
 #include "hlc.h"
 
 class UdpTest : public ::testing::Test{

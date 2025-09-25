@@ -13,11 +13,15 @@
 #include "securec.h"
 #include "hlc_config.h"
 #include "common.h"
+#include "shm_def.h"
+#include "shm_mgr.h"
 #include "ubr_trx.h"
 #include "ubr_listener.h"
 #include "validation_utils.h"
 #include "udp_utils.h"
 #include "udp_mgr.h"
+
+MulticastStatusTable *g_statusTable = NULL;
 
 RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag)
 {
@@ -47,10 +51,17 @@ RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag)
     sock->connectedAddrSet = 0;
     sock->multicastListener = NULL;
     *out = &(sock->sock);
+
     RETURN_CODE ret = InitMulticastTrxTable(sock);
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("Failed to init multicast table.");
-        return HLC_ERR;
+        return ret;
+    }
+
+    ret = CreateMulticastStatusTable();
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Failed to create multicast status table. ret=%d", ret);
+        return ret;
     }
     return HLC_OK;
 }
@@ -180,6 +191,9 @@ RETURN_CODE UdpSetSockOpt(UdpSocket * const udpSocket, int level, int optionName
 
 RETURN_CODE UdpClose(UdpSocket *const udpSocket)
 {
+    DestroyMulticastTrxTable(udpSocket);
+    DestroyMulticastStatusTable();
+
     if (udpSocket->sock.status >= SOCKET_STATUS_CLOSING) {
         HLC_LOG_WARN("The Socket is already closing or closed.");
         return HLC_OK;
@@ -212,7 +226,6 @@ RETURN_CODE UdpClose(UdpSocket *const udpSocket)
     udpSocket->listSize = 0;
     udpSocket->connectedAddrSet = 0;
     udpSocket->sock.status = SOCKET_STATUS_CLOSED;
-    DestroyMulticastTrxTable(udpSocket);
     return HLC_OK;
 }
 
@@ -618,10 +631,11 @@ static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
     UbrTrx *ubrTrx = NULL;
     int successFlag = 0;
     for (uint32_t node = 0; node < MAX_NODE_NUM; node++) {
-        if (sock->connectStatus[node] == 1) {
-            HLC_LOG_INFO_LIMIT("The node %d is connected.", node);
+        RETURN_CODE retCode = CheckJoinedStatus(node, remoteRealPort);
+        if (retCode != HLC_OK) {
             continue;
         }
+
         char remoteName[SHM_MAX_NAME_LEN];
         int ret = sprintf_s(remoteName, SHM_MAX_NAME_LEN, "%s_%u", remoteIp, node);
         if (ret <= 0) {
@@ -637,7 +651,7 @@ static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
         }
 
         int retry = 0;
-        RETURN_CODE retCode = HLC_ERR;
+        retCode = HLC_ERR;
         do {
             retCode = UbrTrxConnect(remoteName, localName, (uint32_t)sock->sock.fd, &ubrTrx);
             if (retCode == HLC_ERR) {
@@ -655,7 +669,9 @@ static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
             continue;
         }
 
-        sock->connectStatus[node] = 1;
+        uint32_t offset = MAX_NODE_NUM * (remoteRealPort - g_hlcConfig->hlcMinPort) *
+            MULTICAST_TABLE_SLOT_SIZE_IN_BYTE + node;
+        *(g_statusTable->statusTableAddr + offset) = CONNECTED;
         successFlag = 1;
     }
 
@@ -722,6 +738,16 @@ static RETURN_CODE JoinMulticastGroup(UdpSocket * const sock, const struct ip_mr
     }
 
     sock->multicastListener = listener;
+
+    for (uint32_t node = 0; node < MAX_NODE_NUM; node++) {
+        if (node == g_hlcConfig->nodeLocation) {
+            continue;
+        }
+        RETURN_CODE retCode = MulticastNotifyNode (node, ntohs(addrIn.sin_port));
+        if (retCode != HLC_OK) {
+            continue;
+        }
+    }
 
     return HLC_OK;
 }
@@ -838,4 +864,115 @@ RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent)
         curNode = curNode->next;
     } while (curNode != headNode);
     return HLC_ERR;
+}
+
+RETURN_CODE CreateMulticastStatusTable(void)
+{
+    if (g_statusTable != NULL) {
+        HLC_LOG_INFO("The multicast status table should only be inited once.");
+        return HLC_OK;
+    }
+
+    g_statusTable = (MulticastStatusTable *)calloc(1, sizeof(MulticastStatusTable));
+    if (g_statusTable == NULL) {
+        HLC_LOG_ERROR("Failed to alloc status table's local mem. errno=%d", errno);
+        return HLC_ERR;
+    }
+
+    uint64_t requiredMemory = (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort) * MAX_NODE_NUM * sizeof(uint32_t);
+    if (requiredMemory > MULTICAST_STATUS_TABLE_MAX_SIZE_BYTE) {
+        HLC_LOG_ERROR("Required memory size is greater than max size");
+        FREE_PTR(g_statusTable);
+        return HLC_ERR;
+    }
+
+    SHM shm = {NULL, MULTICAST_STATUS_TABLE_MAX_SIZE_BYTE, 0, "", 0};
+    int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%d", g_hlcConfig->multicastIp, g_hlcConfig->nodeLocation);
+    if (ret < 0) {
+        HLC_LOG_ERROR("Failed to construct status table's shm name. ret = %d", ret);
+        FREE_PTR(g_statusTable);
+        return HLC_ERR;
+    }
+
+    RETURN_CODE retCode = ShmLocalCalloc(&shm);
+    if (retCode == SHM_ERR_EXIST) {
+        HLC_LOG_WARN_LIMIT("The memory status table is already exists.");
+        retCode = ShmLocalMmap(&shm, PROT_READ | PROT_WRITE);
+        if (retCode != HLC_OK) {
+            HLC_LOG_ERROR("Failed to mmap local shm");
+            return retCode;
+        }
+    }
+
+    if (retCode != HLC_OK) {
+        HLC_LOG_ERROR("Failed to calloc local shm. ret=%d", retCode);
+        FREE_PTR(g_statusTable);
+        return HLC_ERR;
+    }
+
+    g_statusTable->statusTableAddr = shm.addr;
+    g_statusTable->len = shm.len;
+
+    return HLC_OK;
+}
+
+void DestroyMulticastStatusTable(void)
+{
+    if (g_statusTable == NULL) {
+        HLC_LOG_WARN("The multicast status table is not inited yet");
+        return;
+    }
+
+    SHM shm = {g_statusTable->statusTableAddr, g_statusTable->len, 0, "", 0};
+    int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%d", g_hlcConfig->multicastIp, g_hlcConfig->nodeLocation);
+    if (ret < 0) {
+        HLC_LOG_ERROR("Failed to construct status table's shm name. ret = %d", ret);
+        return;
+    }
+
+    RETURN_CODE retCode = ShmLocalFree(&shm);
+    if (retCode != HLC_OK) {
+        HLC_LOG_ERROR("Failed to free local shm. ret=%", retCode);
+    }
+
+    FREE_PTR(g_statusTable);
+}
+
+static RETURN_CODE MulticastNotifyNode(uint32_t nodeNum, uint32_t port)
+{
+    SHM shm = {NULL, MULTICAST_STATUS_TABLE_MAX_SIZE_BYTE, 0, "", 0};
+    int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%d", g_hlcConfig->multicastIp, nodeNum);
+    if (ret < 0) {
+        HLC_LOG_ERROR("Failed to construct the remote status table's shm name. ret = %d", ret);
+        return HLC_ERR;
+    }
+
+    RETURN_CODE retCode = ShmRemoteMalloc(&shm);
+    if (retCode != HLC_OK) {
+        HLC_LOG_ERROR("Failed to map remote status table. ret=%d", ret);
+        return HLC_ERR;
+    }
+
+    uint8_t *mem = shm.addr;
+    uint64_t offset = (port - g_hlcConfig->hlcMinPort) * MAX_NODE_NUM * MULTICAST_TABLE_SLOT_SIZE_IN_BYTE +
+        g_hlcConfig->nodeLocation;
+    *(mem + offset) = (uint8_t)JOINED;
+
+    retCode = ShmRemoteFree(&shm);
+    if (retCode != HLC_OK) {
+        HLC_LOG_ERROR("Failed to free remote status table. ret = %d.", retCode);
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
+
+static RETURN_CODE CheckJoinedStatus(uint32_t nodeNum, uint32_t port)
+{
+    if (nodeNum == g_hlcConfig->nodeLocation) {
+        return MPA_UDP_STATUS_NOT_JOINED;
+    }
+    uint8_t *mem = g_statusTable->statusTableAddr;
+    uint32_t offset = (port - g_hlcConfig->hlcMinPort) * MAX_NODE_NUM * MULTICAST_TABLE_SLOT_SIZE_IN_BYTE + nodeNum;
+    return *(mem + offset) == JOINED ? HLC_OK : MPA_UDP_STATUS_NOT_JOINED;
 }

@@ -49,7 +49,7 @@ typedef atomic_bool AtomicBool;
     atomic_compare_exchange_strong(&(var), &(expected), (desired))
 #endif
 
-#define MAX_NODE_NUM 16
+#define MAX_NODE_NUM 8
 #define IPV4_FIRST_BYTE_OFFSET 24
 #define COPY_ASSIGNED_DATA_BYTES 64
 static inline int Copy64Byte(int8_t *dst, int8_t *src)
@@ -114,6 +114,7 @@ typedef enum {
     // MPA模块
     MPA_UDP_ERR = -200,
     MPA_UDP_NO_TRX = -201,
+    MPA_UDP_STATUS_NOT_JOINED = -202,
 } RETURN_CODE;
 
 #endif  // COMMON_H_
