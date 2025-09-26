@@ -4,6 +4,7 @@
 #-----------------------------------------------------------------------------------
 set -e
 
+ut=no
 type=release
 pmu=disable
 ls64=no
@@ -19,6 +20,8 @@ do
         rack_type="new"
     elif [ "${arg^^}" == "LS64" ] ; then
         ls64="yes"
+    elif [ "${arg^^}" == "UT" ] ; then
+        ut="yes"
     else
         type=${arg}
     fi
@@ -118,6 +121,18 @@ do_build_nolat() {
     fi
 }
 
+do_build_asan() {
+    # build asan version rpm
+    cd ${root_dir}/build
+    cmake .. ${opt} -DCMAKE_BUILD_TYPE=Release -DUSE_ASAN=True
+    make_env
+    make -j $(nproc)
+    cd ../package
+    if [ "${rpm}" == "rpm" ] ; then
+        sh hlc_pack.sh asan
+    fi
+}
+
 do_build() {
     do_pmu_build
     cd build
@@ -142,10 +157,19 @@ do_build() {
         mkdir -p build
         cd build
         do_build_release ${rpm}
+
+        echo "Building Asan Version"
+        cd ${root_dir}
+        rm -rf build
+        mkdir -p build
+        cd build
+        do_build_asan ${rpm}
     elif [ "${type}" == "debug" ] || [ "${type}" == "DEBUG" ] ; then
         do_build_debug
     elif [ "${type}" == "nolat" ] || [ "${type}" == "NOLAT" ] ; then
         do_build_nolat
+    elif [ "${type}" == "asan" ] || [ "${type}" == "ASAN" ] ; then
+        do_build_asan
     else
         do_build_release
     fi
@@ -154,7 +178,12 @@ do_build() {
 do_ut() {
     do_pmu_build
     cd build
-    cmake .. ${opt} -DCMAKE_BUILD_TYPE=Debug -DUT=1
+    if [ "${type}" == "asan" ] || [ "${type}" == "ASAN" ] ; then
+        export ASAN_OPTIONS="halt_on_error=0:detect_leaks=1:log_path=./asan_error_log:detect_odr_violation=0"
+        cmake .. ${opt} -DCMAKE_BUILD_TYPE=Debug -DUT=1 -DUSE_ASAN=True
+    else
+        cmake .. ${opt} -DCMAKE_BUILD_TYPE=Debug -DUT=1
+    fi
     make_env "ut"
     make -j $(nproc)
 
@@ -171,7 +200,7 @@ do_ut() {
     mv test_detail.xml result/
 }
 
-if [ "$type" == "ut" ] ; then
+if [ "$ut" == "yes" ] ; then
     do_ut
 else
     do_build

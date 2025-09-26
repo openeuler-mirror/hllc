@@ -79,3 +79,10 @@ target_link_libraries(hlc_test PRIVATE
     hlc
     -lsecurec
 )
+
+# 增加asan编译选项
+if (${USE_ASAN})
+    message(STATUS "hlc_test USE_ASAN")
+    target_compile_options(hlc_test PUBLIC -g -fsanitize=address -fsanitize=leak -fsanitize=undefined -fno-omit-frame-pointer -fno-common -fsanitize-recover=address)
+    target_link_options(hlc_test PUBLIC -g -fsanitize=address -fsanitize=leak -fsanitize=undefined -fno-omit-frame-pointer -fno-common -fsanitize-recover=address)
+endif()

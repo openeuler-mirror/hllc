@@ -15,6 +15,8 @@ do
         type="debug"
     elif [ "${arg}" == "nolat" ] || [ "${arg}" == "NOLAT" ] ; then
         type="nolat"
+    elif [ "${arg}" == "asan" ] || [ "${arg}" == "ASAN" ] ; then
+        type="asan"
     fi
 done
 hlc_dir=$curd/..
