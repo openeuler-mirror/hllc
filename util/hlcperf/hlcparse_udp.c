@@ -35,6 +35,8 @@ typedef enum {
     DATA_OPERATION_CNT,
     NORMAL_RTTC,
     NORMAL_RTTS,
+    MULTI_RTTC,
+    MULTI_RTTS
 } UDP_DATA_OPERATION;
 
 typedef struct {
@@ -45,6 +47,7 @@ typedef struct {
     int buflen;
     int iops;
     int times;
+    int nodeInGroup;
     UDP_DATA_OPERATION operation;
 } UdpDataExParam;
 
@@ -63,9 +66,12 @@ void ExecuteUdpClose(int argc, char *argv[]);
 void ExecuteBind(int argc, char *argv[]);
 void ExecuteUdpNormalRttc(int argc, char *argv[]);
 void ExecuteUdpNormalRtts(int argc, char *argv[]);
+void ExecuteMultiRttc(int argc, char *argv[]);
+void ExecuteMultiRtts(int argc, char *argv[]);
 
 static RETURN_CODE IpStr2SockAddr(const char *ipstr, struct sockaddr *addr);
 static inline int SockAddrCmp(const struct sockaddr *addr1, const struct sockaddr *addr2);
+static uint8_t *ConstructSendBuf(size_t size);
 
 Command g_udpCommands[] = {
     {"setmode", ExecuteUdpSetMode, "setmode [none/select/epoll] [lt/et] [timeout]"},
@@ -79,6 +85,8 @@ Command g_udpCommands[] = {
     {"close", ExecuteUdpClose, "close"},
     {"rttc", ExecuteUdpNormalRttc, "rttc [remote_ip:remote_port] [blocksize] [iops] [times]"},
     {"rtts", ExecuteUdpNormalRtts, "rtts [buflen] [iops] [times]"},
+    {"mrttc", ExecuteMultiRttc, "mrttc [remote_ip:remote_port] [blocksize] [iops] [times] [nodeInGroup]"},
+    {"mrtts", ExecuteMultiRtts, "mrtts [blocksize] [iops] [times]"},
     {NULL, NULL, NULL} // 结束标记
 };
 
@@ -622,15 +630,25 @@ void UdpDoRecvFrom(UdpDataExParam *p)
     }
 }
 
+static uint8_t *ConstructSendBuf(size_t size)
+{
+    uint8_t *sendBuf = (uint8_t *)calloc(1, size);
+    if (sendBuf == NULL) {
+        return NULL;
+    }
+    for (int i = 0; i < size; i++) {
+        sendBuf[i] = (uint8_t)(i & MAX_BYTE_NUM);
+    }
+
+    return sendBuf;
+}
+
 static void UdpDoNormalRttc(const UdpDataExParam *p)
 {
     // 构造&初始化数据：
-    uint8_t *sntf = (uint8_t*)calloc(1, p->buflen);
+    uint8_t *sntf = ConstructSendBuf(p->buflen);
     if (sntf == NULL) {
         return;
-    }
-    for (int i = 0; i < p->buflen; i++) {
-        sntf[i] = (uint8_t)(i & MAX_BYTE_NUM);
     }
 
     uint8_t *rcvf = (uint8_t*)calloc(1, p->buflen);
@@ -644,8 +662,13 @@ static void UdpDoNormalRttc(const UdpDataExParam *p)
 
     uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
     struct timespec t;
-    ssize_t rcc = 0;
     int isFail = 0;
+    ssize_t rcc = recv(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT); /* 预先创建一个listener */
+    if (rcc < 0) {
+        printf("Failed to create listner\n");
+        return;
+    }
+
     for (uint32_t i = 0; i < p->times; i++) {
         uint64_t startT = LatencyStart(); // 计时起始
         ssize_t rcs = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
@@ -708,7 +731,7 @@ static void UdpDoNormalRtts(const UdpDataExParam *p)
             isFail = 1;
             break;
         }
-
+        /* 此处有概率失败，调用sendto时对端listener还未创建完成 */
         ssize_t rcs = sendto(g_sockfd, rcvf, (rcc <= p->buflen ? rcc : p->buflen), MSG_DONTWAIT,
             (const struct sockaddr *)&clientAddr, sizeof(struct sockaddr_in));
         if (UNLIKELY(rcs < 0)) {
@@ -716,7 +739,7 @@ static void UdpDoNormalRtts(const UdpDataExParam *p)
             isFail = 1;
             break;
         }
-
+        printf("Finish %d round\n", i);
         if (i + 1 < p->times) {
             SpinSleep(timeInterval, &t);
         }
@@ -728,6 +751,68 @@ static void UdpDoNormalRtts(const UdpDataExParam *p)
     } else {
         printf("Rtts success.\n");
     }
+}
+static void inline UdpDoMultRtts(UdpDataExParam *p)
+{
+    UdpDoNormalRtts(p);
+}
+
+static void UdpDoMultRttc(UdpDataExParam *p)
+{
+    // 构造&初始化数据：
+    uint8_t *sntf = ConstructSendBuf(p->buflen);
+    if (sntf == NULL) {
+        return;
+    }
+
+    uint8_t *rcvf = (uint8_t*)calloc(1, p->buflen);
+    if (rcvf == NULL) {
+        FREE_PTR(sntf);
+        return;
+    }
+
+    struct sockaddr_in serverAddr;
+    ConstructAddr(&serverAddr, p->remoteIp, p->remotePort);
+
+    uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
+    struct timespec t;
+    int recvCount = 0;
+    int memberNum = p->nodeInGroup;
+
+    ssize_t rcc = recv(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT); /* 预先创建一个listener */
+    if (rcc < 0) {
+        printf("Failed to create listner\n");
+        goto exit;
+    }
+
+    for (uint32_t i = 0; i < p->times; i++) {
+        uint64_t startT = LatencyStart(); // 计时起始
+        ssize_t rcs = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
+            (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
+        if (UNLIKELY(rcs < 0)) {
+            printf("Rttc fd=%d send fail, idx=%u, ret=%d, errno=%d.\n", g_sockfd, i, rcs, errno);
+            goto exit;
+        }
+        do {
+            rcc = recv(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT);
+            if (LIKELY(rcc > 0)) {
+                recvCount++;
+            } else if (UNLIKELY(rcc < 0)) {
+                printf("Rtts fd=%d recv fail, idx=%u, ret=%d, errno=%d.\n", g_sockfd, i, rcc, errno);
+                goto exit;
+            }
+        } while (recvCount < memberNum);
+        LatencyEnd(g_sockfd, UDP_MULTI_RTT_LATENCY, startT); // 结束起始&时延记录
+
+        printf("Finish %d round\n", i);
+        if (i + 1 < p->times) {
+            SpinSleep(timeInterval, &t);
+        }
+    }
+
+    exit:
+    FREE_PTR(sntf);
+    FREE_PTR(rcvf);
 }
 
 void *UdpExecuteDataExchange(void *args)
@@ -751,6 +836,12 @@ void *UdpExecuteDataExchange(void *args)
             break;
         case NORMAL_RTTS:
             UdpDoNormalRtts(p);
+            break;
+        case MULTI_RTTS:
+            UdpDoMultRtts(p);
+            break;
+        case MULTI_RTTC:
+            UdpDoMultRttc(p);
             break;
         default:
             printf("Unsupported operation.\n");
@@ -919,4 +1010,29 @@ void ExecuteUdpNormalRtts(int argc, char *argv[])
     }
     arg.operation = NORMAL_RTTS;
     UdpExecuteDataExchange(&arg);
+}
+
+void ExecuteMultiRttc(int argc, char *argv[])
+{
+    UdpDataExParam arg = {0};
+    if (argc != ARGS_NUM_6) {
+        printf("The arg num is not correct. Expect %d, but it is %d\n", ARGS_NUM_6, argc);
+        return;
+    }
+
+    if (CheckIpport(argv[1], arg.remoteIp, (uint16_t*)&arg.remotePort, 0) != HLC_OK) {
+        return;
+    }
+
+    arg.buflen = atoi(argv[ARGS_NUM_2]);
+    arg.iops = atoi(argv[ARGS_NUM_3]);
+    arg.times = atoi(argv[ARGS_NUM_4]);
+    arg.nodeInGroup = atoi(argv[ARGS_NUM_5]);
+
+    arg.operation = MULTI_RTTC;
+    UdpExecuteDataExchange(&arg);
+}
+void ExecuteMultiRtts(int argc, char *argv[])
+{
+    ExecuteUdpNormalRtts(argc, argv);
 }
