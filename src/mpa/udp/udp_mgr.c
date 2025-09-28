@@ -241,9 +241,13 @@ STATIC INLINE RETURN_CODE FindTrx(const UdpSocket *udpSock, const struct sockadd
     do {
         if (UNLIKELY(curNode == NULL)) {
             /* trx 环形链表还未初始化 */
+            HLC_LOG_WARN("TRX list not initialized yet.");
             break;
         }
-
+        if (curNode->isMulticast) {
+            curNode = curNode->next;
+            continue;
+        }
         if (SockAddrCmp(&curNode->remoteAddr, addr) == 1) {
             *trxPtr = curNode->ubr;
             return HLC_OK;
@@ -252,7 +256,6 @@ STATIC INLINE RETURN_CODE FindTrx(const UdpSocket *udpSock, const struct sockadd
         curNode = curNode->next;
     } while (curNode != NULL && curNode != udpSock->trxList);
 
-    HLC_LOG_WARN("Failed to find sockect.");
     return MPA_UDP_NO_TRX;
 }
 
@@ -426,8 +429,8 @@ STATIC RETURN_CODE RequestNewConnection(UdpSocket * const udpSock, const struct 
     char remoteIp [MAX_IP_PORT_STR_LEN];
     /* 将sockaddr 转变为 ip:port结构的string */
     SockAddr2IpStr(addr, remoteIp, MAX_IP_PORT_STR_LEN);
-    char localName [SHM_MAX_NAME_LEN];
-    char localIp[MAX_IP_PORT_STR_LEN];
+    char localName [SHM_MAX_NAME_LEN] = {0};
+    char localIp[MAX_IP_PORT_STR_LEN] = {0};
     SockAddr2IpStr(&udpSock->sock.localAddr, localIp, MAX_IP_PORT_STR_LEN);
     int err = sprintf_s(localName, SHM_MAX_NAME_LEN, "%s_%s", localIp, remoteIp);
     if (err <= 0) {
@@ -451,7 +454,7 @@ STATIC RETURN_CODE RequestNewConnection(UdpSocket * const udpSock, const struct 
     }
 
     if (retry > CONNECT_RETRY) {
-        HLC_LOG_ERROR("Exceed max connect retry. retry=%d.", retry);
+        HLC_LOG_WARN_LIMIT("Exceed max connect retry. retry=%d.", retry);
         return HLC_ERR;
     }
 
@@ -549,6 +552,7 @@ STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
                 HLC_LOG_ERROR("Failed to fill src sockaddr. errno=%d.", err);
                 return -1;
             }
+            ((struct sockaddr_in *)srcAddr)->sin_family = AF_INET;
         }
         if (addrLen != NULL) {
             *addrLen = sizeof(*srcAddr);
