@@ -842,8 +842,7 @@ void EnterCli(char *title)
             if (ret != HLC_OK) {
                 break;
             }
-        } else if (atomic_load(&g_readlineType) == EPOLL_READ ||
-                   atomic_load(&g_readlineType) == SELECT_READ) {
+        } else if (atomic_load(&g_readlineType) == MUXER_READ) {
             if (strlen(input) == 0) {
                 printf("Please enter the recv command.\n");
                 continue;

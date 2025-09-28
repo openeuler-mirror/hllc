@@ -47,6 +47,7 @@ MUXER_TGR_MODE g_muxerTrgMode = MUXER_TGR_LT;
 int g_epfd = -1;
 uint8_t g_lstFds[FD_SETSIZE] = {0};
 uint8_t g_commFds[FD_SETSIZE] = {0};
+pthread_mutex_t g_commMutexs[FD_SETSIZE] = {[0 ... FD_SETSIZE - 1] = PTHREAD_MUTEX_INITIALIZER};
 struct timeval g_selectTimeout = {0};
 
 void ExecuteSwitchDataCheck(int argc, char *argv[]);
@@ -349,6 +350,15 @@ static int EpollListenFdProcess(int listenFd)
 }
 
 void DoRecv(DataExParam *p);
+static void *ExecuteDoRecv(void *arg)
+{
+    DataExParam *param = (DataExParam *)arg;
+    DoRecv(param);
+    sleep(1);   // 等待1s，确保所有数据状态已刷新
+    pthread_mutex_unlock(&g_commMutexs[param->fd]);
+    FREE_PTR(param);
+}
+
 void TcpCommFdProcess(char *input)
 {
     char funcName[PARAM_MAX_LENGTH] = {0};
@@ -380,8 +390,10 @@ void TcpCommFdProcess(char *input)
         FREE_PTR(arg);
         return;
     }
-    DoRecv(arg);
-    FREE_PTR(arg);
+    pthread_t tid;
+    pthread_mutex_lock(&g_commMutexs[arg->fd]);
+    pthread_create(&tid, NULL, ExecuteDoRecv, arg);
+    pthread_detach(tid);
 }
 
 static void *DoTcpEpoll(void *arg)
@@ -399,8 +411,12 @@ static void *DoTcpEpoll(void *arg)
             if (IsListenFd(fd)) {
                 rc = EpollListenFdProcess(fd);
             } else {
+                if (pthread_mutex_trylock(&g_commMutexs[fd]) != 0) {
+                    continue;
+                }
+                pthread_mutex_unlock(&g_commMutexs[fd]);
                 printf("[Server] ready to recv, commFd=%d. Please enter the recv command.\n", fd);
-                atomic_store(&g_readlineType, EPOLL_READ);   // 改变状态，交由主线程处理
+                atomic_store(&g_readlineType, MUXER_READ);   // 改变状态，交由主线程处理
                 while (atomic_load(&g_readlineType) != MAIN_READ) {  // 等待处理完成
                     sleep(1);
                 }
@@ -466,8 +482,12 @@ static int ProcessReadyFd(int fd)
     if (IsListenFd(fd)) {
         return SelectListenFdProcess(fd);
     } else {
+        if (pthread_mutex_trylock(&g_commMutexs[fd]) != 0) {
+            return HLC_OK;
+        }
+        pthread_mutex_unlock(&g_commMutexs[fd]);
         printf("[Server] ready to recv, commFd=%d. Please enter the recv command.\n", fd);
-        atomic_store(&g_readlineType, SELECT_READ);   // 改变状态，交由主线程处理
+        atomic_store(&g_readlineType, MUXER_READ);   // 改变状态，交由主线程处理
         while (atomic_load(&g_readlineType) != MAIN_READ) {  // 等待处理完成
             sleep(1);
         }
