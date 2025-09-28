@@ -45,8 +45,7 @@ typedef enum {
 } DataCheckSwitch;
 
 #define MAIN_READ 0
-#define EPOLL_READ 1
-#define SELECT_READ 2
+#define MUXER_READ 1
 
 #define MIN_IP_PORT_LENGTH 32
 #define MAX_IP_LENGTH 16

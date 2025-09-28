@@ -260,7 +260,7 @@ static void *DoUdpEpoll(void *arg)
                 continue;
             }
             printf("[Server] ready to recvfrom, commFd=%d. Please enter the recvfrom command.\n", fd);
-            atomic_store(&g_readlineType, EPOLL_READ);   // 改变状态，交由主线程处理
+            atomic_store(&g_readlineType, MUXER_READ);   // 改变状态，交由主线程处理
             while (atomic_load(&g_readlineType) != MAIN_READ) {  // 等待处理完成
                 sleep(1);
             }
@@ -295,7 +295,7 @@ static void *DoUdpSelect()
 
         if (FD_ISSET(g_sockfd, &rdset)) {
             printf("[Server] ready to recvfrom, commFd=%d. Please enter the recvfrom command.\n", g_sockfd);
-            atomic_store(&g_readlineType, SELECT_READ);   // 改变状态，交由主线程处理
+            atomic_store(&g_readlineType, MUXER_READ);   // 改变状态，交由主线程处理
             while (atomic_load(&g_readlineType) != MAIN_READ) {  // 等待处理完成
                 sleep(1);
             }
