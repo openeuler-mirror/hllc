@@ -66,7 +66,7 @@ Command g_ubrCommands[] = {
     {NULL, NULL, NULL} // 结束标记
 };
 
-int CheckIpport(char *name, char *ip, uint16_t *port, int isCheckUbr)
+int CheckIpport(const char *name, char *ip, uint16_t *port, int isCheckUbr)
 {
     char ipPort[MIN_IP_PORT_LENGTH];
     if (strncpy_s(ipPort, MIN_IP_PORT_LENGTH, name, strlen(name)) != HLC_OK) {
@@ -86,7 +86,8 @@ int CheckIpport(char *name, char *ip, uint16_t *port, int isCheckUbr)
     }
     uint32_t portNum = (uint32_t)atoi(portStr);
     if (isCheckUbr && (portNum < g_hlcConfig->hlcMinPort || portNum > g_hlcConfig->hlcMaxPort)) {
-        printf("Invalid port number, portNum=%u.\n", portNum);
+        printf("Invalid port number, portNum=%u, MinPort=%u, MaxPort=%u.\n", portNum,
+            g_hlcConfig->hlcMinPort, g_hlcConfig->hlcMaxPort);
         return HLC_ERR;
     }
 

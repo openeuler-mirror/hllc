@@ -10,6 +10,7 @@
 #include <time.h>
 #include <errno.h>
 #include <stdint.h>
+#include <stdbool.h>
 #include <pthread.h>
 #include <fcntl.h>
 #include "latency_mgr.h"
@@ -108,14 +109,34 @@ void AttachUdpCommand(Command **out)
     }
 }
 
+static bool UdpBindParaCheck(const char *inputStr)
+{
+    char ip[MAX_IP_LENGTH] = {0};
+    uint16_t port = 0;
+    if ((CheckIpport(inputStr, ip, &port, 1) != HLC_OK)) {
+        return false;
+    }
+
+    if (strncmp(ip, g_hlcConfig->ip, MAX_IP_LENGTH) != 0) {
+        printf("Request ip not match hlc config ip, ipStr=%s, ipconfig=%s\n", ip, g_hlcConfig->ip);
+        return false;
+    }
+
+    return true;
+}
+
 void ExecuteBind(int argc, char *argv[])
 {
     if (argc != ARGS_NUM_2) {
         printf("Invalid arg num.\n");
         return;
     }
-    struct sockaddr bindAddr;
 
+    if (!UdpBindParaCheck(argv[1])) {
+        return;
+    }
+
+    struct sockaddr bindAddr;
     RETURN_CODE ret = IpStr2SockAddr(argv[1], &bindAddr);
     if (ret != HLC_OK) {
         printf("Failed to convert string to addr.");
