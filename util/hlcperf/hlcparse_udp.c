@@ -181,8 +181,16 @@ static int CheckDataExchangeParam(int argc, char *argv[], UdpDataExParam *out)
     }
 
     out->buflen = atoi(argv[idx]);
+    if (out->buflen == 0) {
+        printf("buflen should be greater than 0\n");
+        return HLC_ERR;
+    }
     out->iops = atoi(argv[idx + 1]); // argv[idx + 1]为iops
     out->times = atoi(argv[idx + 2]); // argv[idx + 2]为times
+    if (out->times == 0) {
+        printf("Times should be greater than 0\n");
+        return HLC_ERR;
+    }
 
     return HLC_OK;
 }
@@ -452,7 +460,10 @@ void UdpDoSend(UdpDataExParam *p)
         LatencyEnd(g_sockfd, SEND_LATENCY, startT);
         // 打点2
         if (rc < 0) {
-            printf("Send to fd=%d fail, sendIdx=%d, ret=%d, errno=%d.\n", g_sockfd, i, rc, errno);
+            if (errno == EAGAIN) {
+                continue;
+            }
+            printf("Send by fd=%d fail, sendIdx=%d, ret=%d, errno=%d.\n", g_sockfd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -465,7 +476,8 @@ void UdpDoSend(UdpDataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Send to fd=%d, send cnt=%u, sent bytes=%d.\n", g_sockfd, p->times, sntBytes);
+        double loss = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
+        printf("Send by fd=%d, send cnt=%u, sent bytes=%d, loss rate = %.2f.\n", g_sockfd, p->times, sntBytes, loss);
     }
 }
 
@@ -508,7 +520,10 @@ void UdpDoSendTo(UdpDataExParam *p)
         LatencyEnd(g_sockfd, SEND_LATENCY, startT);
         // 打点2
         if (rc < 0) {
-            printf("Send to fd=%d fail, sendIdx=%d, ret=%d, errno=%d.\n", g_sockfd, i, rc, errno);
+            if (errno == EAGAIN) {
+                continue;
+            }
+            printf("Send by fd=%d fail, sendIdx=%d, ret=%d, errno=%d.\n", g_sockfd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -521,7 +536,9 @@ void UdpDoSendTo(UdpDataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Send to fd=%d, send cnt=%u, sent bytes=%d.\n", g_sockfd, p->times, sntBytes);
+        double lossRate = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
+        printf("Send by fd=%d, send cnt=%u, sent bytes=%d, loss rate = %.2f.\n", g_sockfd,
+            p->times, sntBytes, lossRate);
     }
 }
 static inline void ConstructAddr(struct sockaddr_in *addr, const char *ip, uint16_t port)
@@ -615,7 +632,7 @@ void UdpDoRecvFrom(UdpDataExParam *p)
             break;
         } else if (rc > 0) {
             char ipstr[MAX_IP_PORT_STR_LEN];
-            printf("Recv from addr:%s:%d\n", inet_ntop(AF_INET,
+            printf("index:%u, Recv from addr:%s:%d\n", i, inet_ntop(AF_INET,
                 &((const struct sockaddr_in *)&clientAddr)->sin_addr, ipstr, MAX_IP_PORT_STR_LEN),
                 ntohs(((const struct sockaddr_in *)&clientAddr)->sin_port));
             rcvBytes += rc;
