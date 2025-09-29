@@ -252,7 +252,7 @@ void ExecuteConnect(int argc, char *argv[])
         return;
     }
     errno = lastErrno;
-    printf("Connect to server succcess, fd=%d.\n", fd);
+    printf("Connect to server success, fd=%d.\n", fd);
 }
 
 void ExecuteListen(int argc, char *argv[])
