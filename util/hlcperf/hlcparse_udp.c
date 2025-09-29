@@ -157,7 +157,7 @@ void ExecuteBind(int argc, char *argv[])
             printf("Failed to Bind addr failed, errno=%d.\n", errno);
             return;
         }
-        printf("Bind addr succcess.\n");
+        printf("Bind addr success.\n");
         g_sockStatus = SOCKET_STATUS_BIND;
     }
 }
@@ -444,7 +444,7 @@ static RETURN_CODE BindAndConnect(const struct sockaddr_in *bindAddr, const stru
         }
         g_sockStatus = SOCKET_STATUS_CONNECTED;
         g_connectedAddr = *((struct sockaddr *)connectAddr);
-        printf("Connect succcess.\n");
+        printf("Connect success.\n");
     }
     return HLC_OK;
 }
