@@ -4,6 +4,7 @@
 
 #include "statistics_test.h"
 #include "hlc.h"
+#include "ub_event_cb.h"
 #include <unistd.h>
 #include "common.h"
 
@@ -112,11 +113,12 @@ TEST_F(StatisticsTest, STAT_INIT_SUCCESS) {
 
     EXPECT_EQ(GetActiveTimerNum(), 0);
     ASSERT_EQ(HlcStatInit(), HLC_OK);
-    EXPECT_EQ(GetActiveTimerNum(), 2);
-    printf("g_delayFd=%d,g_linkFd=%d\n", g_delayFd, g_linkFd);
+    EXPECT_EQ(GetActiveTimerNum(), 3);
+    printf("g_delayFd=%d,g_linkFd=%d,g_ubeventFd=%d\n", g_delayFd, g_linkFd,g_ubeventFd);
     sleep(g_hlcConfig->statPrintfCycle + 1);
     DeleteTimerSafe(g_delayFd);
     DeleteTimerSafe(g_linkFd);
+    DeleteTimerSafe(g_ubeventFd);
     EXPECT_EQ(GetActiveTimerNum(), 0);
     DestroyFdStats(1);
 }
@@ -206,6 +208,52 @@ TEST_F(StatisticsTest, PRINTF_FAIL) {
     DestroyFdStats(1);
 }
 
+RETURN_CODE ReturnOk();
+RETURN_CODE ReturnError();
+TEST_F(StatisticsTest, UB_EVENT_FAIL) {
+    g_hlcConfig->statPrintfSwitch = STAT_OFF;
+    HLCPrintfUbEventCallBack(NULL);
+
+    Stub stub;
+    g_hlcConfig->statPrintfSwitch = STAT_UP;
+    stub.set(OpenAndLockFile, ReturnError);
+    HLCPrintfUbEventCallBack(NULL);
+
+    g_hlcConfig->statPrintfSwitch = STAT_UP;
+    stub.set(OpenAndLockFile, ReturnOk);
+    stub.set(HlcPrintfUbEventInfo, ReturnError);
+    stub.set(UnlockAndCloseFile, ReturnError);
+    HLCPrintfUbEventCallBack(NULL);
+
+    g_hlcConfig->statPrintfSwitch = STAT_UP;
+    stub.set(HlcPrintfUbEventInfo, ReturnOk);
+    stub.set(UnlockAndCloseFile, ReturnError);
+    HLCPrintfUbEventCallBack(NULL);
+
+    g_hlcConfig->statPrintfSwitch = STAT_UP;
+    stub.set(UnlockAndCloseFile, ReturnOk);
+    HLCPrintfUbEventCallBack(NULL);
+    stub.reset(HlcPrintfUbEventInfo);
+    stub.reset(UnlockAndCloseFile);
+    stub.reset(OpenAndLockFile);
+}
+
+void* ReturnNullptr();
+TEST_F(StatisticsTest, PRINTF_UB_EVENT_FAIL) {
+    Stub stub;
+    stub.set(HlcGetTimeStr, ReturnNullptr);
+    HlcPrintfUbEventInfo(NULL);
+    stub.reset(HlcGetTimeStr);
+
+    HlcPrintfUbEventInfo(NULL);
+    g_ubEventCnt = 1;
+    stub.set(fprintf, ReturnError);
+    HlcPrintfUbEventInfo(NULL);
+
+    stub.set(fprintf, ReturnOk);
+    HlcPrintfUbEventInfo(NULL);
+}
+
 /* ****************************************************************************
 测试用例描述:测试OpenAndLockFile是否符合预期
 预期结果:
@@ -244,10 +292,15 @@ TEST_F(StatisticsTest, OPEN_FILE_OR_LOCK_FAIL) {
     stub.set(OpenAndLockFile, OpenAndLockFileMock);
     HlcPrintfDelayStatInfoCallBack(NULL);
     stub.reset(OpenAndLockFile);
-    EXPECT_EQ(GetActiveTimerNum(), 1);
+    EXPECT_EQ(GetActiveTimerNum(), 2);
 
     stub.set(OpenAndLockFile, OpenAndLockFileMock);
     HlcPrintfLinkInfoCallBack(NULL);
+    stub.reset(OpenAndLockFile);
+    EXPECT_EQ(GetActiveTimerNum(), 1);
+
+    stub.set(OpenAndLockFile, OpenAndLockFileMock);
+    HLCPrintfUbEventCallBack(NULL);
     stub.reset(OpenAndLockFile);
     EXPECT_EQ(GetActiveTimerNum(), 0);
 }
@@ -258,12 +311,16 @@ TEST_F(StatisticsTest, PRINT_FILE_FAIL) {
     stub.set(HlcPrintfDelayStatInfo, PrintfDelayStatInfoMock);
     HlcPrintfDelayStatInfoCallBack(NULL);
     stub.reset(HlcPrintfDelayStatInfo);
-    EXPECT_EQ(GetActiveTimerNum(), 1);
+    EXPECT_EQ(GetActiveTimerNum(), 2);
     EXPECT_EQ(g_hlcConfig->statPrintfSwitch, STAT_OFF);
     g_hlcConfig->statPrintfSwitch = STAT_UP;
     stub.set(HlcPrintfLinkInfo, HlcPrintfLinkInfoMock);
     HlcPrintfLinkInfoCallBack(NULL);
     stub.reset(HlcPrintfLinkInfo);
+    EXPECT_EQ(GetActiveTimerNum(), 1);
+    stub.set(HlcPrintfUbEventInfo, HlcPrintfLinkInfoMock);
+    HLCPrintfUbEventCallBack(NULL);
+    stub.reset(HlcPrintfUbEventInfo);
     EXPECT_EQ(GetActiveTimerNum(), 0);
 }
 
@@ -273,11 +330,12 @@ TEST_F(StatisticsTest, CLOSE_FILE_OR_UNLOCK_FAIL) {
     Stub stub;
     stub.set(UnlockAndCloseFile, UnlockAndCloseFileMock);
     HlcPrintfLinkInfoCallBack(NULL);
-    EXPECT_EQ(GetActiveTimerNum(), 1);
+    EXPECT_EQ(GetActiveTimerNum(), 2);
     EXPECT_EQ(g_hlcConfig->statPrintfSwitch, STAT_OFF);
     g_hlcConfig->statPrintfSwitch = STAT_UP;
 
     HlcPrintfDelayStatInfoCallBack(NULL);
+    HLCPrintfUbEventCallBack(NULL);
     EXPECT_EQ(GetActiveTimerNum(), 0);
     stub.reset(UnlockAndCloseFile);
     const char *fileBaseName = HLC_DELAY_FILE_BASE_NAME;
@@ -304,10 +362,12 @@ TEST_F(StatisticsTest, BACKUP_FILE_FAIL) {
 TEST_F(StatisticsTest, TIMER_START_FAIL) {
     const char *delayBaseName = HLC_DELAY_FILE_BASE_NAME;
     const char *linkBaseName = HLC_LINK_FILE_BASE_NAME;
+    const char *ubevnetBaseName = HLC_UB_EVENT_FILE_BASE_NAME;
     Stub stub;
     stub.set(TimerStart, TimerStartMock);
     EXPECT_EQ(HlcStatTimerCreate(delayBaseName, HLC_STAT_FILE_EXTENSION), HLC_ERR);
     EXPECT_EQ(HlcStatTimerCreate(linkBaseName, HLC_STAT_FILE_EXTENSION), HLC_ERR);
+    EXPECT_EQ(HlcStatTimerCreate(ubevnetBaseName, HLC_STAT_FILE_EXTENSION), HLC_ERR);
     stub.reset(TimerStart);
 }
 

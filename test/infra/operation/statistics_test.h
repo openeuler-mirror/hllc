@@ -42,6 +42,7 @@ void StatTimerCreate()
     };
     g_delayFd = TimerStart(&timeSpec, HlcPrintfDelayStatInfoCallBack, NULL);
     g_linkFd = TimerStart(&timeSpec, HlcPrintfLinkInfoCallBack, NULL);
+    g_ubeventFd = TimerStart(&timeSpec, HLCPrintfUbEventCallBack, NULL);
 }
 
 #endif // STATISTICS_TEST_H

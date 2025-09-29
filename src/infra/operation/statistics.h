@@ -24,6 +24,7 @@ extern "C" {
 
 #define HLC_DELAY_FILE_BASE_NAME "delay_info"
 #define HLC_LINK_FILE_BASE_NAME  "link_info"
+#define HLC_UB_EVENT_FILE_BASE_NAME  "ub_event"
 #define HLC_STAT_FILE_EXTENSION ".txt"
 #define HLC_FULL_DATA_FILE_BASE_NAME  "full_delay_info"
 #define HLC_FULL_DATA_FILE_EXTENSION ".csv"
@@ -39,6 +40,7 @@ typedef struct TagStatTimerPara {
 
 extern int g_delayFd;
 extern int g_linkFd;
+extern int g_ubeventFd;
 
 int HlcStatInit(void);
 void HlcStatDeInit(void);
@@ -48,9 +50,11 @@ RETURN_CODE HlcPrintfDelayStatInfo(FILE *delayFile);
 RETURN_CODE HlcPrintfLinkInfo(FILE *delayFile);
 RETURN_CODE IsPrintPeekTypes(int type);
 RETURN_CODE HlcPrintfLatencyFullData(const LatencyTaskType type, const uint32_t fd, const char *fileDirPath);
+RETURN_CODE HlcPrintfUbEventInfo(FILE *ubeventFile);
 
 void *HlcPrintfDelayStatInfoCallBack(void *args);
 void *HlcPrintfLinkInfoCallBack(void *args);
+void *HLCPrintfUbEventCallBack(void *args);
 
 #ifdef UT
 STATIC RETURN_CODE HlcStatPathCreate(const char* filePath);
