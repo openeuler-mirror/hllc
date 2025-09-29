@@ -1221,10 +1221,11 @@ RETURN_CODE UbrTrxFreeLocalShm(UbrTrx *trx)
         HLC_LOG_ERROR("Get start time failed.errno=%d", errno);
         return HLC_ERR;
     }
+    RETURN_CODE retryCode = (g_hlcConfig->shmType == SHM_TYPE_UB) ? SHM_ERR_RESOURCE_ATTACHED : SHM_ERR;
     uint32_t waitTime = g_hlcConfig->ubrclearWaitTime;
-    while (ShmLocalFree(&trx->localShm) == SHM_ERR_RESOURCE_ATTACHED) {   // [tmp]暂不保证delete一定成功
+    while (ShmLocalFree(&trx->localShm) == retryCode) {   // [tmp]暂不保证delete一定成功
         if (HasTimedOut(&startTime, waitTime) != HLC_OK) {
-            HLC_LOG_ERROR("Wait for local shm free fail.");
+            HLC_LOG_ERROR("Wait for %s shm free fail.", trx->localShm.name);
             return HLC_ERR;
         }
         usleep(1);
