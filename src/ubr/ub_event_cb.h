@@ -11,6 +11,8 @@
 extern "C" {
 #endif
 
+extern uint64_t g_ubEventCnt;
+
 int32_t UbEventCallback(const char *shmName);
 
 #ifdef __cplusplus

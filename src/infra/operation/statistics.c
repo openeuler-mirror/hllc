@@ -3,11 +3,13 @@
  */
 #include <time.h>
 #include "thread_lock.h"
+#include "ub_event_cb.h"
 #include "statistics.h"
 
 pthread_mutex_t g_fileWriteMutex = PTHREAD_MUTEX_INITIALIZER;
 int g_delayFd = 0;
 int g_linkFd = 0;
+int g_ubeventFd = 0;
 LatencyTaskStat* g_printfTaskStats = NULL;
 uint32_t g_maxSize = 0;
 
@@ -430,6 +432,59 @@ void *HlcPrintfLinkInfoCallBack(void *args)
     return NULL;
 }
 
+RETURN_CODE HlcPrintfUbEventInfo(FILE *ubeventFile)
+{
+    char timeStr[MAX_TIME_STRING_SIZE] = {0};
+    if (HlcGetTimeStr(timeStr, sizeof(timeStr), "%Y-%m-%d %H:%M:%S") == NULL) {
+        HLC_LOG_ERROR("Failed to get time string");
+        return HLC_ERR;
+    }
+
+    if (g_ubEventCnt == 0) {
+        return HLC_OK;
+    }
+    if (fprintf(ubeventFile, "[%s][HLC]UB fault event total num = %lu.\n", timeStr, g_ubEventCnt) < 0) {
+        HLC_LOG_ERROR("Failed to write to ubevent statistic file");
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+void *HLCPrintfUbEventCallBack(void *args)
+{
+    UNREFERENCE_PARAM(args);
+    if (g_hlcConfig == NULL || g_hlcConfig->statPrintfSwitch != STAT_UP) {
+        DeleteTimer((uint32_t)g_ubeventFd);
+        return NULL;
+    }
+    const char *statFileName = HLC_UB_EVENT_FILE_BASE_NAME;
+    FILE *statFile = NULL;
+    if (OpenAndLockFile(statFileName, &statFile, UNLOCK) != HLC_OK) {
+        g_hlcConfig->statPrintfSwitch = STAT_OFF;
+        DeleteTimer((uint32_t)g_ubeventFd);
+        HLC_LOG_ERROR("Failed to open to ubevent statistic file");
+        return NULL;
+    }
+
+    if (HlcPrintfUbEventInfo(statFile) != HLC_OK) {
+        g_hlcConfig->statPrintfSwitch = STAT_OFF;
+        DeleteTimer((uint32_t)g_ubeventFd);
+        if (UnlockAndCloseFile(&statFile, UNLOCK) != HLC_OK) {
+            HLC_LOG_ERROR("Failed to unlock or close ubevent statistic file");
+        }
+        HLC_LOG_ERROR("Failed to printf to ubevent statistic file");
+        return NULL;
+    }
+
+    if (UnlockAndCloseFile(&statFile, UNLOCK) != HLC_OK) {
+        g_hlcConfig->statPrintfSwitch = STAT_OFF;
+        DeleteTimer((uint32_t)g_ubeventFd);
+        HLC_LOG_ERROR("Failed to unlock or close ubevent statistic file");
+        return NULL;
+    }
+    return NULL;
+}
+
 RETURN_CODE HlcStatTimerCreate(const char *fileBaseName, const char* fileExtension)
 {
     if (BackupStatFile(fileBaseName, fileExtension) != HLC_OK) {
@@ -451,6 +506,12 @@ RETURN_CODE HlcStatTimerCreate(const char *fileBaseName, const char* fileExtensi
         g_linkFd = TimerStart(&timeSpec, HlcPrintfLinkInfoCallBack, NULL);
         if (g_linkFd < 0) {
             HLC_LOG_ERROR("Failed to start link timer");
+            return HLC_ERR;
+        }
+    } else if (strcmp(fileBaseName, HLC_UB_EVENT_FILE_BASE_NAME) == 0) {
+        g_ubeventFd = TimerStart(&timeSpec, HLCPrintfUbEventCallBack, NULL);
+        if (g_ubeventFd < 0) {
+            HLC_LOG_ERROR("Failed to start ubevent statistic timer");
             return HLC_ERR;
         }
     }
@@ -484,6 +545,12 @@ int HlcStatInit(void)
         DeleteTimer((uint32_t)g_delayFd);
         HLC_LOG_ERROR("Hlc create link timer failed.");
         return HLC_ERR;
+    }
+
+    if (HlcStatTimerCreate(HLC_UB_EVENT_FILE_BASE_NAME, HLC_STAT_FILE_EXTENSION) != HLC_OK) {
+        DeleteTimer((uint32_t)g_delayFd);
+        DeleteTimer((uint32_t)g_linkFd);
+        HLC_LOG_ERROR("Hlc create ubevent statistic timer failed.");
     }
 
     HLC_LOG_INFO("Hlc stat module init success");
