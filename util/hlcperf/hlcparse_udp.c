@@ -506,7 +506,7 @@ void UdpDoSend(UdpDataExParam *p)
     FREE_PTR(buffer);
     if (!isFail) {
         double loss = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
-        printf("Send by fd=%d, send cnt=%u, sent bytes=%d, loss rate = %.2f.\n", g_sockfd, p->times, sntBytes, loss);
+        printf("Send by fd=%d, send cnt=%u, sent bytes=%zd, loss rate = %.2f.\n", g_sockfd, p->times, sntBytes, loss);
     }
 }
 
@@ -566,7 +566,7 @@ void UdpDoSendTo(UdpDataExParam *p)
     FREE_PTR(buffer);
     if (!isFail) {
         double lossRate = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
-        printf("Send by fd=%d, send cnt=%u, sent bytes=%d, loss rate = %.2f.\n", g_sockfd,
+        printf("Send by fd=%d, send cnt=%u, sent bytes=%zd, loss rate = %.2f.\n", g_sockfd,
             p->times, sntBytes, lossRate);
     }
 }
@@ -620,7 +620,7 @@ void UdpDoRecv(UdpDataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Recv from fd=%d, recv cnt=%u, recv bytes=%d.\n", g_sockfd, p->times, rcvBytes);
+        printf("Recv from fd=%d, recv cnt=%u, recv bytes=%zd.\n", g_sockfd, p->times, rcvBytes);
     }
 }
 
@@ -675,7 +675,7 @@ void UdpDoRecvFrom(UdpDataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Recv from fd=%d, recv cnt=%u, recv bytes=%d.\n", g_sockfd, p->times, rcvBytes);
+        printf("Recv from fd=%d, recv cnt=%u, recv bytes=%zd.\n", g_sockfd, p->times, rcvBytes);
     }
 }
 

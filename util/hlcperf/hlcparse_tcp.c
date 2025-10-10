@@ -740,7 +740,7 @@ void DoSend(DataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Send to fd=%d, send cnt=%u, sent bytes=%d.\n", p->fd, p->times, sntBytes);
+        printf("Send to fd=%d, send cnt=%u, sent bytes=%zd.\n", p->fd, p->times, sntBytes);
     }
 }
 
@@ -778,7 +778,7 @@ void DoRecv(DataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Recv to fd=%d, recv cnt=%u, recv bytes=%d.\n", p->fd, p->times, rcvBytes);
+        printf("Recv to fd=%d, recv cnt=%u, recv bytes=%zd.\n", p->fd, p->times, rcvBytes);
     }
 }
 
