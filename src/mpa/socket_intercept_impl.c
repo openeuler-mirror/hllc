@@ -204,6 +204,7 @@ HLC_INTERCEPT(int, connect, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
     if (UNLIKELY(g_socketMgr.table[fd]->status >= SOCKET_STATUS_CONNECTED)) {
         // 不允许重复connect, connect失败以后需要closed掉重新创建
         HLC_LOG_ERROR("Socket has been connected."); // 需要添加errno
+        errno = EISCONN;
         return HLC_ERR;
     }
 

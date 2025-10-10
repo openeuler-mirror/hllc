@@ -320,6 +320,7 @@ static RETURN_CODE TcpSocketPthreadCreate(TcpSocket *tcpSock, const struct socka
     ConnectThreadArg* params = NULL;
     tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
     tcpSock->sock.bgErrno = EINPROGRESS;
+    errno = EINPROGRESS;
     
     params = (ConnectThreadArg*)calloc(1, sizeof(ConnectThreadArg));
     if (params == NULL) {
@@ -380,7 +381,7 @@ static RETURN_CODE HandleConnectStatus(TcpSocket *tcpSock)
         return HLC_ERR;
     }
     if (tcpSock->sock.status == SOCKET_STATUS_CONNECTING) {
-        HLC_LOG_ERROR("Socket is connecting (fd=%d, status=%d)",
+        HLC_DEBUG_LOG("Socket is connecting (fd=%d, status=%d)",
             tcpSock->sock.fd, tcpSock->sock.status);
         errno = tcpSock->sock.bgErrno ? tcpSock->sock.bgErrno : EALREADY;
         return HLC_ERR;
