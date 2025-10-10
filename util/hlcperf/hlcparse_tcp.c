@@ -241,11 +241,11 @@ void ExecuteConnect(int argc, char *argv[])
     errno = 0;
     uint64_t startT = LatencyStart();
     int rc = connect(fd, (struct sockaddr*)&serverAddr, sizeof(struct sockaddr_in));
-    while (rc != HLC_OK && errno == EINPROGRESS) {
+    while (rc != HLC_OK && (errno == EINPROGRESS || errno == EALREADY)) {
         rc = connect(fd, (struct sockaddr*)&serverAddr, sizeof(struct sockaddr_in));
     }
     LatencyEnd(fd, TCP_CONNECT_LATENCY, startT);
-    if (rc < 0 && errno != 0) {
+    if (rc < 0 && (errno != 0 && errno != EISCONN)) {
         printf("Connect to sever failed, errno=%d\n", errno);
         close(fd);
         fd = -1;
