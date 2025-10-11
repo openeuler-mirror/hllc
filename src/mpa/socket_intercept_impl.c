@@ -610,7 +610,7 @@ HLC_INTERCEPT(ssize_t, writev, (int fd, const struct iovec *iov, int iovcnt))
     UbrTrx *trx = NULL;
     int flags = fcntl(fd, F_GETFL, 0);
     ssize_t ret = 0;
-    if (sock->type == SOCKET_TYPE_TCP) {
+    if (sock->type == SOCKET_TYPE_TCP_SERVER || sock->type == SOCKET_TYPE_TCP_CLIENT) {
         trx = ((TcpComSocket *)(sock))->trx;
         ret = Writev(trx, iov, iovcnt, flags & SOCK_NONBLOCK);
     } else {
@@ -630,7 +630,7 @@ HLC_INTERCEPT(ssize_t, readv, (int fd, const struct iovec *iov, int iovcnt))
     UbrTrx *trx = NULL;
     int flags = fcntl(fd, F_GETFL, 0);
     ssize_t ret = 0;
-    if (sock->type == SOCKET_TYPE_TCP) {
+    if (sock->type == SOCKET_TYPE_TCP_SERVER || sock->type == SOCKET_TYPE_TCP_CLIENT) {
         trx = ((TcpComSocket *)(sock))->trx;
         ret = Readv(trx, iov, iovcnt, flags & SOCK_NONBLOCK);
     } else {
