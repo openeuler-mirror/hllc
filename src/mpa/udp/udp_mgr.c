@@ -664,12 +664,12 @@ static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
         retCode = HLC_ERR;
         do {
             retCode = UbrTrxConnect(remoteName, localName, (uint32_t)sock->sock.fd, &ubrTrx);
-            if (retCode == HLC_ERR) {
+            if (retCode != HLC_OK && retCode != HLC_RETRY) {
                 HLC_LOG_WARN("Failed to connect listener:%s.", remoteName);
                 break;
             }
         } while (retry++ < CONNECT_RETRY && retCode == HLC_RETRY);
-        if (retCode == HLC_ERR) {
+        if (retCode != HLC_OK && retCode != HLC_RETRY) {
             continue;
         }
 
