@@ -1228,7 +1228,7 @@ RETURN_CODE UbrTrxFreeLocalShm(UbrTrx *trx)
             HLC_LOG_ERROR("Wait for %s shm free fail.", trx->localShm.name);
             return HLC_ERR;
         }
-        usleep(1);
+        sleep(1);
     }
     return HLC_OK;
 }
