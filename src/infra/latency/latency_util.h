@@ -12,7 +12,7 @@ extern "C"{
 #endif
 
 STATIC uint32_t SortSlots(LatencyStatSlot *slots, uint32_t cap);
-STATIC void FreeStats(void);
+STATIC void FreeFdStats(uint32_t fd);
 #ifdef __cplusplus
 }
 #endif
