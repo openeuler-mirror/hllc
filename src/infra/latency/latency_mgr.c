@@ -5,10 +5,12 @@
 */
 
 #include <errno.h>
+#include <pthread.h>
 #include "securec.h"
 #include "latency.h"
 #include "hlc_config.h"
 #include "latency_util.h"
+#include "thread_lock.h"
 #include "latency_mgr.h"
 
 LatencyFdStat *g_latencyStats = NULL;
@@ -48,29 +50,25 @@ STATIC uint32_t SortSlots(LatencyStatSlot *slots, uint32_t cap)
     return HLC_OK;
 }
 
-STATIC void FreeStats(void)
+STATIC void FreeFdStats(uint32_t fd)
 {
-    uint32_t maxFd = g_hlcConfig->maxSystemFd;
-    
-    /* 先将前 N - 1个一级索引释放，再根据seconIndexExcl释放最后一个一级索引 */
-    for (uint32_t i = 0; i < maxFd; i++) {
-        if (!g_latencyStats[i].tasks) {
-            continue;
-        }
-        for (uint32_t j = 0; j < LATENCY_TASK_TYPE_NUM; j++) {
-            if (!g_latencyStats[i].tasks[j].slots) {
-                continue;
-            }
-            free(g_latencyStats[i].tasks[j].slots);
-            g_latencyStats[i].tasks[j].slots = NULL;
-            g_latencyStats[i].tasks[j].cur = 0;
-        }
-        free(g_latencyStats[i].tasks);
-        g_latencyStats[i].tasks = NULL;
+    if (UNLIKELY(fd > g_hlcConfig->maxSystemFd)) {
+        HLC_LOG_ERROR("Invalid fd num.");
+        return;
     }
 
-    free(g_latencyStats);
-    g_latencyStats = NULL;
+    if (!g_latencyStats[fd].tasks) {
+        return;
+    }
+
+    for (uint32_t j = 0; j < LATENCY_TASK_TYPE_NUM; j++) {
+        if (!g_latencyStats[fd].tasks[j].slots) {
+            continue;
+        }
+        FREE_PTR(g_latencyStats[fd].tasks[j].slots);
+        g_latencyStats[fd].tasks[j].cur = 0;
+    }
+    FREE_PTR(g_latencyStats[fd].tasks);
 }
 
 static inline uint64_t GetCntFrq(void)
@@ -103,12 +101,19 @@ int LatencyInit(void)
         g_latencyStats = NULL;
         return HLC_ERR;
     }
+    for (uint32_t fd = 0; fd < maxFd; fd++) {
+        pthread_mutex_init(&g_latencyStats[fd].fdLock, NULL);
+    }
     return HLC_OK;
 }
 
 void LatencyDestroy(void)
 {
-    FreeStats();
+    for (uint32_t fd = 0; fd < g_hlcConfig->maxSystemFd; fd++) {
+        FreeFdStats(fd);
+        pthread_mutex_destroy(&g_latencyStats[fd].fdLock);
+    }
+    FREE_PTR(g_latencyStats);
     g_cntFrq = 0;
 }
 
@@ -121,7 +126,7 @@ RETURN_CODE InitFdStats(int32_t fd)
         HLC_LOG_ERROR("Invalid fd=%d", fd);
         return HLC_ERR;
     }
-
+    LOCK_GUARD(g_latencyStats[fd].fdLock);
     if (g_latencyStats[fd].tasks) {
         HLC_LOG_INFO("The latency stat of fd(%d) already init", fd);
         return HLC_OK;
@@ -130,7 +135,7 @@ RETURN_CODE InitFdStats(int32_t fd)
     g_latencyStats[fd].tasks = (LatencyTaskStat *)malloc(LATENCY_TASK_TYPE_NUM * sizeof(LatencyTaskStat));
     if (g_latencyStats[fd].tasks == NULL) {
         HLC_LOG_ERROR("Failed to malloc g_latencyStats second index during init. errno=%d", errno);
-        FreeStats();
+        FreeFdStats((uint32_t)fd);
         return HLC_ERR;
     }
     for (uint32_t j = 0; j < LATENCY_TASK_TYPE_NUM; j++) {
@@ -139,14 +144,14 @@ RETURN_CODE InitFdStats(int32_t fd)
         g_latencyStats[fd].tasks[j].slots = (LatencyStatSlot *)malloc(slotSize * sizeof(LatencyStatSlot));
         if (g_latencyStats[fd].tasks[j].slots == NULL) {
             HLC_LOG_ERROR("Failed to malloc g_latencyStats slot during init. errno=%d", errno);
-            FreeStats();
+            FreeFdStats((uint32_t)fd);
             return HLC_ERR;
         }
         errno_t err = memset_s(g_latencyStats[fd].tasks[j].slots, slotSize * sizeof(LatencyStatSlot),
             0, slotSize * sizeof(LatencyStatSlot));
         if (err != EOK) {
             HLC_LOG_ERROR("Failed to initialize latency slots. errno=%d", err);
-            FreeStats();
+            FreeFdStats((uint32_t)fd);
             return HLC_ERR;
         }
         g_latencyStats[fd].tasks[j].cur = 0;
@@ -183,21 +188,8 @@ RETURN_CODE DestroyFdStats(int32_t fd)
         return HLC_ERR;
     }
 
-    if (!g_latencyStats[fd].tasks) {
-        HLC_LOG_INFO("The latency stat of fd(%d) already destroyed", fd);
-        return HLC_OK;
-    }
-
-    for (uint32_t i = 0; i < LATENCY_TASK_TYPE_NUM; i++) {
-        if (!g_latencyStats[fd].tasks[i].slots) {
-            continue;
-        }
-        free(g_latencyStats[fd].tasks[i].slots);
-        g_latencyStats[fd].tasks[i].slots = NULL;
-        g_latencyStats[fd].tasks[i].cur = 0;
-    }
-    free(g_latencyStats[fd].tasks);
-    g_latencyStats[fd].tasks = NULL;
+    LOCK_GUARD(g_latencyStats[fd].fdLock);
+    FreeFdStats((uint32_t)fd);
     return HLC_OK;
 }
 
@@ -255,6 +247,7 @@ uint64_t LatencyPeekByType(const uint32_t type, const uint32_t fd)
         return 0;
     }
 
+    LOCK_GUARD(g_latencyStats[fd].fdLock);
     if (g_latencyStats[fd].tasks == NULL) {
         HLC_LOG_ERROR("The fd=%u's latency stat is not initialized.");
         return 0;
@@ -269,7 +262,7 @@ LatencyStatSlot *LatencyPopFullData(const LatencyTaskType type, const uint32_t f
         *size = 0;
         return NULL;
     }
-
+    LOCK_GUARD(g_latencyStats[fd].fdLock);
     if (g_latencyStats[fd].tasks == NULL) {
         *size = 0;
         return NULL;

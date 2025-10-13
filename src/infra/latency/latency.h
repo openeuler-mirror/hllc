@@ -7,6 +7,7 @@
 #define LATENCY_H_
 #include <unistd.h>
 #include <stdint.h>
+#include <pthread.h>
 #ifdef __cplusplus
 extern "C"{
 #endif
@@ -77,6 +78,7 @@ typedef struct {
 
 typedef struct {
     LatencyTaskStat *tasks;
+    pthread_mutex_t fdLock;
 } LatencyFdStat;
 
 #ifdef __cplusplus
