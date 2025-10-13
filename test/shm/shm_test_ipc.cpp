@@ -20,6 +20,7 @@
 #include "latency_mgr.h"
 #include "shm_ipc.h"
 #include "shm_mgr.h"
+#include "ubr_trx.h"
 
 class ShmTestIpc : public ::testing::Test {
 public:
@@ -39,16 +40,6 @@ public:
         SetShmType(SHM_TYPE_UB);
     }
 };
-
-// 不添加param以及unsupport参数校验
-
-static inline void DeleteIpcShm(const char *name)
-{
-    // 清理共享内存
-    std::string shmName = SHM_IPC_NAME_PREFIX;
-    shmName += name;
-    shm_unlink(shmName.c_str());
-}
 
 errno_t strcpy_s_Stub(char *strDest, size_t destMax, const char *strSrc)
 {
@@ -99,24 +90,6 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_UNSUPPORT) {
     SetShmType(SHM_TYPE_UB);
 }
 
-TEST_F(ShmTestIpc, SHM_TEST_IPC_GET_IPC_NAME) {
-    SetShmType(SHM_TYPE_IPC);
-    Stub stub;
-    stub.set(strcpy_s, strcpy_s_Stub);
-    SHM shm;
-    strcpy(shm.name, "test_case_shm_name_local_alloc");
-    shm.len = SHM_ALLOC_UNIT_SIZE;
-    shm.fd = 0;
-
-    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR);
-    EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR);
-    EXPECT_EQ(ShmRemoteMalloc(&shm), SHM_ERR);
-    EXPECT_EQ(ShmRemoteFree(&shm), SHM_ERR);
-
-    stub.reset(strcpy_s);
-    SetShmType(SHM_TYPE_UB);
-}
-
 TEST_F(ShmTestIpc, SHM_TEST_IPC_LOCAL_MALLOC) {
     SetShmType(SHM_TYPE_IPC);
 
@@ -124,7 +97,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_LOCAL_MALLOC) {
     strcpy(shm.name, "test_case_shm_name_local_alloc");
     shm.len = SHM_ALLOC_UNIT_SIZE;
     shm.fd = 0;
-    DeleteIpcShm(shm.name);
+    shm_unlink(shm.name);
 
     Stub stub;
     stub.set(shm_open, shm_open_Stub);
@@ -146,7 +119,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_LOCAL_MALLOC) {
     EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR_EXIST);
 
     // 清理共享内存
-    DeleteIpcShm(shm.name);
+    shm_unlink(shm.name);
     SetShmType(SHM_TYPE_UB);
 }
 
@@ -157,7 +130,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_LOCAL_FREE) {
     SHM shm;
     strcpy(shm.name, "test_case_shm_name_local_free");
     shm.len = SHM_ALLOC_UNIT_SIZE;
-    DeleteIpcShm(shm.name);
+    shm_unlink(shm.name);
     shm.addr = NULL;
     shm.fd = 0;
     EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR_INPUT_INVALID);
@@ -174,7 +147,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_LOCAL_FREE) {
 
     EXPECT_EQ(ShmLocalFree(&shm), HLC_OK); // unmap成功, unlink成功
 
-    DeleteIpcShm(shm.name);
+    shm_unlink(shm.name);
     SetShmType(SHM_TYPE_UB);
 }
 
@@ -185,7 +158,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_LOCAL_FREE_BY_SHM_UNLINK_FAIL) {
     strcpy(shm.name, "test_case_shm_name_local_free");
     shm.len = SHM_ALLOC_UNIT_SIZE;
     shm.fd = 0;
-    DeleteIpcShm(shm.name);
+    shm_unlink(shm.name);
 
     EXPECT_EQ(ShmLocalMalloc(&shm), HLC_OK);
     EXPECT_NE(shm.addr, nullptr);
@@ -195,7 +168,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_LOCAL_FREE_BY_SHM_UNLINK_FAIL) {
     EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR);
     stub.reset(shm_unlink);
 
-    DeleteIpcShm(shm.name);
+    shm_unlink(shm.name);
     SetShmType(SHM_TYPE_UB);
 }
 
@@ -205,7 +178,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_MMAP) {
     strcpy(shm.name, "test_case_shm_name_mmap");
     shm.len = SHM_ALLOC_UNIT_SIZE;
     shm.fd = 0;
-    DeleteIpcShm(shm.name);
+    shm_unlink(shm.name);
 
     ASSERT_EQ(IpcShmLocalMalloc(&shm), HLC_OK);
     EXPECT_EQ(ShmLocalMmap(&shm, 0), HLC_OK);
@@ -225,7 +198,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_MMAP) {
     EXPECT_EQ(ShmLocalMmap(&shmr, 0), SHM_ERR);
     stub.reset(mmap);
 
-    DeleteIpcShm(shm.name);
+    shm_unlink(shm.name);
     SetShmType(SHM_TYPE_UB);
 }
 
@@ -235,7 +208,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_REMOTE_MALLOC) {
     strcpy(shm.name, "test_case_shm_name_remote_alloc");
     shm.len = SHM_ALLOC_UNIT_SIZE;
     shm.fd = 0;
-    DeleteIpcShm(shm.name);
+    shm_unlink(shm.name);
 
     EXPECT_EQ(ShmLocalMalloc(&shm), HLC_OK);
     EXPECT_NE(shm.addr, nullptr);
@@ -256,7 +229,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_REMOTE_MALLOC) {
 
     EXPECT_EQ(ShmRemoteMalloc(&shmr), HLC_OK);
 
-    DeleteIpcShm(shm.name);
+    shm_unlink(shm.name);
     SetShmType(SHM_TYPE_UB);
 }
 
@@ -266,7 +239,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_REMOTE_FREE) {
     SHM shm;
     strcpy(shm.name, "test_case_shm_name_remote_free");
     shm.len = SHM_ALLOC_UNIT_SIZE;
-    DeleteIpcShm(shm.name);
+    shm_unlink(shm.name);
     shm.addr = NULL;
     shm.fd = 0;
     EXPECT_EQ(ShmRemoteFree(&shm), SHM_ERR_INPUT_INVALID);
@@ -287,6 +260,6 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_REMOTE_FREE) {
 
     EXPECT_EQ(ShmRemoteFree(&shmr), HLC_OK);
 
-    DeleteIpcShm(shm.name);
+    shm_unlink(shm.name);
 }
 

@@ -62,7 +62,7 @@ TEST_F(UbEventCbTest, TEST_LISTEN_CB) {
     ASSERT_NE(rc, -1);
     rc = listen(listenFd, 10);
     ASSERT_NE(rc, -1);
-    const char *listenShmName = "0.0.0.0:50323_LISTENER";
+    const char *listenShmName = "HLC_0.0.0.0:50323_LISTENER";
     rc = UbEventCallback(listenShmName);
     ASSERT_EQ(rc, HLC_OK);
 }
@@ -115,7 +115,7 @@ TEST_F(UbEventCbTest, TEST_TRX_CB) {
     clientTh1.join();
     serverTh1.join();
 
-    const char *clientShmName = "127.0.0.1:50313_C";
+    const char *clientShmName = "HLC_127.0.0.1:50313_C";
     rc = UbEventCallback(clientShmName);
     ASSERT_EQ(rc, HLC_OK);
     rc = UbEventCallback(clientShmName);

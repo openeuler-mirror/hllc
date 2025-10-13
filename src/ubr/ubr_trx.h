@@ -34,6 +34,8 @@ extern "C" {
 #define MAX_CLOSE_COUNT 2
 #define SHM_ALLOC_SIZE (4 * 1024 * 1024) // 4MB 最小粒度
 
+#define SHM_NAME_PREFIX "HLC"
+#define SHM_NAME_PREFIX_LENGTH 4 // "HLC_"
 #define SERVER_SHM_NAME_SUFFIX "S"
 #define CLIENT_SHM_NAME_SUFFIX "C"
 

@@ -261,7 +261,7 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
         }
         // 填充socket addr, 如果参数合法才填充
         // assert(ubrTrxPtr != NULL)
-        if (FillSockAddrByShmName(addr, addrLen, ubrTrxPtr->remoteShm.name) != HLC_OK) {
+        if (FillSockAddrByShmName(addr, addrLen, ubrTrxPtr->remoteShm.name + SHM_NAME_PREFIX_LENGTH) != HLC_OK) {
             HLC_LOG_ERROR("Fill Socket addr fail");
             // 不释放资源，交给close接口释放, 包括fd, tcpcomsocket内存等
             return -1;

@@ -15,7 +15,6 @@ extern "C" {
 #endif
 STATIC INLINE void SockAddr2IpStr(const struct sockaddr *addr, char *buffer, size_t bufLen);
 STATIC INLINE void SockAddr2IpHexStr(const struct sockaddr *addr, char *buffer, size_t bufLen);
-STATIC RETURN_CODE IpStr2SockAddr(const char *ipstr, struct sockaddr *addr);
 STATIC RETURN_CODE IpHexStr2SockAddr(const char *ipstr, struct sockaddr *addr);
 STATIC INLINE int SockAddrCmp(const struct sockaddr *addr1, const struct sockaddr *addr2);
 STATIC INLINE RETURN_CODE FindTrx(const UdpSocket *udpSock, const struct sockaddr *addr, UbrTrx **trxPtr);

@@ -12,9 +12,6 @@
 extern "C" {
 #endif
 
-#define SHM_IPC_NAME_PREFIX "HLC_"
-#define SHM_IPC_NAME_PREFIX_LEN 4
-#define SHM_IPC_BUFF_LEN (SHM_IPC_NAME_PREFIX_LEN + SHM_MAX_NAME_BUFF_LEN)
 #define SHM_IPC_MODE 0666
 
 RETURN_CODE IpcShmLocalMalloc(SHM *shm);

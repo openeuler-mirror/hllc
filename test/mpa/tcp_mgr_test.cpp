@@ -308,8 +308,8 @@ RETURN_CODE UbrListenerAcceptRetryStub(UbrListener *listener, uint32_t fd, UbrTr
 RETURN_CODE UbrListenerAcceptSuccessStub(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr)
 {
     *ubrTrxPtr = (UbrTrx *)calloc(1, sizeof(UbrTrx));
-    strcpy((*ubrTrxPtr)->remoteShm.name, "127.0.0.1:50000_CLIENT");
-    strcpy((*ubrTrxPtr)->localShm.name, "127.0.0.1:50000_CLIENT");
+    strcpy((*ubrTrxPtr)->remoteShm.name, "HLC_127.0.0.1:50000_CLIENT");
+    strcpy((*ubrTrxPtr)->localShm.name, "HLC_127.0.0.1:50000_CLIENT");
     return HLC_OK;
 }
 
