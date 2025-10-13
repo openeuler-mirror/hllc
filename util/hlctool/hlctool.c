@@ -19,6 +19,8 @@
 #include "latency_mgr.h"
 #include "shm_mgr.h"
 
+#define PONG_SHM_NAME "hlc_ping_peer"
+#define PING_SHM_NAME "hlc_pong_peer"
 #define PING_ARGC 3
 #define IP_ARG 2
 #define WRITE_LOCATION 60
@@ -179,6 +181,49 @@ static void FreeResources(SHM *localShm, SHM *remoteShm, int fd, RttStatistic *s
     FREE_PTR(statistic);
 }
 
+RETURN_CODE CreateLocalShm(SHM *shm, uint32_t fd, const char *ip, char *shmName)
+{
+    shm->addr = NULL;
+    shm->len = SHM_ALLOC_SIZE;
+    shm->memid = 0;
+    shm->fd = fd;
+
+    RETURN_CODE res = snprintf_s(shm->name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s",
+        shmName, ip);
+    if (UNLIKELY(res < 0)) {
+        HLC_LOG_ERROR("Copy local shared memory name failed, ret=%d.", res);
+        return res;
+    }
+
+    res = ShmLocalCalloc(shm);
+    if (UNLIKELY(res != HLC_OK)) {
+        HLC_LOG_ERROR("apply local shared memory failed.");
+        return res;
+    }
+    return HLC_OK;
+}
+
+RETURN_CODE MapRemoteShm(SHM *shm, uint32_t fd, const char *ip, char *shmName)
+{
+    shm->addr = NULL;
+    shm->len = SHM_ALLOC_SIZE;
+    shm->memid = 0;
+    shm->fd = fd;
+
+    RETURN_CODE res = snprintf_s(shm->name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s",
+        shmName, ip);
+    if (UNLIKELY(res < 0)) {
+        HLC_LOG_ERROR("Copy remote shared memory name failed, ret=%d.", res);
+        return res;
+    }
+    if (UNLIKELY(res = ShmRemoteMalloc(shm) != HLC_OK)) {
+        HLC_LOG_ERROR("Apply remote shared memory failed.");
+        return res;
+    }
+
+    return HLC_OK;
+}
+
 int HlcPing(const char *ip)
 {
     RttStatistic *statistic = InitRttStatistic();
@@ -186,22 +231,23 @@ int HlcPing(const char *ip)
         return HLC_ERR;
     }
     int fd = socket(AF_INET, SOCK_STREAM, 0);
-    SHM localShm = {NULL, SHM_ALLOC_SIZE, 0, "pong_peer_ip", fd};  // 创建共享内存
-    RETURN_CODE res = ShmLocalCalloc(&localShm);
+    SHM localShm = {0};  // 创建共享内存
+    RETURN_CODE res = CreateLocalShm(&localShm, fd, ip, PING_SHM_NAME);
     if (UNLIKELY(res != HLC_OK)) {
-        HLC_LOG_ERROR("Ping apply locak shared memory failed.");
         FREE_PTR(statistic);
         close(fd);
         return res;
     }
-    SHM remoteShm = {NULL, SHM_ALLOC_SIZE, 0, "ping_peer_ip", fd};  // 映射对端共享内存
-    if (UNLIKELY(res = ShmRemoteMalloc(&remoteShm) != HLC_OK)) {
-        HLC_LOG_ERROR("Ping apply remote shared memory failed.");
+
+    SHM remoteShm = {0};  // 映射对端共享内存
+    res = MapRemoteShm(&remoteShm, fd, ip, PONG_SHM_NAME);
+    if (UNLIKELY(res != HLC_OK)) {
         ShmLocalFree(&localShm);
         FREE_PTR(statistic);
         close(fd);
         return res;
     }
+
     g_remoteLinkFlag = LINK_SUCCESS;
     struct timespec totalStartTime;
     if (UNLIKELY(clock_gettime(CLOCK_MONOTONIC, &totalStartTime) == -1)) {
@@ -226,18 +272,23 @@ int HlcPing(const char *ip)
     return HLC_OK;
 }
 
-int HlcPong()
+int HlcPong(const char *ip)
 {
-    // 创建共享内存
     int fd = socket(AF_INET, SOCK_STREAM, 0);
-    SHM localShm = {NULL, SHM_ALLOC_SIZE, 0, "ping_peer_ip", fd};
-    RETURN_CODE res = ShmLocalCalloc(&localShm);
+    SHM localShm = {0};  // 创建共享内存
+    RETURN_CODE res = CreateLocalShm(&localShm, fd, ip, PONG_SHM_NAME);
     if (UNLIKELY(res != HLC_OK)) {
-        HLC_LOG_ERROR("Pong apply locak shared memory failed.");
         close(fd);
         return res;
     }
-    SHM remoteShm = {NULL, SHM_ALLOC_SIZE, 0, "pong_peer_ip", fd};
+    SHM remoteShm = {NULL, SHM_ALLOC_SIZE, 0, {0}, fd};
+    res = snprintf_s(remoteShm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s",
+        PING_SHM_NAME, ip);
+    if (UNLIKELY(res < 0)) {
+        HLC_LOG_ERROR("Copy remote shared memory name failed, ret=%d.", res);
+        return res;
+    }
+
     int32_t currSeqNum = 0;
     while (g_runningFlag == RUNNING) {
         // 读本端共享内存
@@ -326,7 +377,7 @@ int main(int argc, char *argv[])
             printf("Invalid ip\n");
             return HLC_ERR;
         }
-        ret = HlcPong();
+        ret = HlcPong(argv[IP_ARG]);
         if (ret != HLC_OK) {
             printf("pong error.\n");
             return HLC_ERR;
