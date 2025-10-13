@@ -48,9 +48,10 @@ RETURN_CODE UbrListenerDestroy(UbrListener *listener);
  * @description: 接收client端建链请求
  * @param *listener [in] 检查该listener上是否有建链请求
  * @param **ubrTrxPtr [out] 建链成功后，用于消息收发的trx
+ * @param UbrTrxType [in] 传入trx的type
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
-RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr);
+RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr, const UbrTrxType type);
 
 /**
  * @description: 检查该listener上是否有建链请求

@@ -235,7 +235,7 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
 
     UbrTrx *ubrTrxPtr = NULL;
     while (1) {
-        int status = UbrListenerAccept(tcpListenSock->listener, (uint32_t)fd, &ubrTrxPtr);
+        int status = UbrListenerAccept(tcpListenSock->listener, (uint32_t)fd, &ubrTrxPtr, TCP_TRX);
         if (status == HLC_RETRY) {
             if (tcpSock->sock.sflag & SOCK_NONBLOCK) {
                 errno = EAGAIN;
@@ -288,7 +288,8 @@ static void *ConnectThreadFunc(void* arg)
         FormatIPv4Address((struct sockaddr*)&params->addr),
         FormatIPv4Address((struct sockaddr*)&tcpSock->sock.localAddr),
         (uint32_t)params->fd,
-        &trx);
+        &trx,
+        TCP_TRX);
     if (status == HLC_ERR_TIMEOUT) {
         // 超时
         tcpSock->sock.bgErrno = ETIMEDOUT;
@@ -413,7 +414,7 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
         UbrTrx *trx = NULL;
         int status = UbrTrxConnect(FormatIPv4Address(addr),
             FormatIPv4Address((const struct sockaddr*)&tcpSock->sock.localAddr),
-            (uint32_t)tcpSock->sock.fd, &trx);
+            (uint32_t)tcpSock->sock.fd, &trx, TCP_TRX);
         if (status == HLC_ERR_TIMEOUT) {
             errno = ETIMEDOUT;
             return HLC_ERR;

@@ -200,21 +200,21 @@ RETURN_CODE UdpClose(UdpSocket *const udpSocket)
     DestroyMulticastTrxTable(udpSocket);
     DestroyMulticastStatusTable();
 
-    if (udpSocket->sock.status >= SOCKET_STATUS_CLOSING) {
-        HLC_LOG_WARN("The Socket is already closing or closed.");
-        return HLC_OK;
-    }
-    udpSocket->sock.status = SOCKET_STATUS_CLOSING;
     RETURN_CODE ret = CloseUdpSocketListener(udpSocket);
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("Failed to cleanup udp socket listeners.");
         return ret;
     }
 
+    if (udpSocket->sock.status >= SOCKET_STATUS_CLOSING) {
+        HLC_LOG_WARN("The Socket is already closing or closed.");
+        return HLC_OK;
+    }
+
+    udpSocket->sock.status = SOCKET_STATUS_CLOSING;
     if (udpSocket->tail != NULL) {
         udpSocket->tail->next = NULL; /* 断环 */
     }
-
     UbrTrxLinkNode *cur = udpSocket->trxList;
     while (cur != NULL) {
         ret = UbrTrxClose(cur->ubr);
@@ -223,8 +223,7 @@ RETURN_CODE UdpClose(UdpSocket *const udpSocket)
         }
         UbrTrxLinkNode *toBeFreed = cur;
         cur = cur->next;
-        free(toBeFreed);
-        toBeFreed = NULL;
+        FREE_PTR(toBeFreed);
     }
     udpSocket->trxList = NULL;
     udpSocket->tail = NULL;
@@ -440,7 +439,7 @@ STATIC RETURN_CODE RequestNewConnection(UdpSocket * const udpSock, const struct 
     int retry = 0;
     while (retry++ < CONNECT_RETRY) {
         /* 当尝试connect 不存在的listener时，预期会返错而不是coredump */
-        RETURN_CODE ret = UbrTrxConnect(remoteIp, localName, (uint32_t)udpSock->sock.fd, sockTrx);
+        RETURN_CODE ret = UbrTrxConnect(remoteIp, localName, (uint32_t)udpSock->sock.fd, sockTrx, UDP_TRX);
         if (UNLIKELY(ret != HLC_OK)) {
             HLC_LOG_WARN("Failed to connect server. retry=%d, ret=%d.", retry, ret);
             continue;
@@ -663,7 +662,7 @@ static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
         int retry = 0;
         retCode = HLC_ERR;
         do {
-            retCode = UbrTrxConnect(remoteName, localName, (uint32_t)sock->sock.fd, &ubrTrx);
+            retCode = UbrTrxConnect(remoteName, localName, (uint32_t)sock->sock.fd, &ubrTrx, UDP_TRX);
             if (retCode != HLC_OK && retCode != HLC_RETRY) {
                 HLC_LOG_WARN("Failed to connect listener:%s.", remoteName);
                 break;
@@ -778,7 +777,7 @@ static RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
     UbrTrx *ubrTrx = NULL;
     uint32_t retry = 0;
     while (retry++ < maxTry) {
-        RETURN_CODE ret = UbrListenerAccept(listener, (uint32_t)udpSock->sock.fd, &ubrTrx);
+        RETURN_CODE ret = UbrListenerAccept(listener, (uint32_t)udpSock->sock.fd, &ubrTrx, UDP_TRX);
         if (ret != HLC_OK) {
             HLC_LOG_WARN_LIMIT("Failed to accept a connection.");
             continue;

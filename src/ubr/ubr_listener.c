@@ -150,7 +150,7 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
     return HLC_OK;
 }
 
-RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr)
+RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr, const UbrTrxType type)
 {
     UbrListenerData *listenerData = NULL;
     RETURN_CODE rc = CheckListenerAcceptParam(listener, &listenerData);
@@ -193,6 +193,7 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
         return rc;
     }
     UbrTrx *trx = *ubrTrxPtr;
+    trx->type = type;
     if (UNLIKELY((rc = UbrServerTrxInit(trx, &localTrxShm, &remoteTrxShm)) != HLC_OK)) {
         HLC_LOG_ERROR("Server trx init failed.");
         ShmRemoteFree(&remoteTrxShm);

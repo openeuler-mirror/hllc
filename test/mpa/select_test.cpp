@@ -279,7 +279,8 @@ void HlcSelectServer(int listenFd, int selectTimeout)
             int cfd = socket(AF_INET, SOCK_STREAM, 0);
             ASSERT_NE(cfd, -1);
             comSocket->sock.sock.fd = cfd;
-            RETURN_CODE rc = UbrListenerAccept(listenSocket->listener, comSocket->sock.sock.fd, &comSocket->trx);
+            RETURN_CODE rc = UbrListenerAccept(listenSocket->listener, comSocket->sock.sock.fd, &comSocket->trx,
+                TCP_TRX);
             ASSERT_EQ(rc, HLC_OK);
             g_socketMgr.table[cfd] = (Socket *)comSocket;
 
@@ -345,7 +346,7 @@ void HlcSelectClient()
     int cfd = socket(AF_INET, SOCK_STREAM, 0);
     ASSERT_NE(cfd, -1);
     UbrTrx *trx = nullptr;
-    RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, cfd, &trx);
+    RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, cfd, &trx, UBR_TRX);
     ASSERT_EQ(rc, HLC_OK);
 
     char sendBuf[BUFFER_SIZE] = {0};

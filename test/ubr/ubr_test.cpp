@@ -52,7 +52,7 @@ public:
 void Client(UbrTrx *trx, const char *buf) {
     char clientName[SHM_MAX_NAME_BUFF_LEN] = {0};
     snprintf_s(clientName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s", g_clientName);
-    RETURN_CODE rc = UbrTrxConnect(g_listenName, clientName, 0, &trx);
+    RETURN_CODE rc = UbrTrxConnect(g_listenName, clientName, 0, &trx, UBR_TRX);
     if (rc != HLC_OK) {
         printf("UbrTrxConnect failed, rc=%d\n", rc);
     }
@@ -76,7 +76,7 @@ void Client(UbrTrx *trx, const char *buf) {
 void Server(UbrTrx *trx, UbrListener *listener)
 {
     RETURN_CODE rc = HLC_RETRY;
-    while ((rc = UbrListenerAccept(listener, 0, &trx)) == HLC_RETRY) {};
+    while ((rc = UbrListenerAccept(listener, 0, &trx, UBR_TRX)) == HLC_RETRY) {};
     if (rc == HLC_OK) {
         printf("Listener accept success.\n");
     } else {
@@ -140,7 +140,7 @@ TEST_F(UbrTest, TEST_UBR_CONNECT_LONG_MSG) {
 
 void ServerShortBuf(UbrTrx *trx, UbrListener *listener) {
     RETURN_CODE rc = HLC_RETRY;
-    while ((rc = UbrListenerAccept(listener, 0, &trx)) == HLC_RETRY) {};
+    while ((rc = UbrListenerAccept(listener, 0, &trx, UBR_TRX)) == HLC_RETRY) {};
     if (rc == HLC_OK) {
         printf("Listener accept success.\n");
     } else {
@@ -194,7 +194,7 @@ TEST_F(UbrTest, TEST_UBR_CONNECT_SHORT_BUF) {
 }
 
 void ClientIO(UbrTrx *trx, const char *buf, int ioNum) {
-    RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, 0, &trx);
+    RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, 0, &trx, UBR_TRX);
     if (rc != HLC_OK) {
         printf("UbrTrxConnect failed, rc=%d\n", rc);
     }
@@ -221,7 +221,7 @@ void ClientIO(UbrTrx *trx, const char *buf, int ioNum) {
 void ServerIO(UbrTrx *trx, UbrListener *listener, int ioNum)
 {
     RETURN_CODE rc = HLC_RETRY;
-    while ((rc = UbrListenerAccept(listener, 0, &trx)) == HLC_RETRY) {};
+    while ((rc = UbrListenerAccept(listener, 0, &trx, UBR_TRX)) == HLC_RETRY) {};
     if (rc == HLC_OK) {
         printf("Listener accept success.\n");
     } else {
@@ -316,26 +316,26 @@ uint32_t TimerStartStub(const struct itimerspec *time, void *(*cb)(void *), void
 }
 
 TEST_F(UbrTest, TEST_UBR_LISTENER_ACCEPT_FAIL) {
-    EXPECT_EQ(UbrListenerAccept(NULL, 0, NULL), HLC_ERR);
+    EXPECT_EQ(UbrListenerAccept(NULL, 0, NULL, UBR_TRX), HLC_ERR);
 
     Stub stub;
     UbrListener lst = {0};
     UbrListenerData ld[ALL_NODE_NUM] = {0};
     lst.listenerShm.addr = (uint8_t *)ld;
     UbrTrx *ubrTrx;
-    EXPECT_EQ(UbrListenerAccept(&lst, 0, &ubrTrx), HLC_RETRY);
+    EXPECT_EQ(UbrListenerAccept(&lst, 0, &ubrTrx, UBR_TRX), HLC_RETRY);
     ld[0].flag = UBR_MSG_CHUNK_EXIST;
-    EXPECT_EQ(UbrListenerAccept(&lst, 0, &ubrTrx), HLC_ERR);
+    EXPECT_EQ(UbrListenerAccept(&lst, 0, &ubrTrx, UBR_TRX), HLC_ERR);
     ld[0].clientData.len = 1;
     stub.set(ShmRemoteMalloc, ShmRemoteMallocStub);
-    EXPECT_EQ(UbrListenerAccept(&lst, 0, &ubrTrx), HLC_ERR);
+    EXPECT_EQ(UbrListenerAccept(&lst, 0, &ubrTrx, UBR_TRX), HLC_ERR);
     stub.reset(ShmRemoteMalloc);
 }
 
 TEST_F(UbrTest, TEST_UBR_CONNECT_FAIL) {
-    EXPECT_EQ(UbrTrxConnect(NULL, NULL, 0, NULL), HLC_ERR);
+    EXPECT_EQ(UbrTrxConnect(NULL, NULL, 0, NULL, UBR_TRX), HLC_ERR);
 
-    EXPECT_EQ(UbrTrxConnect("test", NULL, 0, NULL), HLC_ERR);
+    EXPECT_EQ(UbrTrxConnect("test", NULL, 0, NULL, UBR_TRX), HLC_ERR);
 }
 
 TEST_F(UbrTest, TEST_UBR_RECV_FAIL) {
@@ -351,7 +351,7 @@ TEST_F(UbrTest, TEST_UBR_CLOSE_FAIL) {
 }
 
 void CreateLinkClient(UbrTrx *&trx, const char *buf, const char* clientName) {
-    RETURN_CODE rc = UbrTrxConnect(g_listenName, clientName, 0, &trx);
+    RETURN_CODE rc = UbrTrxConnect(g_listenName, clientName, 0, &trx, UBR_TRX);
     if (rc != HLC_OK) {
         printf("UbrTrxConnect failed, rc=%d\n", rc);
     }
@@ -413,13 +413,13 @@ TEST_F(UbrTest, TEST_UBR_MULTILINK_SHORT_MSG) {
     std::thread clientT1(CreateLinkClient, std::ref(clientTrx1), "TEST_UBR_CONNECT test1", clientName1);
 
     RETURN_CODE rc = HLC_RETRY;
-    while ((rc = UbrListenerAccept(listener, 0, &serverTrx)) == HLC_RETRY) {};
+    while ((rc = UbrListenerAccept(listener, 0, &serverTrx, UBR_TRX)) == HLC_RETRY) {};
     if (rc == HLC_OK) {
         printf("Listener accept success.\n");
     } else {
         printf("Listener accept failed.\n");
     }
-    while ((rc = UbrListenerAccept(listener, 0, &serverTrx1)) == HLC_RETRY) {};
+    while ((rc = UbrListenerAccept(listener, 0, &serverTrx1, UBR_TRX)) == HLC_RETRY) {};
     if (rc == HLC_OK) {
         printf("Listener accept success.\n");
     } else {
@@ -441,7 +441,7 @@ TEST_F(UbrTest, TEST_UBR_MULTILINK_SHORT_MSG) {
 }
 
 void DataCheckFailedClient(UbrTrx *&trx) {
-    RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, 0, &trx);
+    RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, 0, &trx, UBR_TRX);
     ASSERT_EQ(rc, HLC_OK);
 }
 
@@ -458,7 +458,7 @@ TEST_F(UbrTest, TEST_UBR_DATA_CHECK_FAILED) {
 
     UbrTrx *serverTrx = nullptr;
     RETURN_CODE rc = HLC_RETRY;
-    while ((rc = UbrListenerAccept(listener, 0, &serverTrx)) == HLC_RETRY) {};
+    while ((rc = UbrListenerAccept(listener, 0, &serverTrx, UBR_TRX)) == HLC_RETRY) {};
     ASSERT_EQ(rc, HLC_OK);
 
     // 发送数据
@@ -557,7 +557,7 @@ TEST_F(UbrTest, TEST_UBR_CLOSE) {
     std::thread clientT(CreateLinkClient, std::ref(clientTrx), "TEST_UBR_CONNECT test", clientName);
 
     RETURN_CODE rc = HLC_RETRY;
-    while ((rc = UbrListenerAccept(listener, 0, &serverTrx)) == HLC_RETRY) {};
+    while ((rc = UbrListenerAccept(listener, 0, &serverTrx, UBR_TRX)) == HLC_RETRY) {};
     if (rc == HLC_OK) {
         printf("Listener accept success.\n");
     } else {
@@ -589,7 +589,7 @@ TEST_F(UbrTest, TEST_UBR_MUL_CLOSE) {
     std::thread clientT(CreateLinkClient, std::ref(clientTrx), "TEST_UBR_CONNECT test", clientName);
 
     RETURN_CODE rc = HLC_RETRY;
-    while ((rc = UbrListenerAccept(listener, 0, &serverTrx)) == HLC_RETRY) {};
+    while ((rc = UbrListenerAccept(listener, 0, &serverTrx, UBR_TRX)) == HLC_RETRY) {};
     if (rc == HLC_OK) {
         printf("Listener accept success.\n");
     } else {
@@ -621,7 +621,7 @@ void CreateLink(UbrTrx **clientTrx, UbrTrx **serverTrx, UbrListener **listener)
     std::thread clientT(CreateLinkClient, std::ref(*clientTrx), "TEST_UBR_CONNECT test", clientName);
  
     RETURN_CODE rc = HLC_RETRY;
-    while ((rc = UbrListenerAccept(*listener, 0, serverTrx)) == HLC_RETRY) {};
+    while ((rc = UbrListenerAccept(*listener, 0, serverTrx, UBR_TRX)) == HLC_RETRY) {};
     if (rc == HLC_OK) {
         printf("Listener accept success.\n");
     } else {
@@ -764,7 +764,7 @@ TEST_F(UbrTest, TEST_UBR_RWV) {
     std::thread clientT(CreateLinkClient, std::ref(clientTrx), "TEST_UBR_CONNECT test", clientName);
 
     RETURN_CODE rc = HLC_RETRY;
-    while ((rc = UbrListenerAccept(listener, 0, &serverTrx)) == HLC_RETRY) {};
+    while ((rc = UbrListenerAccept(listener, 0, &serverTrx, UBR_TRX)) == HLC_RETRY) {};
     if (rc == HLC_OK) {
         printf("Listener accept success.\n");
     } else {
@@ -798,7 +798,7 @@ TEST_F(UbrTest, TEST_UBR_CONNECT_TIMEOUT) {
     std::thread clientT(CreateLinkClient, std::ref(clientTrx), "TEST_UBR_CONNECT test", clientName);
 
     RETURN_CODE rc = HLC_RETRY;
-    while ((rc = UbrListenerAccept(listener, 0, &serverTrx)) == HLC_RETRY) {};
+    while ((rc = UbrListenerAccept(listener, 0, &serverTrx, UBR_TRX)) == HLC_RETRY) {};
     if (rc == HLC_OK) {
         printf("Listener accept success.\n");
     } else {
@@ -829,7 +829,7 @@ TEST_F(UbrTest, TEST_UBR_ACCEPT_TIMEOUT) {
     std::thread clientT(CreateLinkClient, std::ref(clientTrx), "TEST_UBR_CONNECT test", clientName);
 
     RETURN_CODE rc = HLC_RETRY;
-    while ((rc = UbrListenerAccept(listener, 0, &serverTrx)) == HLC_RETRY) {};
+    while ((rc = UbrListenerAccept(listener, 0, &serverTrx, UBR_TRX)) == HLC_RETRY) {};
     if (rc == HLC_OK) {
         printf("Listener accept success.\n");
     } else {
@@ -860,7 +860,7 @@ TEST_F(UbrTest, TEST_UBR_CLOSE_TIMEOUT) {
     std::thread clientT(CreateLinkClient, std::ref(clientTrx), "TEST_UBR_CONNECT test", clientName);
 
     RETURN_CODE rc = HLC_RETRY;
-    while ((rc = UbrListenerAccept(listener, 0, &serverTrx)) == HLC_RETRY) {};
+    while ((rc = UbrListenerAccept(listener, 0, &serverTrx, UBR_TRX)) == HLC_RETRY) {};
     if (rc == HLC_OK) {
         printf("Listener accept success.\n");
     } else {

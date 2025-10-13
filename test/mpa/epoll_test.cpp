@@ -279,7 +279,7 @@ void HlcServer(int listenFd, int epTimeout, uint8_t isEtMode, uint8_t needRecv, 
                 commSock->sock.sock.type = SOCKET_TYPE_TCP_SERVER;
                 int cfd = socket(AF_INET, SOCK_STREAM, 0);
                 commSock->sock.sock.fd = cfd;
-                RETURN_CODE rc = UbrListenerAccept(lisSock->listener, commSock->sock.sock.fd, &commSock->trx);
+                RETURN_CODE rc = UbrListenerAccept(lisSock->listener, commSock->sock.sock.fd, &commSock->trx, TCP_TRX);
                 if (rc != HLC_OK) {
                     printf("Ubr accept failed, rc=%d\n", rc);
                     ASSERT_NE(rc, HLC_OK);
@@ -366,7 +366,7 @@ void HlcClient(uint32_t times)
 {
     int cfd = socket(AF_INET, SOCK_STREAM, 0);
     UbrTrx *trx = nullptr;
-    RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, cfd, &trx);
+    RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, cfd, &trx, UBR_TRX);
     if (rc != HLC_OK) {
         printf("Ubr connect failed, rc=%d\n", rc);
         ASSERT_NE(rc, HLC_OK);
