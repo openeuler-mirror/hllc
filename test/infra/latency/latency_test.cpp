@@ -49,6 +49,20 @@ TEST_F(LatencyTest, LATENCY_FILLING_TEST) {
     printf("Avg latency : %d\n", ret);
 }
 
+TEST_F(LatencyTest, LATENCY_OVERFLOW_TEST) {
+    InitFdStats(0);
+    for (uint32_t i = 0; i < LATENCY_TEST_NUM; i++) {
+        uint64_t start = LatencyStart();
+        LatencyTaskStat *taskStat = &g_latencyStats[0].tasks[TCP_RTT_LATENCY];
+        uint64_t latencyBefore = taskStat->slots[taskStat->cur].latency;
+        usleep(10);
+        LatencyEnd(0, TCP_RTT_LATENCY, 0xFFFFFFFFFFFFFFFF);
+        uint64_t latencyAfter = taskStat->slots[taskStat->cur].latency;
+        EXPECT_EQ(latencyBefore, latencyAfter);
+    }
+    DestroyFdStats(0);
+}
+
 TEST_F(LatencyTest, LATENCY_ENLARGE_PRINT_ALL_TEST) {
     InitFdStats(0);
     ASSERT_EQ(g_latencyStats[0].tasks[CUSTOMIZE_1].capacity, 1024);

@@ -68,7 +68,9 @@ static inline void LatencyEnd(const uint32_t fd, const LatencyTaskType type, uin
     uint64_t end = GetCurrentTimeValue();
 
     LatencyTaskStat *taskStat = &g_latencyStats[fd].tasks[type];
-    taskStat->slots[taskStat->cur].latency = end - startVal;
+    if (LIKELY(end > startVal)) {
+        taskStat->slots[taskStat->cur].latency = end - startVal;
+    }
 
     if (UNLIKELY(taskStat->cur + 1 >= taskStat->capacity)) {
         taskStat->cur = 0;
