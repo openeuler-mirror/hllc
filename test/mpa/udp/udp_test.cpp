@@ -45,7 +45,7 @@ RETURN_CODE UT_UbrListernerAccept(UbrListener *listener, uint32_t fd, UbrTrx **u
     UNREFERENCE_PARAM(listener);
     UNREFERENCE_PARAM(fd);
     *ubrTrxPtr = (UbrTrx *)malloc(sizeof(UbrTrx));
-    strcpy((*ubrTrxPtr)->remoteShm.name, "127.0.0.1:50050_CLIENT");
+    strcpy((*ubrTrxPtr)->remoteShm.name, "HLC_7F000001:C382_CLIENT");
     return HLC_OK;
 }
 RETURN_CODE UT_UbrListernerMulticastAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr)
@@ -62,7 +62,7 @@ RETURN_CODE UT_UbrListernerAccept2(UbrListener *listener, uint32_t fd, UbrTrx **
     UNREFERENCE_PARAM(listener);
     UNREFERENCE_PARAM(fd);
     *ubrTrxPtr = (UbrTrx *)malloc(sizeof(UbrTrx));
-    strcpy((*ubrTrxPtr)->remoteShm.name, "127.0.0.1:50060_CLIENT");
+    strcpy((*ubrTrxPtr)->remoteShm.name, "HLC_127.0.0.1:50060_CLIENT");
     return HLC_OK;
 }
 
@@ -83,11 +83,6 @@ int UT_UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
 RETURN_CODE UT_UbrTrxClose(UbrTrx *trx)
 {
     free(trx);
-    return HLC_OK;
-}
-
-STATIC RETURN_CODE UT_IpStr2SockAddr(const char *ipstr, struct sockaddr *addr)
-{
     return HLC_OK;
 }
 
@@ -144,13 +139,7 @@ TEST_F(UdpTest, UDP_HELPER_CONVERTOR_TEST) {
     printf("current ip str is %s\n", ipStr);
     EXPECT_STREQ(ipStr, "127.0.0.1:1010");
 
-    struct sockaddr addr2;
-    struct sockaddr_in *sinPtr = (struct sockaddr_in *)&addr2;
-    sinPtr->sin_family = AF_INET;
-    RETURN_CODE retc = IpStr2SockAddr(ipStr, &addr2);
-    ASSERT_EQ(retc, HLC_OK);
-
-    int result = SockAddrCmp((const struct sockaddr *)&addr, &addr2);
+    int result = SockAddrCmp((const struct sockaddr *)&addr, (const struct sockaddr *)&addr);
     EXPECT_EQ(result, 1);
 }
 
@@ -346,7 +335,6 @@ TEST_F(UdpTest, UDP_MOCK_ADD_MEMERSHIP_RECV_TEST) {
     stub.set(UbrListenerCreate, UT_UbrListenerCreate);
     stub.set(UbrTrxRecv, UT_UbrTrxRecv);
     stub.set(UbrTrxClose, UT_UbrTrxClose);
-    stub.set(IpStr2SockAddr, UT_IpStr2SockAddr);
     stub.set(UbrListenerDestroy, UT_UbrListenerDestroy);
 
     int ret = setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq));

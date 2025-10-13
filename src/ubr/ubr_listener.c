@@ -27,8 +27,8 @@ UbrListener *UbrListenerCreate(const char *listenerName, const uint32_t fd)
         return NULL;
     }
 
-    int result = snprintf_s(listener->listenerShm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s",
-        listenerName, SERVER_LISTENER_NAME_SUFFIX);
+    int result = snprintf_s(listener->listenerShm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s_%s",
+        SHM_NAME_PREFIX, listenerName, SERVER_LISTENER_NAME_SUFFIX);
     if (UNLIKELY(result < 0)) {
         HLC_LOG_ERROR("Copy listener shared memory name failed, ret=%d.", result);
         ReleaseUbrListenerFromMgr(listener);

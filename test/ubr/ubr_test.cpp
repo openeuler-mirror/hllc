@@ -271,7 +271,7 @@ RETURN_CODE AcquireUbrListenerFromMgrStub(UbrListener **listener)
     return HLC_ERR;
 }
 
-errno_t strcpy_s_stub(char *strDest, size_t destMax, const char *strSrc)
+errno_t snprintf_s_stub()
 {
     return -1;
 }
@@ -287,9 +287,9 @@ TEST_F(UbrTest, TEST_UBR_LISTENER_CREATE_FAIL) {
     EXPECT_TRUE(UbrListenerCreate(NULL, 0) == NULL);
     stub.reset(AcquireUbrListenerFromMgr);
 
-    stub.set(strcpy_s, strcpy_s_stub);
+    stub.set(snprintf_s, snprintf_s_stub);
     EXPECT_TRUE(UbrListenerCreate(NULL, 0) == NULL);
-    stub.reset(strcpy_s);
+    stub.reset(snprintf_s);
 
     stub.set(ShmLocalCalloc, ShmLocalCallocStub);
     EXPECT_TRUE(UbrListenerCreate("NULL", 0) == NULL);

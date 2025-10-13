@@ -87,8 +87,8 @@ static RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm, const char
         HLC_LOG_ERROR("Trx map Shared memory failed, trx is null.");
         return HLC_ERR;
     }
-    int result = snprintf_s(localTrxShm->name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s",
-        localName, CLIENT_SHM_NAME_SUFFIX);
+    int result = snprintf_s(localTrxShm->name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s_%s",
+        SHM_NAME_PREFIX, localName, CLIENT_SHM_NAME_SUFFIX);
     if (UNLIKELY(result < 0)) {
         HLC_LOG_ERROR("Copy client localTrx shared memory name failed, ret=%d.", result);
         return HLC_ERR;
@@ -234,8 +234,8 @@ static RETURN_CODE UbrMapRemoteShmAddTimer(SHM *localTrxShm, UbrTrx *trx, const 
     size_t remoteServerLen = UBR_MSG_LEN * (((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->tail + 1) +
         UBR_MSG_LEN * ((DATAQ_ADDR_OFFSET / UBR_MSG_LEN) + 1);
     SHM remoteTrxShm = {NULL, remoteServerLen, 0, {0}, localTrxShm->fd};
-    int result = snprintf_s(remoteTrxShm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s",
-        localName, SERVER_SHM_NAME_SUFFIX);
+    int result = snprintf_s(remoteTrxShm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s_%s",
+        SHM_NAME_PREFIX, localName, SERVER_SHM_NAME_SUFFIX);
     if (UNLIKELY(result < 0)) {
         HLC_LOG_ERROR("Copy server shared memory name failed, ret=%d.", result);
         return HLC_ERR;
@@ -315,8 +315,8 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const
     }
 
     SHM listenerQShm = {NULL, SHM_ALLOC_SIZE, 0, {0}, fd};    // 获取listenerQ共享内存name
-    int result = snprintf_s(listenerQShm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s",
-        listenerName, SERVER_LISTENER_NAME_SUFFIX);
+    int result = snprintf_s(listenerQShm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s_%s",
+        SHM_NAME_PREFIX, listenerName, SERVER_LISTENER_NAME_SUFFIX);
     if (UNLIKELY(result < 0)) {
         HLC_LOG_ERROR("Copy listener shared memory name failed, ret=%d.", result);
         return HLC_ERR;

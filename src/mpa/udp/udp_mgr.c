@@ -312,51 +312,6 @@ STATIC INLINE void SockAddr2IpHexStr(const struct sockaddr *addr, char *buffer, 
     }
 }
 
-STATIC RETURN_CODE IpStr2SockAddr(const char *ipstr, struct sockaddr *addr)
-{
-    char *copy = strdup(ipstr);
-    if (UNLIKELY(!copy)) {
-        HLC_LOG_ERROR("Failed to duplicate the string. errno=%d.", errno);
-        return HLC_ERR;
-    }
-
-    char *colon = strchr(copy, ':');
-    if (UNLIKELY(!colon)) {
-        HLC_LOG_ERROR("Failed to split ipstr to ipn + port.");
-        free(copy);
-        copy = NULL;
-        return HLC_ERR;
-    }
-
-    *colon = '\0';
-
-    const char *ipPart = copy;
-    const char *portPart = colon + 1;
-
-    int portNum = atoi(portPart);
-    if (UNLIKELY(portNum == 0)) {
-        free(copy);
-        copy = NULL;
-        HLC_LOG_ERROR("Failed to convert str to port num");
-        return HLC_ERR;
-    }
-
-    struct sockaddr_in *sin = (struct sockaddr_in *)addr;
-
-    sin->sin_port = ntohs((uint16_t)portNum);
-    if (inet_pton(AF_INET, ipPart, &sin->sin_addr) != 1) {
-        HLC_LOG_ERROR("Failed to conver str to addr");
-        free(copy);
-        copy = NULL;
-        return HLC_ERR;
-    }
-    sin->sin_family = AF_INET;
-
-    free(copy);
-    copy = NULL;
-    return HLC_OK;
-}
-
 STATIC RETURN_CODE IpHexStr2SockAddr(const char *ipstr, struct sockaddr *addr)
 {
     char *copy = strdup(ipstr);
@@ -429,10 +384,12 @@ STATIC RETURN_CODE RequestNewConnection(UdpSocket * const udpSock, const struct 
     char remoteIp [MAX_IP_PORT_STR_LEN];
     /* 将sockaddr 转变为 ip:port结构的string */
     SockAddr2IpStr(addr, remoteIp, MAX_IP_PORT_STR_LEN);
+    char remoteIpHex[MAX_IP_PORT_STR_LEN];
+    SockAddr2IpHexStr(addr, remoteIpHex, MAX_IP_PORT_STR_LEN);
     char localName [SHM_MAX_NAME_LEN] = {0};
     char localIp[MAX_IP_PORT_STR_LEN] = {0};
-    SockAddr2IpStr(&udpSock->sock.localAddr, localIp, MAX_IP_PORT_STR_LEN);
-    int err = sprintf_s(localName, SHM_MAX_NAME_LEN, "%s_%s", localIp, remoteIp);
+    SockAddr2IpHexStr(&udpSock->sock.localAddr, localIp, MAX_IP_PORT_STR_LEN);
+    int err = sprintf_s(localName, SHM_MAX_NAME_LEN, "%s_%s", localIp, remoteIpHex);
     if (err <= 0) {
         HLC_LOG_ERROR("Failed concate localname. remoteIp = %s.", remoteIp);
         return HLC_ERR;
@@ -759,7 +716,7 @@ static RETURN_CODE JoinMulticastGroup(UdpSocket * const sock, const struct ip_mr
         if (node == g_hlcConfig->nodeLocation) {
             continue;
         }
-        RETURN_CODE retCode = MulticastNotifyNode (node, ntohs(addrIn.sin_port));
+        RETURN_CODE retCode = MulticastNotifyNode(node, ntohs(addrIn.sin_port));
         if (retCode != HLC_OK) {
             continue;
         }
@@ -784,7 +741,8 @@ static RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
             continue;
         }
         char nameBuf [SHM_MAX_NAME_BUFF_LEN];
-        errno_t err = memcpy_s(nameBuf, SHM_MAX_NAME_BUFF_LEN, ubrTrx->remoteShm.name, SHM_MAX_NAME_BUFF_LEN);
+        errno_t err = memcpy_s(nameBuf, SHM_MAX_NAME_BUFF_LEN,
+            ubrTrx->remoteShm.name + SHM_NAME_PREFIX_LENGTH, SHM_MAX_NAME_BUFF_LEN);
         if (err != EOK) {
             HLC_LOG_ERROR("Failed to copy remote name. name=%s.", ubrTrx->remoteShm.name);
             return HLC_ERR;
@@ -795,7 +753,7 @@ static RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
             *delimiter = '\0';
         }
         struct sockaddr remoteAddr;
-        ret = isMulticast == 0 ? IpStr2SockAddr(nameBuf, &remoteAddr) : IpHexStr2SockAddr(nameBuf, &remoteAddr);
+        ret = IpHexStr2SockAddr(nameBuf, &remoteAddr);
         if (UNLIKELY(ret != HLC_OK)) {
             HLC_LOG_ERROR("Failed to conver ip str to addr");
             return ret;
@@ -903,7 +861,8 @@ RETURN_CODE CreateMulticastStatusTable(void)
     }
 
     SHM shm = {NULL, MULTICAST_STATUS_TABLE_MAX_SIZE_BYTE, 0, "", 0};
-    int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%d", g_hlcConfig->multicastIp, g_hlcConfig->nodeLocation);
+    int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%d",
+        SHM_NAME_PREFIX, g_hlcConfig->multicastIp, g_hlcConfig->nodeLocation);
     if (ret < 0) {
         HLC_LOG_ERROR("Failed to construct status table's shm name. ret = %d", ret);
         FREE_PTR(g_statusTable);
@@ -940,7 +899,8 @@ void DestroyMulticastStatusTable(void)
     }
 
     SHM shm = {g_statusTable->statusTableAddr, g_statusTable->len, 0, "", 0};
-    int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%d", g_hlcConfig->multicastIp, g_hlcConfig->nodeLocation);
+    int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%d",
+        SHM_NAME_PREFIX, g_hlcConfig->multicastIp, g_hlcConfig->nodeLocation);
     if (ret < 0) {
         HLC_LOG_ERROR("Failed to construct status table's shm name. ret = %d", ret);
         return;
@@ -957,7 +917,7 @@ void DestroyMulticastStatusTable(void)
 static RETURN_CODE MulticastNotifyNode(uint32_t nodeNum, uint32_t port)
 {
     SHM shm = {NULL, MULTICAST_STATUS_TABLE_MAX_SIZE_BYTE, 0, "", 0};
-    int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%d", g_hlcConfig->multicastIp, nodeNum);
+    int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%d", SHM_NAME_PREFIX, g_hlcConfig->multicastIp, nodeNum);
     if (ret < 0) {
         HLC_LOG_ERROR("Failed to construct the remote status table's shm name. ret = %d", ret);
         return HLC_ERR;
