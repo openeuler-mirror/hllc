@@ -549,7 +549,7 @@ HLC_INTERCEPT(int, epoll_wait, (int epfd, struct epoll_event *events, int maxeve
 HLC_INTERCEPT(int, select, (int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exset, struct timeval *timeout))
 {
     ENSURE_HLC_INIT(sys_select, maxfd, rdset, wrset, exset, timeout);
-    if (ValidateSelectArgs(maxfd, timeout, rdset, wrset, exset) != HLC_OK) {
+    if (ValidateSelectArgs(maxfd, timeout) != HLC_OK) {
         return HLC_ERR;
     }
     HLC_FD_SET hlcFdset = {0};
