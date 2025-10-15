@@ -607,12 +607,17 @@ HLC_INTERCEPT(ssize_t, writev, (int fd, const struct iovec *iov, int iovcnt))
         return sys_writev(fd, iov, iovcnt);
     }
     Socket *sock = g_socketMgr.table[fd];
-    UbrTrx *trx = NULL;
     int flags = fcntl(fd, F_GETFL, 0);
     ssize_t ret = 0;
-    if (sock->type == SOCKET_TYPE_TCP_SERVER || sock->type == SOCKET_TYPE_TCP_CLIENT) {
-        trx = ((TcpComSocket *)(sock))->trx;
-        ret = Writev(trx, iov, iovcnt, flags & SOCK_NONBLOCK);
+    if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
+        TcpComSocket *tcpSock = GET_TCP_COM_SOCKET(sock);
+        Socket *innerSock = &tcpSock->sock.sock;
+        if (UNLIKELY(innerSock->status >= SOCKET_STATUS_CLOSING)) { // 错误使用情况，正在close或close后调用
+            HLC_LOG_ERROR("Tcp connection has been closed normally, fd=%d.", innerSock->fd);
+            errno = EPIPE;
+            return HLC_ERR;
+        }
+        ret = Writev(tcpSock->trx, iov, iovcnt, flags & SOCK_NONBLOCK);
     } else {
         HLC_LOG_ERROR("Socket type not supported yet.");
     }
@@ -627,12 +632,16 @@ HLC_INTERCEPT(ssize_t, readv, (int fd, const struct iovec *iov, int iovcnt))
         return sys_readv(fd, iov, iovcnt);
     }
     Socket *sock = g_socketMgr.table[fd];
-    UbrTrx *trx = NULL;
     int flags = fcntl(fd, F_GETFL, 0);
     ssize_t ret = 0;
-    if (sock->type == SOCKET_TYPE_TCP_SERVER || sock->type == SOCKET_TYPE_TCP_CLIENT) {
-        trx = ((TcpComSocket *)(sock))->trx;
-        ret = Readv(trx, iov, iovcnt, flags & SOCK_NONBLOCK);
+    if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
+        TcpComSocket *tcpSock = GET_TCP_COM_SOCKET(sock);
+        Socket *innerSock = &tcpSock->sock.sock;
+        if (UNLIKELY(innerSock->status >= SOCKET_STATUS_CLOSING)) { // close后调用, 链接被关闭
+            HLC_LOG_ERROR("Tcp connection has been closed normally, fd=%d.", innerSock->fd);
+            return 0;
+        }
+        ret = Readv(tcpSock->trx, iov, iovcnt, flags & SOCK_NONBLOCK);
     } else {
         HLC_LOG_ERROR("Socket type not supported yet.");
     }
