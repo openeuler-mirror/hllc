@@ -331,7 +331,7 @@ static void *DoUdpSelect()
         }
     }
 
-    printf("udp select quit.");
+    printf("udp select quit.\n");
     return NULL;
 }
 
