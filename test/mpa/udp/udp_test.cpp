@@ -21,11 +21,13 @@
 #include "udp_test.h"
 
 #define BUF_LEN 16
-RETURN_CODE UT_UbrTrxConnect(const char *listenerName, const char *localName, const uint32_t fd, UbrTrx **ubrTrxPtr)
+RETURN_CODE UT_UbrTrxConnect(const char *listenerName, const char *localName, const uint32_t fd, UbrTrx **ubrTrxPtr,
+    const UbrTrxType type)
 {
     UNREFERENCE_PARAM(listenerName);
     UNREFERENCE_PARAM(localName);
     UNREFERENCE_PARAM(fd);
+    UNREFERENCE_PARAM(type);
 
     *ubrTrxPtr = (UbrTrx *)malloc(sizeof(UbrTrx));
     return HLC_OK;
@@ -40,15 +42,17 @@ int UT_UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
     return bufLen;
 }
 
-RETURN_CODE UT_UbrListernerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr)
+RETURN_CODE UT_UbrListernerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr, const UbrTrxType type)
 {
     UNREFERENCE_PARAM(listener);
     UNREFERENCE_PARAM(fd);
+    UNREFERENCE_PARAM(type);
     *ubrTrxPtr = (UbrTrx *)malloc(sizeof(UbrTrx));
     strcpy((*ubrTrxPtr)->remoteShm.name, "HLC_7F000001:C382_CLIENT");
     return HLC_OK;
 }
-RETURN_CODE UT_UbrListernerMulticastAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr)
+RETURN_CODE UT_UbrListernerMulticastAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr,
+    const UbrTrxType type)
 {
     UNREFERENCE_PARAM(listener);
     UNREFERENCE_PARAM(fd);

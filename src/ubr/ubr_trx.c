@@ -307,7 +307,8 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
     return HLC_OK;
 }
 
-RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const uint32_t fd, UbrTrx **ubrTrxPtr)
+RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const uint32_t fd, UbrTrx **ubrTrxPtr,
+    const UbrTrxType type)
 {
     RETURN_CODE rc = CheckTrxConnectParam(listenerName, localName);
     if (UNLIKELY(rc != HLC_OK)) {
@@ -322,8 +323,7 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const
         return HLC_ERR;
     }
 
-    rc = ShmRemoteMalloc(&listenerQShm);    // 与listenerQ建立连接
-    if (UNLIKELY(rc != HLC_OK)) {
+    if (UNLIKELY((rc = ShmRemoteMalloc(&listenerQShm)) != HLC_OK)) {
         HLC_LOG_ERROR("Trx apply listenerQ shared memory failed.");
         return rc;
     }
@@ -335,6 +335,7 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const
     }
 
     UbrTrx *trx = *ubrTrxPtr;
+    trx->type = type;
     size_t localClientShmLen = (size_t)(g_hlcConfig->dataQueueSize) * MB_TO_BYTE;
     SHM localTrxShm = {NULL, localClientShmLen, 0, {0}, fd};  // 申请本端共享内存
     if (UNLIKELY((rc = ApplyAndMapLocalShm(trx, &localTrxShm, localName)) != HLC_OK)) {    // 本端共享内存
@@ -343,15 +344,14 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const
         return rc;
     }
     int lockfd = -1;
-    rc = AcquireFileLock(listenerName, &lockfd, LOCK_FILE_MODE);
-    if (UNLIKELY(rc != HLC_OK)) {
+    if (UNLIKELY((rc = AcquireFileLock(listenerName, &lockfd, LOCK_FILE_MODE)) != HLC_OK)) {
         ShmLocalFree(&localTrxShm);
         ShmRemoteFree(&listenerQShm);
         ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
-    rc = UbrTrxConnectReq(&listenerQShm, &localTrxShm, trx, localName);
-    if (UNLIKELY(rc != HLC_OK)) {
+
+    if (UNLIKELY((rc = UbrTrxConnectReq(&listenerQShm, &localTrxShm, trx, localName)) != HLC_OK)) {
         HLC_LOG_ERROR("Trx connect request failed.");
         ShmRemoteFree(&listenerQShm);
         UbrTrxFreeLocalShm(trx);
@@ -807,7 +807,7 @@ void *UbrTrxCloseCallback(void *args)
     }
     trx->ubrRx.trxState = UBR_STATE_CLOSED;
     int fd = (int)trx->localShm.fd;
-    if (g_BeforeTcpClose != NULL) {
+    if (trx->type == TCP_TRX && g_BeforeTcpClose != NULL) {
         g_BeforeTcpClose(fd);
     }
     do {
@@ -874,7 +874,7 @@ RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
     if (UNLIKELY(UbrTrxCloseCheck(trx) != HLC_OK)) {
         return HLC_ERR;
     }
-    if (g_BeforeTcpClose != NULL) {
+    if (trx->type == TCP_TRX && g_BeforeTcpClose != NULL) {
         g_BeforeTcpClose(fd);
     }
     trx->ubrTx.trxState = UBR_STATE_CLOSED;  // 本端要关闭了，停止send

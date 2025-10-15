@@ -236,7 +236,7 @@ void ExcuteConnect(int argc, char *argv[])
     }
     UbrTrx *clientTrx = NULL;
     uint64_t connectStart = LatencyStart();
-    RETURN_CODE rc = UbrTrxConnect(argv[2], argv[1], 0, &clientTrx);
+    RETURN_CODE rc = UbrTrxConnect(argv[2], argv[1], 0, &clientTrx, UBR_TRX);
     LatencyEnd(0, UBR_CONNECT_LATENCY, connectStart);
     if (rc == HLC_OK) {
         PrintfConnectDelay(0);
@@ -311,7 +311,7 @@ void ExcuteAccept(int argc, char *argv[])
 
     UbrTrx *serverTrx = NULL;
     RETURN_CODE rc = HLC_RETRY;
-    while ((rc = UbrListenerAccept(listener, 0, &serverTrx)) == HLC_RETRY) {};
+    while ((rc = UbrListenerAccept(listener, 0, &serverTrx, UBR_TRX)) == HLC_RETRY) {};
     if (rc == HLC_OK) {
         printf("Listener accept success.\n");
         PrintfConnectDelay(0);

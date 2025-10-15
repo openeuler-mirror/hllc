@@ -71,6 +71,12 @@ typedef enum {
 } UbrCloseCount;
 
 typedef enum {
+    UDP_TRX,
+    TCP_TRX,
+    UBR_TRX
+} UbrTrxType;
+
+typedef enum {
     UBR_TASK_CONNECT_MAP_FRONT,
     UBR_TASK_CONNECT_MAP_AFTER,
     UBR_TASK_ACCEPT_MAP_FRONT,
@@ -125,6 +131,7 @@ typedef struct TagUbrTrx {
     UbrRx ubrRx;
     uint64_t ubrId;
     uint32_t trxMgrIndex;
+    UbrTrxType type;
     SHM localShm;
     SHM remoteShm;
     int timerFd;
@@ -163,9 +170,11 @@ RETURN_CODE UbrTrxMapShm(UbrTrx *trx, SHM *localShm, SHM *remoteShm);
  * @param *remoteName [in] 映射listener端的共享内存信息
  * @param *localName [in] 创建并映射本端的共享内存
  * @param **ubrTrx [in/out] 建链成功后，用于消息收发的trx
+ * @param UbrTrxType [in] 指定建链后trx的type
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
-RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const uint32_t fd, UbrTrx **ubrTrxPtr);
+RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const uint32_t fd, UbrTrx **ubrTrxPtr,
+    const UbrTrxType type);
 
 /**
  * @description: 发起ubr断链，回收trx的资源

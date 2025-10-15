@@ -300,12 +300,12 @@ UbrListener *UbrListenerCreateStub(const char *listenerName, const uint32_t fd)
     return listener;
 }
 
-RETURN_CODE UbrListenerAcceptRetryStub(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr)
+RETURN_CODE UbrListenerAcceptRetryStub(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr, const UbrTrxType type)
 {
     return HLC_RETRY;
 }
 
-RETURN_CODE UbrListenerAcceptSuccessStub(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr)
+RETURN_CODE UbrListenerAcceptSuccessStub(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr, const UbrTrxType type)
 {
     *ubrTrxPtr = (UbrTrx *)calloc(1, sizeof(UbrTrx));
     strcpy((*ubrTrxPtr)->remoteShm.name, "HLC_127.0.0.1:50000_CLIENT");
@@ -313,12 +313,14 @@ RETURN_CODE UbrListenerAcceptSuccessStub(UbrListener *listener, uint32_t fd, Ubr
     return HLC_OK;
 }
 
-RETURN_CODE UbrTrxConnectStub(const char *listenerName, const char *localName, const uint32_t fd, UbrTrx **ubrTrxPtr)
+RETURN_CODE UbrTrxConnectStub(const char *listenerName, const char *localName, const uint32_t fd, UbrTrx **ubrTrxPtr,
+    const UbrTrxType type)
 {
     return HLC_OK;
 }
 
-RETURN_CODE UbrTrxConnectFillStub(const char *listenerName, const char *localName, const uint32_t fd, UbrTrx **ubrTrxPtr)
+RETURN_CODE UbrTrxConnectFillStub(const char *listenerName, const char *localName, const uint32_t fd,
+    UbrTrx **ubrTrxPtr, const UbrTrxType type)
 {
     *ubrTrxPtr = (UbrTrx *)calloc(1, sizeof(UbrTrx));
     return HLC_OK;
