@@ -44,9 +44,22 @@ RETURN_CODE UbShmLocalMalloc(SHM *shm)
 #else
     ret = RackMemShmCreate(shm->name, shm->len, baseNid, &regions.region[0]);
 #endif
+do {
     if (ret == E_CODE_RESOURCE_EXIST) {
-        HLC_LOG_ERROR("Create Shm name=\"%s\" failed, shm exists, ret=%d.", shm->name, ret);
-        return SHM_ERR_EXIST;
+        if (RackMemShmDelete(shm->name) != HOK) {
+            HLC_LOG_ERROR("Create Shm name=\"%s\" failed, shm exists, ret=%d.", shm->name, ret);
+            return SHM_ERR_EXIST;
+        }
+        HLC_LOG_INFO("Delete Shm name=\"%s\" success, try to recreate.", shm->name);
+        #ifdef NEW_RACK_SHM
+            ret = RackMemShmCreate(shm->name, shm->len, baseNid, &regions.region[0], affinity);
+        #else
+            ret = RackMemShmCreate(shm->name, shm->len, baseNid, &regions.region[0]);
+        #endif
+        if (ret != HOK) {
+            HLC_LOG_ERROR("Recreate Shm name=\"%s\" failed, ret=%d.", shm->name, ret);
+            return SHM_ERR;
+        }
     } else if (ret == E_CODE_INVALID_PAR) {
         HLC_LOG_ERROR("Failed to create shm. name=%s, shm len=%d, baseNid=%s.", shm->name, shm->len, baseNid);
         return SHM_ERR_INPUT_INVALID;
@@ -54,6 +67,7 @@ RETURN_CODE UbShmLocalMalloc(SHM *shm)
         HLC_LOG_ERROR("Create Shm name=\"%s\" failed, ret=%d.", shm->name, ret);
         return SHM_ERR;
     }
+} while (0);
 #ifdef NEW_RACK_SHM
     shm->addr = (uint8_t*)RackMemShmMmap(NULL, shm->len, PROT_READ | PROT_WRITE, MAP_SHARED,
         AquireFlagIfWrDelayComp(0), shm->name, 0);

@@ -62,13 +62,24 @@ RETURN_CODE UbsShmLocalMalloc(SHM *shm)
 {
     int ret = ubsmem_shmem_allocate(g_regionName, shm->name, shm->len, SHM_RIGHT_MODE,
         AquireFlagIfWrDelayComp(UBSM_FLAG_ONLY_IMPORT_NONCACHE));
+do {
     if (ret == UBSM_ERR_ALREADY_EXIST) {
-        HLC_LOG_ERROR("Ubs create shm name=\"%s\" failed, shm exists, ret=%d.", shm->name, ret);
-        return SHM_ERR_EXIST;
+        if (ubsmem_shmem_deallocate(shm->name) != UBSM_OK) {
+            HLC_LOG_ERROR("Ubs create shm name=\"%s\" failed, shm exists, ret=%d.", shm->name, ret);
+            return SHM_ERR_EXIST;
+        }
+        HLC_LOG_INFO("Ubs delete shm name=\"%s\" success, try to recreate.", shm->name);
+        ret = ubsmem_shmem_allocate(g_regionName, shm->name, shm->len, SHM_RIGHT_MODE,
+            AquireFlagIfWrDelayComp(UBSM_FLAG_ONLY_IMPORT_NONCACHE));
+        if (ret != UBSM_OK) {
+            HLC_LOG_ERROR("Ubs recreate shm name=\"%s\" failed, ret=%d.", shm->name, ret);
+            return SHM_ERR;
+        }
     } else if (ret != UBSM_OK) {
         HLC_LOG_ERROR("Ubs create shm name=\"%s\" failed, ret=%d.", shm->name, ret);
         return SHM_ERR;
     }
+} while (0);
 
     ret = ubsmem_shmem_map(NULL, shm->len, PROT_READ | PROT_WRITE, MAP_SHARED, shm->name, 0, (void**)&(shm->addr));
     if (ret != UBSM_OK) {

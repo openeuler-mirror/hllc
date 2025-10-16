@@ -167,7 +167,7 @@ TEST_F(ShmTestUbs, SHM_TEST_UBS_SHM_LOCAL_MALLOC) {
     shm.fd = 0;
     Stub stub;
     stub.set(ubsmem_shmem_allocate, ubsmem_shmem_allocate_exist);
-    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR_EXIST);
+    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR);
     stub.reset(ubsmem_shmem_allocate);
     stub.set(ubsmem_shmem_allocate, ubsmem_shmem_allocate_fail);
     EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR);
