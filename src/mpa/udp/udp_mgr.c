@@ -32,7 +32,7 @@ RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag)
         HLC_LOG_ERROR("Output socket ptr is NULL.");
         return HLC_ERR;
     }
-
+    *out = NULL; /* 初始化输出指针 */
     UdpSocket *sock = (UdpSocket*)calloc(1, sizeof(UdpSocket));
     if (sock == NULL) {
         HLC_LOG_ERROR("Allocate udp socket failed, errno=%d.", errno);
@@ -50,19 +50,27 @@ RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag)
     int retCode = pthread_rwlock_init(&sock->trxListRWLock, NULL);
     if (retCode != 0) {
         HLC_LOG_ERROR("Failed to init trx list rw lock. ret=%d.", retCode);
+        FREE_PTR(sock); // 释放申请的sock资源
         return HLC_ERR;
     }
-
+    
+    /* 设置返回值 */
     *out = &(sock->sock);
-
+    
+     /* 初始化多播事务表 */
     RETURN_CODE ret = InitMulticastTrxTable(sock);
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("Failed to init multicast table.");
+        FREE_PTR(sock); // 释放申请的sock资源
+        *out = NULL; // 出参置空
         return ret;
     }
 
     if ((ret = CreateMulticastStatusTable()) != HLC_OK) {
         HLC_LOG_ERROR("Failed to create multicast status table. ret=%d", ret);
+        DestroyMulticastTrxTable(sock); // 回滚InitMulticastTrxTable分配的资源
+        FREE_PTR(sock); // 释放申请的sock资源
+        *out = NULL; // 出参置空
         return ret;
     }
     return HLC_OK;
