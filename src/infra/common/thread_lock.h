@@ -44,6 +44,27 @@ static inline void UnlockSpinLock(pthread_spinlock_t **spinLock)
         &(spinLockPtr);                                                            \
     })
 
+static inline void UnlockRWLock(pthread_rwlock_t **rwLock)
+{
+    if (LIKELY(rwLock != NULL && *rwLock != NULL)) {
+        pthread_rwlock_unlock(*rwLock);
+    } else {
+        HLC_LOG_ERROR("Invalid input for rwLock.");
+    }
+}
+
+#define R_LOCK_GUARD(readLockPtr)                                               \
+    pthread_rwlock_t *__attribute__((cleanup(UnlockRWLock))) _readLockPtr = ({ \
+        pthread_rwlock_rdlock(&(readLockPtr));                                         \
+        &(readLockPtr);                                                            \
+    })
+
+#define W_LOCK_GUARD(writeLockPtr)                                               \
+    pthread_rwlock_t *__attribute__((cleanup(UnlockRWLock))) _writeLockPtr = ({ \
+        pthread_rwlock_wrlock(&(writeLockPtr));                                         \
+        &(writeLockPtr);                                                            \
+    })
+
 #ifdef __cplusplus
 }
 #endif

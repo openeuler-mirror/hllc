@@ -83,6 +83,12 @@ int UT_UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
     UNREFERENCE_PARAM(buf);
     return bufLen;
 }
+int UT_UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
+{
+    UNREFERENCE_PARAM(trx);
+    UNREFERENCE_PARAM(dest);
+    return bufLen;
+}
 
 RETURN_CODE UT_UbrTrxClose(UbrTrx *trx)
 {
@@ -171,6 +177,7 @@ TEST_F(UdpTest, UDP_MOCK_RECV_TEST) {
     stub.set(UbrListenerAccept, UT_UbrListernerAccept);
     stub.set(UbrListenerCreate, UT_UbrListenerCreate);
     stub.set(UbrTrxRecv, UT_UbrTrxRecv);
+    stub.set(UbrTrxRecvBlockMode, UT_UbrTrxRecvBlockMode);
     stub.set(UbrTrxClose, UT_UbrTrxClose);
     stub.set(UbrListenerDestroy, UT_UbrListenerDestroy);
 
@@ -204,6 +211,7 @@ TEST_F(UdpTest, UDP_MOCK_RECVFROM_TEST) {
     stub.set(UbrListenerCreate, UT_UbrListenerCreate);
     stub.set(UbrTrxRecv, UT_UbrTrxRecv);
     stub.set(UbrTrxClose, UT_UbrTrxClose);
+    stub.set(UbrTrxRecvBlockMode, UT_UbrTrxRecvBlockMode);
     stub.set(UbrListenerDestroy, UT_UbrListenerDestroy);
     
 
