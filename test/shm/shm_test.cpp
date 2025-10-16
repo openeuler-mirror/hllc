@@ -184,7 +184,7 @@ TEST_F(ShmTest, SHM_TEST_UB_SHM_LOCAL_MALLOC) {
     // shm exist
     stub.set(RackMemShmLookupShareRegions, RackMemShmLookupShareRegionsStub); // toreset
     stub.set(RackMemShmCreate, RackMemShmCreateStubExist);
-    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR_EXIST);
+    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR);
     stub.reset(RackMemShmCreate);
 
     // shm create fail
