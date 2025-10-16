@@ -836,8 +836,9 @@ void EnterCli(char *title)
             printf("hlcperf exit.\n");
             break;
         }
-
-        add_history(input);
+        if (strlen(input) > 0) {
+            add_history(input);
+        }
         if (atomic_load(&g_readlineType) == MAIN_READ) {
             int ret = ParseInput(input);
             if (ret != HLC_OK) {

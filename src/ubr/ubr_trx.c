@@ -38,8 +38,10 @@ static RETURN_CODE UbrTrxMapLocalShm(UbrTrx *trx, SHM *localShm)
     trx->ubrRx.localRxEventQ.len = UBR_EVENTQ_LEN;
     trx->ubrTx.localDataStatusQ.addr = localShm->addr + DATASTATUSQ_ADDR_OFFSET;
     trx->ubrTx.localDataStatusQ.len = UBR_DATASTATUSQ_LEN;
-    trx->ubrRx.localDataQ.addr = localShm->addr + DATAQ_ADDR_OFFSET;
-    trx->ubrRx.localDataQ.len = localShm->len - DATAQ_ADDR_OFFSET;
+    size_t addrAlignedOffset = Aligned64Offset(localShm->addr + DATAQ_ADDR_OFFSET); // assert offset+base < len
+    HLC_DEBUG_LOG("UbrRx's localDataQ address will aligned with offset=%zu.", addrAlignedOffset);
+    trx->ubrRx.localDataQ.addr = localShm->addr + DATAQ_ADDR_OFFSET + addrAlignedOffset;
+    trx->ubrRx.localDataQ.len = localShm->len - DATAQ_ADDR_OFFSET - addrAlignedOffset;
     return HLC_OK;
 }
 
@@ -61,8 +63,10 @@ static RETURN_CODE UbrTrxMapRemoteShm(UbrTrx *trx, SHM *remoteShm)
     trx->ubrTx.remoteRxEventQ.len = UBR_EVENTQ_LEN;
     trx->ubrRx.remoteDataStatusQ.addr = remoteShm->addr + DATASTATUSQ_ADDR_OFFSET;
     trx->ubrRx.remoteDataStatusQ.len = UBR_DATASTATUSQ_LEN;
-    trx->ubrTx.remoteDataQ.addr = remoteShm->addr + DATAQ_ADDR_OFFSET;
-    trx->ubrTx.remoteDataQ.len = remoteShm->len - DATAQ_ADDR_OFFSET;
+    size_t addrAlignedOffset = Aligned64Offset(remoteShm->addr + DATAQ_ADDR_OFFSET); // assert offset+base < len
+    HLC_DEBUG_LOG("UbrTx's remoteDataQ will aligned with offset=%zu.", addrAlignedOffset);
+    trx->ubrTx.remoteDataQ.addr = remoteShm->addr + DATAQ_ADDR_OFFSET + addrAlignedOffset;
+    trx->ubrTx.remoteDataQ.len = remoteShm->len - DATAQ_ADDR_OFFSET - addrAlignedOffset;
     return HLC_OK;
 }
 
@@ -108,7 +112,7 @@ static RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm, const char
         return rc;
     }
     ((UbrDataStatusQMsg *)trx->ubrTx.localDataStatusQ.addr)->timeout = g_hlcConfig->connectTimeout;
-    trx->ubrRx.capacity = (uint32_t)((localTrxShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN);
+    trx->ubrRx.capacity = (uint32_t)(trx->ubrRx.localDataQ.len / UBR_MSG_LEN);
     rc = GetHlcDealMsgMaxCnt(trx->ubrRx.capacity, &trx->ubrRx.dealMsgMaxCnt);
     if (rc != HLC_OK) {
         HLC_LOG_ERROR("Get hlc deal msg max cnt.");
@@ -132,7 +136,7 @@ static RETURN_CODE ApplyAndMapRemoteShm(UbrTrx *trx, SHM *remoteTrxShm)
         ShmRemoteFree(remoteTrxShm);
         return rc;
     }
-    trx->ubrTx.capacity = (uint32_t)((remoteTrxShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN);
+    trx->ubrTx.capacity = (uint32_t)(trx->ubrTx.remoteDataQ.len / UBR_MSG_LEN);
     return HLC_OK;
 }
 

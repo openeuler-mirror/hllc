@@ -1,12 +1,16 @@
 /*
  * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2024-2025. All rights reserved.
- * @Description:
- * @Date: 2025-06-11 11:46:54
+ * UBSM is licensed under the Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+      http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
 #ifndef __UBSM_SHMEM_H__
 #define __UBSM_SHMEM_H__
 
-#include <stdbool.h>
 #include "ubs_mem_def.h"
 
 #ifdef __cplusplus
@@ -152,6 +156,11 @@ SHMEM_API int ubsmem_shmem_write_lock(const char *name);
 SHMEM_API int ubsmem_shmem_read_lock(const char *name);
 SHMEM_API int ubsmem_shmem_unlock(const char *name);
 
+SHMEM_API int ubsmem_shmem_list_lookup(const char *prefix, ubsmem_shmem_desc_t *shm_list, uint32_t *shm_cnt);
+SHMEM_API int ubsmem_shmem_lookup(const char *name, ubsmem_shmem_info_t *shm_info);
+SHMEM_API int ubsmem_shmem_attach(const char *name);
+SHMEM_API int ubsmem_shmem_detach(const char *name);
+
 /**
  * Alloc an area from the resource pool and use it only within the scope of the current process.
  * @param region_name - name of the region.
@@ -173,10 +182,20 @@ SHMEM_API int ubsmem_lease_malloc(const char *region_name, size_t size, ubsmem_d
  */
 SHMEM_API int ubsmem_lease_free(void *local_ptr);
 
-typedef int32_t (*shmem_faults_func)(const char *shm_name);
+SHMEM_API int ubsmem_lookup_cluster_statistic(ubsmem_cluster_info_t *info);
 
+/**
+ * Subscribes to shared memory UB Event.
+ * @param registerFunc - Shared Memory UB Event Response Handling Function.
+ * @return - 0 on success and other on failure
+ */
 SHMEM_API int ubsmem_shmem_faults_register(shmem_faults_func registerFunc);
 
+/**
+ * Query the supernode ID of this node within the supernode domain.
+ * @param nid - The supernode ID of this node within the supernode domain.
+ * @return - 0 on success and other on failure
+ */
 SHMEM_API int ubsmem_local_nid_query(uint32_t *nid);
 
 #ifdef __cplusplus

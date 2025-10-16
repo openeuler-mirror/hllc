@@ -2,6 +2,7 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
  */
 
+#include <unistd.h>
 #include "hlc_config.h"
 
 HlcConfig* g_hlcConfig = NULL;
@@ -341,6 +342,11 @@ RETURN_CODE HlcConfigInit(void)
         }
     }
     cJSON_Delete(json);
+    if (gethostname(g_hlcConfig->hostname, MAX_HOST_NAME_DESC_LENGTH) != 0) {
+        HLC_LOG_ERROR("hlc config gethostname failed, errno=%d.\n", errno);
+        return HLC_ERR;
+    }
+
     return HLC_OK;
 }
 

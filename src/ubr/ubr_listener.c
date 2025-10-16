@@ -103,8 +103,8 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
         return rc;
     }
 
-    uint32_t localDataMsgCap = (uint32_t)((localShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN);
-    uint32_t remoteDataMsgCap = (uint32_t)((remoteShm->len - DATAQ_ADDR_OFFSET) / UBR_MSG_LEN);
+    uint32_t localDataMsgCap = (uint32_t)(trx->ubrRx.localDataQ.len / UBR_MSG_LEN);
+    uint32_t remoteDataMsgCap = (uint32_t)(trx->ubrTx.remoteDataQ.len / UBR_MSG_LEN);
     trx->ubrRx.capacity = localDataMsgCap;
     trx->ubrTx.capacity = remoteDataMsgCap;
     rc = GetHlcDealMsgMaxCnt(trx->ubrRx.capacity, &trx->ubrRx.dealMsgMaxCnt);
