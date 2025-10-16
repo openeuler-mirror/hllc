@@ -249,13 +249,24 @@ static RETURN_CODE HlcPrintfDelayStat(FILE *delayFile, uint32_t fd)
             continue;
         }
         const char* typeName = LATENCY_TYPE_ATTR[type].name;
-        if (fprintf(delayFile, "[%s][HLC][%d][%s]%s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns)\n",
-            timeStr, fd, typeName, "P50", data.p50, "P90", data.p90, "P95", data.p95,
-            "P99", data.p99, "AVG", delayDataAvg) < 0) {
-            HLC_LOG_ERROR("Failed to write to delay file, errno=%d", errno);
-            return HLC_ERR;
+        if (type == TCP_RTT_LATENCY || type == UDP_RTT_LATENCY ||
+            type == UBR_RTT_LATENCY || type == UDP_MULTI_RTT_LATENCY) {
+            if (fprintf(delayFile, "[%s][HLC][%d][%s%s]%s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns)\n",
+                timeStr, fd, "1/2", typeName, "P50", data.p50/NUM_2, "P90", data.p90/NUM_2, "P95", data.p95/NUM_2,
+                "P99", data.p99/NUM_2, "AVG", delayDataAvg/NUM_2) < 0) {
+                HLC_LOG_ERROR("Failed to write to delay file, errno=%d", errno);
+                return HLC_ERR;
+            }
+        } else {
+            if (fprintf(delayFile, "[%s][HLC][%d][%s]%s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns)\n",
+                timeStr, fd, typeName, "P50", data.p50, "P90", data.p90, "P95", data.p95,
+                "P99", data.p99, "AVG", delayDataAvg) < 0) {
+                HLC_LOG_ERROR("Failed to write to delay file, errno=%d", errno);
+                return HLC_ERR;
+            }
         }
     }
+
     return HLC_OK;
 }
 
