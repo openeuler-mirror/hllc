@@ -220,6 +220,7 @@ RETURN_CODE UdpSetSockOpt(UdpSocket * const udpSocket, int level, int optionName
 
 RETURN_CODE UdpClose(UdpSocket *const udpSocket)
 {
+    uint64_t startT = LatencyStart();
     if (udpSocket->sock.status >= SOCKET_STATUS_CLOSING) {
         HLC_LOG_WARN("The Socket is already closing or closed.");
         return HLC_OK;
@@ -262,6 +263,8 @@ RETURN_CODE UdpClose(UdpSocket *const udpSocket)
         return HLC_ERR;
     }
     udpSocket->sock.status = SOCKET_STATUS_CLOSED;
+    LatencyEnd((uint32_t)udpSocket->sock.fd, UDP_CLOSE_LATENCY, startT);
+    PrintfCloseDelay((uint32_t)udpSocket->sock.fd, UDP_CLOSE_LATENCY);
     return HLC_OK;
 }
 

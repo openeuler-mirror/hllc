@@ -13,18 +13,6 @@ int g_ubeventFd = 0;
 LatencyTaskStat* g_printfTaskStats = NULL;
 uint32_t g_maxSize = 0;
 
-static const int PRINT_TYPES[] = {
-    TCP_CONNECT_LATENCY,
-    TCP_CLOSE_LATENCY,
-    UBR_CONNECT_LATENCY,
-    UBR_CLOSE_LATENCY,
-    SHM_LOCAL_MALLOC_LATENCY,
-    SHM_LOCAL_FREE_LATENCY,
-    SHM_REMOTE_MALLOC_LATENCY,
-    SHM_REMOTE_FREE_LATENCY,
-    SHM_MMAP_LATENCY
-};
-
 STATIC RETURN_CODE HlcStatPathCreate(const char* filePath)
 {
     struct stat st;
@@ -147,16 +135,6 @@ STATIC RETURN_CODE OpenAndLockFile(const char *fileBaseName, FILE **filePtr, uin
     return HLC_OK;
 }
 
-RETURN_CODE IsPrintPeekTypes(int type)
-{
-    for (size_t i = 0; i < sizeof(PRINT_TYPES) / sizeof(PRINT_TYPES[0]); ++i) {
-        if (type == PRINT_TYPES[i]) {
-            return HLC_OK;
-        }
-    }
-    return HLC_ERR;
-}
-
 static void FreeFullDataInfo(LatencyTaskStat **taskStat)
 {
     if (*taskStat == NULL) {
@@ -228,7 +206,7 @@ static RETURN_CODE HlcPrintfDelayStat(FILE *delayFile, uint32_t fd)
     }
 
     for (LatencyTaskType type = 0; type < LATENCY_TASK_TYPE_NUM; type++) {
-        if (IsPrintPeekTypes(type) == HLC_OK) {
+        if (LATENCY_TYPE_ATTR[type].runtimeSlotSize == 1) {
             continue;
         }
 
@@ -593,8 +571,8 @@ RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskTy
         return HLC_OK;
     }
 
-    if (IsPrintPeekTypes(type) != HLC_OK) {
-        HLC_LOG_ERROR("Printf type error");
+    if (LATENCY_TYPE_ATTR[type].runtimeSlotSize != 1) {
+        HLC_LOG_ERROR("Printf type error=", type);
         return HLC_ERR;
     }
 

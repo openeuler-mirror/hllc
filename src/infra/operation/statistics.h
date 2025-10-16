@@ -49,7 +49,6 @@ RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskTy
 RETURN_CODE HlcStatTimerCreate(const char *fileBaseName, const char* fileExtension);
 RETURN_CODE HlcPrintfDelayStatInfo(FILE *delayFile);
 RETURN_CODE HlcPrintfLinkInfo(FILE *delayFile);
-RETURN_CODE IsPrintPeekTypes(int type);
 RETURN_CODE HlcPrintfLatencyFullData(const LatencyTaskType type, const uint32_t fd, const char *fileDirPath);
 RETURN_CODE HlcPrintfUbEventInfo(FILE *ubeventFile);
 

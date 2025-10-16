@@ -314,6 +314,7 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
 RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const uint32_t fd, UbrTrx **ubrTrxPtr,
     const UbrTrxType type)
 {
+    uint64_t connectStart = LatencyStart();
     RETURN_CODE rc = CheckTrxConnectParam(listenerName, localName);
     if (UNLIKELY(rc != HLC_OK)) {
         return rc;
@@ -365,6 +366,7 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const
     }
 
     ReleaseFileLock(lockfd);
+    LatencyEnd(fd, UBR_CONNECT_LATENCY, connectStart);
     return HLC_OK;
 }
 
