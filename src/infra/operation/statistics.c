@@ -15,6 +15,7 @@ uint32_t g_maxSize = 0;
 
 static const int PRINT_TYPES[] = {
     TCP_CONNECT_LATENCY,
+    TCP_CLOSE_LATENCY,
     UBR_CONNECT_LATENCY,
     UBR_CLOSE_LATENCY,
     SHM_LOCAL_MALLOC_LATENCY,
@@ -630,6 +631,42 @@ RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskTy
         return HLC_ERR;
     }
     return HLC_OK;
+}
+
+void PrintfConnectDelay(uint32_t fd, LatencyTaskType type)
+{
+    if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, type, fd) != HLC_OK) {
+        HLC_LOG_WARN("Print connect UBR_CONNECT_LATENCY delay info failed.\n");
+        return;
+    }
+
+    if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, SHM_LOCAL_MALLOC_LATENCY, fd) != HLC_OK) {
+        HLC_LOG_WARN("Print connect SHM_LOCAL_MALLOC_LATENCY delay info failed.\n");
+        return;
+    }
+
+    if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, SHM_REMOTE_MALLOC_LATENCY, fd) != HLC_OK) {
+        HLC_LOG_WARN("Print connect SHM_REMOTE_MALLOC_LATENCY delay info failed.\n");
+    }
+    return;
+}
+
+void PrintfCloseDelay(uint32_t fd, LatencyTaskType type)
+{
+    if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, type, fd) != HLC_OK) {
+        HLC_LOG_WARN("Print close UBR_CLOSE_LATENCY delay info failed.\n");
+        return;
+    }
+
+    if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, SHM_LOCAL_FREE_LATENCY, fd) != HLC_OK) {
+        HLC_LOG_WARN("Print connect SHM_LOCAL_FREE_LATENCY delay info failed.\n");
+        return;
+    }
+
+    if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, SHM_REMOTE_FREE_LATENCY, fd) != HLC_OK) {
+        HLC_LOG_WARN("Print connect SHM_REMOTE_FREE_LATENCY delay info failed.\n");
+    }
+    return;
 }
 
 static RETURN_CODE PrintfFullDataInfoByType(FILE *file, const LatencyTaskType type,

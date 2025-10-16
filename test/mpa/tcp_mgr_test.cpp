@@ -25,6 +25,7 @@
 #include "ubr_mgr.h"
 #include "tcp_mgr.h"
 #include "socket_mgr.h"
+#include "statistics.h"
 
 class TcpMgrTest : public ::testing::Test {
 public:
@@ -38,6 +39,7 @@ public:
         InitFdStats(9);
         InitFdStats(10);
         InitFdStats(11);
+        InitFdStats(15);
     }
     static void TearDownTestCase()
     {
@@ -457,8 +459,11 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST_TCP_CLOSE) {
     server_addr.sin_addr.s_addr = inet_addr("127.0.0.1"); // IP地址
     bind(15, (struct sockaddr*)&server_addr, sizeof(server_addr));
 
+    printf("start close test\n");
+
     TcpSocket *tcpSock = NULL;
     EXPECT_EQ(TcpSocketClose(tcpSock), HLC_ERR);
+    printf("case 0 pass\n");
     tcpSock = (TcpSocket *)calloc(1, sizeof(TcpSocket));
     tcpSock->sock = *sock;
     g_socketMgr.table[15] = &tcpSock->sock;
@@ -483,6 +488,7 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST_TCP_CLOSE) {
     stub.set(UbrTrxClose, UbrTrxCloseStub);
     tcpComSock->trx = (UbrTrx *)calloc(1, sizeof(UbrTrx));
     EXPECT_EQ(TcpSocketClose(&tcpComSock->sock), HLC_OK);
+    printf("case 3 pass\n");
     stub.reset(UbrTrxClose);
 
     tcpSock->sock = *sock;
@@ -496,6 +502,7 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST_TCP_CLOSE) {
     stub.set(UbrListenerDestroy, UbrListenerDestroyStub);
     tcpListenSock->listener = (UbrListener *)calloc(1, sizeof(UbrListener));
     EXPECT_EQ(TcpSocketClose(&tcpListenSock->sock), HLC_OK);
+    printf("case 4 pass\n");
     stub.reset(UbrListenerDestroy);
 
     FREE_PTR(tcpSock);

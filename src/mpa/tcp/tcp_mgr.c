@@ -20,6 +20,7 @@
 #include "tcp_socket_def.h"
 #include "ubr_trx.h"
 #include "ubr_listener.h"
+#include "statistics.h"
 #include "tcp_mgr.h"
 
 #define PORT_MAX_LEN 6
@@ -502,6 +503,7 @@ static RETURN_CODE TcpComSocketClose(TcpComSocket *tcpComSock)
 // 断链
 RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
 {
+    uint64_t start = LatencyStart();
     if (tcpSock == NULL) {
         HLC_LOG_ERROR("Tcp socket is NULL.");
         return HLC_ERR;
@@ -542,6 +544,8 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
             ret = HLC_ERR;
         }
     }
+    LatencyEnd((uint32_t)fd, TCP_CLOSE_LATENCY, start);
+    PrintfCloseDelay((uint32_t)fd, TCP_CLOSE_LATENCY);
     g_socketMgr.table[fd] = NULL;
     sys_close(fd);
     return ret;

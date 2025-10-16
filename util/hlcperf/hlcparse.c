@@ -173,42 +173,6 @@ static int RemoveUbrTrxFdMap(int sockfd)
     return -1;
 }
 
-static void PrintfConnectDelay(uint32_t fd)
-{
-    if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, UBR_CONNECT_LATENCY, fd) != HLC_OK) {
-        HLC_LOG_WARN("Print connect UBR_CONNECT_LATENCY delay info failed.\n");
-        return;
-    }
-
-    if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, SHM_LOCAL_MALLOC_LATENCY, fd) != HLC_OK) {
-        HLC_LOG_WARN("Print connect SHM_LOCAL_MALLOC_LATENCY delay info failed.\n");
-        return;
-    }
-
-    if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, SHM_REMOTE_MALLOC_LATENCY, fd) != HLC_OK) {
-        HLC_LOG_WARN("Print connect SHM_REMOTE_MALLOC_LATENCY delay info failed.\n");
-    }
-    return;
-}
-
-static void PrintfCloseDelay(uint32_t fd)
-{
-    if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, UBR_CLOSE_LATENCY, fd) != HLC_OK) {
-        HLC_LOG_WARN("Print close UBR_CLOSE_LATENCY delay info failed.\n");
-        return;
-    }
-
-    if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, SHM_LOCAL_FREE_LATENCY, fd) != HLC_OK) {
-        HLC_LOG_WARN("Print connect SHM_LOCAL_FREE_LATENCY delay info failed.\n");
-        return;
-    }
-
-    if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, SHM_REMOTE_FREE_LATENCY, fd) != HLC_OK) {
-        HLC_LOG_WARN("Print connect SHM_REMOTE_FREE_LATENCY delay info failed.\n");
-    }
-    return;
-}
-
 void ExcuteConnect(int argc, char *argv[])
 {
     if (argc != ARGS_NUM_3) {
@@ -239,7 +203,7 @@ void ExcuteConnect(int argc, char *argv[])
     RETURN_CODE rc = UbrTrxConnect(argv[2], argv[1], 0, &clientTrx, UBR_TRX);
     LatencyEnd(0, UBR_CONNECT_LATENCY, connectStart);
     if (rc == HLC_OK) {
-        PrintfConnectDelay(0);
+        PrintfConnectDelay(0, UBR_CONNECT_LATENCY);
         printf("Connect to server [%s:%u] success.\n", serverIp, serverPort);
         int connectFd = AddUbrTrxFdToMap(clientTrx, NULL, g_connectInitFd, 0);
         printf("Client fd: %d\n", connectFd);
@@ -314,7 +278,7 @@ void ExcuteAccept(int argc, char *argv[])
     while ((rc = UbrListenerAccept(listener, 0, &serverTrx, UBR_TRX)) == HLC_RETRY) {};
     if (rc == HLC_OK) {
         printf("Listener accept success.\n");
-        PrintfConnectDelay(0);
+        PrintfConnectDelay(0, UBR_CONNECT_LATENCY);
         int acceptFd = AddUbrTrxFdToMap(serverTrx, NULL, g_acceptInitFd, 0);
         printf("Server fd: %d\n", acceptFd);
     } else if (rc == HLC_ERR_TIMEOUT) {
@@ -346,7 +310,7 @@ void ExcuteClose(int argc, char *argv[])
         uint64_t closeStart = LatencyStart();
         rc = UbrTrxClose(trx);
         LatencyEnd(0, UBR_CLOSE_LATENCY, closeStart);
-        PrintfCloseDelay(0);
+        PrintfCloseDelay(0, UBR_CLOSE_LATENCY);
         if (rc == HLC_ERR_TIMEOUT) {
             printf("UbrTrx close timeout.\n");
             return;
@@ -357,7 +321,7 @@ void ExcuteClose(int argc, char *argv[])
     } else {
         UbrListener* listener = ubrData->listener;
         rc = UbrListenerDestroy(listener);
-        PrintfCloseDelay(0);
+        PrintfCloseDelay(0, UBR_CLOSE_LATENCY);
         if (rc != HLC_OK) {
             printf("UbrTrx close failed.\n");
             return;
