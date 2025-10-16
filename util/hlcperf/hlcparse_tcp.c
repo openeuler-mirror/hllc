@@ -724,13 +724,13 @@ void DoSend(DataExParam *p)
         // 打点1
         startT = LatencyStart();
         rc = send(p->fd, buffer, p->buflen, p->flag);
-        LatencyEnd(p->fd, SEND_LATENCY, startT);
         // 打点2
         if (rc < 0) {
             printf("Send to fd=%d fail, sendIdx=%d, ret=%d, errno=%d.\n", p->fd, i, rc, errno);
             isFail = 1;
             break;
         } else {
+            LatencyEnd(p->fd, SEND_LATENCY, startT);
             sntBytes += rc;
         }
         if (i + 1 < p->times) {
@@ -762,13 +762,13 @@ void DoRecv(DataExParam *p)
         // 打点1
         startT = LatencyStart();
         rc = recv(p->fd, buffer, p->buflen, p->flag);
-        LatencyEnd(p->fd, RECV_LATENCY, startT);
         // 打点2
         if (rc < 0) {
             printf("Recv to fd=%d fail, recvIdx=%d, ret=%d, errno=%d.\n", p->fd, i, rc, errno);
             isFail = 1;
             break;
         } else {
+            LatencyEnd(p->fd, RECV_LATENCY, startT);
             rcvBytes += rc;
         }
         if (i + 1 < p->times) {
