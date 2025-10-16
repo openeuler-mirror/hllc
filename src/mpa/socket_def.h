@@ -38,6 +38,7 @@ typedef struct {
     int bgErrno;
     int fd; // socket's fd
     int domain; // AF_INET, AF_INET6
+    int closeFlag;    // et模式下是否已经上报读事件, 0: 未上报, 1: 已上报; select多路复用下是否进行了日志打印
     struct timeval sntTimeout;
     struct timeval rcvTimeout;
     struct sockaddr localAddr;

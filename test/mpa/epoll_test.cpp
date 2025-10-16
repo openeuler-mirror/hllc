@@ -16,6 +16,7 @@
 #include "hlc.h"
 #include "socket_mgr.h"
 #include "shm_mgr.h"
+#include "udp_mgr.h"
 #include "latency_mgr.h"
 #include "tcp_socket_def.h"
 #include "mpa_epoll.h"
@@ -26,6 +27,7 @@ extern char g_serverName[SHM_MAX_NAME_BUFF_LEN];
 
 extern "C"{
 STATIC int EpInEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
+STATIC int EpOutEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
 STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt);
 }
 
@@ -574,6 +576,10 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_LIST_FAILED) {
     EpollListInit();
     stub.reset(malloc);
 
+    stub.set(pthread_spin_init, ReturnError);
+    EpollListInit();
+    stub.reset(pthread_spin_init);
+
     EpList *epList = EpollListInit();
     EpItem epItem1 = {.fd = 1, .event = {0}};
 
@@ -869,4 +875,35 @@ TEST_F(EpollTest, TEST_HLC_EPOLLOUT) {
     close(listenFd);
     close(serverFd);
     ASSERT_EQ(triggerCnt, 10);
+}
+
+RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent);
+TEST_F(EpollTest, TEST_HLC_EPOLL_STUB) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    Socket *socket = g_socketMgr.table[fd];
+    EventPoll eventP;
+    eventP.rdllist = nullptr;
+    eventP.waitList = nullptr;
+    EpItem epItem = {.fd = fd, .event = {.events = EPOLLIN | EPOLLET, .data = {.fd = fd}}};
+    socket->type = SOCKET_TYPE_TCP_SERVER;
+    socket->status = SOCKET_STATUS_CLOSED;
+    socket->closeFlag = 0;
+    EpInEventProcess(&eventP, epItem, socket);
+    EpInEventProcess(&eventP, epItem, socket);
+    epItem = {.fd = fd, .event = {.events = EPOLLIN, .data = {.fd = fd}}};
+    EpInEventProcess(&eventP, epItem, socket);
+
+    socket->type = SOCKET_TYPE_UDP;
+    EpInEventProcess(&eventP, epItem, socket);
+
+    Stub stub;
+    stub.set(UdpSocketInEventReady, ReturnOk);
+    socket->status = SOCKET_STATUS_CONNECTED;
+    EpInEventProcess(&eventP, epItem, socket);
+    stub.reset(UdpSocketInEventReady);
+
+    EpOutEventProcess(&eventP, epItem, socket);
+    socket->type = SOCKET_TYPE_TCP_CLIENT;
+    socket->status = SOCKET_STATUS_CLOSED;
+    EpOutEventProcess(&eventP, epItem, socket);
 }

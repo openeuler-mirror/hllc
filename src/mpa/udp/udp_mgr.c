@@ -871,7 +871,7 @@ RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent)
     UbrTrxLinkNode *headNode = udpSocket->trxList;
     UbrTrxLinkNode *curNode = udpSocket->trxList;
     if (curNode == NULL) {
-        return HLC_ERR;
+        return MPA_MUXER_NOT_READY;
     }
     do {
         if (IsUbrTrxReadable(curNode->ubr, epEvent) == HLC_OK) {
@@ -879,7 +879,7 @@ RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent)
         }
         curNode = curNode->next;
     } while (curNode != headNode);
-    return HLC_ERR;
+    return MPA_MUXER_NOT_READY;
 }
 
 RETURN_CODE CreateMulticastStatusTable(void)
