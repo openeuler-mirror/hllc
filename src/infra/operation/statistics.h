@@ -57,6 +57,9 @@ void *HlcPrintfDelayStatInfoCallBack(void *args);
 void *HlcPrintfLinkInfoCallBack(void *args);
 void *HLCPrintfUbEventCallBack(void *args);
 
+void PrintfConnectDelay(uint32_t fd, LatencyTaskType type);
+void PrintfCloseDelay(uint32_t fd, LatencyTaskType type);
+
 #ifdef UT
 STATIC RETURN_CODE HlcStatPathCreate(const char* filePath);
 STATIC char* HlcGetTimeStr(char *timeStr, size_t size, const char* format);

@@ -20,6 +20,7 @@
 #include "hlcparse.h"
 #include "securec.h"
 #include "ubr_trx.h"
+#include "statistics.h"
 
 #define MAX_BYTE_NUM 255
 #define PARAM_MAX_LENGTH 32
@@ -253,6 +254,7 @@ void ExecuteConnect(int argc, char *argv[])
     }
     errno = lastErrno;
     printf("Connect to server success, fd=%d.\n", fd);
+    PrintfConnectDelay(fd, TCP_CONNECT_LATENCY);
 }
 
 void ExecuteListen(int argc, char *argv[])
