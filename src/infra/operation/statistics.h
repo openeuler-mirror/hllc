@@ -30,6 +30,7 @@ extern "C" {
 #define HLC_FULL_DATA_FILE_EXTENSION ".csv"
 #define MAX_TIME_STRING_SIZE 32
 #define MAX_FILE_PATH_SIZE 256
+#define NUM_2 2
 
 #define LOCK 1
 #define UNLOCK 0
