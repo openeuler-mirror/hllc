@@ -12,13 +12,10 @@
 #include "shm_def.h"
 #include "ubs_mem.h"
 #include "shm_ubs.h"
-#define UBSM_FLAG_WR_DELAY_COMP 0x4UL // obmm import with wr_delay_comp
-#define UBSM_FLAG_ONLY_IMPORT_NONCACHE 0X8UL // only import open O_SYNC
 
 #define SHM_RIGHT_MODE 0666
-#define MAX_REGION_NAME_BUFLEN 64 // beiming的region名称buffer最大大小
-#define HLC_REGION_NAME_PREFIX "HlcRegionName"
-char g_regionName[MAX_REGION_NAME_BUFLEN] = {0};
+#define HLC_REGION_NAME_PREFIX "HlcONE2ALLRegion"
+char g_regionName[MAX_REGION_NAME_DESC_LENGTH] = {0};
 
 static RETURN_CODE CreateUbsShmRegion(const char *regionName)
 {
@@ -31,13 +28,14 @@ static RETURN_CODE CreateUbsShmRegion(const char *regionName)
     ubsmem_region_attributes_t regionAttr = {0};
     regionAttr.host_num = regions.region[0].host_num;
     for (int i = 0; i < regionAttr.host_num; i++) {
-        regionAttr.hosts[i].affinity = true;
         ret = strcpy_s(regionAttr.hosts[i].host_name, MAX_HOST_NAME_DESC_LENGTH,
             regions.region[0].hosts[i].host_name);
         if (ret != EOK) {
             HLC_LOG_ERROR("Copy hostname failed, ret=%d.", ret);
             return HLC_ERR;
         }
+        regionAttr.hosts[i].affinity = (strcmp(regionAttr.hosts[i].host_name, g_hlcConfig->hostname) == 0) ?
+            true : false;
     }
 
     ret = ubsmem_create_region(regionName, 0, &regionAttr);
@@ -166,8 +164,8 @@ RETURN_CODE UbsShmInit(void)
         return HLC_ERR;
     }
 
-    ret = snprintf_s(g_regionName, MAX_REGION_NAME_BUFLEN, MAX_REGION_NAME_BUFLEN - 1, "%s_%u", HLC_REGION_NAME_PREFIX,
-        g_hlcConfig->nodeLocation);
+    ret = snprintf_s(g_regionName, MAX_REGION_NAME_DESC_LENGTH, MAX_REGION_NAME_DESC_LENGTH - 1, "%s_%u",
+        HLC_REGION_NAME_PREFIX, g_hlcConfig->nodeLocation);
     if (ret < 0) {
         HLC_LOG_ERROR("Snprintf_s region name failed, ret=%d.", ret);
         return HLC_ERR;

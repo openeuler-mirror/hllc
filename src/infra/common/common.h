@@ -51,7 +51,7 @@ typedef atomic_bool AtomicBool;
 
 #define MAX_NODE_NUM 8
 #define IPV4_FIRST_BYTE_OFFSET 24
-#define COPY_ASSIGNED_DATA_BYTES 64
+#define COPY_ALIGNED_DATA_BYTES 64
 static inline int Copy64Byte(int8_t *dst, int8_t *src)
 {
 #ifdef LS64
@@ -73,7 +73,7 @@ static inline int Copy64Byte(int8_t *dst, int8_t *src)
     );
     return EOK;
 #else
-    memcpy(dst, src, COPY_ASSIGNED_DATA_BYTES); // 此处不使用安全函数，src与dst地址保证合法，提高性能
+    memcpy(dst, src, COPY_ALIGNED_DATA_BYTES); // 此处不使用安全函数，src与dst地址保证合法，提高性能
     return EOK;
 #endif
 }
@@ -117,4 +117,10 @@ typedef enum {
     MPA_UDP_STATUS_NOT_JOINED = -202,
 } RETURN_CODE;
 
+#define ALIGN_BYTES 0x40
+#define CHECKED_ALIGN_BITS (ALIGN_BYTES - 1)
+static inline size_t Aligned64Offset(uint8_t *addr)
+{
+    return ((ALIGN_BYTES - (((size_t)(addr)) & CHECKED_ALIGN_BITS)) & CHECKED_ALIGN_BITS);
+}
 #endif  // COMMON_H_
