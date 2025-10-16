@@ -6,6 +6,7 @@
 
 #ifndef UDP_SOCK_DEF_H_
 #define UDP_SOCK_DEF_H_
+#include <pthread.h>
 #include "uthash.h"
 #include "socket_def.h"
 #include "shm_def.h"
@@ -36,6 +37,8 @@ typedef struct {
     UbrTrxLinkNode *trxList;
     UbrTrxLinkNode *tail;
     UbrTrxLinkNode *firstQueryNode;
+    pthread_rwlock_t trxListRWLock;
+    uint32_t listnerTimerFd;
     UbrTrx **multicastTrxTable;  // port number as the index to a list of trx
     uint64_t listSize;
     uint32_t connectedAddrSet; // whether connected addr is set

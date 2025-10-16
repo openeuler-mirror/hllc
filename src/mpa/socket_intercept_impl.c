@@ -132,7 +132,7 @@ HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
             HLC_LOG_ERROR("Create tcp socket failed, ret=%d.", ret);
         }
     } else if (type & SOCK_DGRAM) {
-        ret = UdpSocketCreate(&sock, fd, domain, 0); /* udp中flag暂时用不到，皆为非阻塞 */
+        ret = UdpSocketCreate(&sock, fd, domain, 0); /* udp中flag暂时用不到 */
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Create udp socket failed, ret=%d.", ret);
         }

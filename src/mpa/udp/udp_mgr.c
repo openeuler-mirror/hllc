@@ -4,8 +4,10 @@
 * Created: 2025/08/16
 */
 #include <stdint.h>
+#include <stdatomic.h>
 #include <errno.h>
 #include <string.h>
+#include <time.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -17,6 +19,7 @@
 #include "shm_mgr.h"
 #include "ubr_trx.h"
 #include "ubr_listener.h"
+#include "timer_mgr.h"
 #include "validation_utils.h"
 #include "udp_utils.h"
 #include "udp_mgr.h"
@@ -44,12 +47,12 @@ RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag)
     sock->sock.domain = domain;
 
     /* UDP Socket字段赋值 */
-    sock->trxList = NULL;
-    sock->tail = NULL;
-    sock->firstQueryNode = NULL;
-    sock->listSize = 0;
-    sock->connectedAddrSet = 0;
-    sock->multicastListener = NULL;
+    int retCode = pthread_rwlock_init(&sock->trxListRWLock, NULL);
+    if (retCode != 0) {
+        HLC_LOG_ERROR("Failed to init trx list rw lock. ret=%d.", retCode);
+        return HLC_ERR;
+    }
+
     *out = &(sock->sock);
 
     RETURN_CODE ret = InitMulticastTrxTable(sock);
@@ -58,8 +61,7 @@ RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag)
         return ret;
     }
 
-    ret = CreateMulticastStatusTable();
-    if (ret != HLC_OK) {
+    if ((ret = CreateMulticastStatusTable()) != HLC_OK) {
         HLC_LOG_ERROR("Failed to create multicast status table. ret=%d", ret);
         return ret;
     }
@@ -156,13 +158,34 @@ ssize_t UdpSocketRecvfrom(UdpSocket *udpSocket, uint8_t *buf, size_t size, int f
         HLC_LOG_ERROR("Invalid socket.");
         return -1;
     }
-
-    RETURN_CODE ret = AcceptNewConnection(udpSocket);
-    if (ret == HLC_ERR) {
-        errno = EAGAIN;
-        return -1;
+    RETURN_CODE ret = HLC_ERR;
+    if (UNLIKELY(udpSocket->listener == NULL)) {
+        if ((ret = CreateListener(udpSocket)) != HLC_OK) {
+            return -1;
+        }
     }
-    /* 如果返回 HLC_RETRY 或者 HLC_OK还得尝试接收 */
+
+    if (udpSocket->listnerTimerFd == 0) {
+        ret = StartAcceptTimer(udpSocket);
+        if (ret == HLC_ERR) {
+            return -1;
+        }
+    }
+
+    while (UNLIKELY(udpSocket->trxList == NULL)) {
+        /*  还未进行第一次建链，无法接收消息 */
+        HLC_LOG_WARN_LIMIT("There is no connection is sockect fd=%d.", udpSocket->sock.fd);
+    }
+
+    if (UNLIKELY(udpSocket->firstQueryNode == NULL)) {
+        /* 刚初始化为null */
+        udpSocket->firstQueryNode = udpSocket->trxList;
+    }
+
+    /* 如果socket已被connected则直接尝试接收connect地址的消息，忽略其他消息。 */
+    if (udpSocket->connectedAddrSet) {
+        return RecvFromConnectAddr(udpSocket, buf, size, srcAddr, addrLen);
+    }
 
     int recvSize = FairRecv(udpSocket, buf, size, srcAddr, addrLen);
     if (recvSize < 0) {
@@ -230,6 +253,12 @@ RETURN_CODE UdpClose(UdpSocket *const udpSocket)
     udpSocket->firstQueryNode = NULL;
     udpSocket->listSize = 0;
     udpSocket->connectedAddrSet = 0;
+    int retCode = pthread_rwlock_destroy(&udpSocket->trxListRWLock);
+    if (retCode != 0) {
+        HLC_LOG_ERROR("Failed to destroy trx list rw lock ret=%d.", retCode);
+        return HLC_ERR;
+    }
+    DeleteTimerSafe(udpSocket->listnerTimerFd);
     udpSocket->sock.status = SOCKET_STATUS_CLOSED;
     return HLC_OK;
 }
@@ -348,6 +377,7 @@ STATIC RETURN_CODE IpHexStr2SockAddr(const char *ipstr, struct sockaddr *addr)
 STATIC RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
     UbrTrx * const trx, uint32_t isMulticast)
 {
+    W_LOCK_GUARD(sock->trxListRWLock);
     if (UNLIKELY(sock->tail == NULL)) {
         /* 环形链表还未初始化 */
         sock->trxList = (UbrTrxLinkNode *)malloc(sizeof(UbrTrxLinkNode));
@@ -417,26 +447,46 @@ STATIC RETURN_CODE RequestNewConnection(UdpSocket * const udpSock, const struct 
     return HLC_OK;
 }
 
-STATIC RETURN_CODE AcceptNewConnection(UdpSocket * const udpSock)
+static RETURN_CODE CreateListener(UdpSocket * const sock)
 {
-    if (udpSock->listener == NULL) {
-        char ipStr[SHM_MAX_NAME_BUFF_LEN];
-        /* 将bind的地址转换为ip:port的字符串 */
-        SockAddr2IpStr(&udpSock->sock.localAddr, ipStr, SHM_MAX_NAME_BUFF_LEN);
-        UbrListener *listener = UbrListenerCreate(ipStr, (const uint32_t)udpSock->sock.fd);
-        if (listener == NULL) {
-            HLC_LOG_ERROR("Failed to create listener for socket fd=%d.", udpSock->sock.fd);
-            return HLC_ERR;
-        }
-        udpSock->listener = listener;
+    char ipStr[SHM_MAX_NAME_BUFF_LEN];
+    /* 将bind的地址转换为ip:port的字符串 */
+    SockAddr2IpStr(&sock->sock.localAddr, ipStr, SHM_MAX_NAME_BUFF_LEN);
+    UbrListener *listener = UbrListenerCreate(ipStr, (const uint32_t)sock->sock.fd);
+    if (listener == NULL) {
+        HLC_LOG_ERROR("Failed to create listener for socket fd=%d.", sock->sock.fd);
+        return HLC_ERR;
     }
+    sock->listener = listener;
 
+    return HLC_OK;
+}
+
+static RETURN_CODE StartAcceptTimer(UdpSocket *sock)
+{
+    struct itimerspec time = {
+        .it_interval = {.tv_sec = 0, .tv_nsec = ACCEPT_INTERVAL_NS},
+        .it_value = {.tv_sec = 0, .tv_nsec = ACCEPT_INTERVAL_NS}
+    };
+
+    int32_t timerFd = TimerStart(&time, AcceptNewConnection, (void *)sock);
+    if (timerFd < 0) {
+        HLC_LOG_ERROR("Failed to start accept timer. errno=%d", errno);
+        return HLC_ERR;
+    }
+    sock->listnerTimerFd = (uint32_t)timerFd;
+    return HLC_OK;
+}
+
+void *AcceptNewConnection(void *args)
+{
+    UdpSocket *udpSock = (UdpSocket *)args;
     RETURN_CODE ret = TryAccept(udpSock->listener, udpSock, ACCEPT_RETRY, 0);
     if (ret == HLC_RETRY) {
         HLC_LOG_WARN_LIMIT("Failed to accept a connection after %d tries.", ACCEPT_RETRY);
     } else if (ret == HLC_ERR) {
         HLC_LOG_ERROR("Internal error when accept a new connection");
-        return HLC_ERR;
+        return NULL;
     }
 
     if (udpSock->multicastListener != NULL) {
@@ -445,10 +495,10 @@ STATIC RETURN_CODE AcceptNewConnection(UdpSocket * const udpSock)
             HLC_LOG_ERROR("Failed to accept a connection after %d tries.", ACCEPT_RETRY);
         } else if (ret == HLC_ERR) {
             HLC_LOG_ERROR("Internal error when accept a new connection");
-            return HLC_ERR;
+            return NULL;
         }
     }
-    return HLC_OK;
+    return NULL;
 }
 
 static int RecvFromConnectAddr(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
@@ -460,9 +510,9 @@ static int RecvFromConnectAddr(UdpSocket * const udpSocket, uint8_t *buf, size_t
         HLC_LOG_WARN_LIMIT("Failed to find trx with connected addr.");
         return 0;
     }
-    int recvSize = UbrTrxRecv(trx, buf, (uint32_t)size);
-    if (recvSize == HLC_RETRY) {
-        HLC_LOG_WARN_LIMIT("Nothing to recv.");
+    int recvSize = UbrTrxRecvBlockMode(trx, buf, (uint32_t)size);
+    if (recvSize < 0) {
+        HLC_LOG_ERROR("Failed to recv from trx. ret=%d", recvSize);
         return 0;
     }
     if (srcAddr != NULL) {
@@ -482,26 +532,17 @@ static int RecvFromConnectAddr(UdpSocket * const udpSocket, uint8_t *buf, size_t
 STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
     struct sockaddr *srcAddr, socklen_t *addrLen)
 {
-    if (UNLIKELY(udpSocket->trxList == NULL)) {
-        HLC_LOG_WARN_LIMIT("There is no connection is sockect fd=%d.", udpSocket->sock.fd);
-        return 0;
-    }
-    if (udpSocket->firstQueryNode == NULL) {
-        /* 刚初始化为null */
-        udpSocket->firstQueryNode = udpSocket->trxList;
-    }
-
-    /* 如果socket已被connected则直接尝试接收connect地址的消息，忽略其他消息。 */
-    if (udpSocket->connectedAddrSet) {
-        return RecvFromConnectAddr(udpSocket, buf, size, srcAddr, addrLen);
-    }
-
+    R_LOCK_GUARD(udpSocket->trxListRWLock);
     /* 如果socket没有被connected则尝试用公平轮转去接收消息 */
     UbrTrxLinkNode *cur = udpSocket->firstQueryNode;
     int recvSize = 0;
     do {
         UbrTrx *trx = cur->ubr;
         recvSize = UbrTrxRecv(trx, buf, (uint32_t)size);
+        if (UNLIKELY(recvSize < 0 && recvSize != HLC_RETRY)) {
+            HLC_LOG_ERROR("Failed to recv from trx ret:%d", recvSize);
+            return -1;
+        }
         if (recvSize > 0 && srcAddr != NULL) {
             errno_t err = memcpy_s(srcAddr, sizeof(struct sockaddr), &cur->remoteAddr, sizeof(cur->remoteAddr));
             if (err != EOK) {
@@ -509,11 +550,13 @@ STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
                 return -1;
             }
             ((struct sockaddr_in *)srcAddr)->sin_family = AF_INET;
+
+            if (addrLen != NULL) {
+                *addrLen = sizeof(*srcAddr);
+            }
         }
-        if (addrLen != NULL) {
-            *addrLen = sizeof(*srcAddr);
-        }
-    } while (recvSize == HLC_RETRY && cur != udpSocket->firstQueryNode);
+        cur = cur->next;
+    } while (recvSize <= 0); // 阻塞收到为止
 
     udpSocket->firstQueryNode = udpSocket->firstQueryNode->next;
     if (recvSize == HLC_RETRY) {
@@ -907,7 +950,7 @@ void DestroyMulticastStatusTable(void)
 
     RETURN_CODE retCode = ShmLocalFree(&shm);
     if (retCode != HLC_OK) {
-        HLC_LOG_ERROR("Failed to free local shm. ret=%", retCode);
+        HLC_LOG_ERROR("Failed to free local shm. ret=%d", retCode);
     }
 
     FREE_PTR(g_statusTable);

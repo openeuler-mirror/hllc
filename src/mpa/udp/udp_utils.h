@@ -21,7 +21,7 @@ STATIC INLINE RETURN_CODE FindTrx(const UdpSocket *udpSock, const struct sockadd
 STATIC RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
     UbrTrx * const trx, uint32_t isMulticast);
 STATIC RETURN_CODE RequestNewConnection(UdpSocket * const udpSock, const struct sockaddr *addr, UbrTrx **sockTrx);
-STATIC RETURN_CODE AcceptNewConnection(UdpSocket * const udpSock);
+void *AcceptNewConnection(void *args);
 STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
     struct sockaddr *srcAddr, socklen_t *addrLen);
 static RETURN_CODE InitMulticastTrxTable(UdpSocket * const sock);
@@ -39,6 +39,10 @@ static RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
 static RETURN_CODE CloseUdpSocketListener(UdpSocket * const udpSocket);
 static RETURN_CODE MulticastNotifyNode(uint32_t nodeNum, uint32_t port);
 static RETURN_CODE CheckJoinedStatus(uint32_t nodeNum, uint32_t port);
+static int RecvFromConnectAddr(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
+    struct sockaddr *srcAddr, socklen_t *addrLen);
+static RETURN_CODE CreateListener(UdpSocket *sock);
+static RETURN_CODE StartAcceptTimer(UdpSocket * const sock);
 #ifdef __cplusplus
 }
 #endif

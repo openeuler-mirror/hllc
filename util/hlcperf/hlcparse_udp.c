@@ -175,7 +175,7 @@ void ExecuteUdpSetSockMod(int argc, char *argv[])
         mreq.imr_multiaddr.s_addr = inet_addr(g_hlcConfig->multicastIp);
         int ret = setsockopt(g_sockfd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq));
         if (ret != 0) {
-            printf("Failed to set sockopt as multicast.");
+            printf("Failed to set sockopt as multicast.\n");
             return;
         }
     } else if (strcmp(argv[1], "normal") == 0) {
@@ -712,32 +712,27 @@ static void UdpDoNormalRttc(const UdpDataExParam *p)
     uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
     struct timespec t;
     int isFail = 0;
-    ssize_t rcc = recv(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT); /* 预先创建一个listener */
-    if (rcc < 0) {
-        printf("Failed to create listner\n");
-        return;
-    }
-
+    ssize_t receiveByte = 0;
+    ssize_t sendByte = 0;
     for (uint32_t i = 0; i < p->times; i++) {
         uint64_t startT = LatencyStart(); // 计时起始
-        ssize_t rcs = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
+        sendByte = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
             (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
-        if (UNLIKELY(rcs < 0)) {
-            printf("Rttc fd=%d send fail, idx=%u, ret=%d, errno=%d.\n", g_sockfd, i, rcs, errno);
+        if (UNLIKELY(sendByte < 0)) {
+            printf("Rttc fd=%d send fail, idx=%u, ret=%d, errno=%d.\n", g_sockfd, i, sendByte, errno);
             isFail = 1;
             break;
         }
 
-        do {
-            rcc = recv(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT);
-        } while (rcc == 0);
-        if (UNLIKELY(rcc < 0)) {
-            printf("Rtts fd=%d recv fail, idx=%u, ret=%d, errno=%d.\n", g_sockfd, i, rcc, errno);
+        receiveByte = recvfrom(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT, NULL, NULL);
+        if (UNLIKELY(receiveByte < 0)) {
+            printf("Rtts fd=%d recv fail, idx=%u, ret=%d, errno=%d.\n", g_sockfd, i, receiveByte, errno);
             isFail = 1;
             break;
         }
 
         LatencyEnd(g_sockfd, UDP_RTT_LATENCY, startT); // 结束起始&时延记录
+        printf("Finish %d round\n", i);
         if (i + 1 < p->times) {
             SpinSleep(timeInterval, &t);
         }
@@ -772,9 +767,7 @@ static void UdpDoNormalRtts(const UdpDataExParam *p)
     ssize_t rcc = 0;
     int isFail = 0;
     for (uint32_t i = 0; i < p->times; i++) {
-        do {
-            rcc = recvfrom(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT, (struct sockaddr *)&clientAddr, &len);
-        } while (rcc == 0);
+        rcc = recvfrom(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT, (struct sockaddr *)&clientAddr, &len);
         if (UNLIKELY(rcc < 0)) {
             printf("Rtts fd=%d recv fail, idx=%u, ret=%d, errno=%d.\n", g_sockfd, i, rcc, errno);
             isFail = 1;
@@ -788,7 +781,7 @@ static void UdpDoNormalRtts(const UdpDataExParam *p)
             isFail = 1;
             break;
         }
-        printf("Finish %d round\n", i);
+
         if (i + 1 < p->times) {
             SpinSleep(timeInterval, &t);
         }
@@ -827,27 +820,22 @@ static void UdpDoMultRttc(UdpDataExParam *p)
     struct timespec t;
     int recvCount = 0;
     int memberNum = p->nodeInGroup;
-
-    ssize_t rcc = recv(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT); /* 预先创建一个listener */
-    if (rcc < 0) {
-        printf("Failed to create listner\n");
-        goto exit;
-    }
-
+    ssize_t recvSize = 0;
+    ssize_t sendSize = 0;
     for (uint32_t i = 0; i < p->times; i++) {
         uint64_t startT = LatencyStart(); // 计时起始
-        ssize_t rcs = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
+        sendSize = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
             (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
-        if (UNLIKELY(rcs < 0)) {
-            printf("Rttc fd=%d send fail, idx=%u, ret=%d, errno=%d.\n", g_sockfd, i, rcs, errno);
+        if (UNLIKELY(sendSize < 0)) {
+            printf("Rttc fd=%d send fail, idx=%u, ret=%d, errno=%d.\n", g_sockfd, i, sendSize, errno);
             goto exit;
         }
         do {
-            rcc = recv(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT);
-            if (LIKELY(rcc > 0)) {
+            recvSize = recv(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT);
+            if (LIKELY(recvSize > 0)) {
                 recvCount++;
-            } else if (UNLIKELY(rcc < 0)) {
-                printf("Rtts fd=%d recv fail, idx=%u, ret=%d, errno=%d.\n", g_sockfd, i, rcc, errno);
+            } else if (UNLIKELY(recvSize < 0)) {
+                printf("Rtts fd=%d recv fail, idx=%u, ret=%d, errno=%d.\n", g_sockfd, i, recvSize, errno);
                 goto exit;
             }
         } while (recvCount < memberNum);
