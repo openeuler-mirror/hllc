@@ -115,6 +115,10 @@ typedef enum {
     MPA_UDP_ERR = -200,
     MPA_UDP_NO_TRX = -201,
     MPA_UDP_STATUS_NOT_JOINED = -202,
+    MPA_MUXER_NOT_READY = -203,
+
+    // ubr模块
+    UBR_NOT_CONNECTED = -300,
 } RETURN_CODE;
 
 #define ALIGN_BYTES 0x40

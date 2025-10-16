@@ -546,7 +546,6 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
     }
     LatencyEnd((uint32_t)fd, TCP_CLOSE_LATENCY, start);
     PrintfCloseDelay((uint32_t)fd, TCP_CLOSE_LATENCY);
-    g_socketMgr.table[fd] = NULL;
     sys_close(fd);
     return ret;
 }
@@ -608,6 +607,7 @@ RETURN_CODE TcpSocketCreate(Socket **out, int fd, int domain, int sflag)
     sock->sock.type = SOCKET_TYPE_TCP;
     sock->sock.fd = fd;
     sock->sock.domain = domain;
+    sock->sock.closeFlag = 0;
     *out = &(sock->sock);
     return HLC_OK;
 }
@@ -665,7 +665,7 @@ ssize_t TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags)
     Socket *innerSock = &sock->sock.sock;
     int isNonBlock = IsSocketNonBlock(flags, (int)(innerSock->sflag));
 
-    if (UNLIKELY(innerSock->status >= SOCKET_STATUS_CLOSED)) { // close后调用, 链接被关闭
+    if (UNLIKELY(innerSock->status >= SOCKET_STATUS_CLOSING)) { // close后调用, 链接被关闭
         HLC_LOG_ERROR("Tcp connection has been closed normally, fd=%d.", innerSock->fd);
         return 0; // 被正常关闭
     }

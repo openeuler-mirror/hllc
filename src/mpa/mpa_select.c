@@ -19,53 +19,49 @@ typedef enum {
     POLL_ERR,
 } POLL_TYPE;
 
-static Socket *LookupSocketByFd(int fd)
-{
-    if (fd > (int)g_socketMgr.capacity) {
-        errno = EINVAL;
-        HLC_LOG_ERROR("Fd is greater than socketMgt.capacity.");
-        return NULL;
-    }
-
-    if (g_socketMgr.table[fd] == NULL) {
-        errno = EBADF;
-        return NULL;
-    }
-
-    return g_socketMgr.table[fd];
-}
-
 static RETURN_CODE IsFdReadable(int fd)
 {
-    Socket *socket = NULL;
     TcpComSocket *tcpComSocket = NULL;
     TcpListenSocket *tcpListenSocket = NULL;
     UdpSocket *udpSocket = NULL;
 
-    socket = LookupSocketByFd(fd);
+    Socket *socket = g_socketMgr.table[fd];
     if (socket == NULL) {
+        errno = EBADF;
         return HLC_ERR;
     }
 
     switch (socket->type) {
         case SOCKET_TYPE_TCP_LISTEN:
             if (socket->status != SOCKET_STATUS_LISTENED) {
-                HLC_LOG_ERROR("Socket is in wrong status, status=%d, fd=%d.", socket->status, socket->fd);
+                if (!socket->closeFlag) {
+                    HLC_LOG_WARN("Listen socket is not ready, status=%d, fd=%d.", socket->status, socket->fd);
+                    socket->closeFlag = 1;
+                }
                 return HLC_ERR;
             }
             tcpListenSocket = (TcpListenSocket*)socket;
             return IsUbrListenerNeedProcess(tcpListenSocket->listener, 0);
         case SOCKET_TYPE_TCP_CLIENT:
         case SOCKET_TYPE_TCP_SERVER:
+            if ((socket->status >= SOCKET_STATUS_CLOSING) && g_socketMgr.table[socket->fd] != NULL) {
+                return HLC_OK;
+            }
             if (socket->status != SOCKET_STATUS_CONNECTED) {
-                HLC_LOG_ERROR("Socket is in wrong status, status=%d, fd=%d.", socket->status, socket->fd);
+                if (!socket->closeFlag) {
+                    HLC_LOG_WARN("Tcp socket is not ready, status=%d, fd=%d.", socket->status, socket->fd);
+                    socket->closeFlag = 1;
+                }
                 return HLC_ERR;
             }
             tcpComSocket = (TcpComSocket*)socket;
             return IsUbrTrxReadable(tcpComSocket->trx, 0);
         case SOCKET_TYPE_UDP:
             if (socket->status == SOCKET_STATUS_CLOSING || socket->status == SOCKET_STATUS_CLOSED) {
-                HLC_LOG_ERROR("Socket is in wrong status, status=%d, fd=%d.", socket->status, socket->fd);
+                if (!socket->closeFlag) {
+                    HLC_LOG_WARN("Udp socket is not ready, status=%d, fd=%d.", socket->status, socket->fd);
+                    socket->closeFlag = 1;
+                }
                 return HLC_ERR;
             }
             udpSocket = (UdpSocket *)socket;
@@ -83,12 +79,16 @@ static RETURN_CODE IsFdWriteable(int fd)
     TcpComSocket *tcpComSocket = NULL;
     UbrDataStatusQMsg *ubrDataStatusQ = NULL;
     UbrTx tx;
-    Socket *socket = LookupSocketByFd(fd);
+    Socket *socket = g_socketMgr.table[fd];
     if (socket == NULL) {
+        errno = EBADF;
         return HLC_ERR;
     }
     if (socket->status != SOCKET_STATUS_CONNECTED) {
-        HLC_LOG_ERROR("Socket is in wrong status, status=%d", socket->status);
+        if (!socket->closeFlag) {
+            HLC_LOG_WARN("Tcp socket is not ready, status=%d, fd=%d.", socket->status, socket->fd);
+            socket->closeFlag = 1;
+        }
         return HLC_ERR;
     }
 
@@ -114,8 +114,9 @@ static RETURN_CODE IsFdWriteable(int fd)
 
 static RETURN_CODE IsFdExcept(int fd)
 {
-    Socket *socket = LookupSocketByFd(fd);
+    Socket *socket = g_socketMgr.table[fd];
     if (socket == NULL) {
+        errno = EBADF;
         return HLC_ERR;
     }
 
@@ -133,26 +134,36 @@ static void Setfd(int fd, fd_set *src, fd_set *dst)
     }
 }
 
-static void CopySysArgs(SYS_SELECT_PARAMS *sysSelectArgs, SYS_SELECT_PARAMS *hlcselectArgs)
+static void CopySysArgs(HLC_FD_SET *sysSelectArgs, SYS_SELECT_PARAMS *hlcselectArgs)
 {
-    sysSelectArgs->maxfd = hlcselectArgs->maxfd;
-    FD_ZERO(sysSelectArgs->rdset);
-    FD_ZERO(sysSelectArgs->wrset);
-    FD_ZERO(sysSelectArgs->exset);
+    FD_ZERO(&sysSelectArgs->rdset);
+    FD_ZERO(&sysSelectArgs->wrset);
+    FD_ZERO(&sysSelectArgs->exset);
     for (int fd = 0; fd < hlcselectArgs->maxfd; fd++) {
-        if (LookupSocketByFd(fd) != NULL) {
+        if (g_socketMgr.table[fd] != NULL) {
             continue;
         }
-        Setfd(fd, hlcselectArgs->rdset, sysSelectArgs->rdset);
-        Setfd(fd, hlcselectArgs->wrset, sysSelectArgs->wrset);
-        Setfd(fd, hlcselectArgs->exset, sysSelectArgs->exset);
+        Setfd(fd, hlcselectArgs->rdset, &sysSelectArgs->rdset);
+        Setfd(fd, hlcselectArgs->wrset, &sysSelectArgs->wrset);
+        Setfd(fd, hlcselectArgs->exset, &sysSelectArgs->exset);
     }
 }
 
-static void SelectEventProcess(SYS_SELECT_PARAMS *sysSelectArgs, SYS_SELECT_PARAMS *hlcselectArgs,
+static inline void CopyFdSet(HLC_FD_SET *dest, HLC_FD_SET *src, int maxFd)
+{
+    FD_ZERO(&dest->rdset);
+    FD_ZERO(&dest->wrset);
+    FD_ZERO(&dest->exset);
+    for (int fd = 0; fd < maxFd; fd++) {
+        Setfd(fd, &src->rdset, &dest->rdset);
+        Setfd(fd, &src->wrset, &dest->wrset);
+        Setfd(fd, &src->exset, &dest->exset);
+    }
+}
+
+static void SelectEventProcess(HLC_FD_SET *sysSelectArgs, SYS_SELECT_PARAMS *hlcselectArgs,
                                HLC_FD_SET *hlcFdset, int *readyFd)
 {
-    CopySysArgs(sysSelectArgs, hlcselectArgs);
     for (int fd = 0; fd < hlcselectArgs->maxfd; fd++) {
         if (hlcselectArgs->rdset != NULL && FD_ISSET(fd, hlcselectArgs->rdset)) {
             if (IsFdReadable(fd) == HLC_OK) {
@@ -184,10 +195,10 @@ static void SelectEventProcess(SYS_SELECT_PARAMS *sysSelectArgs, SYS_SELECT_PARA
     timeout.tv_sec = 0;
     timeout.tv_usec = 0;
 
-    int rc = sys_select(sysSelectArgs->maxfd, sysSelectArgs->rdset, sysSelectArgs->wrset,
-                        sysSelectArgs->exset, &timeout);
+    int rc = sys_select(hlcselectArgs->maxfd, &sysSelectArgs->rdset, &sysSelectArgs->wrset,
+                        &sysSelectArgs->exset, &timeout);
     if (rc < 0) {
-        HLC_LOG_ERROR("Select wait system call failed. errno=%d", rc);
+        HLC_LOG_ERROR("Select wait system call failed. errno=%d", errno);
         *readyFd = rc;
         return;
     }
@@ -208,7 +219,7 @@ static void ClearArgs(SYS_SELECT_PARAMS *selectArgs)
     }
 }
 
-static void MergeFdSets(SYS_SELECT_PARAMS *sysSelectArgs, SYS_SELECT_PARAMS *hlcselectArgs, HLC_FD_SET *hlcFdset)
+static void MergeFdSets(HLC_FD_SET *sysSelectArgs, SYS_SELECT_PARAMS *hlcselectArgs, HLC_FD_SET *hlcFdset)
 {
     if (hlcFdset == NULL) {
         return;
@@ -220,9 +231,9 @@ static void MergeFdSets(SYS_SELECT_PARAMS *sysSelectArgs, SYS_SELECT_PARAMS *hlc
         Setfd(fd, &hlcFdset->wrset, hlcselectArgs->wrset);
         Setfd(fd, &hlcFdset->exset, hlcselectArgs->exset);
 
-        Setfd(fd, sysSelectArgs->rdset, hlcselectArgs->rdset);
-        Setfd(fd, sysSelectArgs->wrset, hlcselectArgs->wrset);
-        Setfd(fd, sysSelectArgs->exset, hlcselectArgs->exset);
+        Setfd(fd, &sysSelectArgs->rdset, hlcselectArgs->rdset);
+        Setfd(fd, &sysSelectArgs->wrset, hlcselectArgs->wrset);
+        Setfd(fd, &sysSelectArgs->exset, hlcselectArgs->exset);
     }
 }
 
@@ -234,30 +245,14 @@ int HlcSelect(SYS_SELECT_PARAMS *hlcselectArgs, HLC_FD_SET *hlcFdset)
     }
     // 复制一份参数供sys_select调用
     int readyFd = 0;
-    SYS_SELECT_PARAMS sysSelectArgs = {0};
-    sysSelectArgs.rdset = (fd_set *)malloc(sizeof(fd_set));
-    if (sysSelectArgs.rdset == NULL) {
-        HLC_LOG_ERROR("Memory allocation for rdset failed\n");
-        return HLC_ERR;
-    }
-    sysSelectArgs.wrset = (fd_set *)malloc(sizeof(fd_set));
-    if (sysSelectArgs.wrset == NULL) {
-        HLC_LOG_ERROR("Memory allocation for wrset failed\n");
-        FREE_PTR(sysSelectArgs.rdset); // 释放已分配的内存
-        return HLC_ERR;
-    }
-    sysSelectArgs.exset = (fd_set *)malloc(sizeof(fd_set));
-    if (sysSelectArgs.exset == NULL) {
-        HLC_LOG_ERROR("Memory allocation for exset failed\n");
-        FREE_PTR(sysSelectArgs.rdset); // 释放已分配的内存
-        FREE_PTR(sysSelectArgs.wrset); // 释放已分配的内存
-        return HLC_ERR;
-    }
-
+    HLC_FD_SET sysSelectArgs;
+    CopySysArgs(&sysSelectArgs, hlcselectArgs);
+    HLC_FD_SET tmpSysSelectArgs;
     if (hlcselectArgs->timeout == NULL) {
         // 阻塞模式
         while (readyFd == 0) {
-            SelectEventProcess(&sysSelectArgs, hlcselectArgs, hlcFdset, &readyFd);
+            CopyFdSet(&tmpSysSelectArgs, &sysSelectArgs, hlcselectArgs->maxfd);
+            SelectEventProcess(&tmpSysSelectArgs, hlcselectArgs, hlcFdset, &readyFd);
             if (readyFd != 0) {
                 break;
             }
@@ -268,24 +263,21 @@ int HlcSelect(SYS_SELECT_PARAMS *hlcselectArgs, HLC_FD_SET *hlcFdset)
         uint64_t timeoutStamp = GetCurNanoSeconds() + (uint64_t)(hlcselectArgs->timeout->tv_sec * SEC_TO_NSEC +
                                 hlcselectArgs->timeout->tv_usec * USEC_TO_NSEC);
         do {
-            SelectEventProcess(&sysSelectArgs, hlcselectArgs, hlcFdset, &readyFd);
+            CopyFdSet(&tmpSysSelectArgs, &sysSelectArgs, hlcselectArgs->maxfd);
+            SelectEventProcess(&tmpSysSelectArgs, hlcselectArgs, hlcFdset, &readyFd);
         } while (readyFd == 0 && timeoutStamp > GetCurNanoSeconds());
     }
-
+    CopyFdSet(&sysSelectArgs, &tmpSysSelectArgs, hlcselectArgs->maxfd);
     MergeFdSets(&sysSelectArgs, hlcselectArgs, hlcFdset);
-
-    FREE_PTR(sysSelectArgs.rdset);
-    FREE_PTR(sysSelectArgs.wrset);
-    FREE_PTR(sysSelectArgs.exset);
     return readyFd;
 }
 
 RETURN_CODE ValidateSelectArgs(int maxfd, struct timeval *timeout)
 {
     // 检查maxfd参数
-    if (maxfd < 0 || maxfd > FD_SETSIZE) {
+    if (maxfd < 0 || maxfd > FD_SETSIZE || maxfd >= (int)g_socketMgr.capacity) {
         errno = EINVAL;
-        HLC_LOG_ERROR("invalid maxfd arg, maxfd=%d", maxfd);
+        HLC_LOG_ERROR("Invalid maxfd arg, maxfd=%d", maxfd);
         return HLC_ERR;
     }
 
@@ -293,7 +285,7 @@ RETURN_CODE ValidateSelectArgs(int maxfd, struct timeval *timeout)
     if (timeout != NULL) {
         if (timeout->tv_sec < 0 || timeout->tv_usec < 0 || timeout->tv_usec >= 1000000U) {
             errno = EFAULT;
-            HLC_LOG_ERROR("invalid timeout arg.");
+            HLC_LOG_ERROR("Invalid timeout arg.");
             return HLC_ERR;
         }
     }

@@ -232,6 +232,6 @@ RETURN_CODE IsUbrListenerNeedProcess(UbrListener *listener, uint32_t epEvent)
             return HLC_OK;
         }
     }
-    return HLC_ERR;
+    return MPA_MUXER_NOT_READY;
 }
 

@@ -37,6 +37,7 @@ typedef struct {
     int iops;
     int times;
     int flag;
+    int isNeedClose;
     DATA_OPERATION operation;
 } DataExParam;
 
@@ -50,6 +51,7 @@ uint8_t g_lstFds[FD_SETSIZE] = {0};
 uint8_t g_commFds[FD_SETSIZE] = {0};
 pthread_mutex_t g_commMutexs[FD_SETSIZE] = {[0 ... FD_SETSIZE - 1] = PTHREAD_MUTEX_INITIALIZER};
 struct timeval g_selectTimeout = {0};
+pthread_mutex_t g_selectMutex = PTHREAD_MUTEX_INITIALIZER;  // 用于防止select和close fd并发执行
 
 void ExecuteSwitchDataCheck(int argc, char *argv[]);
 void ExecuteSetSockMode(int argc, char *argv[]);
@@ -355,7 +357,18 @@ void DoRecv(DataExParam *p);
 static void *ExecuteDoRecv(void *arg)
 {
     DataExParam *param = (DataExParam *)arg;
+    param->isNeedClose = 0;
     DoRecv(param);
+    if (param->isNeedClose) {
+        char fdStr[PARAM_MAX_LENGTH];
+        char *argv[] = {
+            "close",      // argv[0]
+            fdStr,        // argv[1] = fd 的字符串形式
+            NULL          // 必须以 NULL 结尾
+        };
+        snprintf_s(fdStr, sizeof(fdStr), sizeof(fdStr) - 1, "%d", param->fd); // 将 int 转为字符串
+        ExecuteClose(ARGS_NUM_2, argv);
+    }
     sleep(1);   // 等待1s，确保所有数据状态已刷新
     pthread_mutex_unlock(&g_commMutexs[param->fd]);
     FREE_PTR(param);
@@ -502,17 +515,20 @@ static void *DoTcpSelect(void *arg)
     fd_set rdset;
     int maxFd = -1;
     while (1) {
-        maxFd = FillRdSet(&rdset);
-        if (maxFd < 0) {
-            continue;
-        }
+        {
+            LOCK_GUARD(g_selectMutex);
+            maxFd = FillRdSet(&rdset);
+            if (maxFd < 0) {
+                continue;
+            }
 
-        // 调用select
-        int activity = select(maxFd + 1, &rdset, NULL, NULL,
-                              (g_selectTimeout.tv_sec < 0 ? NULL : &g_selectTimeout));
-        if (activity < 0) {
-            printf("select failed, errno=%d.\n", errno);
-            break;
+            // 调用select
+            int activity = select(maxFd + 1, &rdset, NULL, NULL,
+                                  (g_selectTimeout.tv_sec < 0 ? NULL : &g_selectTimeout));
+            if (activity < 0) {
+                printf("select failed, errno=%d.\n", errno);
+                break;
+            }
         }
 
         int breakFlag = 0;
@@ -691,15 +707,29 @@ void ExecuteClose(int argc, char *argv[])
         return;
     }
     int fd = atoi(argv[1]); // 第一个参数为fd, 约束为数字, 暂不做校验
-    int rc = close(fd);
+    g_lstFds[fd] = 0;
+    g_commFds[fd] = 0;
+    int rc = 0;
+    if (g_muxerTimeout == -1) {
+        struct timespec lockTimeout;
+        clock_gettime(CLOCK_MONOTONIC, &lockTimeout);
+        lockTimeout.tv_sec = 1;   // 等待1秒
+        lockTimeout.tv_nsec = 0;
+        int ret = pthread_mutex_timedlock(&g_selectMutex, &lockTimeout);
+        rc = close(fd);
+        if (ret == 0) {
+            pthread_mutex_unlock(&g_selectMutex);
+        }
+    } else {
+        LOCK_GUARD(g_selectMutex);
+        rc = close(fd);
+    }
     if (rc < 0) {
         printf("Close fd=%d fail, ret=%d, errno=%d.\n", fd, rc, errno);
         fd = -1;
         return;
     }
     printf("Close fd=%d success.\n", fd);
-    g_lstFds[fd] = 0;
-    g_commFds[fd] = 0;
     fd = -1;
 }
 
@@ -768,6 +798,10 @@ void DoRecv(DataExParam *p)
         if (rc < 0) {
             printf("Recv to fd=%d fail, recvIdx=%d, ret=%d, errno=%d.\n", p->fd, i, rc, errno);
             isFail = 1;
+            break;
+        } else if (rc == 0) {
+            printf("RecvLen=0, the peer closed the link. Will close the local commfd=%d.\n", p->fd);
+            p->isNeedClose = 1;
             break;
         } else {
             LatencyEnd(p->fd, RECV_LATENCY, startT);

@@ -465,9 +465,8 @@ static RETURN_CODE CheckTrxRecvParam(UbrTrx *trx, const void *buf, uint32_t bufL
     }
 
     if (UNLIKELY(trx->ubrRx.trxState != UBR_STATE_CONNECTED)) {
-        HLC_LOG_ERROR("Trx recv failed, trx is not connected statep=%d",
-            ((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag);
-        return HLC_ERR;
+        HLC_LOG_ERROR("Trx recv failed, trx is not connected statep=%d", trx->ubrRx.trxState);
+        return UBR_NOT_CONNECTED;
     }
     if (UNLIKELY(buf == NULL)) {
         HLC_LOG_ERROR("Trx recv failed, buf is null.");
@@ -557,8 +556,9 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
 
 int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
 {
-    if (UNLIKELY(CheckTrxRecvParam(trx, buf, bufLen) != HLC_OK)) {
-        return HLC_ERR;
+    RETURN_CODE rc = HLC_OK;
+    if (UNLIKELY((rc = CheckTrxRecvParam(trx, buf, bufLen)) != HLC_OK)) {
+        return (rc == UBR_NOT_CONNECTED) ? 0 : rc;
     }
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localDataQ.addr;
     uint32_t readPosEnd = trx->ubrRx.readPos;
@@ -573,9 +573,7 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
     if (!eof) {
         return HLC_RETRY;
     }
-    if (trx->ubrRx.readPos == trx->ubrRx.epEofPos) {
-        trx->ubrRx.epEofPos = readPosEnd;
-    }
+    trx->ubrRx.epEofPos = (trx->ubrRx.readPos == trx->ubrRx.epEofPos) ? readPosEnd : trx->ubrRx.epEofPos;
 
     uint32_t totalRecvLen = 0;
     uint32_t remainBufLen = bufLen;
@@ -976,7 +974,7 @@ RETURN_CODE IsUbrTrxReadable(UbrTrx *trx, uint32_t epEvent)
         }
     }
     if (!eof) {
-        return HLC_ERR;
+        return MPA_MUXER_NOT_READY;
     }
     if (epEvent & EPOLLET) {
         trx->ubrRx.epEofPos = readPosEnd;
@@ -1014,12 +1012,12 @@ RETURN_CODE IsUbrTrxWriteable(UbrTrx *trx, uint32_t epEvent)
     uint32_t remainChunkNum = (trx->ubrTx.writePos > tail) ? (tail + cap - trx->ubrTx.writePos) :
         (tail - trx->ubrTx.writePos);
     if (remainChunkNum == 0) {
-        return HLC_ERR;
+        return MPA_MUXER_NOT_READY;
     }
 
     if ((epEvent & EPOLLET) && trx->ubrTx.epLastCap >= remainChunkNum) {
         trx->ubrTx.epLastCap = remainChunkNum;
-        return HLC_ERR;
+        return MPA_MUXER_NOT_READY;
     }
     trx->ubrTx.epLastCap = remainChunkNum;
     return HLC_OK;
@@ -1161,8 +1159,9 @@ static ssize_t HandleReadv(UbrTrx *trx, const struct iovec* iov, int iovcnt, uin
 
 ssize_t Readv(UbrTrx* trx, const struct iovec* iov, int iovcnt, int sflag)
 {
-    if (UNLIKELY(CheckTrxRecvParam(trx, iov, (uint32_t)iovcnt) != HLC_OK)) {
-        return HLC_ERR;
+    RETURN_CODE rc = HLC_OK;
+    if (UNLIKELY((rc = CheckTrxRecvParam(trx, iov, (uint32_t)iovcnt)) != HLC_OK)) {
+        return (rc == UBR_NOT_CONNECTED) ? 0 : rc;
     }
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localDataQ.addr;
     uint32_t readPosEnd = trx->ubrRx.readPos;
