@@ -840,7 +840,7 @@ void *UbrTrxCloseCallback(void *args)
             break;
         }
     } while (0);
-    if (g_AfterTcpClose != NULL) {
+    if (trx->type == TCP_TRX && g_AfterTcpClose != NULL) {
         g_AfterTcpClose(fd);
     }
     return NULL;
@@ -903,7 +903,7 @@ RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
 
     ReleaseLinkInfoFromMgr(trx);
     ReleaseUbrTrxFromMgr(trx);
-    if (g_AfterTcpClose != NULL) {
+    if (trx->type == TCP_TRX && g_AfterTcpClose != NULL) {
         g_AfterTcpClose(fd);
     }
     return HLC_OK;

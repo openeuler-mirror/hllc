@@ -38,7 +38,7 @@ typedef struct {
     UbrTrxLinkNode *tail;
     UbrTrxLinkNode *firstQueryNode;
     pthread_rwlock_t trxListRWLock;
-    uint32_t listnerTimerFd;
+    uint32_t listenerTimerFd;
     UbrTrx **multicastTrxTable;  // port number as the index to a list of trx
     uint64_t listSize;
     uint32_t connectedAddrSet; // whether connected addr is set

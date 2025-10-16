@@ -165,7 +165,7 @@ ssize_t UdpSocketRecvfrom(UdpSocket *udpSocket, uint8_t *buf, size_t size, int f
         }
     }
 
-    if (udpSocket->listnerTimerFd == 0) {
+    if (udpSocket->listenerTimerFd == 0) {
         ret = StartAcceptTimer(udpSocket);
         if (ret == HLC_ERR) {
             return -1;
@@ -220,6 +220,15 @@ RETURN_CODE UdpSetSockOpt(UdpSocket * const udpSocket, int level, int optionName
 
 RETURN_CODE UdpClose(UdpSocket *const udpSocket)
 {
+    if (udpSocket->sock.status >= SOCKET_STATUS_CLOSING) {
+        HLC_LOG_WARN("The Socket is already closing or closed.");
+        return HLC_OK;
+    }
+
+    udpSocket->sock.status = SOCKET_STATUS_CLOSING;
+
+    DeleteTimerSafe(udpSocket->listenerTimerFd);
+
     DestroyMulticastTrxTable(udpSocket);
     DestroyMulticastStatusTable();
 
@@ -229,12 +238,6 @@ RETURN_CODE UdpClose(UdpSocket *const udpSocket)
         return ret;
     }
 
-    if (udpSocket->sock.status >= SOCKET_STATUS_CLOSING) {
-        HLC_LOG_WARN("The Socket is already closing or closed.");
-        return HLC_OK;
-    }
-
-    udpSocket->sock.status = SOCKET_STATUS_CLOSING;
     if (udpSocket->tail != NULL) {
         udpSocket->tail->next = NULL; /* 断环 */
     }
@@ -258,7 +261,6 @@ RETURN_CODE UdpClose(UdpSocket *const udpSocket)
         HLC_LOG_ERROR("Failed to destroy trx list rw lock ret=%d.", retCode);
         return HLC_ERR;
     }
-    DeleteTimerSafe(udpSocket->listnerTimerFd);
     udpSocket->sock.status = SOCKET_STATUS_CLOSED;
     return HLC_OK;
 }
@@ -474,7 +476,7 @@ static RETURN_CODE StartAcceptTimer(UdpSocket *sock)
         HLC_LOG_ERROR("Failed to start accept timer. errno=%d", errno);
         return HLC_ERR;
     }
-    sock->listnerTimerFd = (uint32_t)timerFd;
+    sock->listenerTimerFd = (uint32_t)timerFd;
     return HLC_OK;
 }
 
