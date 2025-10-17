@@ -17,6 +17,7 @@
 #include "socket_def.h"
 #include "socket_mgr.h"
 #include "common.h"
+#include "statistics.h"
 #include "hlcparse.h"
 
 #define MAX_BYTE_NUM 255
@@ -450,8 +451,7 @@ static RETURN_CODE BindAndConnect(const struct sockaddr_in *bindAddr, const stru
 }
 void UdpDoSend(UdpDataExParam *p)
 {
-    // 构造数据
-    uint8_t *buffer = (uint8_t*)calloc(1, p->buflen);
+    uint8_t *buffer = (uint8_t*)calloc(1, p->buflen);    // 构造数据
     if (buffer == NULL) {
         printf("Calloc send buffer failed.\n");
         return;
@@ -472,8 +472,7 @@ void UdpDoSend(UdpDataExParam *p)
     }
 
     if (SockAddrCmp((const struct sockaddr *)&serverAddr, &g_connectedAddr) == 0) {
-        printf("Warning: the sockect is already connected. if you want to send message to another address please"
-            "use \"sendto\" cmd.\n");
+        printf("Warning: the sockect is already connected. Please use sendto\n");
         return;
     }
 
@@ -483,11 +482,9 @@ void UdpDoSend(UdpDataExParam *p)
     int isFail = 0;
     struct timespec t;
     for (uint32_t i = 0; i < p->times; i++) {
-        // 打点1
-        uint64_t startT = LatencyStart();
+        uint64_t startT = LatencyStart();        // 打点1
         ssize_t rc = send(g_sockfd, buffer, p->buflen, 0);
-        LatencyEnd(g_sockfd, SEND_LATENCY, startT);
-        // 打点2
+        LatencyEnd(g_sockfd, SEND_LATENCY, startT);        // 打点2
         if (rc < 0) {
             if (errno == EAGAIN) {
                 continue;
@@ -503,6 +500,7 @@ void UdpDoSend(UdpDataExParam *p)
         }
     }
 
+    PrintfConnectDelay(g_sockfd, UBR_CONNECT_LATENCY);
     FREE_PTR(buffer);
     if (!isFail) {
         double loss = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
@@ -563,6 +561,7 @@ void UdpDoSendTo(UdpDataExParam *p)
         }
     }
 
+    PrintfConnectDelay(g_sockfd, UBR_CONNECT_LATENCY);
     FREE_PTR(buffer);
     if (!isFail) {
         double lossRate = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
@@ -738,6 +737,7 @@ static void UdpDoNormalRttc(const UdpDataExParam *p)
         }
     }
 
+    PrintfConnectDelay(g_sockfd, UBR_CONNECT_LATENCY);
     FREE_PTR(sntf);
     FREE_PTR(rcvf);
     if (isFail) {
@@ -846,7 +846,7 @@ static void UdpDoMultRttc(UdpDataExParam *p)
             SpinSleep(timeInterval, &t);
         }
     }
-
+    PrintfConnectDelay(g_sockfd, UBR_CONNECT_LATENCY);
     exit:
     FREE_PTR(sntf);
     FREE_PTR(rcvf);

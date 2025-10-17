@@ -199,9 +199,7 @@ void ExcuteConnect(int argc, char *argv[])
         // 不退出
     }
     UbrTrx *clientTrx = NULL;
-    uint64_t connectStart = LatencyStart();
     RETURN_CODE rc = UbrTrxConnect(argv[2], argv[1], 0, &clientTrx, UBR_TRX);
-    LatencyEnd(0, UBR_CONNECT_LATENCY, connectStart);
     if (rc == HLC_OK) {
         PrintfConnectDelay(0, UBR_CONNECT_LATENCY);
         printf("Connect to server [%s:%u] success.\n", serverIp, serverPort);
