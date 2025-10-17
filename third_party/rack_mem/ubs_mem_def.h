@@ -40,7 +40,7 @@ extern "C" {
 #define UBSM_FLAG_NONCACHE 0x2UL  // open O_SYNC
 #define UBSM_FLAG_WR_DELAY_COMP 0x4UL // obmm import with wr_delay_comp
 #define UBSM_FLAG_ONLY_IMPORT_NONCACHE 0x8UL // only import open O_SYNC
-#define UBSM_FLAG_MEM_ANONYMOUS 0x16UL // auto cleanup when all references in domain drop to zero
+#define UBSM_FLAG_MEM_ANONYMOUS 0x10UL // auto cleanup when all references in domain drop to zero
 
 typedef enum {
     UBSM_OK = 0,

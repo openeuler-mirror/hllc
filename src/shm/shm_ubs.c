@@ -62,7 +62,7 @@ static uint64_t AquireFlagIfWrDelayComp(const uint64_t flag)
 RETURN_CODE UbsShmLocalMalloc(SHM *shm)
 {
     int ret = ubsmem_shmem_allocate(g_regionName, shm->name, shm->len, SHM_RIGHT_MODE,
-        AquireFlagIfWrDelayComp(UBSM_FLAG_ONLY_IMPORT_NONCACHE));
+        AquireFlagIfWrDelayComp(UBSM_FLAG_ONLY_IMPORT_NONCACHE | UBSM_FLAG_MEM_ANONYMOUS));
 do {
     if (ret == UBSM_ERR_ALREADY_EXIST) {
         if (ubsmem_shmem_deallocate(shm->name) != UBSM_OK) {
@@ -71,7 +71,7 @@ do {
         }
         HLC_LOG_INFO("Ubs delete shm name=\"%s\" success, try to recreate.", shm->name);
         ret = ubsmem_shmem_allocate(g_regionName, shm->name, shm->len, SHM_RIGHT_MODE,
-            AquireFlagIfWrDelayComp(UBSM_FLAG_ONLY_IMPORT_NONCACHE));
+            AquireFlagIfWrDelayComp(UBSM_FLAG_ONLY_IMPORT_NONCACHE | UBSM_FLAG_MEM_ANONYMOUS));
         if (ret != UBSM_OK) {
             HLC_LOG_ERROR("Ubs recreate shm name=\"%s\" failed, ret=%d.", shm->name, ret);
             return SHM_ERR;
