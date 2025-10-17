@@ -272,7 +272,9 @@ int HlcPing(const char *ip)
     uint64_t totalCostTime = (totalEndTime.tv_sec - totalStartTime.tv_sec) * SEC_TO_NSEC +
                              (totalEndTime.tv_nsec - totalStartTime.tv_nsec);
     PrintPingStatistic(totalCostTime, ip, statistic);
-    *(int32_t*)(remoteShm.addr + WRITE_LOCATION) = (int32_t)LINK_DOWN;
+    if (g_remoteLinkFlag == LINK_SUCCESS) {
+        *(int32_t*)(remoteShm.addr + WRITE_LOCATION) = (int32_t)LINK_DOWN;
+    }
     FreeResources(&localShm, &remoteShm, fd, statistic);
     return HLC_OK;
 }
@@ -315,7 +317,10 @@ int HlcPong(const char *ip)
         }
     }
     // 写远端标记位
-    *(int32_t*)(remoteShm.addr + WRITE_LOCATION) = (int32_t)LINK_RELEASE;
+    if (g_remoteLinkFlag  == LINK_SUCCESS) {
+        *(int32_t*)(remoteShm.addr + WRITE_LOCATION) = (int32_t)LINK_RELEASE;
+    }
+
     ShmRemoteFree(&remoteShm);  // 解映射
     uint8_t maxSleepTimes = 2; // 防止单独起pong进程等不到对端LINK_RELEASE信号
     while (*(int32_t*)(localShm.addr + WRITE_LOCATION) != LINK_RELEASE &&
