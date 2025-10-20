@@ -80,8 +80,6 @@ typedef struct TagHlcConfig {
     uint32_t statPrintfCycle;       // 统计信息打印周期;
     uint32_t hlcMinPort;
     uint32_t hlcMaxPort;
-    int sendTimeout;
-    int recvTimeout;
     uint32_t dataQueueSize;
     uint32_t updateTailReadData;    // 更新tail读取数据个数
     uint32_t flyingIoTimeOut;

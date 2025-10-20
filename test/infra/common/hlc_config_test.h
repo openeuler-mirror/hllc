@@ -63,8 +63,6 @@ protected:
         printf("  statPrintfCycle: %u\n", g_hlcConfig->statPrintfCycle);
         printf("  hlcMinPort: %u\n", g_hlcConfig->hlcMinPort);
         printf("  hlcMaxPort: %u\n", g_hlcConfig->hlcMaxPort);
-        printf("  sendTimeout: %d\n", g_hlcConfig->sendTimeout);
-        printf("  recvTimeout: %d\n", g_hlcConfig->recvTimeout);
         printf("  dataQueueSize: %u\n", g_hlcConfig->dataQueueSize);
         printf("  UpdateTailReadData: %u\n", g_hlcConfig->updateTailReadData);
         printf("  flyingIoTimeOut: %u\n", g_hlcConfig->flyingIoTimeOut);

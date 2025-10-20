@@ -15,7 +15,6 @@ TEST_F(HlcConfigTest, TEST_HLC_CONFIG_INIT) {
     RETURN_CODE ret = HlcConfigInit();
     EXPECT_EQ(HLC_OK, ret);
     EXPECT_STREQ(g_hlcConfig->ip, "127.0.0.1");
-    EXPECT_EQ(g_hlcConfig->sendTimeout, -1);
     EXPECT_EQ(g_hlcConfig->hlcLogLevel, 0);
 }
 
