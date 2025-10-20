@@ -10,8 +10,6 @@
     "mpa": {
         "hlc_min_port": 50000,
         "hlc_max_port": 51023,
-        "send_timeout_ns": -1,
-        "recv_timeout_ns": -1,
         "ip": "127.0.0.1",
         "multicast_ip": "225.0.0.1"
     },
