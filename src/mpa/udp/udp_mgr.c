@@ -561,6 +561,11 @@ STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
             }
         }
         cur = cur->next;
+        if (UNLIKELY(cur == udpSocket->firstQueryNode && recvSize <=0)) {
+            /* 当轮询一圈list后还没有数据时，需短暂释放一下读锁，提供一个写trx的时间窗口， 否则将死锁 */
+            pthread_rwlock_unlock(&udpSocket->trxListRWLock);
+            pthread_rwlock_rdlock(&udpSocket->trxListRWLock);
+        }
     } while (recvSize <= 0); // 阻塞收到为止
 
     udpSocket->firstQueryNode = udpSocket->firstQueryNode->next;
