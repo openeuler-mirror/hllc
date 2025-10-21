@@ -3,6 +3,7 @@
  */
 
 #include <stdio.h>
+#include <sysexits.h>
 #include "common.h"
 #include "log.h"
 #include "socket_mgr.h"
@@ -95,7 +96,8 @@ void HlcStartup(void)
 {
     RETURN_CODE ret = HlcInit();
     if (ret != HLC_OK) {
-        HLC_LOG_ERROR("libhlc.so init failed, ret=%d.", ret);
+        fprintf(stderr, "Load libhlc.so failed.\n"); // 此时日志不可用，输出到标准错误
+        exit(EXIT_FAILURE); // 由于初始化失败异常退出
     }
 
     HLC_LOG_INFO("libhlc.so init success.");
