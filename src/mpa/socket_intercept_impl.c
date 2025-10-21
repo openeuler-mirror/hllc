@@ -17,8 +17,10 @@
 #include "log.h"
 #include "hlc_startup.h"
 #include "hlc.h"
+#include "ip_utils.h"
 #include "latency_mgr.h"
 #include "hlc_config.h"
+#include "port_map_op.h"
 #include "latency_mgr.h"
 #include "tcp_mgr.h"
 #include "udp_mgr.h"
@@ -69,7 +71,48 @@ static int IsSupportedSocket(int domain, int type, int protocol)
 
     return 1;
 }
+static RETURN_CODE DoBind(uint32_t fd, __CONST_SOCKADDR_ARG addr, socklen_t len)
+{
+    const struct sockaddr_in *iaddr = (const struct sockaddr_in*)(addr);
+    uint16_t port = ntohs(iaddr->sin_port);
 
+    if (SockAddrCmp(&g_socketMgr.table[fd]->localAddr, addr) == 1) {
+        g_socketMgr.table[fd]->status = SOCKET_STATUS_BIND;
+        g_socketMgr.table[fd]->localAddrLen = len;
+
+        return HLC_OK;
+    }
+    Socket *sock = g_socketMgr.table[fd];
+    RETURN_CODE ret = TakePort(port, sock->type);
+    if (UNLIKELY(ret == MPA_PORT_TAKEN)) {
+        errno = EADDRNOTAVAIL;
+        HLC_LOG_ERROR("Port has already been taken.");
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY(ret != HLC_OK)) {
+        HLC_LOG_ERROR("Failed to take the port ret=%d", ret);
+        errno = EINVAL;
+        return HLC_ERR;
+    }
+
+    ret = ReleasePort(ntohs(((struct sockaddr_in *)sock)->sin_port), sock->type);
+    if (UNLIKELY(ret != HLC_OK && ret != MPA_PORT_OUTRANGE)) {
+        HLC_LOG_ERROR("Failed to return port to port map. ret=%d", ret);
+        ReleasePort(port, sock->type);
+        return HLC_ERR;
+    }
+
+    errno_t err = memcpy_s(&g_socketMgr.table[fd]->localAddr, sizeof(g_socketMgr.table[fd]->localAddr), addr, len);
+    if (UNLIKELY(err != EOK)) {
+        HLC_LOG_ERROR("Failed to copy addr");
+        ReleasePort(port, sock->type);
+        return HLC_ERR;
+    }
+    g_socketMgr.table[fd]->status = SOCKET_STATUS_BIND;
+    g_socketMgr.table[fd]->localAddrLen = len;
+    return HLC_OK;
+}
 static inline int IsFdOutOfCapacity(int fd)
 {
     return fd < 0 || fd >= (int)g_socketMgr.capacity;
@@ -181,14 +224,11 @@ HLC_INTERCEPT(int, bind, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
         return HLC_ERR;
     }
 
-    errno_t err = memcpy_s(&g_socketMgr.table[fd]->localAddr, sizeof(g_socketMgr.table[fd]->localAddr), addr, len);
-    if (UNLIKELY(err != EOK)) {
-        HLC_LOG_ERROR("Failed to copy addr");
+    RETURN_CODE ret = DoBind((uint32_t)fd, addr, len);
+    if (ret != HLC_OK) {
         return HLC_ERR;
     }
-    g_socketMgr.table[fd]->status = SOCKET_STATUS_BIND;
-    g_socketMgr.table[fd]->localAddrLen = len;
-    g_portMap.map[(port - g_hlcConfig->hlcMinPort)] = 1;
+
     return HLC_OK;
 }
 

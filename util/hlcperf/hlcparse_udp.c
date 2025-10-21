@@ -17,12 +17,13 @@
 #include "socket_def.h"
 #include "socket_mgr.h"
 #include "common.h"
+#include "ip_utils.h"
 #include "statistics.h"
 #include "hlcparse.h"
 
 #define MAX_BYTE_NUM 255
 static inline void ConstructAddr(struct sockaddr_in *addr, const char *ip, uint16_t port);
-static RETURN_CODE BindAndConnect(const struct sockaddr_in *bindAddr, const struct sockaddr_in *connectAddr);
+static RETURN_CODE DoConnect(const struct sockaddr_in *bindAddr, const struct sockaddr_in *connectAddr);
 typedef enum {
     SOCK_MODE_MULIT,
     SOCK_MODE_NORMAL,
@@ -71,8 +72,6 @@ void ExecuteUdpNormalRtts(int argc, char *argv[]);
 void ExecuteMultiRttc(int argc, char *argv[]);
 void ExecuteMultiRtts(int argc, char *argv[]);
 
-static RETURN_CODE IpStr2SockAddr(const char *ipstr, struct sockaddr *addr);
-static inline int SockAddrCmp(const struct sockaddr *addr1, const struct sockaddr *addr2);
 static uint8_t *ConstructSendBuf(size_t size);
 
 Command g_udpCommands[] = {
@@ -100,6 +99,9 @@ static int InitUdp(void)
         return HLC_ERR;
     }
     printf("Socket created successfully fd:%d.\n", g_sockfd);
+    char ipStr[MAX_IP_PORT_STR_LEN];
+    SockAddr2IpStr(&g_socketMgr.table[g_sockfd]->localAddr, ipStr, MAX_IP_PORT_STR_LEN);
+    printf("Socket is auto-bound to %s.\n", ipStr);
     return HLC_OK;
 }
 
@@ -165,6 +167,11 @@ void ExecuteBind(int argc, char *argv[])
 
 void ExecuteUdpSetSockMod(int argc, char *argv[])
 {
+    if (g_sockStatus < SOCKET_STATUS_BIND) {
+        printf("Please explicitly bind the socket first.\n");
+        return;
+    }
+
     if (argc != ARGS_NUM_2) {
         printf("Invalid arg num.\n");
         return;
@@ -430,13 +437,8 @@ static inline void SpinSleep(uint64_t timeNs, struct timespec *t)
         // isNeedSleep
     }; // spin
 };
-static RETURN_CODE BindAndConnect(const struct sockaddr_in *bindAddr, const struct sockaddr_in *connectAddr)
+static RETURN_CODE DoConnect(const struct sockaddr_in *bindAddr, const struct sockaddr_in *connectAddr)
 {
-    // bind
-    if (g_sockStatus < SOCKET_STATUS_BIND) {
-        printf("Please bind the socket first.\n");
-        return HLC_ERR;
-    }
     // connect
     if (g_sockStatus < SOCKET_STATUS_CONNECTED) {
         if (connect(g_sockfd, (const struct sockaddr *)connectAddr, sizeof(struct sockaddr_in)) < 0) {
@@ -466,7 +468,7 @@ void UdpDoSend(UdpDataExParam *p)
     struct sockaddr_in clientAddr;
     ConstructAddr(&clientAddr, p->localIp, p->localPort);
 
-    RETURN_CODE ret = BindAndConnect(&clientAddr, &serverAddr);
+    RETURN_CODE ret = DoConnect(&clientAddr, &serverAddr);
     if (ret != HLC_OK) {
         return;
     }
@@ -529,10 +531,6 @@ void UdpDoSendTo(UdpDataExParam *p)
 
     // bind
     int ret = -1;
-    if (g_sockStatus < SOCKET_STATUS_BIND) {
-        printf("Please bind the socket first.\n");
-        return;
-    }
     // send
     ssize_t rc = 0;
     ssize_t sntBytes = 0;
@@ -589,7 +587,7 @@ void UdpDoRecv(UdpDataExParam *p)
     struct sockaddr_in clientAddr;
     ConstructAddr(&clientAddr, p->remoteIp, (uint16_t)p->remotePort);
 
-    RETURN_CODE ret = BindAndConnect(&serverAddr, &clientAddr);
+    RETURN_CODE ret = DoConnect(&serverAddr, &clientAddr);
     if (ret != HLC_OK) {
         return;
     }
@@ -636,12 +634,6 @@ void UdpDoRecvFrom(UdpDataExParam *p)
     ConstructAddr(&serverAddr, p->localIp, p->localPort);
 
     int ret = -1;
-    // bind
-    if (g_sockStatus < SOCKET_STATUS_BIND) {
-        printf("Please bind the socket first.\n");
-        return;
-    }
-
     // recv
     ssize_t rcvBytes = 0;
     uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
@@ -749,14 +741,14 @@ static void UdpDoNormalRttc(const UdpDataExParam *p)
 
 static void UdpDoNormalRtts(const UdpDataExParam *p)
 {
-    uint8_t *rcvf = (uint8_t*)calloc(1, p->buflen);
-    if (rcvf == NULL) {
-        printf("calloc recv buffer failed.\n");
+    if (g_sockStatus < SOCKET_STATUS_BIND) {
+        printf("Please explicitly bind the socket first.\n");
         return;
     }
 
-    if (g_sockStatus < SOCKET_STATUS_BIND) {
-        printf("Please bind the socket first.\n");
+    uint8_t *rcvf = (uint8_t*)calloc(1, p->buflen);
+    if (rcvf == NULL) {
+        printf("calloc recv buffer failed.\n");
         return;
     }
 
@@ -801,6 +793,10 @@ static void inline UdpDoMultRtts(UdpDataExParam *p)
 
 static void UdpDoMultRttc(UdpDataExParam *p)
 {
+    if (g_sockStatus < SOCKET_STATUS_BIND) {
+        printf("Please explicitly bind the socket first.\n");
+        return;
+    }
     // 构造&初始化数据：
     uint8_t *sntf = ConstructSendBuf(p->buflen);
     if (sntf == NULL) {
@@ -968,65 +964,6 @@ void ExecuteUdpClose(int argc, char *argv[])
     close(g_sockfd);
     g_sockfd = -1;
     printf("Socket resource is closed. Please exit the cli\n");
-}
-static RETURN_CODE IpStr2SockAddr(const char *ipstr, struct sockaddr *addr)
-{
-    char *copy = strdup(ipstr);
-    if (UNLIKELY(!copy)) {
-        HLC_LOG_ERROR("Failed to duplicate the string. errno=%d.", errno);
-        return HLC_ERR;
-    }
-
-    char *colon = strchr(copy, ':');
-    if (UNLIKELY(!colon)) {
-        HLC_LOG_ERROR("Failed to split ipstr to ipn + port.");
-        free(copy);
-        copy = NULL;
-        return HLC_ERR;
-    }
-
-    *colon = '\0';
-
-    const char *ipPart = copy;
-    const char *portPart = colon + 1;
-
-    int portNum = atoi(portPart);
-    if (UNLIKELY(portNum == 0)) {
-        free(copy);
-        copy = NULL;
-        HLC_LOG_ERROR("Failed to convert str to port num");
-        return HLC_ERR;
-    }
-
-    struct sockaddr_in *sin = (struct sockaddr_in *)addr;
-
-    sin->sin_port = ntohs((uint16_t)portNum);
-    if (inet_pton(AF_INET, ipPart, &sin->sin_addr) != 1) {
-        HLC_LOG_ERROR("Failed to conver str to addr");
-        free(copy);
-        copy = NULL;
-        return HLC_ERR;
-    }
-    sin->sin_family = AF_INET;
-
-    free(copy);
-    copy = NULL;
-    return HLC_OK;
-}
-
-static inline int SockAddrCmp(const struct sockaddr *addr1, const struct sockaddr *addr2)
-{
-    const struct sockaddr_in *sin1 = (const struct sockaddr_in *)addr1;
-    const struct sockaddr_in *sin2 = (const struct sockaddr_in *)addr2;
-    if (sin1->sin_port != sin2->sin_port) {
-        return 0;
-    }
-
-    if (sin1->sin_addr.s_addr != sin2->sin_addr.s_addr) {
-        return 0;
-    }
-
-    return 1;
 }
 
 void ExecuteUdpNormalRttc(int argc, char *argv[])

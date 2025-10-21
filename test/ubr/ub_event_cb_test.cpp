@@ -57,12 +57,12 @@ TEST_F(UbEventCbTest, TEST_LISTEN_CB) {
     struct sockaddr_in serverAddr;
     serverAddr.sin_family = AF_INET;
     serverAddr.sin_addr.s_addr = INADDR_ANY;
-    serverAddr.sin_port = htons(50323);
+    serverAddr.sin_port = htons(50324);
     int rc = bind(listenFd, (struct sockaddr*)&serverAddr, sizeof(serverAddr));
     ASSERT_NE(rc, -1);
     rc = listen(listenFd, 10);
     ASSERT_NE(rc, -1);
-    const char *listenShmName = "HLC_0.0.0.0:50323_LISTENER";
+    const char *listenShmName = "HLC_0.0.0.0:50324_LISTENER";
     rc = UbEventCallback(listenShmName);
     ASSERT_EQ(rc, HLC_OK);
 }
