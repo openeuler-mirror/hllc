@@ -287,22 +287,43 @@ int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout)
     EventPoll *eventPoll = &epSocket->ep;
     int rdCnt = 0;
     if (timeout == -1) {  // 阻塞模式epoll_wait
-        while (rdCnt == 0) {
+        MUXER_BLOCK_STATE state = GetMuxerBlockState();
+        uint64_t spinEndTime = GetCurNanoSeconds() + (uint64_t)g_hlcConfig->muxerSpinUsec * USEC_TO_NSEC;
+        uint32_t sleepTime = 1;
+        while (1) {
             if (UNLIKELY(ATOMIC_LOAD(epSocket->ep.quit))) {
                 HLC_LOG_ERROR("Epoll wait must be quit. epfd=%d.", epfd);
+                errno = EBADF;
                 return HLC_ERR;
             }
-            EpollEventProcess(eventPoll, events, maxevents, &rdCnt);
-            if (rdCnt != 0) {
-                break;
+            switch (state) {
+                case MUXER_POLLING:
+                    EpollEventProcess(eventPoll, events, maxevents, &rdCnt);
+                    break;
+                case MUXER_SPINNING:
+                    EpollEventProcess(eventPoll, events, maxevents, &rdCnt);
+                    state = spinEndTime < GetCurNanoSeconds() ? MUXER_SLEEPING : state;
+                    break;
+                case MUXER_SLEEPING:
+                    usleep(sleepTime);
+                    sleepTime = (sleepTime << 1) > g_hlcConfig->muxerMaxUsleep ?
+                        g_hlcConfig->muxerMaxUsleep : (sleepTime << 1);
+                    state = MUXER_SPINNING;
+                    break;
+                default:
+                    HLC_LOG_ERROR("Block mode epoll state is error.");
+                    return HLC_ERR;
             }
-            usleep(1);  // [tmp] 后续修改为阶段式轮询 (1.忙轮询 2.间歇轮询)
+            if (rdCnt != 0) {
+                return rdCnt;
+            }
         }
     } else {  // 非阻塞模式epoll_wait
         uint64_t timeoutStamp = GetCurNanoSeconds() + (uint64_t)timeout * MSEC_TO_NSEC;
         do {
             if (UNLIKELY(ATOMIC_LOAD(epSocket->ep.quit))) {
                 HLC_LOG_ERROR("Epoll wait must be quit. epfd=%d.", epfd);
+                errno = EBADF;
                 return HLC_ERR;
             }
             EpollEventProcess(eventPoll, events, maxevents, &rdCnt);

@@ -10,6 +10,7 @@
 #include "tcp/tcp_socket_def.h"
 #include "udp_sock_def.h"
 #include "udp_mgr.h"
+#include "mpa_epoll.h"
 #include "mpa_select.h"
 
 typedef enum {
@@ -250,13 +251,32 @@ int HlcSelect(SYS_SELECT_PARAMS *hlcselectArgs, HLC_FD_SET *hlcFdset)
     HLC_FD_SET tmpSysSelectArgs;
     if (hlcselectArgs->timeout == NULL) {
         // 阻塞模式
-        while (readyFd == 0) {
+        MUXER_BLOCK_STATE state = GetMuxerBlockState();
+        uint64_t spinEndTime = GetCurNanoSeconds() + (uint64_t)g_hlcConfig->muxerSpinUsec * USEC_TO_NSEC;
+        uint32_t sleepTime = 1;
+        while (1) {
             CopyFdSet(&tmpSysSelectArgs, &sysSelectArgs, hlcselectArgs->maxfd);
-            SelectEventProcess(&tmpSysSelectArgs, hlcselectArgs, hlcFdset, &readyFd);
+            switch (state) {
+                case MUXER_POLLING:
+                    SelectEventProcess(&tmpSysSelectArgs, hlcselectArgs, hlcFdset, &readyFd);
+                    break;
+                case MUXER_SPINNING:
+                    SelectEventProcess(&tmpSysSelectArgs, hlcselectArgs, hlcFdset, &readyFd);
+                    state = spinEndTime < GetCurNanoSeconds() ? MUXER_SLEEPING : state;
+                    break;
+                case MUXER_SLEEPING:
+                    usleep(sleepTime);
+                    sleepTime = (sleepTime << 1) > g_hlcConfig->muxerMaxUsleep ?
+                        g_hlcConfig->muxerMaxUsleep : (sleepTime << 1);
+                    state = MUXER_SPINNING;
+                    break;
+                default:
+                    HLC_LOG_ERROR("Block mode select state is error.");
+                    return HLC_ERR;
+            }
             if (readyFd != 0) {
                 break;
             }
-            usleep(1); // [tmp] 后续修改为阶段式轮询 (1.忙轮询 2.间歇轮询)
         }
     } else {
         // 非阻塞模式

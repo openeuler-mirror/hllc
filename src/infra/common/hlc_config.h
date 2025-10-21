@@ -61,6 +61,10 @@
 #define HEARTBEAT_INTERVAL_MAX 100
 #define HEARTBEAT_RETRY_MIN 3
 #define HEARTBEAT_RETRY_MAX 10
+#define MPA_MUXER_SPIN_USERC_MIN 1
+#define MPA_MUXER_SPIN_USERC_MAX INT32_MAX
+#define MPA_MUXER_MAX_USLEEP_MIN 0
+#define MPA_MUXER_MAX_USLEEP_MAX INT32_MAX
 
 #ifdef __cplusplus
 extern "C"
@@ -80,6 +84,8 @@ typedef struct TagHlcConfig {
     uint32_t statPrintfCycle;       // 统计信息打印周期;
     uint32_t hlcMinPort;
     uint32_t hlcMaxPort;
+    uint32_t muxerSpinUsec;
+    uint32_t muxerMaxUsleep;
     uint32_t dataQueueSize;
     uint32_t updateTailReadData;    // 更新tail读取数据个数
     uint32_t flyingIoTimeOut;

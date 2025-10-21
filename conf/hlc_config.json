@@ -11,7 +11,9 @@
         "hlc_min_port": 50000,
         "hlc_max_port": 51023,
         "ip": "127.0.0.1",
-        "multicast_ip": "225.0.0.1"
+        "multicast_ip": "225.0.0.1",
+        "muxer_spin_usec": 32,
+        "muxer_max_usleep": 0
     },
     "ubr": {
         "data_queue_size": 4,
