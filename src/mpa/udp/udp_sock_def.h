@@ -13,9 +13,6 @@
 #include "ubr_trx.h"
 #include "ubr_listener.h"
 
-#define MULTICAST_FIRST_BYTE_MIN 224
-#define MULTICAST_FIRST_BYTE_MAX 239
-#define MULTICAST_TABLE_SLOT_SIZE_IN_BYTE 1
 typedef struct UbrTrxLinkNode {
     struct sockaddr remoteAddr;
     uint32_t isMulticast;

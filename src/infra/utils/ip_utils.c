@@ -1,0 +1,152 @@
+/*
+* Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+* Description: IP相关辅助方法的实现
+* Created: 2025/10/18
+*/
+#include "log.h"
+#include "validation_utils.h"
+#include "ip_utils.h"
+
+RETURN_CODE IpStr2SockAddr(const char *ipstr, struct sockaddr *addr)
+{
+    char *copy = strdup(ipstr);
+    if (UNLIKELY(!copy)) {
+        HLC_LOG_ERROR("Failed to duplicate the string. errno=%d.", errno);
+        return HLC_ERR;
+    }
+ 
+    char *colon = strchr(copy, ':');
+    if (UNLIKELY(!colon)) {
+        HLC_LOG_ERROR("Failed to split ipstr to ipn + port.");
+        free(copy);
+        copy = NULL;
+        return HLC_ERR;
+    }
+ 
+    *colon = '\0';
+ 
+    const char *ipPart = copy;
+    const char *portPart = colon + 1;
+ 
+    int portNum = atoi(portPart);
+    if (UNLIKELY(portNum == 0)) {
+        free(copy);
+        copy = NULL;
+        HLC_LOG_ERROR("Failed to convert str to port num");
+        return HLC_ERR;
+    }
+ 
+    struct sockaddr_in *sin = (struct sockaddr_in *)addr;
+ 
+    sin->sin_port = ntohs((uint16_t)portNum);
+    if (inet_pton(AF_INET, ipPart, &sin->sin_addr) != 1) {
+        HLC_LOG_ERROR("Failed to conver str to addr");
+        free(copy);
+        copy = NULL;
+        return HLC_ERR;
+    }
+    sin->sin_family = AF_INET;
+ 
+    free(copy);
+    copy = NULL;
+    return HLC_OK;
+}
+
+void SockAddr2IpStr(const struct sockaddr *addr, char *buffer, size_t bufLen)
+{
+    if (LIKELY(addr->sa_family == AF_INET)) {
+        const struct sockaddr_in *sin = (const struct sockaddr_in *)addr;
+
+        char ip[IP_MAX_SIZE];
+        if (inet_ntop(AF_INET, &sin->sin_addr, ip, IP_MAX_SIZE) == NULL) {
+            HLC_LOG_ERROR("Failed to convert addr to str, errno=%d", errno);
+            return;
+        }
+        uint16_t port = ntohs(sin->sin_port);
+        int ret = sprintf_s(buffer, bufLen, "%s:%u", ip, port);
+        if (ret < 0) {
+            HLC_LOG_ERROR("Failed to concate ip + port to shm name.");
+            return;
+        }
+    } else {
+        HLC_LOG_ERROR("Not support IPV6 yet.");
+        return;
+    }
+}
+
+void SockAddr2IpHexStr(const struct sockaddr *addr, char *buffer, size_t bufLen)
+{
+    const struct sockaddr_in *addrIn = (const struct sockaddr_in *)addr;
+    const uint8_t *ip = (const uint8_t *)&addrIn->sin_addr.s_addr;
+    uint16_t port = ntohs(addrIn->sin_port);
+
+    int ret = sprintf_s(buffer, bufLen, "%02X%02X%02X%02X:%04X", ip[0], ip[1], ip[2], ip[3], port);
+    if (ret < 0) {
+        HLC_LOG_ERROR("Failed to convert addr to hex ip str");
+        return;
+    }
+}
+
+RETURN_CODE IpHexStr2SockAddr(const char *ipstr, struct sockaddr *addr)
+{
+    char *copy = strdup(ipstr);
+    if (UNLIKELY(!copy)) {
+        HLC_LOG_ERROR("Failed to duplicate the string. errno=%d.", errno);
+        return HLC_ERR;
+    }
+
+    char *colon = strchr(copy, ':');
+    if (UNLIKELY(!colon)) {
+        HLC_LOG_ERROR("Failed to split ipstr to ipn + port.");
+        free(copy);
+        copy = NULL;
+        return HLC_ERR;
+    }
+
+    *colon = '\0';
+
+    const char *ipPart = copy;
+    const char *portPart = colon + 1;
+
+    uint64_t addrVal = strtoul(ipPart, NULL, 16);
+    uint64_t portVal = strtoul(portPart, NULL, 16);
+
+    struct sockaddr_in *sin = (struct sockaddr_in *)addr;
+
+    sin->sin_port = ntohs((uint16_t)portVal);
+    sin->sin_addr.s_addr = ntohl((uint32_t)addrVal);
+
+    free(copy);
+    copy = NULL;
+    return HLC_OK;
+}
+
+int SockAddrCmp(const struct sockaddr *addr1, const struct sockaddr *addr2)
+{
+    if (addr1 == NULL || addr2 == NULL) {
+        return 0;
+    }
+    const struct sockaddr_in *sin1 = (const struct sockaddr_in *)addr1;
+    const struct sockaddr_in *sin2 = (const struct sockaddr_in *)addr2;
+    if (sin1->sin_port != sin2->sin_port) {
+        return 0;
+    }
+
+    if (sin1->sin_addr.s_addr != sin2->sin_addr.s_addr) {
+        return 0;
+    }
+
+    return 1;
+}
+
+int IsMultcastAddr(const struct sockaddr *addr)
+{
+    if (UNLIKELY(addr->sa_family != AF_INET)) {
+        HLC_LOG_ERROR("Unsupported type of address.");
+        return 0;
+    }
+
+    const struct sockaddr_in *addrIn = (const struct sockaddr_in *)addr;
+    uint64_t firstByte = ntohl(addrIn->sin_addr.s_addr) >> IPV4_FIRST_BYTE_OFFSET;
+    return firstByte >= MULTICAST_FIRST_BYTE_MIN && firstByte <= MULTICAST_FIRST_BYTE_MAX;
+}

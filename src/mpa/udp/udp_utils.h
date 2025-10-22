@@ -13,10 +13,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-STATIC INLINE void SockAddr2IpStr(const struct sockaddr *addr, char *buffer, size_t bufLen);
-STATIC INLINE void SockAddr2IpHexStr(const struct sockaddr *addr, char *buffer, size_t bufLen);
-STATIC RETURN_CODE IpHexStr2SockAddr(const char *ipstr, struct sockaddr *addr);
-STATIC INLINE int SockAddrCmp(const struct sockaddr *addr1, const struct sockaddr *addr2);
+
 STATIC INLINE RETURN_CODE FindTrx(const UdpSocket *udpSock, const struct sockaddr *addr, UbrTrx **trxPtr);
 STATIC RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
     UbrTrx * const trx, uint32_t isMulticast);
@@ -28,7 +25,7 @@ static RETURN_CODE InitMulticastTrxTable(UdpSocket * const sock);
 static RETURN_CODE AddMulticastTrx(UdpSocket * const sock, const uint32_t realPort, const uint32_t remoteNode,
     const UbrTrx * const trx);
 static void DestroyMulticastTrxTable(UdpSocket * const sock);
-static int IsMultcastAddr(const struct sockaddr *addr);
+
 static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sockaddr *multicastAddr);
 static ssize_t MutilcastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t size, int flags,
     const struct sockaddr *destAddr, socklen_t addrLen);
@@ -43,6 +40,7 @@ static int RecvFromConnectAddr(UdpSocket * const udpSocket, uint8_t *buf, size_t
     struct sockaddr *srcAddr, socklen_t *addrLen);
 static RETURN_CODE CreateListener(UdpSocket *sock);
 static RETURN_CODE StartAcceptTimer(UdpSocket * const sock);
+static RETURN_CODE AutoBind(UdpSocket *sock);
 #ifdef __cplusplus
 }
 #endif

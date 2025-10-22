@@ -15,6 +15,7 @@
 #include "common.h"
 #include "hlc_config.h"
 #include "log.h"
+#include "port_map_op.h"
 #include "latency_mgr.h"
 #include "socket_mgr.h"
 #include "tcp_socket_def.h"
@@ -355,22 +356,20 @@ static RETURN_CODE TcpSocketBindBeforeConnect(TcpSocket *tcpSock)
     // port分配需要避开已使用过的，在公共bind函数处实现记录
     char *configIP = g_hlcConfig->ip;
     addrIn.sin_family = AF_INET;
-    uint32_t port = 0;
-    for (port = 0; port < g_portMap.capacity; port++) {
-        if (g_portMap.map[port] == 0) {
-            addrIn.sin_port = (short unsigned int)(port + g_hlcConfig->hlcMinPort);
-            break;
-        }
-    }
-    if (port == g_portMap.capacity) {
+    uint16_t port = 0;
+    RETURN_CODE ret = GetAvailablePort(&port, SOCKET_TYPE_TCP);
+    if (ret == MPA_PORT_FULL) {
         HLC_LOG_ERROR("No available port for binding (fd=%d)", tcpSock->sock.fd);
         errno = EADDRINUSE;
+        return HLC_ERR;
+    }
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Failed to get a port. ret=%d", ret);
         return HLC_ERR;
     }
     inet_pton(AF_INET, configIP, &addrIn.sin_addr); // ip从配置文件中获取
     memcpy_s(&tcpSock->sock.localAddr, sizeof(struct sockaddr_in), &addrIn, sizeof(struct sockaddr_in));
     tcpSock->sock.status = SOCKET_STATUS_BIND;
-    g_portMap.map[port] = 1;
     return HLC_OK;
 }
 
@@ -508,14 +507,17 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
         HLC_LOG_ERROR("Tcp socket is NULL.");
         return HLC_ERR;
     }
+    RETURN_CODE ret = HLC_ERR;
     int fd = tcpSock->sock.fd;
     if (tcpSock->sock.status >= SOCKET_STATUS_BIND) {
-        uint32_t port = ntohs(((struct sockaddr_in *)(&tcpSock->sock.localAddr))->sin_port) - g_hlcConfig->hlcMinPort;
-        if (port < (uint32_t)g_portMap.capacity) {
-            g_portMap.map[port] = 0;
+        uint16_t port = ntohs(((struct sockaddr_in *)(&tcpSock->sock.localAddr))->sin_port);
+        ret = ReleasePort(port, SOCKET_TYPE_TCP);
+        if (ret != HLC_OK && ret != MPA_PORT_OUTRANGE) {
+            HLC_LOG_ERROR("Failed to return port to port map. ret=%d", ret);
+            return HLC_ERR;
         }
     }
-    RETURN_CODE ret = HLC_OK;
+    ret = HLC_OK;
     switch (tcpSock->sock.type) {
         case SOCKET_TYPE_TCP_LISTEN:{
             TcpListenSocket *tcpListenSock = GET_TCP_LISTEN_SOCKET(&tcpSock->sock);

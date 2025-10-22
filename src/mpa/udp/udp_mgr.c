@@ -16,8 +16,10 @@
 #include "hlc_config.h"
 #include "common.h"
 #include "shm_def.h"
+#include "port_map_op.h"
 #include "shm_mgr.h"
 #include "ubr_trx.h"
+#include "ip_utils.h"
 #include "ubr_listener.h"
 #include "timer_mgr.h"
 #include "validation_utils.h"
@@ -46,6 +48,12 @@ RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag)
     sock->sock.fd = fd;
     sock->sock.domain = domain;
 
+    RETURN_CODE ret = AutoBind(sock);
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Failed to auto bind ip+port. ret=%d.", ret);
+        return ret;
+    }
+
     /* UDP Socket字段赋值 */
     int retCode = pthread_rwlock_init(&sock->trxListRWLock, NULL);
     if (retCode != 0) {
@@ -56,9 +64,8 @@ RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag)
     
     /* 设置返回值 */
     *out = &(sock->sock);
-    
-     /* 初始化多播事务表 */
-    RETURN_CODE ret = InitMulticastTrxTable(sock);
+
+    ret = InitMulticastTrxTable(sock);
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("Failed to init multicast table.");
         FREE_PTR(sock); // 释放申请的sock资源
@@ -265,6 +272,13 @@ RETURN_CODE UdpClose(UdpSocket *const udpSocket)
     udpSocket->firstQueryNode = NULL;
     udpSocket->listSize = 0;
     udpSocket->connectedAddrSet = 0;
+
+    ret = ReleasePort(ntohs(((struct sockaddr_in *)(&udpSocket->sock.localAddr))->sin_port), SOCKET_TYPE_UDP);
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Failed to return the port. ret=%d", ret);
+        return ret;
+    }
+
     int retCode = pthread_rwlock_destroy(&udpSocket->trxListRWLock);
     if (retCode != 0) {
         HLC_LOG_ERROR("Failed to destroy trx list rw lock ret=%d.", retCode);
@@ -298,93 +312,6 @@ STATIC INLINE RETURN_CODE FindTrx(const UdpSocket *udpSock, const struct sockadd
     } while (curNode != NULL && curNode != udpSock->trxList);
 
     return MPA_UDP_NO_TRX;
-}
-
-STATIC INLINE int SockAddrCmp(const struct sockaddr *addr1, const struct sockaddr *addr2)
-{
-    if (addr1 == NULL || addr2 == NULL) {
-        return 0;
-    }
-    const struct sockaddr_in *sin1 = (const struct sockaddr_in *)addr1;
-    const struct sockaddr_in *sin2 = (const struct sockaddr_in *)addr2;
-    if (sin1->sin_port != sin2->sin_port) {
-        return 0;
-    }
-
-    if (sin1->sin_addr.s_addr != sin2->sin_addr.s_addr) {
-        return 0;
-    }
-
-    return 1;
-}
-
-STATIC INLINE void SockAddr2IpStr(const struct sockaddr *addr, char *buffer, size_t bufLen)
-{
-    if (LIKELY(addr->sa_family == AF_INET)) {
-        const struct sockaddr_in *sin = (const struct sockaddr_in *)addr;
-
-        char ip[IP_MAX_SIZE];
-        if (inet_ntop(AF_INET, &sin->sin_addr, ip, IP_MAX_SIZE) == NULL) {
-            HLC_LOG_ERROR("Failed to convert addr to str, errno=%d", errno);
-            return;
-        }
-        uint16_t port = ntohs(sin->sin_port);
-        int ret = sprintf_s(buffer, bufLen, "%s:%u", ip, port);
-        if (ret < 0) {
-            HLC_LOG_ERROR("Failed to concate ip + port to shm name.");
-            return;
-        }
-    } else {
-        HLC_LOG_ERROR("Not support IPV6 yet.");
-        return;
-    }
-}
-
-STATIC INLINE void SockAddr2IpHexStr(const struct sockaddr *addr, char *buffer, size_t bufLen)
-{
-    const struct sockaddr_in *addrIn = (const struct sockaddr_in *)addr;
-    const uint8_t *ip = (const uint8_t *)&addrIn->sin_addr.s_addr;
-    uint16_t port = ntohs(addrIn->sin_port);
-
-    int ret = sprintf_s(buffer, bufLen, "%02X%02X%02X%02X:%04X", ip[0], ip[1], ip[2], ip[3], port);
-    if (ret < 0) {
-        HLC_LOG_ERROR("Failed to convert addr to hex ip str");
-        return;
-    }
-}
-
-STATIC RETURN_CODE IpHexStr2SockAddr(const char *ipstr, struct sockaddr *addr)
-{
-    char *copy = strdup(ipstr);
-    if (UNLIKELY(!copy)) {
-        HLC_LOG_ERROR("Failed to duplicate the string. errno=%d.", errno);
-        return HLC_ERR;
-    }
-
-    char *colon = strchr(copy, ':');
-    if (UNLIKELY(!colon)) {
-        HLC_LOG_ERROR("Failed to split ipstr to ipn + port.");
-        free(copy);
-        copy = NULL;
-        return HLC_ERR;
-    }
-
-    *colon = '\0';
-
-    const char *ipPart = copy;
-    const char *portPart = colon + 1;
-
-    uint64_t addrVal = strtoul(ipPart, NULL, 16);
-    uint64_t portVal = strtoul(portPart, NULL, 16);
-
-    struct sockaddr_in *sin = (struct sockaddr_in *)addr;
-
-    sin->sin_port = ntohs((uint16_t)portVal);
-    sin->sin_addr.s_addr = ntohl((uint32_t)addrVal);
-
-    free(copy);
-    copy = NULL;
-    return HLC_OK;
 }
 
 STATIC RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
@@ -634,18 +561,6 @@ static void DestroyMulticastTrxTable(UdpSocket * const sock)
         FREE_PTR(sock->multicastTrxTable[port]);
     }
     FREE_PTR(sock->multicastTrxTable);
-}
-
-int IsMultcastAddr(const struct sockaddr *addr)
-{
-    if (UNLIKELY(addr->sa_family != AF_INET)) {
-        HLC_LOG_ERROR("Unsupported type of address.");
-        return 0;
-    }
-
-    const struct sockaddr_in *addrIn = (const struct sockaddr_in *)addr;
-    uint64_t firstByte = ntohl(addrIn->sin_addr.s_addr) >> IPV4_FIRST_BYTE_OFFSET;
-    return firstByte >= MULTICAST_FIRST_BYTE_MIN && firstByte <= MULTICAST_FIRST_BYTE_MAX;
 }
 
 static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sockaddr *multicastAddr)
@@ -1011,4 +926,29 @@ static RETURN_CODE CheckJoinedStatus(uint32_t nodeNum, uint32_t port)
     uint8_t *mem = g_statusTable->statusTableAddr;
     uint32_t offset = (port - g_hlcConfig->hlcMinPort) * MAX_NODE_NUM * MULTICAST_TABLE_SLOT_SIZE_IN_BYTE + nodeNum;
     return *(mem + offset) == JOINED ? HLC_OK : MPA_UDP_STATUS_NOT_JOINED;
+}
+
+static RETURN_CODE AutoBind(UdpSocket *sock)
+{
+    uint16_t port = 0;
+    RETURN_CODE retCode = GetAvailablePort(&port, SOCKET_TYPE_UDP);
+    if (retCode != HLC_OK) {
+        HLC_LOG_ERROR("Failed to get a port num. ret=%d.", retCode);
+        return retCode;
+    }
+
+    char ipStr [MAX_IP_PORT_STR_LEN];
+    int ret = sprintf_s(ipStr, MAX_IP_PORT_STR_LEN, "%s:%d", g_hlcConfig->ip, port);
+    if (ret < 0) {
+        HLC_LOG_ERROR("Failed to construct ip str. errno=%d", errno);
+        return HLC_ERR;
+    }
+
+    retCode = IpStr2SockAddr(ipStr, &sock->sock.localAddr);
+    if (retCode != HLC_OK) {
+        HLC_LOG_ERROR("Failed to convert ip str. ret=%d", retCode);
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
 }

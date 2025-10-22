@@ -11,6 +11,7 @@
 #include "latency_mgr.h"
 #include "ubr_mgr.h"
 #include "timer_mgr.h"
+#include "port_map_op.h"
 #include "hlc_config.h"
 #include "statistics.h"
 #include "sock_unix.h"
