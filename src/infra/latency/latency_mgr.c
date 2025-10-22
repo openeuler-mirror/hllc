@@ -128,7 +128,6 @@ RETURN_CODE InitFdStats(int32_t fd)
     }
     LOCK_GUARD(g_latencyStats[fd].fdLock);
     if (g_latencyStats[fd].tasks) {
-        HLC_LOG_INFO("The latency stat of fd(%d) already init", fd);
         return HLC_OK;
     }
 
