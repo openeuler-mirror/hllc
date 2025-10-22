@@ -138,7 +138,7 @@ HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
         }
     }
 
-    if (sock == NULL) {
+    if ((sock == NULL) || (ret != HLC_OK)) {
         sys_close(fd);
         return HLC_ERR;
     }
