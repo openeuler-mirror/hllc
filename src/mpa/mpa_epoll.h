@@ -16,6 +16,26 @@
 extern "C" {
 #endif
 
+typedef enum {
+    MUXER_POLLING,
+    MUXER_SPINNING,
+    MUXER_SLEEPING,
+    MUXER_ERROR,
+} MUXER_BLOCK_STATE;
+
+static inline MUXER_BLOCK_STATE GetMuxerBlockState(void)
+{
+    if (UNLIKELY(g_hlcConfig == NULL)) {
+        HLC_LOG_ERROR("Get io muxer's config failed, config is NULL.");
+        return MUXER_ERROR;
+    }
+
+    if (g_hlcConfig->muxerMaxUsleep == 0) {
+        return MUXER_POLLING;
+    }
+    return MUXER_SPINNING;
+}
+
 typedef struct {
     int fd;
     struct epoll_event event;
