@@ -45,7 +45,7 @@ RETURN_CODE IsIpMaskStr(const char *ipMask);
  * @param startTime 起始时间
  * @param timeout 超时时间，时间格式（us）
  */
-RETURN_CODE HasTimedOut(const struct timespec* startTime, const uint32_t timeout);
+RETURN_CODE HasTimedOut(const uint64_t startTime, const uint32_t timeout);
 
 #ifdef __cplusplus
 }

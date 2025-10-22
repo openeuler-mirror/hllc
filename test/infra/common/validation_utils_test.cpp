@@ -76,13 +76,10 @@ TEST_F(ValidationUtilsTest, TEST_IP_MASK_VALIDATE) {
 }
 
 TEST_F(ValidationUtilsTest, TEST_TIMEOUT_VALIDATE) {
-    struct timespec startTime;
-    if (UNLIKELY(clock_gettime(CLOCK_MONOTONIC, &startTime) == -1)) {
-        printf("Get start time failed.errno=%d", errno);
-    }
+    uint64_t startTime = GetCurNanoSeconds();
     // 测试有效超时时间
 
-    EXPECT_EQ(HasTimedOut(&startTime, 1), HLC_OK);    // 正常超时时间
+    EXPECT_EQ(HasTimedOut(startTime, 1), HLC_OK);    // 正常超时时间
     sleep(1);
-    EXPECT_EQ(HasTimedOut(&startTime, 1), HLC_ERR);   // 超时
+    EXPECT_EQ(HasTimedOut(startTime, 1), HLC_ERR);   // 超时
 }
