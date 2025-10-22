@@ -101,12 +101,8 @@ static void PrintPingStatistic(uint64_t totalTime, const char *ip, RttStatistic 
 static RETURN_CODE ReadPingShm(SHM *localShm, SHM *remoteShm, RttStatistic *statistic)
 {
     uint32_t connectTimeout = 1;
-    struct timespec startTime;
-    if (UNLIKELY(clock_gettime(CLOCK_MONOTONIC, &startTime) == -1)) {
-        HLC_LOG_ERROR("Get start time failed.errno=%d", errno);
-        return HLC_ERR;
-    }
-    while (connectTimeout != 0 && HasTimedOut(&startTime, connectTimeout) == HLC_OK) {
+    uint64_t startTime = GetCurNanoSeconds();
+    while (connectTimeout != 0 && HasTimedOut(startTime, connectTimeout) == HLC_OK) {
         int32_t recvNum = *(int32_t*)(localShm->addr + WRITE_LOCATION);
         if (recvNum == (int32_t)LINK_DOWN) {
             ShmRemoteFree(remoteShm);

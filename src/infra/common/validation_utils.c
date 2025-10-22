@@ -116,37 +116,10 @@ RETURN_CODE IsIpMaskStr(const char *ipMask)
     return HLC_OK;
 }
 
-RETURN_CODE HasTimedOut(const struct timespec* startTime, const uint32_t timeout)
+RETURN_CODE HasTimedOut(const uint64_t startTime, const uint32_t timeout)
 {
-    if (startTime == NULL) {
-        HLC_LOG_ERROR("start time is null.");
-        return HLC_ERR;
-    }
-
-    struct timespec currentTime;
-    if (clock_gettime(CLOCK_MONOTONIC, &currentTime) == -1) {
-        HLC_LOG_ERROR("Get current time failed.errno=%d", errno);
-        return HLC_ERR;
-    }
-    int64_t secDiff = currentTime.tv_sec - startTime->tv_sec;
-    int64_t nsecDiff = currentTime.tv_nsec - startTime->tv_nsec;
-    uint64_t secToNs = TIME_COVERSION * TIME_COVERSION * TIME_COVERSION;
-
-    if (nsecDiff < 0) {
-        secDiff--;
-        nsecDiff += (int64_t)secToNs;
-    }
-
-    if (secDiff < 0) {
-        HLC_LOG_ERROR("system time error.");
-        return HLC_ERR;
-    }
-    uint64_t secDiffUint = (uint64_t)secDiff;
-    uint64_t nsecDiffUint = (uint64_t)nsecDiff;
-
-    uint64_t elapsed = secDiffUint * secToNs + nsecDiffUint;
-    uint64_t timeoutNsec = (uint64_t)timeout * secToNs;
-    if (elapsed > timeoutNsec) {  // 单位ns
+    uint64_t endTime = startTime + (uint64_t)timeout * SEC_TO_NSEC;
+    if (GetCurNanoSeconds() > endTime) {  // 单位ns
         HLC_LOG_ERROR("task time out %u seconds.", timeout);
         return HLC_ERR;
     }

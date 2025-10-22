@@ -127,13 +127,9 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
 
     UbrSetSleepTask(UBR_TASK_ACCEPT_MAP_AFTER);  // 设置ACCEPT流程在map对端后超时
     ((UbrEventQMsg *)(trx->ubrRx.remoteTxEventQ.addr))->flag = UBR_STATE_CONNECTED;
-    struct timespec startTime;
-    if (UNLIKELY(clock_gettime(CLOCK_MONOTONIC, &startTime) == -1)) {
-        HLC_LOG_ERROR("Get start time failed.errno=%d", errno);
-        return HLC_ERR;
-    }
+    uint64_t startTime = GetCurNanoSeconds();
     while (((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED) {
-        if (timeout != 0 && HasTimedOut(&startTime, timeout) != HLC_OK) {
+        if (timeout != 0 && HasTimedOut(startTime, timeout) != HLC_OK) {
             HLC_LOG_ERROR("Wait for the peer to connnect failed.");
             return HLC_ERR_TIMEOUT;
         }
