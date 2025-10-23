@@ -486,8 +486,7 @@ void UdpDoSend(UdpDataExParam *p)
     for (uint32_t i = 0; i < p->times; i++) {
         uint64_t startT = LatencyStart();        // 打点1
         ssize_t rc = send(g_sockfd, buffer, p->buflen, 0);
-        LatencyEnd(g_sockfd, SEND_LATENCY, startT);        // 打点2
-        if (rc < 0) {
+        if (UNLIKELY(rc < 0)) {
             if (errno == EAGAIN) {
                 continue;
             }
@@ -495,6 +494,7 @@ void UdpDoSend(UdpDataExParam *p)
             isFail = 1;
             break;
         } else {
+            LatencyEnd(g_sockfd, SEND_LATENCY, startT);        // 打点2
             sntBytes += rc;
         }
         if (i + 1 < p->times) {
@@ -542,9 +542,8 @@ void UdpDoSendTo(UdpDataExParam *p)
         // 打点1
         startT = LatencyStart();
         rc = sendto(g_sockfd, buffer, p->buflen, 0, (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
-        LatencyEnd(g_sockfd, SEND_LATENCY, startT);
         // 打点2
-        if (rc < 0) {
+        if (UNLIKELY(rc < 0)) {
             if (errno == EAGAIN) {
                 continue;
             }
@@ -552,6 +551,7 @@ void UdpDoSendTo(UdpDataExParam *p)
             isFail = 1;
             break;
         } else {
+            LatencyEnd(g_sockfd, SEND_LATENCY, startT);
             sntBytes += rc;
         }
         if (i + 1 < p->times) {
@@ -601,13 +601,13 @@ void UdpDoRecv(UdpDataExParam *p)
         // 打点1
         uint64_t startT = LatencyStart();
         ssize_t rc = recv(g_sockfd, buffer, p->buflen, 0);
-        LatencyEnd(g_sockfd, RECV_LATENCY, startT);
         // 打点2
-        if (rc < 0) {
+        if (UNLIKELY(rc < 0)) {
             printf("Recv to fd=%d fail, recvIdx=%d, ret=%d, errno=%d.\n", g_sockfd, i, rc, errno);
             isFail = 1;
             break;
         } else {
+            LatencyEnd(g_sockfd, RECV_LATENCY, startT);
             rcvBytes += rc;
         }
         if (i + 1 < p->times) {
@@ -644,13 +644,13 @@ void UdpDoRecvFrom(UdpDataExParam *p)
         socklen_t len = sizeof(struct sockaddr_in);
         uint64_t startT = LatencyStart();
         ssize_t rc = recvfrom(g_sockfd, buffer, p->buflen, 0, (struct sockaddr *)&clientAddr, &len);
-        LatencyEnd(g_sockfd, RECV_LATENCY, startT);
         // 打点2
-        if (rc < 0) {
+        if (UNLIKELY(rc < 0)) {
             printf("Recv to fd=%d fail, recvIdx=%d, ret=%d, errno=%d.\n", g_sockfd, i, rc, errno);
             isFail = 1;
             break;
         } else if (rc > 0) {
+            LatencyEnd(g_sockfd, RECV_LATENCY, startT);
             char ipstr[MAX_IP_PORT_STR_LEN];
             printf("index:%u, Recv from addr:%s:%d\n", i, inet_ntop(AF_INET,
                 &((const struct sockaddr_in *)&clientAddr)->sin_addr, ipstr, MAX_IP_PORT_STR_LEN),
