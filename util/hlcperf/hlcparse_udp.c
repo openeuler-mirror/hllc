@@ -8,6 +8,7 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <time.h>
+#include <pthread.h>
 #include <errno.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -854,9 +855,11 @@ void *UdpExecuteDataExchange(void *args)
     switch (p->operation) {
         case UDP_SEND:
             UdpDoSend(p);
+            FREE_PTR(p);
             break;
         case SENDTO:
             UdpDoSendTo(p);
+            FREE_PTR(p);
             break;
         case UDP_RECV:
             UdpDoRecv(p);
@@ -898,8 +901,9 @@ void ExecuteUdpSend(int argc, char *argv[])
         return;
     }
     arg->operation = UDP_SEND;
-    UdpExecuteDataExchange(arg);
-    FREE_PTR(arg);
+    pthread_t thread;
+    pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
+    pthread_detach(thread);
 }
 
 void ExecuteUdpSendTo(int argc, char *argv[])
@@ -917,8 +921,9 @@ void ExecuteUdpSendTo(int argc, char *argv[])
     }
     arg->operation = SENDTO;
 
-    UdpExecuteDataExchange(arg);
-    FREE_PTR(arg);
+    pthread_t thread;
+    pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
+    pthread_detach(thread);
 }
 
 void ExecuteUdpRecv(int argc, char *argv[])
