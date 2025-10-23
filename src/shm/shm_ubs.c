@@ -11,6 +11,7 @@
 #include "hlc_config.h"
 #include "shm_def.h"
 #include "ubs_mem.h"
+#include "ub_event_cb.h"
 #include "shm_ubs.h"
 
 #define SHM_RIGHT_MODE 0666
@@ -162,6 +163,11 @@ RETURN_CODE UbsShmRemoteFree(SHM *shm)
 
 RETURN_CODE UbsShmInit(void)
 {
+    if (UNLIKELY(ubsmem_shmem_faults_register(UbEventCallback) != UBSM_OK)) {
+        HLC_LOG_ERROR("Failed to register the ub event callback function.");
+        return HLC_ERR;
+    }
+
     ubsmem_options_t options = {};
     int ret = ubsmem_init_attributes(&options);
     if (ret != UBSM_OK) {

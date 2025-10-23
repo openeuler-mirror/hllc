@@ -15,7 +15,6 @@
 #include "shm_ub.h"
 #include "shm_ipc.h"
 #include "shm_ubs.h"
-#include "ub_event_cb.h"
 #include "shm_mgr.h"
 
 static SHM_TYPE g_shmType;
@@ -65,11 +64,6 @@ RETURN_CODE ShmMgrInit(void)
 
     if (UNLIKELY(g_hlcConfig->shmType >= (uint32_t)SHM_TYPE_UNSUPPORT)) {
         HLC_LOG_ERROR("Shm type config=%d is not supported.", g_hlcConfig->shmType);
-        return HLC_ERR;
-    }
-
-    if (ubsmem_shmem_faults_register(UbEventCallback) != UBSM_OK) {
-        HLC_LOG_ERROR("Failed to register the ub event callback function.");
         return HLC_ERR;
     }
 
