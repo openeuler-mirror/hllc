@@ -30,6 +30,16 @@ int ubsmem_finalize(void)
     return UBSM_OK;
 }
 
+int ubsmem_set_logger_level(int level)
+{
+    return UBSM_OK;
+}
+
+int ubsmem_set_extern_logger(void (*func)(int level, const char *msg))
+{
+    return UBSM_OK;
+}
+
 int ubsmem_lookup_regions(ubsmem_regions_t* regions)
 {
     regions->num = 1;
