@@ -6,6 +6,7 @@
 #include <sys/socket.h>
 #include <arpa/inet.h>
 #include <string>
+#include <pthread.h>
 #include "gtest/gtest.h"
 #include "socket_mgr.h"
 #include "udp_mgr.h"
@@ -101,6 +102,25 @@ RETURN_CODE UT_UbrListenerDestroy(UbrListener *listener)
 {
     free(listener);
     return HLC_OK;
+}
+
+void *UT_calloc_fail(size_t nelem, size_t elsize)
+{
+    return NULL;
+}
+int UT_pthread_rwlock_init_fail(pthread_rwlock_t *lock, const pthread_rwlockattr_t attr)
+{
+    return -1;
+}
+
+RETURN_CODE UT_InitMulticastTrxTable(UdpSocket * const sock)
+{
+    return HLC_ERR;
+}
+
+RETURN_CODE UT_CreateMulticastStatusTable(void)
+{
+    return HLC_ERR;
 }
 static int ConstructSockAddr(struct sockaddr_in * const addr, char *ip, uint16_t port);
 TEST_F(UdpTest, UDP_CREATE_TEST) {
@@ -363,7 +383,13 @@ TEST_F(UdpTest, UDP_MOCK_ADD_MEMERSHIP_RECV_TEST) {
 
 TEST_F(UdpTest, UDP_MOCK_MULTICAST_SEND_TEST) {
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    int memFd = socket(AF_INET, SOCK_DGRAM, 0);
     UdpSocket *sock = (UdpSocket *)g_socketMgr.table[fd];
+    UdpSocket *memSock = (UdpSocket *)g_socketMgr.table[memFd];
+
+    struct sockaddr bindAddr;
+    IpStr2SockAddr("127.0.0.1:50060", &bindAddr);
+    int ret = bind(memFd, &bindAddr, sizeof(bindAddr));
     EXPECT_GT(fd, 0);
     EXPECT_EQ(sock->sock.fd, fd);
     EXPECT_EQ(sock->sock.status, SOCKET_STATUS_CREATED);
@@ -372,11 +398,18 @@ TEST_F(UdpTest, UDP_MOCK_MULTICAST_SEND_TEST) {
     stub.set(UbrTrxConnect, UT_UbrTrxConnect);
     stub.set(UbrTrxSend, UT_UbrTrxSend);
     stub.set(UbrTrxClose, UT_UbrTrxClose);
+    stub.set(UbrListenerCreate, UT_UbrListenerCreate);
+
+    struct ip_mreq mreq;
+    mreq.imr_multiaddr.s_addr = inet_addr(g_hlcConfig->multicastIp);
+    g_hlcConfig->nodeLocation = 1;
+    ret = setsockopt(memFd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq));
+    g_hlcConfig->nodeLocation = 0;
 
     struct sockaddr_in addr;
     char ip[IP_MAX_SIZE]= "225.0.0.1";
     uint16_t port = 50060;
-    int ret = ConstructSockAddr(&addr, ip, port);
+    ret = ConstructSockAddr(&addr, ip, port);
     ASSERT_EQ(ret, 0);
 
     connect(fd, (const struct sockaddr *)&addr, (socklen_t)sizeof(addr));
@@ -385,7 +418,31 @@ TEST_F(UdpTest, UDP_MOCK_MULTICAST_SEND_TEST) {
     EXPECT_EQ(size, BUF_LEN);
 
     close(fd);
+    close(memFd);
 }
+
+TEST_F(UdpTest, UDP_CREATE_SOCKET_FAILED) {
+    Stub stub;
+    stub.set(calloc, UT_calloc_fail);
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    EXPECT_EQ(fd, -1);
+
+    stub.reset(calloc);
+    stub.set(pthread_rwlock_init, UT_pthread_rwlock_init_fail);
+    fd = socket(AF_INET, SOCK_DGRAM, 0);
+    EXPECT_EQ(fd, -1);
+
+    stub.reset(pthread_rwlock_init);
+    stub.set(InitMulticastTrxTable, UT_InitMulticastTrxTable);
+    fd = socket(AF_INET, SOCK_DGRAM, 0);
+    EXPECT_EQ(fd, -1);
+
+    stub.reset(InitMulticastTrxTable);
+    stub.set(CreateMulticastStatusTable, UT_CreateMulticastStatusTable);
+    fd = socket(AF_INET, SOCK_DGRAM, 0);
+    EXPECT_EQ(fd, -1);
+}
+
 static int ConstructSockAddr(struct sockaddr_in * const addr, char *ip, uint16_t port)
 {
     addr->sin_family = AF_INET;

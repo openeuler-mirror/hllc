@@ -21,7 +21,7 @@ STATIC RETURN_CODE RequestNewConnection(UdpSocket * const udpSock, const struct 
 void *AcceptNewConnection(void *args);
 STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
     struct sockaddr *srcAddr, socklen_t *addrLen);
-static RETURN_CODE InitMulticastTrxTable(UdpSocket * const sock);
+STATIC RETURN_CODE InitMulticastTrxTable(UdpSocket * const sock);
 static RETURN_CODE AddMulticastTrx(UdpSocket * const sock, const uint32_t realPort, const uint32_t remoteNode,
     const UbrTrx * const trx);
 static void DestroyMulticastTrxTable(UdpSocket * const sock);
