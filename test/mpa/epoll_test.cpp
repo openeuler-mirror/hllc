@@ -11,6 +11,7 @@
 #include <netinet/in.h>
 #include <fcntl.h>
 #include <arpa/inet.h>
+#include <stdatomic.h>
 #include "stub.h"
 #include "gtest/gtest.h"
 #include "hlc.h"
@@ -877,6 +878,10 @@ TEST_F(EpollTest, TEST_HLC_EPOLLOUT) {
     ASSERT_EQ(triggerCnt, 10);
 }
 
+STATIC void EpollEventProcessStub(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt) {
+    *rdCnt = 1;
+}
+
 RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent);
 TEST_F(EpollTest, TEST_HLC_EPOLL_STUB) {
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
@@ -906,4 +911,25 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_STUB) {
     socket->type = SOCKET_TYPE_TCP_CLIENT;
     socket->status = SOCKET_STATUS_CLOSED;
     EpOutEventProcess(&eventP, epItem, socket);
+
+    int epfd = 8;
+    EpollSocket epSocket;
+    g_socketMgr.table[epfd] = (Socket*)&epSocket;
+    atomic_store(&epSocket.ep.quit, 1);
+    struct epoll_event events;
+    EXPECT_EQ(EpollWait(epfd, &events, 10, -1), HLC_ERR);
+    EXPECT_EQ(EpollWait(epfd, &events, 10, 0), HLC_ERR);
+
+    atomic_store(&epSocket.ep.quit, 0);
+    g_hlcConfig->muxerMaxUsleep = 1;
+    stub.set(EpollEventProcess, EpollEventProcessStub);
+    EXPECT_EQ(EpollWait(epfd, &events, 10, -1), 1);
+    stub.reset(EpollEventProcess);
+}
+
+TEST_F(EpollTest, TEST_HLC_MUXER_STUB) {
+    g_hlcConfig->muxerMaxUsleep = 0;
+    EXPECT_EQ(GetMuxerBlockState(), MUXER_POLLING);
+    g_hlcConfig->muxerMaxUsleep = 1;
+    EXPECT_EQ(GetMuxerBlockState(), MUXER_SPINNING);
 }

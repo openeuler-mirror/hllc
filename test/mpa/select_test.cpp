@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <arpa/inet.h>
 #include "gtest/gtest.h"
+#include "stub.h"
 #include "hlc.h"
 #include "latency_mgr.h"
 #include "shm_mgr.h"
@@ -600,4 +601,137 @@ TEST_F(SelectTest, TEST_HLC_SELECT_UDP)
     close(serverFd);
     close(cfd);
     sleep(1);
+}
+
+extern "C" {
+STATIC RETURN_CODE IsFdReadable(int fd);
+STATIC RETURN_CODE IsFdWriteable(int fd);
+STATIC RETURN_CODE IsFdExcept(int fd);
+STATIC void SelectEventProcess(HLC_FD_SET *sysSelectArgs, SYS_SELECT_PARAMS *hlcselectArgs,
+                               HLC_FD_SET *hlcFdset, int *readyFd);
+STATIC void ClearArgs(SYS_SELECT_PARAMS *selectArgs);
+}
+
+RETURN_CODE ReturnOk();
+RETURN_CODE ReturnError();
+void SelectEventProcessStub(HLC_FD_SET *sysSelectArgs, SYS_SELECT_PARAMS *hlcselectArgs,
+                            HLC_FD_SET *hlcFdset, int *readyFd) {
+    *readyFd = 1;
+}
+
+TEST_F(SelectTest, TEST_HLC_SELECT_STUB)
+{
+    int fd = 11;
+    Socket socket;
+    g_socketMgr.table[fd] = &socket;
+    socket.fd = fd;
+    socket.type = SOCKET_TYPE_TCP_LISTEN;
+    socket.status = SOCKET_STATUS_CLOSED;
+    socket.closeFlag = 0;
+    EXPECT_EQ(IsFdReadable(fd), HLC_ERR);
+
+    socket.type = SOCKET_TYPE_TCP_SERVER;
+    socket.status = SOCKET_STATUS_CLOSED;
+    EXPECT_EQ(IsFdReadable(fd), HLC_OK);
+
+    socket.status = SOCKET_STATUS_CONNECTING;
+    socket.closeFlag = 0;
+    EXPECT_EQ(IsFdReadable(fd), HLC_ERR);
+
+    socket.type = SOCKET_TYPE_UDP;
+    socket.status = SOCKET_STATUS_CLOSED;
+    socket.closeFlag = 0;
+    EXPECT_EQ(IsFdReadable(fd), HLC_ERR);
+
+    socket.type = SOCKET_TYPE_EPOLL;
+    EXPECT_EQ(IsFdReadable(fd), HLC_ERR);
+
+    g_socketMgr.table[fd] = NULL;
+    EXPECT_EQ(IsFdWriteable(fd), HLC_ERR);
+
+    g_socketMgr.table[fd] = &socket;
+    socket.status  = SOCKET_STATUS_CLOSED;
+    socket.closeFlag = 0;
+    EXPECT_EQ(IsFdWriteable(fd), HLC_ERR);
+
+    TcpComSocket tcpComSock;
+    tcpComSock.sock.sock.type = SOCKET_TYPE_TCP_CLIENT;
+    tcpComSock.sock.sock.status = SOCKET_STATUS_CONNECTED;
+    tcpComSock.trx = NULL;
+    g_socketMgr.table[fd] = (Socket*)&tcpComSock;
+    EXPECT_EQ(IsFdWriteable(fd), HLC_ERR);
+
+    UbrTrx trx;
+    UbrDataStatusQMsg ubrDataStatusQ;
+    trx.ubrTx.localDataStatusQ.addr = (uint8_t*)&ubrDataStatusQ;
+    ubrDataStatusQ.tail = 100;
+    trx.ubrTx.writePos = 0;
+    trx.ubrTx.capacity = 100;
+    trx.localShm.addr = (uint8_t*)&trx;
+    tcpComSock.trx = &trx;
+    EXPECT_EQ(IsFdWriteable(fd), HLC_OK);
+
+    ubrDataStatusQ.tail = 0;
+    EXPECT_EQ(IsFdWriteable(fd), HLC_ERR);
+
+    g_socketMgr.table[fd] = NULL;
+    EXPECT_EQ(IsFdExcept(fd), HLC_ERR);
+
+    g_socketMgr.table[fd] = &socket;
+    socket.status  = SOCKET_STATUS_CLOSED;
+    EXPECT_EQ(IsFdExcept(fd), HLC_OK);
+
+    socket.status  = SOCKET_STATUS_CONNECTED;
+    EXPECT_EQ(IsFdExcept(fd), HLC_ERR);
+
+    SYS_SELECT_PARAMS selectArgs;
+    fd_set rdSet;
+    fd_set wrSet;
+    fd_set exSet;
+    selectArgs.rdset = &rdSet;
+    selectArgs.wrset = &wrSet;
+    selectArgs.exset = &exSet;
+    ClearArgs(&selectArgs);
+
+    HLC_FD_SET sysSelectArgs;
+    SYS_SELECT_PARAMS hlcselectArgs;
+    HLC_FD_SET hlcFdset;
+    int readyFd;
+
+    hlcselectArgs.maxfd = 1;
+    hlcselectArgs.rdset = &rdSet;
+    FD_SET(0, hlcselectArgs.rdset);
+    hlcselectArgs.wrset = &wrSet;
+    FD_SET(0, hlcselectArgs.wrset);
+    hlcselectArgs.exset = &exSet;
+    FD_SET(0, hlcselectArgs.exset);
+
+    Stub stub;
+    stub.set(IsFdReadable, ReturnOk);
+    stub.set(IsFdWriteable, ReturnOk);
+    stub.set(IsFdExcept, ReturnOk);
+    SelectEventProcess(&sysSelectArgs, &hlcselectArgs, &hlcFdset, &readyFd);
+    stub.reset(IsFdReadable);
+    stub.reset(IsFdWriteable);
+    stub.reset(IsFdExcept);
+
+    stub.set(IsFdReadable, ReturnError);
+    stub.set(IsFdWriteable, ReturnError);
+    stub.set(IsFdExcept, ReturnError);
+    stub.set(sys_select, ReturnError);
+    SelectEventProcess(&sysSelectArgs, &hlcselectArgs, &hlcFdset, &readyFd);
+    stub.reset(IsFdReadable);
+    stub.reset(IsFdWriteable);
+    stub.reset(IsFdExcept);
+    stub.reset(sys_select);
+
+    hlcselectArgs.maxfd = 0;
+    EXPECT_EQ(HlcSelect(&hlcselectArgs, &hlcFdset), 0);
+
+    hlcselectArgs.maxfd = 1;
+    hlcselectArgs.timeout = NULL;
+    g_hlcConfig->muxerMaxUsleep = 1;
+    stub.set(SelectEventProcess, SelectEventProcessStub);
+    EXPECT_EQ(HlcSelect(&hlcselectArgs, &hlcFdset), 1);
+    stub.reset(SelectEventProcess);
 }

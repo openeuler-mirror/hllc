@@ -6,6 +6,10 @@
 
 #include <sys/select.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef struct {
     fd_set rdset;
     fd_set wrset;
@@ -25,4 +29,7 @@ RETURN_CODE ValidateSelectArgs(int maxfd, struct timeval *timeout);
 void InitSelectArgs(int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exset, struct timeval *timeout,
                     SYS_SELECT_PARAMS *hlcselectArgs, HLC_FD_SET *hlcFdset);
 
+#ifdef __cplusplus
+}
+#endif
 #endif
