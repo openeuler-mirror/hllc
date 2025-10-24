@@ -1,7 +1,8 @@
 /*
  * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
  */
-
+#include <sys/file.h>
+#include <fcntl.h>
 #include <thread>
 #include <filesystem>
 #include <mutex>
@@ -21,6 +22,15 @@
 char g_listenName[SHM_MAX_NAME_BUFF_LEN] = {0};
 char g_clientName[SHM_MAX_NAME_BUFF_LEN] = {0};
 char g_serverName[SHM_MAX_NAME_BUFF_LEN] = {0};
+
+extern "C" {
+STATIC RETURN_CODE UbrTrxMapLocalShm(UbrTrx *trx, SHM *localShm);
+STATIC RETURN_CODE UbrTrxMapRemoteShm(UbrTrx *trx, SHM *remoteShm);
+STATIC RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm, const char *localName);
+STATIC RETURN_CODE ApplyAndMapRemoteShm(UbrTrx *trx, SHM *remoteTrxShm);
+STATIC RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t mode);
+STATIC void ReleaseFileLock(int lockFd);
+}
 
 class UbrTest : public ::testing::Test{
 public:
@@ -48,6 +58,138 @@ public:
         HlcFini();
     }
 };
+
+RETURN_CODE UbrTrxMapLocalShmMockOk(UbrTrx *trx, SHM *localShm)
+{
+    UNREFERENCE_PARAM(trx);
+    UNREFERENCE_PARAM(localShm);
+    return HLC_OK;
+}
+
+RETURN_CODE UbrTrxMapLocalShmMock(UbrTrx *trx, SHM *localShm)
+{
+    UNREFERENCE_PARAM(trx);
+    UNREFERENCE_PARAM(localShm);
+    return HLC_ERR;
+}
+
+RETURN_CODE UbrTrxMapRemoteShmMock(UbrTrx *trx, SHM *remoteShm)
+{
+    UNREFERENCE_PARAM(trx);
+    UNREFERENCE_PARAM(remoteShm);
+    return HLC_ERR;
+}
+
+RETURN_CODE ApplyAndMapLocalShmStub(UbrTrx *trx, SHM *localTrxShm, const char *localName)
+{
+    UNREFERENCE_PARAM(trx);
+    UNREFERENCE_PARAM(localTrxShm);
+    UNREFERENCE_PARAM(localName);
+    return HLC_ERR;
+}
+
+RETURN_CODE AcquireFileLockStub(const char* listenerName, int* lockFd, mode_t mode)
+{
+    UNREFERENCE_PARAM(listenerName);
+    UNREFERENCE_PARAM(lockFd);
+    UNREFERENCE_PARAM(mode);
+    return HLC_ERR;
+}
+
+RETURN_CODE ShmLocalCallocMock(SHM *shm)
+{
+    UNREFERENCE_PARAM(shm);
+    return HLC_ERR;
+}
+
+RETURN_CODE ShmRemoteMallocMock(SHM *shm)
+{
+    UNREFERENCE_PARAM(shm);
+    return HLC_ERR;
+}
+
+RETURN_CODE GetHlcDealMsgMaxCntMock(const uint32_t capacity, uint32_t *dealMsgMaxCnt)
+{
+    UNREFERENCE_PARAM(capacity);
+    UNREFERENCE_PARAM(dealMsgMaxCnt);
+    return HLC_ERR;
+}
+
+RETURN_CODE AcquireUbrTrxFromMgrStub(UbrTrx **trx)
+{
+    UNREFERENCE_PARAM(trx);
+    return HLC_ERR;
+}
+
+int SnprintfMocks(char *strDest, size_t destMax, size_t count, const char *format, ...)
+{
+    UNREFERENCE_PARAM(strDest);
+    UNREFERENCE_PARAM(destMax);
+    UNREFERENCE_PARAM(count);
+    UNREFERENCE_PARAM(format);
+    errno = ENOENT;
+    return -1;
+}
+
+int StatMockErr(const char *__restrict __file, struct stat *__restrict __buf)
+{
+    UNREFERENCE_PARAM(__file);
+    UNREFERENCE_PARAM(__buf);
+    errno = ENOENT;
+    return -1;
+}
+
+int MkdirMockErr(const char *__path, __mode_t __mode)
+{
+    UNREFERENCE_PARAM(__path);
+    UNREFERENCE_PARAM(__mode);
+    errno = ENOENT;
+    return -1;
+}
+
+int OpenMock(const char *pathname, int flags)
+{
+    UNREFERENCE_PARAM(pathname);
+    UNREFERENCE_PARAM(flags);
+    errno = EACCES;
+    return -1;
+}
+
+int UnlinkMockOk(const char *__name)
+{
+    UNREFERENCE_PARAM(__name);
+    return 0;
+}
+
+int FlockMockBlock(int __fd, int __operation)
+{
+    UNREFERENCE_PARAM(__fd);
+    UNREFERENCE_PARAM(__operation);
+    errno = EWOULDBLOCK;
+    return -1;
+}
+
+int FlockMockErr(int __fd, int __operation)
+{
+    UNREFERENCE_PARAM(__fd);
+    UNREFERENCE_PARAM(__operation);
+    errno = EACCES;
+    return -1;
+}
+
+int FlockMockOk(int __fd, int __operation)
+{
+    UNREFERENCE_PARAM(__fd);
+    UNREFERENCE_PARAM(__operation);
+    return 0;
+}
+
+RETURN_CODE HasTimedOutMock(const uint64_t startTime, const uint32_t timeout)
+{
+    UNREFERENCE_PARAM(startTime);
+    UNREFERENCE_PARAM(timeout);
+    return HLC_ERR;
+}
 
 void Client(UbrTrx *trx, const char *buf) {
     char clientName[SHM_MAX_NAME_BUFF_LEN] = {0};
@@ -330,12 +472,6 @@ TEST_F(UbrTest, TEST_UBR_LISTENER_ACCEPT_FAIL) {
     stub.set(ShmRemoteMalloc, ShmRemoteMallocStub);
     EXPECT_EQ(UbrListenerAccept(&lst, 0, &ubrTrx, UBR_TRX), HLC_ERR);
     stub.reset(ShmRemoteMalloc);
-}
-
-TEST_F(UbrTest, TEST_UBR_CONNECT_FAIL) {
-    EXPECT_EQ(UbrTrxConnect(NULL, NULL, 0, NULL, UBR_TRX), HLC_ERR);
-
-    EXPECT_EQ(UbrTrxConnect("test", NULL, 0, NULL, UBR_TRX), HLC_ERR);
 }
 
 TEST_F(UbrTest, TEST_UBR_RECV_FAIL) {
@@ -871,4 +1007,132 @@ TEST_F(UbrTest, TEST_UBR_CLOSE_TIMEOUT) {
     ASSERT_EQ(UbrTrxClose(clientTrx), HLC_ERR_TIMEOUT);
     ASSERT_EQ(GetActiveTimerNum(), timerNum);
     UbrSetTimeout(UBR_TASK_ACCEPT_MAP_AFTER, 0);
+}
+
+TEST_F(UbrTest, TEST_UBR_MAP_SHM_FAIL) {
+    UbrTrx trx = {0};
+    ASSERT_EQ(UbrTrxMapShm(nullptr, nullptr, nullptr), HLC_ERR);
+    ASSERT_EQ(UbrTrxMapShm(&trx, nullptr, nullptr), HLC_ERR);
+    Stub stub;
+    stub.set(UbrTrxMapLocalShm, UbrTrxMapLocalShmMockOk);
+    ASSERT_EQ(UbrTrxMapShm(nullptr, nullptr, nullptr), HLC_ERR);
+    ASSERT_EQ(UbrTrxMapShm(&trx, nullptr, nullptr), HLC_ERR);
+    stub.reset(UbrTrxMapLocalShm);
+}
+
+TEST_F(UbrTest, TEST_UBR_LOCAL_SHM_FAIL) {
+    UbrTrx trx = {0};
+    SHM localTrxShm = {NULL, SHM_ALLOC_SIZE, 0, {0}, 0};
+    char localName[SHM_MAX_NAME_BUFF_LEN] = {0};
+    pid_t pid = getpid();
+    snprintf_s(localName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%d_%s", pid, "127.0.0.1:23");
+    ASSERT_EQ(ApplyAndMapLocalShm(nullptr, nullptr, nullptr), HLC_ERR);
+    Stub stub;
+    stub.set(snprintf_s, SnprintfMocks);
+    ASSERT_EQ(ApplyAndMapLocalShm(&trx, &localTrxShm, localName), HLC_ERR);
+    stub.reset(snprintf_s);
+
+    stub.set(ShmLocalCalloc, ShmLocalCallocMock);
+    ASSERT_EQ(ApplyAndMapLocalShm(&trx, &localTrxShm, localName), HLC_ERR);
+    stub.reset(ShmLocalCalloc);
+
+    stub.set(UbrTrxMapLocalShm, UbrTrxMapLocalShmMock);
+    ASSERT_EQ(ApplyAndMapLocalShm(&trx, &localTrxShm, localName), HLC_ERR);
+    stub.reset(UbrTrxMapLocalShm);
+
+    stub.set(GetHlcDealMsgMaxCnt, GetHlcDealMsgMaxCntMock);
+    ASSERT_EQ(ApplyAndMapLocalShm(&trx, &localTrxShm, localName), HLC_ERR);
+    stub.reset(GetHlcDealMsgMaxCnt);
+}
+
+TEST_F(UbrTest, TEST_UBR_REMOTE_SHM_FAIL) {
+    SHM remoteShm = {NULL, SHM_ALLOC_SIZE, 0, {0}, 0};
+    pid_t pid = getpid();
+    snprintf_s(remoteShm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%d_%s", pid, "127.0.0.2:23");
+    ShmLocalCalloc(&remoteShm);
+
+    ASSERT_EQ(ApplyAndMapRemoteShm(nullptr, nullptr), SHM_ERR_INPUT_INVALID);
+    ASSERT_EQ(ApplyAndMapRemoteShm(nullptr, &remoteShm), HLC_ERR);
+    ShmLocalFree(&remoteShm);
+}
+
+TEST_F(UbrTest, TEST_UBR_CONNECT_ACQUIRE_LOCK_FAIL) {
+    char listenerName[SHM_MAX_NAME_BUFF_LEN] = {0};
+    pid_t pid = getpid();
+    snprintf_s(listenerName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%d_%s", pid, "127.0.0.1:23_L");
+    int lockfd = -1;
+    Stub stub;
+    stub.set(mkdir, MkdirMockErr);
+    stub.set(stat, StatMockErr);
+    ASSERT_EQ(AcquireFileLock(nullptr, &lockfd, LOCK_FILE_MODE), HLC_ERR);
+    stub.reset(stat);
+    stub.reset(mkdir);
+
+    stub.set(snprintf_s, SnprintfMocks);
+    ASSERT_EQ(AcquireFileLock(nullptr, &lockfd, LOCK_FILE_MODE), HLC_ERR);
+    stub.reset(snprintf_s);
+
+    stub.set(open, OpenMock);
+    ASSERT_EQ(AcquireFileLock(listenerName, &lockfd, LOCK_FILE_MODE), HLC_ERR);
+    stub.set(unlink, UnlinkMockOk);
+    ASSERT_EQ(AcquireFileLock(listenerName, &lockfd, LOCK_FILE_MODE), HLC_ERR);
+    stub.reset(unlink);
+    stub.reset(open);
+
+    stub.set(flock, FlockMockErr);
+    ASSERT_EQ(AcquireFileLock(listenerName, &lockfd, LOCK_FILE_MODE), HLC_ERR);
+    stub.reset(flock);
+
+    stub.set(flock, FlockMockBlock);
+    stub.set(HasTimedOut, HasTimedOutMock);
+    ASSERT_EQ(AcquireFileLock(listenerName, &lockfd, LOCK_FILE_MODE), HLC_ERR_TIMEOUT);
+    stub.reset(HasTimedOut);
+    stub.reset(flock);
+}
+
+TEST_F(UbrTest, TEST_RELEASE_FILE_LOCK_FAIL) {
+    Stub stub;
+    stub.set(flock, FlockMockErr);
+    ReleaseFileLock(-1);
+    ReleaseFileLock(1);
+    stub.reset(flock);
+    stub.set(flock, FlockMockOk);
+    ReleaseFileLock(1);
+    stub.reset(flock);
+}
+
+TEST_F(UbrTest, TEST_UBR_CONNECT_FAIL) {
+    EXPECT_EQ(UbrTrxConnect(NULL, NULL, 0, NULL, UBR_TRX), HLC_ERR);
+    EXPECT_EQ(UbrTrxConnect("test", NULL, 0, NULL, UBR_TRX), HLC_ERR);
+
+    UbrListener *listener = UbrListenerCreate(g_listenName, 0);
+    if (listener == NULL) {
+        printf("UbrListenerCreate failed\n");
+        return;
+    }
+    UbrTrx *clientTrx = nullptr;
+    char clientName[SHM_MAX_NAME_BUFF_LEN] = {0};
+    snprintf_s(clientName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s", g_clientName);
+    Stub stub;
+    stub.set(snprintf_s, SnprintfMocks);
+    ASSERT_EQ(UbrTrxConnect(g_listenName, clientName, 0, &clientTrx, UBR_TRX), HLC_ERR);
+    stub.reset(snprintf_s);
+
+    stub.set(ShmRemoteMalloc, ShmRemoteMallocStub);
+    ASSERT_EQ(UbrTrxConnect(g_listenName, clientName, 0, &clientTrx, UBR_TRX), HLC_ERR);
+    stub.reset(ShmRemoteMalloc);
+
+    stub.set(AcquireUbrTrxFromMgr, AcquireUbrTrxFromMgrStub);
+    ASSERT_EQ(UbrTrxConnect(g_listenName, clientName, 0, &clientTrx, UBR_TRX), HLC_ERR);
+    stub.reset(AcquireUbrTrxFromMgr);
+
+    stub.set(ApplyAndMapLocalShm, ApplyAndMapLocalShmStub);
+    ASSERT_EQ(UbrTrxConnect(g_listenName, clientName, 0, &clientTrx, UBR_TRX), HLC_ERR);
+    stub.reset(ApplyAndMapLocalShm);
+
+    stub.set(AcquireFileLock, AcquireFileLockStub);
+    ASSERT_EQ(UbrTrxConnect(g_listenName, clientName, 0, &clientTrx, UBR_TRX), HLC_ERR);
+    stub.reset(AcquireFileLock);
+
+    UbrListenerDestroy(listener);
 }
