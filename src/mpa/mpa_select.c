@@ -20,7 +20,15 @@ typedef enum {
     POLL_ERR,
 } POLL_TYPE;
 
-static RETURN_CODE IsFdReadable(int fd)
+STATIC RETURN_CODE IsFdReadable(int fd);
+STATIC RETURN_CODE IsFdWriteable(int fd);
+STATIC RETURN_CODE IsFdExcept(int fd);
+STATIC void SelectEventProcess(HLC_FD_SET *sysSelectArgs, SYS_SELECT_PARAMS *hlcselectArgs,
+                               HLC_FD_SET *hlcFdset, int *readyFd);
+STATIC void ClearArgs(SYS_SELECT_PARAMS *selectArgs);
+
+
+STATIC RETURN_CODE IsFdReadable(int fd)
 {
     TcpComSocket *tcpComSocket = NULL;
     TcpListenSocket *tcpListenSocket = NULL;
@@ -75,7 +83,7 @@ static RETURN_CODE IsFdReadable(int fd)
     return HLC_ERR;
 }
 
-static RETURN_CODE IsFdWriteable(int fd)
+STATIC RETURN_CODE IsFdWriteable(int fd)
 {
     TcpComSocket *tcpComSocket = NULL;
     UbrDataStatusQMsg *ubrDataStatusQ = NULL;
@@ -104,8 +112,7 @@ static RETURN_CODE IsFdWriteable(int fd)
         ubrDataStatusQ = (UbrDataStatusQMsg*)(tx.localDataStatusQ.addr);
         uint32_t tail = ubrDataStatusQ->tail;
         uint32_t cap = tx.capacity;
-        uint32_t remainChunkNum = (tx.writePos >= tail) ? (tail + cap - tx.writePos) :
-                                  (tail - tx.writePos);
+        uint32_t remainChunkNum = (tx.writePos > tail) ? (tail + cap - tx.writePos) : (tail - tx.writePos);
         if (remainChunkNum > 0) {
             return HLC_OK;
         }
@@ -113,7 +120,7 @@ static RETURN_CODE IsFdWriteable(int fd)
     return HLC_ERR;
 }
 
-static RETURN_CODE IsFdExcept(int fd)
+STATIC RETURN_CODE IsFdExcept(int fd)
 {
     Socket *socket = g_socketMgr.table[fd];
     if (socket == NULL) {
@@ -162,7 +169,7 @@ static inline void CopyFdSet(HLC_FD_SET *dest, HLC_FD_SET *src, int maxFd)
     }
 }
 
-static void SelectEventProcess(HLC_FD_SET *sysSelectArgs, SYS_SELECT_PARAMS *hlcselectArgs,
+STATIC void SelectEventProcess(HLC_FD_SET *sysSelectArgs, SYS_SELECT_PARAMS *hlcselectArgs,
                                HLC_FD_SET *hlcFdset, int *readyFd)
 {
     for (int fd = 0; fd < hlcselectArgs->maxfd; fd++) {
@@ -207,7 +214,7 @@ static void SelectEventProcess(HLC_FD_SET *sysSelectArgs, SYS_SELECT_PARAMS *hlc
     *readyFd += rc;
 }
 
-static void ClearArgs(SYS_SELECT_PARAMS *selectArgs)
+STATIC void ClearArgs(SYS_SELECT_PARAMS *selectArgs)
 {
     if (selectArgs->rdset != NULL) {
         FD_ZERO(selectArgs->rdset);
@@ -222,9 +229,6 @@ static void ClearArgs(SYS_SELECT_PARAMS *selectArgs)
 
 static void MergeFdSets(HLC_FD_SET *sysSelectArgs, SYS_SELECT_PARAMS *hlcselectArgs, HLC_FD_SET *hlcFdset)
 {
-    if (hlcFdset == NULL) {
-        return;
-    }
     ClearArgs(hlcselectArgs);
 
     for (int fd = 0; fd < hlcselectArgs->maxfd; fd++) {
