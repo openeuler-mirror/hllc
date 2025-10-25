@@ -797,8 +797,11 @@ RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent)
         udpSocket->listener = listener;
     }
 
-    if (IsUbrListenerNeedProcess(udpSocket->listener, epEvent) == HLC_OK) {
-        return HLC_OK;
+    if (udpSocket->listenerTimerFd == 0) {
+        if (UNLIKELY(StartAcceptTimer(udpSocket) == HLC_ERR)) {
+            HLC_LOG_ERROR("Failed to start accept timer for socket fd=%d.", udpSocket->sock.fd);
+            return HLC_ERR;
+        }
     }
 
     UbrTrxLinkNode *headNode = udpSocket->trxList;
