@@ -804,6 +804,18 @@ RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent)
         }
     }
 
+    if (udpSocket->connectedAddrSet) {
+        UbrTrx *trx = NULL;
+        if (UNLIKELY(FindTrx(udpSocket, &udpSocket->sock.remoteAddr, &trx) != HLC_OK)) {
+            HLC_LOG_WARN_LIMIT("Failed to find trx with connected addr for socket fd=%d.", udpSocket->sock.fd);
+            return MPA_MUXER_NOT_READY;
+        }
+        if (IsUbrTrxReadable(trx, epEvent) == HLC_OK) {
+            return HLC_OK;
+        }
+        return MPA_MUXER_NOT_READY;
+    }
+
     UbrTrxLinkNode *headNode = udpSocket->trxList;
     UbrTrxLinkNode *curNode = udpSocket->trxList;
     if (curNode == NULL) {
