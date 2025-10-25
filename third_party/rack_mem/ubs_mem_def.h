@@ -58,6 +58,7 @@ typedef enum {
     UBSM_ERR_ALREADY_EXIST = 6021,
     UBSM_ERR_MALLOC_FAIL = 6022,
     UBSM_ERR_RECORD = 6023,
+    UBSM_ERR_IN_USING = 6024, // shm is in use (usrNum > 0)
 
     // net error
     UBSM_ERR_NET = 6040,

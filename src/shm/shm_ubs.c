@@ -111,6 +111,10 @@ RETURN_CODE UbsShmLocalFree(SHM *shm)
     // free
     ret = ubsmem_shmem_deallocate(shm->name);
     if (ret != UBSM_OK) {
+        if (ret == UBSM_ERR_IN_USING) {
+            HLC_LOG_ERROR_LIMIT("Ubs delete shm=\"%s\" failed, resource attached=%d.", shm->name, ret);
+            return SHM_ERR_RESOURCE_ATTACHED;
+        }
         HLC_LOG_ERROR("Ubs delete shm=\"%s\" failed, ret=%d.", shm->name, ret);
         return SHM_ERR;
     }
@@ -161,15 +165,37 @@ RETURN_CODE UbsShmRemoteFree(SHM *shm)
     return HLC_OK;
 }
 
+void UbsMemLoggerPrint(int level, const char *msg)
+{
+    if (level == UBSM_LOG_ERROR_LEVEL) {
+        HLC_LOG_ERROR("%s", msg);
+    } else if (level == UBSM_LOG_WARN_LEVEL) {
+        HLC_LOG_WARN("%s", msg);
+    } else {
+        HLC_LOG_INFO("%s", msg);
+    }
+    return;
+}
+
 RETURN_CODE UbsShmInit(void)
 {
+    int ret = ubsmem_set_logger_level(UBSM_LOG_INFO_LEVEL);
+    if (ret != UBSM_OK) {
+        HLC_LOG_ERROR("Ubs set logger level failed, ret=%d.", ret);
+        return HLC_ERR;
+    }
+    ret = ubsmem_set_extern_logger(UbsMemLoggerPrint);
+    if (ret != UBSM_OK) {
+        HLC_LOG_ERROR("Ubs set logger failed, ret=%d.", ret);
+        return HLC_ERR;
+    }
     if (UNLIKELY(ubsmem_shmem_faults_register(UbEventCallback) != UBSM_OK)) {
         HLC_LOG_ERROR("Failed to register the ub event callback function.");
         return HLC_ERR;
     }
 
     ubsmem_options_t options = {};
-    int ret = ubsmem_init_attributes(&options);
+    ret = ubsmem_init_attributes(&options);
     if (ret != UBSM_OK) {
         HLC_LOG_ERROR("Ubs shm init attributes failed, ret=%d.", ret);
         return HLC_ERR;
