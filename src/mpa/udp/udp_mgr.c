@@ -797,8 +797,23 @@ RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent)
         udpSocket->listener = listener;
     }
 
-    if (IsUbrListenerNeedProcess(udpSocket->listener, epEvent) == HLC_OK) {
-        return HLC_OK;
+    if (udpSocket->listenerTimerFd == 0) {
+        if (UNLIKELY(StartAcceptTimer(udpSocket) == HLC_ERR)) {
+            HLC_LOG_ERROR("Failed to start accept timer for socket fd=%d.", udpSocket->sock.fd);
+            return HLC_ERR;
+        }
+    }
+
+    if (udpSocket->connectedAddrSet) {
+        UbrTrx *trx = NULL;
+        if (UNLIKELY(FindTrx(udpSocket, &udpSocket->sock.remoteAddr, &trx) != HLC_OK)) {
+            HLC_LOG_WARN_LIMIT("Failed to find trx with connected addr for socket fd=%d.", udpSocket->sock.fd);
+            return MPA_MUXER_NOT_READY;
+        }
+        if (IsUbrTrxReadable(trx, epEvent) == HLC_OK) {
+            return HLC_OK;
+        }
+        return MPA_MUXER_NOT_READY;
     }
 
     UbrTrxLinkNode *headNode = udpSocket->trxList;
