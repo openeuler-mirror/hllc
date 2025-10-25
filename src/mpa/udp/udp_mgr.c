@@ -635,9 +635,12 @@ static ssize_t MutilcastSendto(UdpSocket *const sock, const uint8_t *buf, const 
     }
     int successFlag = 0;
     int successSendSize = 0;
-    uint16_t port = ntohs(((const struct sockaddr_in *)destAddr)->sin_port);
+    uint16_t realPort = ntohs(((const struct sockaddr_in *)destAddr)->sin_port);
+    uint32_t portIndex = realPort - g_hlcConfig->hlcMinPort;
     for (uint32_t node = 0; node < MAX_NODE_NUM; node++) {
-        uint32_t portIndex = port - g_hlcConfig->hlcMinPort;
+        if (CheckConnectedStatus(node, realPort) != HLC_OK) {
+            continue;
+        }
         UbrTrx *trx = &sock->multicastTrxTable[portIndex][node];
         int sendSize = UbrTrxSend(trx, buf, (uint32_t)size);
         if (sendSize == HLC_RETRY) {
@@ -933,14 +936,25 @@ static RETURN_CODE MulticastNotifyNode(uint32_t nodeNum, uint32_t port)
     return HLC_OK;
 }
 
-static RETURN_CODE CheckJoinedStatus(uint32_t nodeNum, uint32_t port)
+static INLINE RETURN_CODE CheckJoinedStatus(uint32_t nodeNum, uint32_t realPort)
 {
     if (nodeNum == g_hlcConfig->nodeLocation) {
         return MPA_UDP_STATUS_NOT_JOINED;
     }
     uint8_t *mem = g_statusTable->statusTableAddr;
-    uint32_t offset = (port - g_hlcConfig->hlcMinPort) * MAX_NODE_NUM * MULTICAST_TABLE_SLOT_SIZE_IN_BYTE + nodeNum;
+    uint32_t offset = (realPort - g_hlcConfig->hlcMinPort) * MAX_NODE_NUM * MULTICAST_TABLE_SLOT_SIZE_IN_BYTE + nodeNum;
     return *(mem + offset) == JOINED ? HLC_OK : MPA_UDP_STATUS_NOT_JOINED;
+}
+
+STATIC INLINE RETURN_CODE CheckConnectedStatus(uint32_t nodeIndex, uint32_t realPort)
+{
+    if (nodeIndex == g_hlcConfig->nodeLocation) {
+        return MPA_UDP_STATUS_NOT_CONNECTED;
+    }
+    uint8_t *mem = g_statusTable->statusTableAddr;
+    uint32_t offset = (realPort - g_hlcConfig->hlcMinPort) *
+        MAX_NODE_NUM * MULTICAST_TABLE_SLOT_SIZE_IN_BYTE + nodeIndex;
+    return *(mem + offset) == CONNECTED ? HLC_OK : MPA_UDP_STATUS_NOT_CONNECTED;
 }
 
 static RETURN_CODE AutoBind(UdpSocket *sock)
