@@ -119,6 +119,7 @@ typedef enum {
     MPA_PORT_FULL = -204,
     MPA_PORT_OUTRANGE = -205,
     MPA_PORT_TAKEN = -206,
+    MPA_UDP_STATUS_NOT_CONNECTED = -207,
     // ubr模块
     UBR_NOT_CONNECTED = -300,
 } RETURN_CODE;

@@ -35,7 +35,8 @@ static RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
     uint32_t maxTry, uint32_t isMulticast);
 static RETURN_CODE CloseUdpSocketListener(UdpSocket * const udpSocket);
 static RETURN_CODE MulticastNotifyNode(uint32_t nodeNum, uint32_t port);
-static RETURN_CODE CheckJoinedStatus(uint32_t nodeNum, uint32_t port);
+static INLINE RETURN_CODE CheckJoinedStatus(uint32_t nodeNum, uint32_t realPort);
+STATIC INLINE RETURN_CODE CheckConnectedStatus(uint32_t nodeIndex, uint32_t realPort);
 static int RecvFromConnectAddr(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
     struct sockaddr *srcAddr, socklen_t *addrLen);
 static RETURN_CODE CreateListener(UdpSocket *sock);

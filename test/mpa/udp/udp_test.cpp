@@ -98,6 +98,11 @@ RETURN_CODE UT_UbrTrxClose(UbrTrx *trx)
     return HLC_OK;
 }
 
+RETURN_CODE UT_CheckConnectedStatus(uint32_t nodeIndex, uint32_t portIndex)
+{
+    return HLC_OK;
+}
+
 RETURN_CODE UT_UbrListenerDestroy(UbrListener *listener)
 {
     free(listener);
@@ -399,6 +404,7 @@ TEST_F(UdpTest, UDP_MOCK_MULTICAST_SEND_TEST) {
     stub.set(UbrTrxSend, UT_UbrTrxSend);
     stub.set(UbrTrxClose, UT_UbrTrxClose);
     stub.set(UbrListenerCreate, UT_UbrListenerCreate);
+    stub.set(CheckConnectedStatus, UT_CheckConnectedStatus);
 
     struct ip_mreq mreq;
     mreq.imr_multiaddr.s_addr = inet_addr(g_hlcConfig->multicastIp);
