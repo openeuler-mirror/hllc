@@ -432,7 +432,7 @@ void *AcceptNewConnection(void *args)
     if (udpSock->multicastListener != NULL) {
         ret = TryAccept(udpSock->multicastListener, udpSock, ACCEPT_RETRY, 1);
         if (ret == HLC_RETRY) {
-            HLC_LOG_ERROR("Failed to accept a connection after %d tries.", ACCEPT_RETRY);
+            HLC_LOG_WARN_LIMIT("Failed to accept a connection after %d tries.", ACCEPT_RETRY);
         } else if (ret == HLC_ERR) {
             HLC_LOG_ERROR("Internal error when accept a new connection");
             return NULL;
