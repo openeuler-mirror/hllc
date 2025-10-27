@@ -511,7 +511,7 @@ STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
     return recvSize;
 }
 
-static RETURN_CODE InitMulticastTrxTable(UdpSocket * const sock)
+STATIC RETURN_CODE InitMulticastTrxTable(UdpSocket * const sock)
 {
     uint32_t totalPortNum = g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort;
     sock->multicastTrxTable = (UbrTrx **)calloc(totalPortNum, sizeof(UbrTrx *));
