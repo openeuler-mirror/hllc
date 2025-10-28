@@ -8,10 +8,11 @@
 #define STATISTICS_TEST_H
 
 #include "gtest/gtest.h"
-#include "statistics.h"
 #include "ubr_mgr.h"
 #include "hlc.h"
 #include "stub.h"
+#include "statistics_util.h"
+#include "statistics.h"
 
 class StatisticsTest : public ::testing::Test{
 public:

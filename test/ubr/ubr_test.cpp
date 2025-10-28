@@ -17,20 +17,12 @@
 #include "ubr_listener.h"
 #include "hlc_config.h"
 #include "timer_mgr.h"
+#include "ubr_util.h"
 
 #define SEND_BUF_LEN 101
 char g_listenName[SHM_MAX_NAME_BUFF_LEN] = {0};
 char g_clientName[SHM_MAX_NAME_BUFF_LEN] = {0};
 char g_serverName[SHM_MAX_NAME_BUFF_LEN] = {0};
-
-extern "C" {
-STATIC RETURN_CODE UbrTrxMapLocalShm(UbrTrx *trx, SHM *localShm);
-STATIC RETURN_CODE UbrTrxMapRemoteShm(UbrTrx *trx, SHM *remoteShm);
-STATIC RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm, const char *localName);
-STATIC RETURN_CODE ApplyAndMapRemoteShm(UbrTrx *trx, SHM *remoteTrxShm);
-STATIC RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t mode);
-STATIC void ReleaseFileLock(int lockFd);
-}
 
 class UbrTest : public ::testing::Test{
 public:

@@ -13,7 +13,7 @@
 #include "socket_def.h"
 #include "socket_mgr.h"
 #include "tcp/tcp_socket_def.h"
-#include "mpa_select.h"
+#include "mpa_select_util.h"
 
 #define BUFFER_SIZE 256
 #define SYS_IO_NUM 3
@@ -601,15 +601,6 @@ TEST_F(SelectTest, TEST_HLC_SELECT_UDP)
     close(serverFd);
     close(cfd);
     sleep(1);
-}
-
-extern "C" {
-STATIC RETURN_CODE IsFdReadable(int fd);
-STATIC RETURN_CODE IsFdWriteable(int fd);
-STATIC RETURN_CODE IsFdExcept(int fd);
-STATIC void SelectEventProcess(HLC_FD_SET *sysSelectArgs, SYS_SELECT_PARAMS *hlcselectArgs,
-                               HLC_FD_SET *hlcFdset, int *readyFd);
-STATIC void ClearArgs(SYS_SELECT_PARAMS *selectArgs);
 }
 
 RETURN_CODE ReturnOk();

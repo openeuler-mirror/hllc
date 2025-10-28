@@ -17,12 +17,10 @@
 #include "socket_mgr.h"
 #include "ubr_listener.h"
 #include "ubr_trx.h"
+#include "mpa_epoll_util.h"
 #include "mpa_epoll.h"
 
 #define MSEC_TO_NSEC 1000000
-STATIC int EpInEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
-STATIC int EpOutEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
-STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt);
 
 int EpollCreate(int epfd)
 {

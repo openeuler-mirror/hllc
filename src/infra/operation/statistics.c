@@ -4,6 +4,7 @@
 #include <time.h>
 #include "thread_lock.h"
 #include "ub_event_cb.h"
+#include "statistics_util.h"
 #include "statistics.h"
 
 pthread_mutex_t g_fileWriteMutex = PTHREAD_MUTEX_INITIALIZER;

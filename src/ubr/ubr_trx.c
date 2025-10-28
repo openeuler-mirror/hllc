@@ -15,17 +15,11 @@
 #include "hlc_config.h"
 #include "statistics.h"
 #include "validation_utils.h"
+#include "ubr_util.h"
 #include "ubr_trx.h"
 
 pthread_mutex_t g_listenerLock = PTHREAD_MUTEX_INITIALIZER;
 uint32_t g_sleepTime[UBR_TASK_STEP_NUM] = {0};
-
-STATIC RETURN_CODE UbrTrxMapLocalShm(UbrTrx *trx, SHM *localShm);
-STATIC RETURN_CODE UbrTrxMapRemoteShm(UbrTrx *trx, SHM *remoteShm);
-STATIC RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm, const char *localName);
-STATIC RETURN_CODE ApplyAndMapRemoteShm(UbrTrx *trx, SHM *remoteTrxShm);
-STATIC RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t mode);
-STATIC void ReleaseFileLock(int lockFd);
 
 STATIC RETURN_CODE UbrTrxMapLocalShm(UbrTrx *trx, SHM *localShm)
 {
