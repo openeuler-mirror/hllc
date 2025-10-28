@@ -20,7 +20,14 @@
 pthread_mutex_t g_listenerLock = PTHREAD_MUTEX_INITIALIZER;
 uint32_t g_sleepTime[UBR_TASK_STEP_NUM] = {0};
 
-static RETURN_CODE UbrTrxMapLocalShm(UbrTrx *trx, SHM *localShm)
+STATIC RETURN_CODE UbrTrxMapLocalShm(UbrTrx *trx, SHM *localShm);
+STATIC RETURN_CODE UbrTrxMapRemoteShm(UbrTrx *trx, SHM *remoteShm);
+STATIC RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm, const char *localName);
+STATIC RETURN_CODE ApplyAndMapRemoteShm(UbrTrx *trx, SHM *remoteTrxShm);
+STATIC RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t mode);
+STATIC void ReleaseFileLock(int lockFd);
+
+STATIC RETURN_CODE UbrTrxMapLocalShm(UbrTrx *trx, SHM *localShm)
 {
     if (UNLIKELY(trx == NULL)) {
         HLC_LOG_ERROR("Trx map Shared memory failed, trx is null.");
@@ -45,7 +52,7 @@ static RETURN_CODE UbrTrxMapLocalShm(UbrTrx *trx, SHM *localShm)
     return HLC_OK;
 }
 
-static RETURN_CODE UbrTrxMapRemoteShm(UbrTrx *trx, SHM *remoteShm)
+STATIC RETURN_CODE UbrTrxMapRemoteShm(UbrTrx *trx, SHM *remoteShm)
 {
     if (UNLIKELY(trx == NULL)) {
         HLC_LOG_ERROR("Trx map Shared memory failed, trx is null.");
@@ -85,7 +92,7 @@ RETURN_CODE UbrTrxMapShm(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
     return HLC_OK;
 }
 
-static RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm, const char *localName)
+STATIC RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm, const char *localName)
 {
     if (UNLIKELY(trx == NULL || localTrxShm == NULL)) {
         HLC_LOG_ERROR("Trx map Shared memory failed, trx is null.");
@@ -123,7 +130,7 @@ static RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm, const char
     return HLC_OK;
 }
 
-static RETURN_CODE ApplyAndMapRemoteShm(UbrTrx *trx, SHM *remoteTrxShm)
+STATIC RETURN_CODE ApplyAndMapRemoteShm(UbrTrx *trx, SHM *remoteTrxShm)
 {
     RETURN_CODE rc = ShmRemoteMalloc(remoteTrxShm);
     if (UNLIKELY(rc != HLC_OK)) {
@@ -153,7 +160,7 @@ static RETURN_CODE CheckTrxConnectParam(const char *listenerName, const char *lo
     return HLC_OK;
 }
 
-static RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t mode)
+STATIC RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t mode)
 {
     struct stat st;
     if (stat(LOCK_FILE_DIR_PATH, &st) != 0 || !S_ISDIR(st.st_mode)) {
@@ -206,7 +213,7 @@ static RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t
     return HLC_OK;
 }
 
-static void ReleaseFileLock(int lockFd)
+STATIC void ReleaseFileLock(int lockFd)
 {
     if (lockFd == -1) {
         HLC_LOG_WARN("Invalid file descriptor.");
