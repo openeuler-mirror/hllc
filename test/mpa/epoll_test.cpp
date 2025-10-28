@@ -11,7 +11,6 @@
 #include <netinet/in.h>
 #include <fcntl.h>
 #include <arpa/inet.h>
-#include <stdatomic.h>
 #include "stub.h"
 #include "gtest/gtest.h"
 #include "hlc.h"
@@ -915,12 +914,12 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_STUB) {
     int epfd = 8;
     EpollSocket epSocket;
     g_socketMgr.table[epfd] = (Socket*)&epSocket;
-    atomic_store(&epSocket.ep.quit, 1);
+    ATOMIC_STORE(epSocket.ep.quit, 1);
     struct epoll_event events;
     EXPECT_EQ(EpollWait(epfd, &events, 10, -1), HLC_ERR);
     EXPECT_EQ(EpollWait(epfd, &events, 10, 0), HLC_ERR);
 
-    atomic_store(&epSocket.ep.quit, 0);
+    ATOMIC_STORE(epSocket.ep.quit, 0);
     g_hlcConfig->muxerMaxUsleep = 1;
     stub.set(EpollEventProcess, EpollEventProcessStub);
     EXPECT_EQ(EpollWait(epfd, &events, 10, -1), 1);

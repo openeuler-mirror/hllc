@@ -336,11 +336,7 @@ RETURN_CODE HlcConfigInit(void)
         HlcConfigFini();
         return HLC_ERR;
     }
-    if (g_hlcConfig->shmType == SHM_TYPE_UBS) {
-        if (ubsmem_local_nid_query(&g_hlcConfig->nodeLocation) != UBSM_OK) {
-            HLC_LOG_ERROR("Get local nid failed.");
-        }
-    }
+
     cJSON_Delete(json);
     if (gethostname(g_hlcConfig->hostname, MAX_HOST_NAME_DESC_LENGTH) != 0) {
         HLC_LOG_ERROR("hlc config gethostname failed, errno=%d.\n", errno);
