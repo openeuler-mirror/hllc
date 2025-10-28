@@ -189,6 +189,11 @@ RETURN_CODE UbsShmInit(void)
         HLC_LOG_ERROR("Ubs set logger failed, ret=%d.", ret);
         return HLC_ERR;
     }
+
+    if (UNLIKELY(ubsmem_local_nid_query(&g_hlcConfig->nodeLocation) != UBSM_OK)) {
+        HLC_LOG_ERROR("Get local nid failed.");
+    }
+
     if (UNLIKELY(ubsmem_shmem_faults_register(UbEventCallback) != UBSM_OK)) {
         HLC_LOG_ERROR("Failed to register the ub event callback function.");
         return HLC_ERR;
