@@ -59,14 +59,6 @@ void *HLCPrintfUbEventCallBack(void *args);
 void PrintfConnectDelay(uint32_t fd, LatencyTaskType type);
 void PrintfCloseDelay(uint32_t fd, LatencyTaskType type);
 
-#ifdef UT
-STATIC RETURN_CODE HlcStatPathCreate(const char* filePath);
-STATIC char* HlcGetTimeStr(char *timeStr, size_t size, const char* format);
-STATIC RETURN_CODE BackupStatFile(const char* fileBaseName, const char* fileExtension);
-STATIC RETURN_CODE OpenAndLockFile(const char *fileBaseName, FILE **filePtr, uint32_t isLock);
-STATIC RETURN_CODE UnlockAndCloseFile(FILE **filePtr, uint32_t isLock);
-#endif
-
 #ifdef __cplusplus
 }
 #endif

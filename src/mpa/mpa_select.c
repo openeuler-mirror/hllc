@@ -11,6 +11,7 @@
 #include "udp_sock_def.h"
 #include "udp_mgr.h"
 #include "mpa_epoll.h"
+#include "mpa_select_util.h"
 #include "mpa_select.h"
 
 typedef enum {
@@ -19,14 +20,6 @@ typedef enum {
     POLL_EXCEPT,
     POLL_ERR,
 } POLL_TYPE;
-
-STATIC RETURN_CODE IsFdReadable(int fd);
-STATIC RETURN_CODE IsFdWriteable(int fd);
-STATIC RETURN_CODE IsFdExcept(int fd);
-STATIC void SelectEventProcess(HLC_FD_SET *sysSelectArgs, SYS_SELECT_PARAMS *hlcselectArgs,
-                               HLC_FD_SET *hlcFdset, int *readyFd);
-STATIC void ClearArgs(SYS_SELECT_PARAMS *selectArgs);
-
 
 STATIC RETURN_CODE IsFdReadable(int fd)
 {

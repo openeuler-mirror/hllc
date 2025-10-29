@@ -19,17 +19,11 @@
 #include "udp_mgr.h"
 #include "latency_mgr.h"
 #include "tcp_socket_def.h"
-#include "mpa_epoll.h"
+#include "mpa_epoll_util.h"
 
 extern char g_listenName[SHM_MAX_NAME_BUFF_LEN];
 extern char g_clientName[SHM_MAX_NAME_BUFF_LEN];
 extern char g_serverName[SHM_MAX_NAME_BUFF_LEN];
-
-extern "C"{
-STATIC int EpInEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
-STATIC int EpOutEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
-STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt);
-}
 
 class EpollTest : public ::testing::Test{
 public:
