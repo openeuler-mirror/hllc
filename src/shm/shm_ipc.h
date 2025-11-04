@@ -15,6 +15,8 @@ extern "C" {
 #define SHM_IPC_MODE 0666
 
 RETURN_CODE IpcShmLocalMalloc(SHM *shm);
+RETURN_CODE IpcShmMunmap(SHM *shm);
+RETURN_CODE IpcShmFree(SHM *shm);
 RETURN_CODE IpcShmLocalFree(SHM *shm);
 RETURN_CODE IpcShmRemoteMalloc(SHM *shm);
 RETURN_CODE IpcShmRemoteFree(SHM *shm);

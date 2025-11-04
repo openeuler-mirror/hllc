@@ -92,6 +92,46 @@ do {
     // map
 }
 
+RETURN_CODE UbShmMunmap(SHM *shm)
+{
+    // unmap
+    if (shm->addr == NULL) {
+        HLC_LOG_ERROR("Ub input shm param is invalid, addr is NULL.");
+        return SHM_ERR_INPUT_INVALID;
+    }
+ 
+    int ret = RackMemShmUnmmap(shm->addr, shm->len);
+    if (ret != HOK) {
+        HLC_LOG_ERROR("Ub unmap shm=\"%s\" length=%ld failed, ret=%d.", shm->name, shm->len, ret);
+        return SHM_ERR;
+    }
+ 
+    HLC_LOG_INFO("Ub unmap shm=\"%s\" length=%ld success.", shm->name, shm->len);
+    return HLC_OK;
+}
+ 
+RETURN_CODE UbShmFree(SHM *shm)
+{
+    if (shm->addr == NULL) {
+        HLC_LOG_ERROR("Ub input shm param is invalid, addr is NULL.");
+        return SHM_ERR_INPUT_INVALID;
+    }
+ 
+    // free
+    int ret = RackMemShmDelete(shm->name);
+    if (ret != HOK) {
+        if (ret == E_CODE_RESOURCE_ATTACHED) {
+            HLC_LOG_ERROR_LIMIT("Ub free shm=\"%s\" failed, resource attached=%d.", shm->name, ret);
+            return SHM_ERR_RESOURCE_ATTACHED;
+        }
+        HLC_LOG_ERROR("Ub free shm=\"%s\" failed, ret=%d.", shm->name, ret);
+        return SHM_ERR;
+    }
+ 
+    HLC_LOG_INFO("Ub free shm=\"%s\" length=%ld success.", shm->name, shm->len);
+    return HLC_OK;
+}
+
 RETURN_CODE UbShmLocalFree(SHM *shm)
 {
     // unmap

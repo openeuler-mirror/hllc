@@ -257,3 +257,61 @@ RETURN_CODE ShmLocalMmap(SHM *shm, int prot)
     ShmLatencyEnd(shm, SHM_MMAP_LATENCY, t);
     return rc;
 }
+
+RETURN_CODE ShmMunmap(SHM *shm)
+{
+    uint64_t ts = LatencyStart();
+    if (UNLIKELY(!CheckInputShmParam(shm))) {
+        HLC_LOG_ERROR("Input param shm is invalid.");
+        ShmLatencyEnd(shm, SHM_MUNMAP_LATENCY, ts);
+        return SHM_ERR_INPUT_INVALID;
+    }
+ 
+    RETURN_CODE rc = HLC_OK;
+    switch (g_shmType) {
+        case SHM_TYPE_UB:
+            rc = UbShmMunmap(shm);
+            break;
+        case SHM_TYPE_IPC:
+            rc = IpcShmMunmap(shm);
+            break;
+        case SHM_TYPE_UBS:
+            rc = UbsShmMunmap(shm);
+            break;
+        default:
+            rc = SHM_ERR;
+            HLC_LOG_ERROR("Unsupported shm type."); // can not run here
+    }
+ 
+    ShmLatencyEnd(shm, SHM_MUNMAP_LATENCY, ts);
+    return rc;
+}
+ 
+RETURN_CODE ShmFree(SHM *shm)
+{
+    uint64_t ts = LatencyStart();
+    if (UNLIKELY(!CheckInputShmParam(shm))) {
+        HLC_LOG_ERROR("Input param shm is invalid.");
+        ShmLatencyEnd(shm, SHM_FREE_LATENCY, ts);
+        return SHM_ERR_INPUT_INVALID;
+    }
+ 
+    RETURN_CODE rc = HLC_OK;
+    switch (g_shmType) {
+        case SHM_TYPE_UB:
+            rc = UbShmFree(shm);
+            break;
+        case SHM_TYPE_IPC:
+            rc = IpcShmFree(shm);
+            break;
+        case SHM_TYPE_UBS:
+            rc = UbsShmFree(shm);
+            break;
+        default:
+            rc = SHM_ERR;
+            HLC_LOG_ERROR("Unsupported shm type."); // can not run here
+    }
+ 
+    ShmLatencyEnd(shm, SHM_FREE_LATENCY, ts);
+    return rc;
+}

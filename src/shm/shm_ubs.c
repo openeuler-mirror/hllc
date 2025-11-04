@@ -95,6 +95,46 @@ do {
     return HLC_OK;
 }
 
+RETURN_CODE UbsShmMunmap(SHM *shm)
+{
+    // unmap
+    if (shm->addr == NULL) {
+        HLC_LOG_ERROR("Ubs input shm param is invalid, addr is NULL.");
+        return SHM_ERR_INPUT_INVALID;
+    }
+ 
+    int ret = ubsmem_shmem_unmap(shm->addr, shm->len);
+    if (ret != UBSM_OK) {
+        HLC_LOG_ERROR("Ubs unmap shm=\"%s\" length=%ld failed, ret=%d.", shm->name, shm->len, ret);
+        return SHM_ERR;
+    }
+ 
+    HLC_LOG_INFO("Ubs unmap shm=\"%s\" length=%ld success.", shm->name, shm->len);
+    return HLC_OK;
+}
+ 
+RETURN_CODE UbsShmFree(SHM *shm)
+{
+    if (shm->addr == NULL) {
+        HLC_LOG_ERROR("Ubs input shm param is invalid, addr is NULL.");
+        return SHM_ERR_INPUT_INVALID;
+    }
+ 
+    // free
+    int ret = ubsmem_shmem_deallocate(shm->name);
+    if (ret != UBSM_OK) {
+        if (ret == UBSM_ERR_IN_USING) {
+            HLC_LOG_ERROR_LIMIT("Ubs free shm=\"%s\" failed, resource attached=%d.", shm->name, ret);
+            return SHM_ERR_RESOURCE_ATTACHED;
+        }
+        HLC_LOG_ERROR("Ubs free shm=\"%s\" failed, ret=%d.", shm->name, ret);
+        return SHM_ERR;
+    }
+ 
+    HLC_LOG_INFO("Ubs free local shm=\"%s\" length=%ld success.", shm->name, shm->len);
+    return HLC_OK;
+}
+
 RETURN_CODE UbsShmLocalFree(SHM *shm)
 {
     // unmap

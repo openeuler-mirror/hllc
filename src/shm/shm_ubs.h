@@ -18,6 +18,8 @@ typedef enum TagUbsLogLevel {
 } UbsLogLevel;
 
 RETURN_CODE UbsShmLocalMalloc(SHM *shm);
+RETURN_CODE UbsShmMunmap(SHM *shm);
+RETURN_CODE UbsShmFree(SHM *shm);
 RETURN_CODE UbsShmLocalFree(SHM *shm);
 RETURN_CODE UbsShmRemoteMalloc(SHM *shm);
 RETURN_CODE UbsShmRemoteFree(SHM *shm);
