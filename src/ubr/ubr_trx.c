@@ -572,13 +572,13 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
         if (remainBufLen == 0) {
             return (int)totalRecvLen;
         }
+        if (UNLIKELY(CheckTrxRecvPreCheck(trx) != HLC_OK)) {
+            return HLC_ERR;
+        }
         uint8_t chunkMsgLen = dataMsg[trx->ubrRx.readPos].header[UBR_MSG_LEN_INDEX];
         uint8_t curIndex = dataMsg[trx->ubrRx.readPos].header[UBR_MSG_CUR_INDEX];
         uint8_t recvLen = remainBufLen > (uint8_t)(chunkMsgLen - curIndex) ?
             (uint8_t)(chunkMsgLen - curIndex) : (uint8_t)remainBufLen;
-        if (UNLIKELY(CheckTrxRecvPreCheck(trx) != HLC_OK)) {
-            return HLC_ERR;
-        }
         int ret = memcpy_s((uint8_t *)buf + totalRecvLen, remainBufLen,
             dataMsg[trx->ubrRx.readPos].payload.inner + curIndex, recvLen);
         if (UNLIKELY(ret != EOK)) {
@@ -631,7 +631,7 @@ static RETURN_CODE UbrClearResourceCheck(UbrTrx *trx, uint64_t startTime, UbrClo
     } else {
         DeleteTimer((uint32_t)trx->timerFd);
     }
-    DeleteTimer((uint32_t)trx->hbTimerFd);
+    DeleteTimerSafe((uint32_t)trx->hbTimerFd);
     return HLC_OK;
 }
 
@@ -812,12 +812,12 @@ void *UbrTrxCloseCallback(void *args)
             localTxEventQ->flag = UBR_STATE_CLOSED;   // 本端要关闭了，停止send，但是可以继续接收
             trx->ubrTx.trxState = UBR_STATE_CLOSED;
         }
-        UbrEventQMsg* remoteTxEventQ = (UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr;
-        if (remoteTxEventQ == NULL) {
-            HLC_LOG_ERROR("remoteTxEventQ is NULL.");
+        UbrEventQMsg* remoteRxEventQ = (UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr;
+        if (remoteRxEventQ == NULL) {
+            HLC_LOG_ERROR("remoteRxEventQ is NULL.");
             break;
         }
-        remoteTxEventQ->flag = UBR_STATE_CLOSED;  // 告诉对端，本端不发了
+        remoteRxEventQ->flag = UBR_STATE_CLOSED;  // 告诉对端，本端不发了
         if (UNLIKELY(ClearTrxResource(trx, startTime, UBR_CALL_BACK_CLOSE) != HLC_OK)) {
             HLC_LOG_ERROR("Trx close, callback clear trx resource failed.");
             break;
@@ -873,7 +873,7 @@ RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
         DeleteTimerSafe((uint32_t)trx->hbTimerFd);
         typeName = "Ub event callback";
     }
-    usleep(g_hlcConfig->flyingIoTimeOut);  // 等待本端可能正在使用trx的操作结束
+    sleep(1);  // 等待本端可能正在使用trx的操作结束
 
     int rc = ShmLocalFree(&trx->remoteShm);
     if (rc != HLC_OK) {
@@ -901,13 +901,13 @@ void *UbrTrxHBCallback(void *args)
 
     UbrDataStatusQMsg* localDataStatus = (UbrDataStatusQMsg *)trx->ubrTx.localDataStatusQ.addr;
     UbrDataStatusQMsg* remoteDataStatus = (UbrDataStatusQMsg *)trx->ubrRx.remoteDataStatusQ.addr;
-    if (localDataStatus == NULL || remoteDataStatus == NULL) {
+    if (UNLIKELY(localDataStatus == NULL || remoteDataStatus == NULL)) {
         HLC_LOG_ERROR("Heartbeat error, datastatus is NULL.");
         return NULL;
     }
 
-    if (trx->ubrRx.trxState != UBR_STATE_CONNECTED) {
-        HLC_LOG_INFO_LIMIT("Heartbeat cannot be started, wait connected state");
+    if (trx->ubrTx.trxState != UBR_STATE_CONNECTED || trx->ubrRx.trxState != UBR_STATE_CONNECTED) {
+        HLC_LOG_INFO_LIMIT("Heartbeat cannot be started, wait connected state.");
         return NULL;
     }
 
@@ -1100,19 +1100,19 @@ static ssize_t HandleReadv(UbrTrx *trx, const struct iovec* iov, int iovcnt, uin
         remainBufLen += (uint32_t)iov[i].iov_len;
     }
 
-    UbrMsgFormat *msg = (UbrMsgFormat *)calloc(1, sizeof(UbrMsgFormat));
+    UbrMsgFormat *msg = &(trx->ubrTx.localMsgSpace); // 使用堆内存，提前申请并预取
     while (trx->ubrRx.readPos != readPosEnd) {
         if (remainBufLen == 0) {
             return (int)totalRecvLen;
+        }
+        if (UNLIKELY(CheckTrxRecvPreCheck(trx) != HLC_OK)) {
+            return HLC_ERR;
         }
         memcpy_s(msg, sizeof(UbrMsgFormat), &dataMsg[trx->ubrRx.readPos], sizeof(UbrMsgFormat));
         uint8_t chunkMsgLen = msg->header[UBR_MSG_LEN_INDEX];
         uint8_t curIndex = msg->header[UBR_MSG_CUR_INDEX];
         uint8_t recvLen = remainBufLen > (uint8_t)(chunkMsgLen - curIndex) ?
             (uint8_t)(chunkMsgLen - curIndex) : (uint8_t)remainBufLen;
-        if (UNLIKELY(CheckTrxRecvPreCheck(trx) != HLC_OK)) {
-            return HLC_ERR;
-        }
 
         while (iovIndex < iovcnt && recvLen > 0) {
             size_t copyLen = recvLen > (iov[iovIndex].iov_len - iovPos) ?
@@ -1136,7 +1136,6 @@ static ssize_t HandleReadv(UbrTrx *trx, const struct iovec* iov, int iovcnt, uin
             trx->ubrRx.readPos = (trx->ubrRx.readPos + 1) % trx->ubrRx.capacity;
         }
     }
-    FREE_PTR(msg);
     return (int)totalRecvLen;
 }
 
