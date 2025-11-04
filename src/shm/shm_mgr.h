@@ -74,6 +74,23 @@ RETURN_CODE ShmRemoteMalloc(SHM *shm);
 RETURN_CODE ShmRemoteFree(SHM *shm);
 
 RETURN_CODE ShmLocalMmap(SHM *shm, int prot);
+
+/**
+ * @brief 解映射指定的共享内存
+ *
+ * @param [IN/OUT] 共享内存指针，需要提供name、addr、len字段
+ * @return RETURN_CODE 成功返回0并将addr置空，失败返回对应错误码
+ */
+RETURN_CODE ShmMunmap(SHM *shm);
+ 
+/**
+ * @brief 释放指定创建的共享内存
+ *
+ * @param shm [IN/OUT] 共享内存指针，需要提供name、addr、len字段
+ * @return RETURN_CODE 成功返回0并将addr置空，失败返回对应错误码
+ */
+RETURN_CODE ShmFree(SHM *shm);
+
 #ifdef __cplusplus
 }
 #endif

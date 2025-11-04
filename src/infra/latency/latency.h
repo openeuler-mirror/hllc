@@ -31,6 +31,8 @@ typedef enum {
     PING_RTT_LATENCY,
     PING_TOTAL_RTT_LATENCY,
     SHM_MMAP_LATENCY,
+    SHM_MUNMAP_LATENCY,
+    SHM_FREE_LATENCY,
 
     CUSTOMIZE_1,
     LATENCY_TASK_TYPE_NUM
@@ -61,6 +63,8 @@ static const LatencyTaskTypeAttr LATENCY_TYPE_ATTR[] = {
     {"PING_RTT_LATENCY", 1, 0},
     {"PING_TOTAL_RTT_LATENCY", 1, 0},
     {"SHM_MMAP_LATENCY", 1, 0},
+    {"SHM_MUNMAP_LATENCY", 1, 0},
+    {"SHM_FREE_LATENCY", 1, 0},
 
     {"CUSTOMIZE_1", 0, 1},
 };

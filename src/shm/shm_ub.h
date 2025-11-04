@@ -16,6 +16,8 @@ extern "C" {
 #define MEM_FLAG_ONLY_IMPORT_NONCACHE 0x8UL // 证券场景的NC模式
 
 RETURN_CODE UbShmLocalMalloc(SHM *shm);
+RETURN_CODE UbShmMunmap(SHM *shm);
+RETURN_CODE UbShmFree(SHM *shm);
 RETURN_CODE UbShmLocalFree(SHM *shm);
 RETURN_CODE UbShmRemoteMalloc(SHM *shm);
 RETURN_CODE UbShmRemoteFree(SHM *shm);
