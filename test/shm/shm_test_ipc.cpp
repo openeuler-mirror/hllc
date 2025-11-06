@@ -144,7 +144,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_LOCAL_FREE) {
     EXPECT_EQ(ShmLocalFree(&shm), HLC_OK); // unmap失败, unlink成功
     stub.reset(shm_unlink);
     stub.reset(munmap);
-
+    shm.addr = (uint8_t*)1;
     EXPECT_EQ(ShmLocalFree(&shm), HLC_OK); // unmap成功, unlink成功
 
     shm_unlink(shm.name);

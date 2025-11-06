@@ -171,14 +171,17 @@ RETURN_CODE UbsShmFree(SHM *shm)
     int ret = ubsmem_shmem_deallocate(shm->name);
     if (ret != UBSM_OK) {
         if (ret == UBSM_ERR_IN_USING) {
-            HLC_LOG_ERROR_LIMIT("Ubs free shm=\"%s\" failed, resource attached=%d.", shm->name, ret);
+            HLC_LOG_INFO("Ubs free shm=\"%s\" failed, resource attached=%d.", shm->name, ret);
             return SHM_ERR_RESOURCE_ATTACHED;
+        } else if (ret == UBSM_ERR_NOT_FOUND) {
+            HLC_LOG_INFO("Ubs free shm=\"%s\" failed, resource not found=%d.", shm->name, ret);
+            return SHM_ERR_NOT_FOUND;
         }
         HLC_LOG_ERROR("Ubs free shm=\"%s\" failed, ret=%d.", shm->name, ret);
         return SHM_ERR;
     }
-
-    HLC_LOG_INFO("Ubs free local shm=\"%s\" length=%ld success.", shm->name, shm->len);
+    shm->addr = NULL;
+    HLC_LOG_INFO("Ubs free shm=\"%s\" length=%ld success.", shm->name, shm->len);
     return HLC_OK;
 }
 
@@ -199,13 +202,13 @@ RETURN_CODE UbsShmLocalFree(SHM *shm)
     ret = ubsmem_shmem_deallocate(shm->name);
     if (ret != UBSM_OK) {
         if (ret == UBSM_ERR_IN_USING) {
-            HLC_LOG_ERROR_LIMIT("Ubs delete shm=\"%s\" failed, resource attached=%d.", shm->name, ret);
+            HLC_LOG_INFO_LIMIT("Ubs delete shm=\"%s\" failed, resource attached=%d.", shm->name, ret);
             return SHM_ERR_RESOURCE_ATTACHED;
         }
         HLC_LOG_ERROR("Ubs delete shm=\"%s\" failed, ret=%d.", shm->name, ret);
         return SHM_ERR;
     }
-
+    shm->addr = NULL;
     HLC_LOG_INFO("Ubs free local shm=\"%s\" length=%ld success.", shm->name, shm->len);
     return HLC_OK;
 }

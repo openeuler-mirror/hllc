@@ -85,8 +85,8 @@ RETURN_CODE IpcShmFree(SHM *shm)
         HLC_LOG_ERROR("IPC free shm=\"%s\" failed, errno=%d.", shm->name, errno);
         return SHM_ERR;
     }
-
-    HLC_LOG_INFO("IPC free local shm=\"%s\" success.", shm->name);
+    shm->addr = NULL;
+    HLC_LOG_INFO("IPC free shm=\"%s\" success.", shm->name);
     return HLC_OK;
 }
 
@@ -111,7 +111,7 @@ RETURN_CODE IpcShmLocalFree(SHM *shm)
         HLC_LOG_ERROR("IPC delete shm=\"%s\" failed, ret=%d.", shm->name, errno);
         return SHM_ERR;
     }
-
+    shm->addr = NULL;
     HLC_LOG_INFO("IPC free local shm=\"%s\" success.", shm->name);
     return HLC_OK;
 }

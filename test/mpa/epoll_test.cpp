@@ -44,6 +44,7 @@ public:
         snprintf_s(g_serverName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1,
             "%d_%s", pid, SERVER_SHM_NAME_SUFFIX);
         g_hlcConfig->connectTimeout = 30;
+        g_hlcConfig->flyingIoTimeOut = 1;
     }
 
     static void TearDownTestCase()
@@ -399,12 +400,14 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_TCP) {
     std::thread clientTh1(HlcClient, SYS_IO_NUM);
     clientTh1.join();
     serverTh1.join();
+    usleep(1000);
     printf("======== hlcepoll non-block mode end ========\n");
 
     std::thread serverTh2(HlcServer, listenFd, 50, 0, 1, SYS_IO_NUM);   // timeout模式
     std::thread clientTh2(HlcClient, SYS_IO_NUM);
     clientTh2.join();
     serverTh2.join();
+    usleep(1000);
     printf("======== hlcepoll timeout mode end ========\n");
 
     std::thread serverTh3(HlcServer, listenFd, -1, 0, 1, SYS_IO_NUM);   // 阻塞模式
@@ -494,12 +497,14 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_MODE) {
     std::thread clientTh1(HlcClient, 1);
     clientTh1.join();
     serverTh1.join();
+    usleep(1000);
     printf("======== hlcepoll lt mode end ========\n");
 
     std::thread serverTh2(HlcServer, listenFd, 0, 1, 0, 3);
     std::thread clientTh2(HlcClient, 3);
     clientTh2.join();
     serverTh2.join();
+    usleep(1000);
     printf("======== hlcepoll et mode end ========\n");
     UbrListenerDestroy(listener);
 }
@@ -734,18 +739,21 @@ TEST_F(EpollTest, TEST_SYS_EPOLL_UDP) {
     std::thread clientTh1(HlcClientUdp, cfd, SYS_IO_NUM, serverPort);
     clientTh1.join();
     serverTh1.join();
+    usleep(1000);
     printf("======== hlcepoll non-block mode end ========\n");
 
     std::thread serverTh2(HlcServerUdp, serverFd, 50, 0, SYS_IO_NUM);   // timeout模式
     std::thread clientTh2(HlcClientUdp, cfd, SYS_IO_NUM, serverPort);
     clientTh2.join();
     serverTh2.join();
+    usleep(1000);
     printf("======== hlcepoll timeout mode end ========\n");
 
     std::thread serverTh3(HlcServerUdp, serverFd, -1, 0, SYS_IO_NUM);   // 阻塞模式
     std::thread clientTh3(HlcClientUdp, cfd, SYS_IO_NUM, serverPort);
     clientTh3.join();
     serverTh3.join();
+    usleep(1000);
     printf("======== hlcepoll block mode end ========\n");
     close(cfd);
     close(serverFd);
@@ -797,6 +805,7 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_UDP) {
     printf("======== hlcepoll non-block mode end ========\n");
     close(serverFd);
     close(cfd);
+    usleep(1000);
 }
 
 void HlcServerEpollout(int listenFd, int &cfd)

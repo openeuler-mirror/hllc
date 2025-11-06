@@ -40,8 +40,8 @@
 #define UPDATE_TAIL_MAX_PRO 1024
 #define TIMER_MIN_INTERVAL 100
 #define TIMER_MAX_INTERVAL 10000
-#define IO_MIN_TIMEOUT 2
-#define IO_MAX_TIMEOUT 4
+#define IO_MIN_TIMEOUT 1
+#define IO_MAX_TIMEOUT 30
 #define LINK_MIN_TIMEOUT 1
 #define LINK_MAX_TIMEOUT 30
 #define MIN_SOCKET_NUM 1
@@ -96,7 +96,6 @@ typedef struct TagHlcConfig {
     uint32_t ubrMaxListenerNum;
     uint32_t shmType; // shm类型 0: ub, 1:ipc, 其他是unsupport
     uint32_t shmWrDelayComp; // 是否开启写接力，默认开启
-    uint32_t ubrclearWaitTime;     // 释放共享内存时最大等待时间
     uint32_t hbTimerIntervalSec;
     uint32_t hbRetryCnt;
     char ip[IP_MAX_SIZE];
