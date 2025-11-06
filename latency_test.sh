@@ -18,16 +18,16 @@ TIMES=10000
 BLOCK_MODE="block"
 OUTPUT_DIR="/opt/hlc/run"
 CONFIG_FILE="/opt/hlc/conf/hlc_config.json"
-RTT_OUTPUT_FILE="./tcp_rtt_info.txt"
+RTT_OUTPUT_FILE="./rtt_info.txt"
 
 # UDP 相关变量
 UDP_SERVER_APP_CMD="taskset -c ${SERVER_CORE} /opt/hlc/bin/hlc /opt/hlc/bin/hlcperf udp"
 UDP_CLIENT_APP_CMD="taskset -c ${CLIENT_CORE} /opt/hlc/bin/hlc /opt/hlc/bin/hlcperf udp"
 UDP_SERVER_ADDR="127.0.0.1:50001"
 UDP_CLIENT_ADDR="127.0.0.1:50000"
-UDP_BLOCK_SIZE=256
-UDP_IOPS=1
-UDP_TIMES=20
+UDP_BLOCK_SIZE=240
+UDP_IOPS=0
+UDP_TIMES=20000
 
 # 解析命令行参数
 RUN_TCP=false
@@ -394,6 +394,7 @@ EOF
             # rttc
             send "rttc $UDP_SERVER_ADDR $UDP_BLOCK_SIZE $UDP_IOPS $UDP_TIMES\r"
             expect "Rttc success." {
+                sleep 10
                 send_user "UDP Client test completed successfully\n"
                 # 关闭连接
                 send "close\r"
