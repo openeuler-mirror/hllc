@@ -54,7 +54,7 @@ void HbClient(UbrTrx *&trx) {
         printf("UbrTrxConnect failed, rc=%d\n", rc);
     }
     ASSERT_EQ(rc, HLC_OK);
-    DeleteTimer(trx->hbTimerFd);
+    DeleteTimerSafe(trx->hbTimerFd);
 }
 
 void HbServer(UbrTrx *&trx, UbrListener *listener)
@@ -65,7 +65,7 @@ void HbServer(UbrTrx *&trx, UbrListener *listener)
         printf("Listener accept failed.\n");
     }
     ASSERT_EQ(rc, HLC_OK);
-    DeleteTimer(trx->hbTimerFd);
+    DeleteTimerSafe(trx->hbTimerFd);
     DeleteTimerSafe(trx->timerFd);
     UbrDataStatusQMsg* remoteDataStatus = (UbrDataStatusQMsg *)trx->ubrRx.remoteDataStatusQ.addr;
     remoteDataStatus->heartBeat = 0;
