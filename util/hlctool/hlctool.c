@@ -102,7 +102,7 @@ static RETURN_CODE ReadPingShm(SHM *localShm, SHM *remoteShm, RttStatistic *stat
 {
     uint32_t connectTimeout = 1;
     uint64_t startTime = GetCurNanoSeconds();
-    while (connectTimeout != 0 && HasTimedOut(startTime, connectTimeout) == HLC_OK) {
+    while (HasTimedOut(startTime, connectTimeout) == HLC_OK) {
         int32_t recvNum = *(int32_t*)(localShm->addr + WRITE_LOCATION);
         if (recvNum == (int32_t)LINK_DOWN) {
             ShmRemoteFree(remoteShm);

@@ -121,7 +121,6 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
     uint32_t connectTimeout = ((UbrDataStatusQMsg *)(remoteShm->addr + DATASTATUSQ_ADDR_OFFSET))->timeout;
     uint32_t acceptTimeout = g_hlcConfig->connectTimeout;
     uint32_t timeout = (acceptTimeout > connectTimeout) ? connectTimeout : acceptTimeout;
-    timeout = (connectTimeout == 0 || acceptTimeout == 0) ? (connectTimeout + acceptTimeout) : timeout;
     ((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->timeout = timeout;
     ((UbrDataStatusQMsg *)(trx->ubrRx.remoteDataStatusQ.addr))->timeout = timeout;
 
@@ -129,7 +128,7 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
     ((UbrEventQMsg *)(trx->ubrRx.remoteTxEventQ.addr))->flag = UBR_STATE_CONNECTED;
     uint64_t startTime = GetCurNanoSeconds();
     while (((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED) {
-        if (timeout != 0 && HasTimedOut(startTime, timeout) != HLC_OK) {
+        if (HasTimedOut(startTime, timeout) != HLC_OK) {
             HLC_LOG_ERROR("Wait for the peer to connnect failed.");
             return HLC_ERR_TIMEOUT;
         }
