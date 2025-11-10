@@ -195,7 +195,7 @@ STATIC RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t
             return HLC_ERR;
         }
         HLC_LOG_INFO_LIMIT("Resource locked by another process. Try again later.");
-        if (g_hlcConfig->connectTimeout != 0 && HasTimedOut(startTime, g_hlcConfig->connectTimeout) != HLC_OK) {
+        if (HasTimedOut(startTime, g_hlcConfig->connectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("Aquire Lock failed, task time out.");
             close(*lockFd);
             *lockFd = -1;
@@ -255,7 +255,7 @@ static RETURN_CODE UbrMapRemoteShmAddTimer(SHM *localTrxShm, UbrTrx *trx, const 
     UbrSetSleepTask(UBR_TASK_CONNECT_MAP_AFTER); // 设置connect流程在map对端后超时
 
     uint32_t timeout = ((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->timeout;
-    if (timeout != 0 && HasTimedOut(startTime, timeout) != HLC_OK) {
+    if (HasTimedOut(startTime, timeout) != HLC_OK) {
         HLC_LOG_ERROR("Wait for connect remote map timeout.");
         DeleteTimerSafe((uint32_t)trx->hbTimerFd);
         DeleteTimerSafe((uint32_t)trx->timerFd);
@@ -276,7 +276,7 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
     uint32_t connectTimeout = g_hlcConfig->connectTimeout;
     uint64_t startTime = GetCurNanoSeconds();
     while (((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED) {
-        if (connectTimeout != 0 && HasTimedOut(startTime, connectTimeout) != HLC_OK) {
+        if (HasTimedOut(startTime, connectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("Wait for the peer to accept failed.");
             writePosListenQ->flag = UBR_MSG_CHUNK_NONE;
             return HLC_ERR_TIMEOUT;
@@ -606,7 +606,7 @@ static RETURN_CODE UbrClearResourceCheck(UbrTrx *trx, uint64_t startTime, UbrClo
 
     UbrEventQMsg* localTxEventQ = (UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr;
     while (ATOMIC_LOAD(trx->closeCnt) == 1 && localTxEventQ->flag == UBR_STATE_CLOSING) {
-        if (g_hlcConfig->disconnectTimeout != 0 && HasTimedOut(startTime, g_hlcConfig->disconnectTimeout) != HLC_OK) {
+        if (HasTimedOut(startTime, g_hlcConfig->disconnectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("Trx close failed, wait close time out.");
             break;
         }
@@ -708,7 +708,7 @@ RETURN_CODE UbrTrxClose(UbrTrx *trx)
     while (((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag != UBR_STATE_CLOSED) {  // 对端也不发了
         HLC_LOG_INFO_LIMIT("Wait for the peer to be closed.");
         UbrSetSleepTask(UBR_TASK_CLOSE);
-        if (disconnectTimeout != 0 && HasTimedOut(startTime, disconnectTimeout) != HLC_OK) {
+        if (HasTimedOut(startTime, disconnectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("Waiting for the peer to close the connection failed.");
             trx->ubrRx.trxState = UBR_STATE_CLOSED;
             ClearTrxResource(trx, startTime, UBR_SEND_CLOSE);
