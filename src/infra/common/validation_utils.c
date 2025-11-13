@@ -3,20 +3,28 @@
  */
 #include "validation_utils.h"
 
-static RETURN_CODE IsValidPart(const char *part)
+static RETURN_CODE IsValidPart(const char *pszPart)
 {
-    if (*part == '\0') {
+    if (pszPart == NULL || *pszPart == '\0') {
         return HLC_ERR;
     }
-    for (const char *p = part; *p; p++) {
+    for (const char *p = pszPart; *p; p++) {
         if (!isdigit(*p)) {
             return HLC_ERR;
         }
     }
-    if (strlen(part) > 1 && part[0] == '0') {
+    if (strlen(pszPart) > 1 && pszPart[0] == '0') {
         return HLC_ERR;
     }
-    int num = atoi(part);
+
+    char *pszEndPtr = NULL;
+    long num = 0;
+    errno = 0;
+    num = strtol(pszPart, &pszEndPtr, DECIMAL_BASE);
+    if (pszPart == pszEndPtr || *pszEndPtr != '\0' || (num == 0 && errno == ERANGE)) {
+        HLC_LOG_ERROR("Failed to convert str to num");
+        return HLC_ERR;
+    }
     if (num < 0 || num > IP_NUM_MAX) {
         return HLC_ERR;
     }

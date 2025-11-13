@@ -29,7 +29,7 @@
 
 static inline int IsSocketNonBlock(int interfaceFlag, int socketFlag)
 {
-    return (interfaceFlag & MSG_DONTWAIT) ? 1 : (socketFlag & SOCK_NONBLOCK);
+    return ((uint32_t)interfaceFlag & MSG_DONTWAIT) ? 1 : ((uint32_t)socketFlag & SOCK_NONBLOCK);
 }
 
 static inline int InsertSocket(Socket *sock)

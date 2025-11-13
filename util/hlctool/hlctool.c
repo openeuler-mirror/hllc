@@ -80,7 +80,7 @@ static void HandleSinglePingRtt(uint64_t costTime, const char *ip, RttStatistic 
 
 static void PrintPingStatistic(uint64_t totalTime, const char *ip, RttStatistic *statistic)
 {
-    double totalCostMicroSec = totalTime / MSEC_TO_NSEC;
+    double totalCostMicroSec = (double)totalTime / MSEC_TO_NSEC;
     int32_t failedNum = statistic->seqNum - statistic->successNum;
     double lossRate = 0.0;
     if (statistic->seqNum != 0) {
@@ -252,21 +252,12 @@ int HlcPing(const char *ip)
     }
 
     g_remoteLinkFlag = LINK_SUCCESS;
-    struct timespec totalStartTime;
-    if (UNLIKELY(clock_gettime(CLOCK_MONOTONIC, &totalStartTime) == -1)) {
-        FreeResources(&localShm, &remoteShm, fd, statistic);
-        HLC_LOG_ERROR("Get total start time failed.errno=%d", errno);
-        return HLC_ERR;
-    }
+
+    uint64_t totalStartTime = GetCurNanoSeconds();
     HandlePing(&localShm, &remoteShm, statistic, ip, fd);
-    struct timespec totalEndTime;
-    if (UNLIKELY(clock_gettime(CLOCK_MONOTONIC, &totalEndTime) == -1)) {
-        FreeResources(&localShm, &remoteShm, fd, statistic);
-        HLC_LOG_ERROR("Get total end time failed.errno=%d", errno);
-        return HLC_ERR;
-    }
-    uint64_t totalCostTime = (totalEndTime.tv_sec - totalStartTime.tv_sec) * SEC_TO_NSEC +
-                             (totalEndTime.tv_nsec - totalStartTime.tv_nsec);
+    uint64_t totalEndTime = GetCurNanoSeconds();
+
+    uint64_t totalCostTime = totalEndTime - totalStartTime;
     PrintPingStatistic(totalCostTime, ip, statistic);
     if (g_remoteLinkFlag == LINK_SUCCESS) {
         *(int32_t*)(remoteShm.addr + WRITE_LOCATION) = (int32_t)LINK_DOWN;

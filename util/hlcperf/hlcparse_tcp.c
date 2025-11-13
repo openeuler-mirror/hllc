@@ -930,6 +930,10 @@ void DoRtts(DataExParam *p)
 void *ExecuteDataExchange(void *args)
 {
     DataExParam *p = (DataExParam*)args;
+    if (p == NULL) {
+        printf("malloc arg fail.\n");
+        return NULL;
+    }
     switch (p->operation) {
         case SEND:
             DoSend(p);

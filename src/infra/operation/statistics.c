@@ -231,14 +231,14 @@ static RETURN_CODE HlcPrintfDelayStat(FILE *delayFile, uint32_t fd)
         const char* typeName = LATENCY_TYPE_ATTR[type].name;
         if (type == TCP_RTT_LATENCY || type == UDP_RTT_LATENCY ||
             type == UBR_RTT_LATENCY || type == UDP_MULTI_RTT_LATENCY) {
-            if (fprintf(delayFile, "[%s][HLC][%d][%s%s]%s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns)\n",
+            if (fprintf(delayFile, "[%s][HLC][%u][%s%s]%s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns)\n",
                 timeStr, fd, "1/2", typeName, "P50", data.p50/NUM_2, "P90", data.p90/NUM_2, "P95", data.p95/NUM_2,
                 "P99", data.p99/NUM_2, "AVG", delayDataAvg/NUM_2) < 0) {
                 HLC_LOG_ERROR("Failed to write to delay file, errno=%d", errno);
                 return HLC_ERR;
             }
         } else {
-            if (fprintf(delayFile, "[%s][HLC][%d][%s]%s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns)\n",
+            if (fprintf(delayFile, "[%s][HLC][%u][%s]%s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns)\n",
                 timeStr, fd, typeName, "P50", data.p50, "P90", data.p90, "P95", data.p95,
                 "P99", data.p99, "AVG", delayDataAvg) < 0) {
                 HLC_LOG_ERROR("Failed to write to delay file, errno=%d", errno);
@@ -331,7 +331,7 @@ static RETURN_CODE PrintfListenerInfo(FILE *linkFile, char* timeStr)
         return HLC_OK;
     }
 
-    if (fprintf(linkFile, "[%s][HLC]current listener total num =%d\n", timeStr, g_ubrMgr.listenerNum) < 0) {
+    if (fprintf(linkFile, "[%s][HLC]current listener total num =%u\n", timeStr, g_ubrMgr.listenerNum) < 0) {
         HLC_LOG_ERROR("Failed to write to link file");
         return HLC_ERR;
     }
@@ -365,7 +365,7 @@ RETURN_CODE HlcPrintfLinkInfo(FILE *linkFile)
     if (g_linkInfoMgr.linkNum == 0) {
         return HLC_OK;
     }
-    if (fprintf(linkFile, "[%s][HLC]current link total num =%d\n", timeStr, g_linkInfoMgr.linkNum) < 0) {
+    if (fprintf(linkFile, "[%s][HLC]current link total num =%u\n", timeStr, g_linkInfoMgr.linkNum) < 0) {
         HLC_LOG_ERROR("Failed to write to link file");
         return HLC_ERR;
     }
@@ -597,7 +597,7 @@ RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskTy
     }
 
     const char* typeName = LATENCY_TYPE_ATTR[type].name;
-    if (fprintf(statFile, "[%s][HLC][%d][%s]%lu(ns)\n", timeStr, fd, typeName, latencyData) < 0) {
+    if (fprintf(statFile, "[%s][HLC][%u][%s]%lu(ns)\n", timeStr, fd, typeName, latencyData) < 0) {
         if (UnlockAndCloseFile(&statFile, LOCK) != HLC_OK) {
             HLC_LOG_ERROR("Failed to unlock or close delay file");
         }

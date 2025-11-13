@@ -28,8 +28,12 @@ RETURN_CODE IpStr2SockAddr(const char *ipstr, struct sockaddr *addr)
     const char *ipPart = copy;
     const char *portPart = colon + 1;
  
-    int portNum = atoi(portPart);
-    if (UNLIKELY(portNum == 0)) {
+    char *endPtr = NULL;
+    long portNum = 0;
+
+    errno = 0;
+    portNum = strtol(portPart, &endPtr, DECIMAL_BASE);
+    if (portPart == endPtr || *endPtr != '\0' || (portNum == 0 && errno == ERANGE)) {
         free(copy);
         copy = NULL;
         HLC_LOG_ERROR("Failed to convert str to port num");
