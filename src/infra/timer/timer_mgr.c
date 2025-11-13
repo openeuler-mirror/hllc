@@ -22,6 +22,28 @@ atomic_uint g_totalTimerNum;
 TimerFdCtx *g_timerFdCtxMap = NULL;
 static pthread_t g_epollExecuteThread;
 static int32_t g_timerModuleInitialized;
+
+static RETURN_CODE DeleteTimerInner(uint32_t fd)
+{
+    if (g_timerFdCtxMap == NULL) {
+        HLC_LOG_WARN("The timer is not initialized.");
+        return HLC_OK;
+    }
+
+    if (g_timerFdCtxMap[fd].status == TIMER_CONTEXT_NOT_USING) {
+        HLC_LOG_WARN("The timer is not using, timerFd=%d", fd);
+        return HLC_OK;
+    }
+
+    if (sys_epoll_ctl(g_epollFd, EPOLL_CTL_DEL, (int)fd, NULL) != 0) {
+        HLC_LOG_ERROR("Failed to delete the timer fd=%d with errno=%d.", fd, errno);
+    }
+
+    CloseTimerFd(fd);
+    atomic_fetch_sub(&g_totalTimerNum, 1);
+    return HLC_OK;
+}
+
 static RETURN_CODE StartTimeEpoll(void)
 {
     g_epollFd = epoll_create1(0);
@@ -182,8 +204,8 @@ void *UnifiedCallback(void *args)
         }
         ctx->status = TIMER_CONTEXT_CALLBACK_ONGOING;
         ctx->cb(ctx->args);
-        if (!ctx->periodical) {
-            DeleteTimer((uint32_t)ctx->fd);
+        if (ctx->periodical != 1) {
+            DeleteTimerInner((uint32_t)ctx->fd);
         }
         pthread_spin_unlock(&ctx->spinLock);
     } else {
@@ -231,7 +253,7 @@ void *TimerEpoll(void *args)
             RETURN_CODE ret = ExecuteCallback(timerFd);
             if (ret != HLC_OK) {
                 HLC_LOG_ERROR("Failed execute callback ret=%d.", ret);
-                DeleteTimer((uint32_t)timerFd);
+                DeleteTimerInner((uint32_t)timerFd);
                 continue;
             }
         }
@@ -266,7 +288,6 @@ void DeleteTimerSafe(uint32_t fd)
 
     pthread_spin_unlock(&g_timerFdCtxMap[fd].spinLock);
 }
-
 void DeleteTimer(uint32_t fd)
 {
     if (g_timerFdCtxMap == NULL) {
@@ -274,17 +295,7 @@ void DeleteTimer(uint32_t fd)
         return;
     }
 
-    if (g_timerFdCtxMap[fd].status == TIMER_CONTEXT_NOT_USING) {
-        HLC_LOG_WARN("The timer is not using, timerFd=%d", fd);
-        return;
-    }
-
-    if (sys_epoll_ctl(g_epollFd, EPOLL_CTL_DEL, (int)fd, NULL) != 0) {
-        HLC_LOG_ERROR("Failed to delete the timer fd=%d with errno=%d.", fd, errno);
-    }
-
-    CloseTimerFd(fd);
-    atomic_fetch_sub(&g_totalTimerNum, 1);
+    g_timerFdCtxMap[fd].periodical = 0;
 }
 
 int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args)

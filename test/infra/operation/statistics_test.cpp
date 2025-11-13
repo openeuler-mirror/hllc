@@ -292,16 +292,19 @@ TEST_F(StatisticsTest, OPEN_FILE_OR_LOCK_FAIL) {
     stub.set(OpenAndLockFile, OpenAndLockFileMock);
     HlcPrintfDelayStatInfoCallBack(NULL);
     stub.reset(OpenAndLockFile);
+    DeleteTimerSafe(g_delayFd);
     EXPECT_EQ(GetActiveTimerNum(), 2);
 
     stub.set(OpenAndLockFile, OpenAndLockFileMock);
     HlcPrintfLinkInfoCallBack(NULL);
     stub.reset(OpenAndLockFile);
+    DeleteTimerSafe(g_linkFd);
     EXPECT_EQ(GetActiveTimerNum(), 1);
 
     stub.set(OpenAndLockFile, OpenAndLockFileMock);
     HLCPrintfUbEventCallBack(NULL);
     stub.reset(OpenAndLockFile);
+    DeleteTimerSafe(g_ubeventFd);
     EXPECT_EQ(GetActiveTimerNum(), 0);
 }
 
@@ -310,6 +313,7 @@ TEST_F(StatisticsTest, PRINT_FILE_FAIL) {
     Stub stub;
     stub.set(HlcPrintfDelayStatInfo, PrintfDelayStatInfoMock);
     HlcPrintfDelayStatInfoCallBack(NULL);
+    DeleteTimerSafe(g_delayFd);
     stub.reset(HlcPrintfDelayStatInfo);
     EXPECT_EQ(GetActiveTimerNum(), 2);
     EXPECT_EQ(g_hlcConfig->statPrintfSwitch, STAT_OFF);
@@ -317,10 +321,12 @@ TEST_F(StatisticsTest, PRINT_FILE_FAIL) {
     stub.set(HlcPrintfLinkInfo, HlcPrintfLinkInfoMock);
     HlcPrintfLinkInfoCallBack(NULL);
     stub.reset(HlcPrintfLinkInfo);
+    DeleteTimerSafe(g_linkFd);
     EXPECT_EQ(GetActiveTimerNum(), 1);
     stub.set(HlcPrintfUbEventInfo, HlcPrintfLinkInfoMock);
     HLCPrintfUbEventCallBack(NULL);
     stub.reset(HlcPrintfUbEventInfo);
+    DeleteTimerSafe(g_ubeventFd);
     EXPECT_EQ(GetActiveTimerNum(), 0);
 }
 
@@ -330,12 +336,15 @@ TEST_F(StatisticsTest, CLOSE_FILE_OR_UNLOCK_FAIL) {
     Stub stub;
     stub.set(UnlockAndCloseFile, UnlockAndCloseFileMock);
     HlcPrintfLinkInfoCallBack(NULL);
+    DeleteTimerSafe(g_linkFd);
     EXPECT_EQ(GetActiveTimerNum(), 2);
     EXPECT_EQ(g_hlcConfig->statPrintfSwitch, STAT_OFF);
     g_hlcConfig->statPrintfSwitch = STAT_UP;
 
     HlcPrintfDelayStatInfoCallBack(NULL);
     HLCPrintfUbEventCallBack(NULL);
+    DeleteTimerSafe(g_delayFd);
+    DeleteTimerSafe(g_ubeventFd);
     EXPECT_EQ(GetActiveTimerNum(), 0);
     stub.reset(UnlockAndCloseFile);
     const char *fileBaseName = HLC_DELAY_FILE_BASE_NAME;
