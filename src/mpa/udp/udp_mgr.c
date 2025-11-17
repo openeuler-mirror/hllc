@@ -51,6 +51,7 @@ RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag)
     RETURN_CODE ret = AutoBind(sock);
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("Failed to auto bind ip+port. ret=%d.", ret);
+        FREE_PTR(sock);
         return ret;
     }
 
@@ -464,7 +465,7 @@ static int RecvFromConnectAddr(UdpSocket * const udpSocket, uint8_t *buf, size_t
         }
     }
     if (addrLen != NULL) {
-        *addrLen = sizeof(*srcAddr);
+        *addrLen = (socklen_t) sizeof(*srcAddr);
     }
     return recvSize;
 }
@@ -492,7 +493,7 @@ STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
             ((struct sockaddr_in *)srcAddr)->sin_family = AF_INET;
 
             if (addrLen != NULL) {
-                *addrLen = sizeof(*srcAddr);
+                *addrLen = (socklen_t) sizeof(*srcAddr);
             }
         }
         cur = cur->next;
@@ -846,7 +847,8 @@ RETURN_CODE CreateMulticastStatusTable(void)
         return HLC_ERR;
     }
 
-    uint64_t requiredMemory = (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort) * MAX_NODE_NUM * sizeof(uint32_t);
+    uint64_t requiredMemory = (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort) * MAX_NODE_NUM *
+        ((uint32_t)sizeof(uint32_t));
     if (requiredMemory > MULTICAST_STATUS_TABLE_MAX_SIZE_BYTE) {
         HLC_LOG_ERROR("Required memory size is greater than max size");
         FREE_PTR(g_statusTable);
@@ -854,7 +856,7 @@ RETURN_CODE CreateMulticastStatusTable(void)
     }
 
     SHM shm = {NULL, MULTICAST_STATUS_TABLE_MAX_SIZE_BYTE, 0, "", 0};
-    int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%d",
+    int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%u",
         SHM_NAME_PREFIX, g_hlcConfig->multicastIp, g_hlcConfig->nodeLocation);
     if (ret < 0) {
         HLC_LOG_ERROR("Failed to construct status table's shm name. ret = %d", ret);
@@ -892,7 +894,7 @@ void DestroyMulticastStatusTable(void)
     }
 
     SHM shm = {g_statusTable->statusTableAddr, g_statusTable->len, 0, "", 0};
-    int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%d",
+    int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%u",
         SHM_NAME_PREFIX, g_hlcConfig->multicastIp, g_hlcConfig->nodeLocation);
     if (ret < 0) {
         HLC_LOG_ERROR("Failed to construct status table's shm name. ret = %d", ret);
@@ -910,7 +912,7 @@ void DestroyMulticastStatusTable(void)
 static RETURN_CODE MulticastNotifyNode(uint32_t nodeNum, uint32_t port)
 {
     SHM shm = {NULL, MULTICAST_STATUS_TABLE_MAX_SIZE_BYTE, 0, "", 0};
-    int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%d", SHM_NAME_PREFIX, g_hlcConfig->multicastIp, nodeNum);
+    int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%u", SHM_NAME_PREFIX, g_hlcConfig->multicastIp, nodeNum);
     if (ret < 0) {
         HLC_LOG_ERROR("Failed to construct the remote status table's shm name. ret = %d", ret);
         return HLC_ERR;
@@ -967,7 +969,7 @@ static RETURN_CODE AutoBind(UdpSocket *sock)
     }
 
     char ipStr [MAX_IP_PORT_STR_LEN];
-    int ret = sprintf_s(ipStr, MAX_IP_PORT_STR_LEN, "%s:%d", g_hlcConfig->ip, port);
+    int ret = sprintf_s(ipStr, MAX_IP_PORT_STR_LEN, "%s:%u", g_hlcConfig->ip, port);
     if (ret < 0) {
         HLC_LOG_ERROR("Failed to construct ip str. errno=%d", errno);
         return HLC_ERR;
