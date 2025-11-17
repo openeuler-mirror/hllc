@@ -62,16 +62,6 @@ static RETURN_CODE ValidateShmType(const char *key, const void *value, const int
     return HLC_OK;
 }
 
-static RETURN_CODE ValidateTimeout(const char *key, const void *value, const int minValue, const int maxValue)
-{
-    int number = *(const int*)value;
-    if (minValue > maxValue || number < minValue || number > maxValue) {
-        HLC_LOG_ERROR("Config item %s error, values range from %d to %d, or 0", key, minValue, maxValue);
-        return HLC_ERR;
-    }
-    return HLC_OK;
-}
-
 static RETURN_CODE CheckArrayItem(ConfigItem *item, cJSON *jsonValue)
 {
     int arraySize = cJSON_GetArraySize(jsonValue);
@@ -222,9 +212,9 @@ RETURN_CODE HlcConfigParse(cJSON **json)
         {"event_queue_timer_interval", "ubr", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->eventQTimerInterval, TIMER_MIN_INTERVAL, TIMER_MAX_INTERVAL, 0, ValidateNumberRange},
         {"connect_timeout", "ubr", HLC_CONFIG_TYPE_UINT32,
-            &g_hlcConfig->connectTimeout, LINK_MIN_TIMEOUT, LINK_MAX_TIMEOUT, 0, ValidateTimeout},
+            &g_hlcConfig->connectTimeout, LINK_MIN_TIMEOUT, LINK_MAX_TIMEOUT, 0, ValidateNumberRange},
         {"disconnect_timeout", "ubr", HLC_CONFIG_TYPE_UINT32,
-            &g_hlcConfig->disconnectTimeout, LINK_MIN_TIMEOUT, LINK_MAX_TIMEOUT, 0, ValidateTimeout},
+            &g_hlcConfig->disconnectTimeout, LINK_MIN_TIMEOUT, LINK_MAX_TIMEOUT, 0, ValidateNumberRange},
         {"ubr_max_managed_num", "ubr", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->ubrMaxManagedNum, MIN_SOCKET_NUM, MAX_SOCKET_NUM, 0, ValidateNumberRange},
         {"ubr_max_listener_num", "ubr", HLC_CONFIG_TYPE_UINT32,
