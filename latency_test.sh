@@ -2,8 +2,8 @@
 set -e
 
 # 定义变量
-RPM1="./output/release/hlc-1.0.0-1.aarch64.rpm"
-RPM2="./output/release/hlcperf-1.0.0-1.aarch64.rpm"
+RPM1="./output/ub-sim/release/hlc-1.0.0-1.aarch64.rpm"
+RPM2="./output/ub-sim/release/hlcperf-1.0.0-1.aarch64.rpm"
 LIB_PATH="/opt/hlc/lib"
 SERVER_CORE=4
 CLIENT_CORE=5

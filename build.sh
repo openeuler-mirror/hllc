@@ -31,9 +31,6 @@ opt=""
 if [ ${pmu} == "enable" ] ; then
     opt="${opt} -DPMU_ENABLE=1"
 fi
-if [ ${ls64} == "yes" ] ; then
-    opt="${opt} -DLS64=1"
-fi
 if [ ${rack_type} == "new" ] ; then
     opt="${opt} -DNEW_RACK_SHM=1"
 fi
@@ -87,47 +84,61 @@ do_pmu_build() {
 
 do_build_debug() {
     cd ${root_dir}/build
-    cmake .. ${opt} -DCMAKE_BUILD_TYPE=Debug
+
+    if [ ${ls64} == "yes" ] ; then
+        localOpt="${opt} -DLS64=1"
+    fi
+
+    cmake .. ${localOpt} -DCMAKE_BUILD_TYPE=Debug
     make_env
     make -j $(nproc)
     cd ../package
     if [ "${rpm}" == "rpm" ] ; then
-        sh hlc_pack.sh debug
+        sh hlc_pack.sh debug ${1}
     fi
 }
 
 do_build_release() {
     cd ${root_dir}/build
-    cmake .. ${opt} -DCMAKE_BUILD_TYPE=Release
+    if [ ${ls64} == "yes" ] ; then
+        localOpt="${opt} -DLS64=1"
+    fi
+    cmake .. ${localOpt} -DCMAKE_BUILD_TYPE=Release
     make_env
     make -j $(nproc)
     cd ../package
     if [ "${rpm}" == "rpm" ] ; then
-        sh hlc_pack.sh
+        sh hlc_pack.sh ${1}
     fi
 }
 
 do_build_nolat() {
     # build no-lat version rpm
     cd ${root_dir}/build
-    cmake .. ${opt} -DCMAKE_BUILD_TYPE=Release -DLATENCY_DISABLE=1
+    if [ ${ls64} == "yes" ] ; then
+        localOpt="${opt} -DLS64=1"
+    fi
+    cmake .. ${localOpt} -DCMAKE_BUILD_TYPE=Release -DLATENCY_DISABLE=1
     make_env
     make -j $(nproc)
     cd ../package
     if [ "${rpm}" == "rpm" ] ; then
-        sh hlc_pack.sh nolat
+        sh hlc_pack.sh nolat ${1}
     fi
 }
 
 do_build_asan() {
     # build asan version rpm
     cd ${root_dir}/build
-    cmake .. ${opt} -DCMAKE_BUILD_TYPE=Release -DUSE_ASAN=True
+    if [ ${ls64} == "yes" ] ; then
+        localOpt="${opt} -DLS64=1"
+    fi
+    cmake .. ${localOpt} -DCMAKE_BUILD_TYPE=Release -DUSE_ASAN=True
     make_env
     make -j $(nproc)
     cd ../package
     if [ "${rpm}" == "rpm" ] ; then
-        sh hlc_pack.sh asan
+        sh hlc_pack.sh asan ${1}
     fi
 }
 
@@ -135,33 +146,78 @@ do_build() {
     do_pmu_build
     cd build
     if [ "${type}" == "all" ] || [ "${type}" == "ALL" ] ; then
-        echo "Building Debug Version"
+        echo "Building Debug Physical Version"
         cd ${root_dir}
         rm -rf build
         mkdir -p build
         cd build
-        do_build_debug ${rpm}
+        # set physical env flags
+        ls64="yes" # enable feat-ls64
+        do_build_debug physical ${rpm}
 
-        echo "Building No-latency Version"
+        echo "Building Debug Simulation Version"
         cd ${root_dir}
         rm -rf build
         mkdir -p build
         cd build
-        do_build_nolat ${rpm}
+        # set simulation env flags
+        ls64="no" # disable feat-ls64
+        do_build_debug sim ${rpm}
 
-        echo "Building Release Version"
+        echo "Building No-latency Physical Version"
         cd ${root_dir}
         rm -rf build
         mkdir -p build
         cd build
-        do_build_release ${rpm}
+        # set physical env flags
+        ls64="yes" # enable feat-ls64
+        do_build_nolat physical ${rpm}
 
-        echo "Building Asan Version"
+        echo "Building No-latency Simulation Version"
         cd ${root_dir}
         rm -rf build
         mkdir -p build
         cd build
-        do_build_asan ${rpm}
+        # set simulation env flags
+        ls64="no" # disable feat-ls64
+        do_build_nolat sim ${rpm}
+
+        echo "Building Release Physical Version"
+        cd ${root_dir}
+        rm -rf build
+        mkdir -p build
+        cd build
+        # set simulation env flags
+        ls64="yes" # enable feat-ls64
+        do_build_release physical ${rpm}
+
+        echo "Building Release Simulation Version"
+        cd ${root_dir}
+        rm -rf build
+        mkdir -p build
+        cd build
+        # set simulation env flags
+        ls64="no" # disable feat-ls64
+        do_build_release sim ${rpm}
+
+        echo "Building Asan Physical Version"
+        cd ${root_dir}
+        rm -rf build
+        mkdir -p build
+        cd build
+        # set simulation env flags
+        ls64="yes" # enable feat-ls64
+        do_build_asan physical ${rpm}
+
+        echo "Building Asan Simulation Version"
+        cd ${root_dir}
+        rm -rf build
+        mkdir -p build
+        cd build
+        # set simulation env flags
+        ls64="no" # disable feat-ls64
+        do_build_asan sim ${rpm}
+
     elif [ "${type}" == "debug" ] || [ "${type}" == "DEBUG" ] ; then
         do_build_debug
     elif [ "${type}" == "nolat" ] || [ "${type}" == "NOLAT" ] ; then
