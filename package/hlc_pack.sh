@@ -8,6 +8,7 @@ execfailed=1
 
 curd=$(pwd)
 echo "curd : ${curd}"
+sim=true;
 type=release
 for arg in "$@"
 do
@@ -17,9 +18,14 @@ do
         type="nolat"
     elif [ "${arg}" == "asan" ] || [ "${arg}" == "ASAN" ] ; then
         type="asan"
+    elif [ "${arg}" == "sim" ] || [ "${arg}" == "SIM" ] ; then
+        sim="true"
+    elif [ "${arg}" == "physical" ] || [ "${arg}" == "PHYSICAL" ] ; then
+        sim="false"
     fi
 done
 hlc_dir=$curd/..
+target_dir=''
 VERSIONS=("1.0.0")  # 要生成RPM包版本
 packagename=$(cat ./hlc.spec | grep '%define name' | awk -F ' ' '{print $3}')
 hlcperfpackagename=$(cat ./hlcperf.spec | grep '%define name' | awk -F ' ' '{print $3}')
@@ -29,7 +35,15 @@ function initialize()
     if [[ -d "$curd/tmp" ]]; then
         rm -rf $curd/tmp
     fi
-    mkdir -p $hlc_dir/output/${type}
+
+    if [ "${sim}" == "true" ]; then
+        mkdir -p $hlc_dir/output/ub-sim/${type}
+        target_dir="${hlc_dir}/output/ub-sim/${type}"
+    else
+        mkdir -p $hlc_dir/output/ub-physical/${type}
+        target_dir="${hlc_dir}/output/ub-physical/${type}"
+    fi
+
     mkdir -p $curd/tmp/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
     mkdir -p $curd/tmp/hlc_rpm/lib
     mkdir -p $curd/tmp/hlc_rpm/conf
@@ -79,7 +93,7 @@ function pack_binary()
             exit $execfailed
         fi
 
-        cp -R $curd/tmp/rpmbuild/RPMS/aarch64/${packagename}-${VERSION}*.aarch64.rpm $hlc_dir/output/${type}
+        cp -R $curd/tmp/rpmbuild/RPMS/aarch64/${packagename}-${VERSION}*.aarch64.rpm $target_dir
     done
 
 }
@@ -95,7 +109,7 @@ function pack_binary_perf()
             exit $execfailed
         fi
 
-        cp -R $curd/tmp/rpmbuild/RPMS/aarch64/${hlcperfpackagename}-${VERSION}*.aarch64.rpm $hlc_dir/output/${type}
+        cp -R $curd/tmp/rpmbuild/RPMS/aarch64/${hlcperfpackagename}-${VERSION}*.aarch64.rpm $target_dir
     done
 
 }
