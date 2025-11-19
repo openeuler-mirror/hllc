@@ -342,7 +342,7 @@ static int EpollListenFdProcess(int listenFd)
         printf("[Server] accept failed, errno=%d.\n", errno);
         return HLC_ERR;
     }
-    printf("[Server] accept success, commFd=%d\n", cfd);
+    printf("[Server] commFd=%d, accept success.\n", cfd);
     InitFdStats(cfd);
     struct epoll_event ev;
     if (g_muxerTrgMode == MUXER_TGR_ET) {
@@ -465,7 +465,7 @@ static int SelectListenFdProcess(int listenFd)
         printf("[Server] accept failed, errno=%d.\n", errno);
         return HLC_ERR;
     }
-    printf("[Server] accept success, commFd=%d\n", cfd);
+    printf("[Server] commFd=%d, accept success.\n", cfd);
     InitFdStats(cfd);
     int flags = fcntl(cfd, F_GETFL);
     flags |= O_NONBLOCK;
@@ -833,13 +833,13 @@ static RETURN_CODE ConstructRttcData(uint8_t **sntf, uint8_t **rcvf, int buflen)
         return HLC_ERR;
     }
     *sntf = (uint8_t*)calloc(1, buflen);
-    if (sntf == NULL) {
+    if (*sntf == NULL) {
         printf("Calloc send buffer failed.\n");
         return HLC_ERR;
     }
     *rcvf = (uint8_t*)calloc(1, buflen);
-    if (rcvf == NULL) {
-        FREE_PTR(sntf);
+    if (*rcvf == NULL) {
+        FREE_PTR(*sntf);
         printf("Calloc recv buffer failed.\n");
         return HLC_ERR;
     }

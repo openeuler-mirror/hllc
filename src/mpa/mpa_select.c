@@ -42,7 +42,7 @@ STATIC RETURN_CODE IsFdReadable(int fd)
                 }
                 return HLC_ERR;
             }
-            tcpListenSocket = (TcpListenSocket*)socket;
+            tcpListenSocket = GET_TCP_LISTEN_SOCKET(socket);
             return IsUbrListenerNeedProcess(tcpListenSocket->listener, 0);
         case SOCKET_TYPE_TCP_CLIENT:
         case SOCKET_TYPE_TCP_SERVER:
@@ -56,7 +56,7 @@ STATIC RETURN_CODE IsFdReadable(int fd)
                 }
                 return HLC_ERR;
             }
-            tcpComSocket = (TcpComSocket*)socket;
+            tcpComSocket = GET_TCP_COM_SOCKET(socket);
             return IsUbrTrxReadable(tcpComSocket->trx, 0);
         case SOCKET_TYPE_UDP:
             if (socket->status == SOCKET_STATUS_CLOSING || socket->status == SOCKET_STATUS_CLOSED) {
@@ -66,7 +66,7 @@ STATIC RETURN_CODE IsFdReadable(int fd)
                 }
                 return HLC_ERR;
             }
-            udpSocket = (UdpSocket *)socket;
+            udpSocket = GET_UDP_SOCKET(socket);
             return UdpSocketInEventReady(udpSocket, 0);
             break;
         default:
@@ -95,7 +95,7 @@ STATIC RETURN_CODE IsFdWriteable(int fd)
     }
 
     if (socket->type == SOCKET_TYPE_TCP_CLIENT || socket->type == SOCKET_TYPE_TCP_SERVER) {
-        tcpComSocket = (TcpComSocket*)socket;
+        tcpComSocket = GET_TCP_COM_SOCKET(socket);
         if (tcpComSocket->trx == NULL || tcpComSocket->trx->localShm.addr == NULL) {
             HLC_LOG_ERROR("Trx is not ready.");
             return HLC_ERR;
