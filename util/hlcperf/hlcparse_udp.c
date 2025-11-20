@@ -464,13 +464,13 @@ void UdpDoSend(UdpDataExParam *p)
         buffer[i] = (uint8_t)(i & MAX_BYTE_NUM);
     }
 
-    struct sockaddr_in serverAddr;
+    struct sockaddr_in serverAddr, clientAddr;
     ConstructAddr(&serverAddr, p->remoteIp, p->remotePort);
-    struct sockaddr_in clientAddr;
     ConstructAddr(&clientAddr, p->localIp, p->localPort);
 
     RETURN_CODE ret = DoConnect(&clientAddr, &serverAddr);
     if (ret != HLC_OK) {
+        FREE_PTR(buffer);
         return;
     }
 
@@ -491,7 +491,7 @@ void UdpDoSend(UdpDataExParam *p)
             if (errno == EAGAIN) {
                 continue;
             }
-            printf("Send by fd=%d fail, sendIdx=%d, ret=%d, errno=%d.\n", g_sockfd, i, rc, errno);
+            printf("Send by fd=%d fail, sendIdx=%d, ret=%ld, errno=%d.\n", g_sockfd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -590,6 +590,7 @@ void UdpDoRecv(UdpDataExParam *p)
 
     RETURN_CODE ret = DoConnect(&serverAddr, &clientAddr);
     if (ret != HLC_OK) {
+        FREE_PTR(buffer);
         return;
     }
 
