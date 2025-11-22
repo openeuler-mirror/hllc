@@ -7,7 +7,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "securec.h"
-#include "ubs_mem.h"
 #include "common.h"
 #include "log.h"
 #include "hlc_config.h"

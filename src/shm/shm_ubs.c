@@ -4,19 +4,23 @@
 #include <stdlib.h>
 #include <assert.h>
 #include <errno.h>
+#include <dlfcn.h>
 #include "securec.h"
 #include "hlc_config.h"
 #include "log.h"
 #include "common.h"
 #include "hlc_config.h"
 #include "shm_def.h"
-#include "ubs_mem.h"
+#include "ubs_mem_def.h"
 #include "ub_event_cb.h"
 #include "shm_ubs.h"
 
 #define SHM_RIGHT_MODE 0666
 #define HLC_REGION_NAME_PREFIX "HlcONE2ALLRegion"
 char g_regionName[MAX_REGION_NAME_DESC_LENGTH] = {0};
+static RETURN_CODE UbsShmFuncsLoad(void);
+#define HLC_MK_UBSM(ret, fn, args) ret (*fn) args = NULL
+#include "declare_shm_ubs.h.tmpl"
 
 static RETURN_CODE CreateUbsShmRegion(const char *regionName)
 {
@@ -217,8 +221,52 @@ void UbsMemLoggerPrint(int level, const char *msg)
     return;
 }
 
+static RETURN_CODE UbsShmFuncsLoad(void)
+{
+#ifndef UT
+    // load ubsm func by dlopen
+    const char *ubsmSdkLocation = "/usr/local/ubs_mem/lib/libubsm_sdk.so";
+    void* dlhandler = dlopen(ubsmSdkLocation, RTLD_NOW | RTLD_GLOBAL | RTLD_NODELETE | RTLD_DEEPBIND);
+    if (dlhandler == NULL) {
+        HLC_LOG_ERROR("DLOPEN Failed.");
+        return HLC_ERR;
+    }
+
+#define HLC_MK_UBSM_OPTIONAL(ret, fn, args)                                 \
+    do {                                                                    \
+        fn = dlsym(dlhandler, #fn);                                         \
+        if ((fn) == NULL) {                                                 \
+            HLC_LOG_ERROR("Failed to load handler, error:%s", dlerror());   \
+        }                                                                   \
+    } while (0)
+
+#define HLC_MK_UBSM(ret, fn, args)                                          \
+    do {                                                                    \
+        if ((fn) != NULL) {                                                 \
+            break;                                                          \
+        }                                                                   \
+        HLC_MK_UBSM_OPTIONAL(ret, fn, args);                                \
+        if ((fn) == NULL) {                                                 \
+            HLC_LOG_ERROR("Function handler if null.");                     \
+            return HLC_ERR;                                                 \
+        }                                                                   \
+    } while (0)
+#include "declare_shm_ubs.h.tmpl"
+    dlclose(dlhandler);
+    dlhandler = NULL;
+    return HLC_OK;
+#else
+    return HLC_OK;
+#endif
+}
+
 RETURN_CODE UbsShmInit(void)
 {
+    RETURN_CODE retCode = UbsShmFuncsLoad();
+    if (retCode != HLC_OK) {
+        HLC_LOG_ERROR("Failed to load ubs shm functions. ret=%d.", retCode);
+        return HLC_ERR;
+    }
     int ret = ubsmem_set_logger_level(UBSM_LOG_INFO_LEVEL);
     if (ret != UBSM_OK) {
         HLC_LOG_ERROR("Ubs set logger level failed, ret=%d.", ret);

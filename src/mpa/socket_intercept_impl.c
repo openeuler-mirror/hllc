@@ -208,6 +208,7 @@ HLC_INTERCEPT(int, bind, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
     uint16_t port = ntohs(iaddr->sin_port);
     if (port < g_hlcConfig->hlcMinPort || port > g_hlcConfig->hlcMaxPort) {
         // debug: unsupported port.
+        HLC_LOG_ERROR("Port = %d", port);
         FreeRealSocketPtr(&g_socketMgr.table[fd]);
         return sys_bind(fd, addr, len);
     }
