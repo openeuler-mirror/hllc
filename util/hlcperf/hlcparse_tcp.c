@@ -15,6 +15,7 @@
 #include <stdatomic.h>
 #include <fcntl.h>
 #include <readline/readline.h>
+#include <sys/uio.h>
 #include "latency_mgr.h"
 #include "common.h"
 #include "hlcparse.h"
@@ -64,6 +65,10 @@ void ExecuteSend(int argc, char *argv[]);
 void ExecuteRecv(int argc, char *argv[]);
 void ExecuteRttc(int argc, char *argv[]);
 void ExecuteRtts(int argc, char *argv[]);
+void ExecuteWritev(int argc, char *argv[]);
+void ExecuteReadv(int argc, char *argv[]);
+void ExecuteRttcV(int argc, char *argv[]);
+void ExecuteRttsV(int argc, char *argv[]);
 void ExecuteTimeout(int argc, char *argv[]);
 
 Command g_tcpCommands[] = {
@@ -78,6 +83,10 @@ Command g_tcpCommands[] = {
     {"recv", ExecuteRecv, "recv [connectfd/acceptfd] [buflen] [iops] [times] [nonblock/block]"},
     {"rttc", ExecuteRttc, "rttc [connectfd/acceptfd] [blocksize] [iops] [times] [nonblock/block]"},
     {"rtts", ExecuteRtts, "rtts [connectfd/acceptfd] [buflen] [iops] [times] [nonblock/block]"},
+    {"writev", ExecuteWritev, "writev [connectfd/acceptfd] [blocksize] [iops] [times] [nonblock/block]"},
+    {"readv", ExecuteReadv, "readv [connectfd/acceptfd] [buflen] [iops] [times] [nonblock/block]"},
+    {"rttcv", ExecuteRttcV, "rttcv [connectfd/acceptfd] [blocksize] [iops] [times] [nonblock/block]"},
+    {"rttsv", ExecuteRttsV, "rttsv [connectfd/acceptfd] [buflen] [iops] [times] [nonblock/block]"},
     {"timeout", ExecuteTimeout, "timeout [0:connect front map/1:connect after map/2:accept front map"
         "/3:connect after map/4:close] [time]"},
     {NULL, NULL, NULL} // 结束标记
@@ -927,6 +936,202 @@ void DoRtts(DataExParam *p)
     }
 }
 
+void DoWritev(DataExParam *p)
+{
+    // 构造数据：
+    uint8_t *buffer = (uint8_t*)calloc(1, p->buflen);
+    if (buffer == NULL) {
+        printf("Calloc writev buffer failed.\n");
+        return;
+    }
+
+    for (uint32_t i = 0; i < p->buflen; i++) {
+        buffer[i] = (uint8_t)(i & MAX_BYTE_NUM);
+    }
+
+    size_t nvec = 1;
+    struct iovec vec[1];
+    vec[0].iov_base = buffer;
+    vec[0].iov_len = p->buflen;
+
+    ssize_t rc = 0;
+    ssize_t sntBytes = 0;
+    uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
+    uint64_t startT = 0;
+    int isFail = 0;
+    struct timespec t;
+    for (uint32_t i = 0; i < p->times; i++) {
+        // 打点1
+        startT = LatencyStart();
+        rc = writev(p->fd, vec, nvec);
+        // 打点2
+        if (rc < 0) {
+            printf("Writev to fd=%d fail, sendIdx=%d, ret=%d, errno=%d.\n", p->fd, i, rc, errno);
+            isFail = 1;
+            break;
+        } else {
+            LatencyEnd(p->fd, WRITEV_LATENCY, startT);
+            sntBytes += rc;
+        }
+        if (i + 1 < p->times) {
+            SpinSleep(timeInterval, &t);
+        }
+    }
+
+    FREE_PTR(buffer);
+    if (!isFail) {
+        printf("Writev to fd=%d, send cnt=%u, sent bytes=%zd.\n", p->fd, p->times, sntBytes);
+    }
+}
+
+void DoReadv(DataExParam *p)
+{
+    // 构造数据：
+    uint8_t *buffer = (uint8_t*)calloc(1, p->buflen);
+    if (buffer == NULL) {
+        printf("Calloc readv buffer failed.\n");
+        return;
+    }
+
+    size_t nvec = 1;
+    struct iovec vec[1];
+    vec[0].iov_base = buffer;
+    vec[0].iov_len = p->buflen;
+
+    ssize_t rc = 0;
+    ssize_t rcvBytes = 0;
+    uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
+    uint64_t startT = 0;
+    int isFail = 0;
+    struct timespec t;
+    for (uint32_t i = 0; i < p->times; i++) {
+        // 打点1
+        startT = LatencyStart();
+        rc = readv(p->fd, vec, nvec);
+        // 打点2
+        if (rc < 0) {
+            printf("Readv to fd=%d fail, recvIdx=%d, ret=%d, errno=%d.\n", p->fd, i, rc, errno);
+            isFail = 1;
+            break;
+        } else if (rc == 0) {
+            printf("RecvLen=0, the peer closed the link. Will close the local commfd=%d.\n", p->fd);
+            p->isNeedClose = 1;
+            break;
+        } else {
+            LatencyEnd(p->fd, READV_LATENCY, startT);
+            rcvBytes += rc;
+        }
+        if (i + 1 < p->times) {
+            SpinSleep(timeInterval, &t);
+        }
+    }
+
+    FREE_PTR(buffer);
+    if (!isFail) {
+        printf("Readv to fd=%d, recv cnt=%u, recv bytes=%zd.\n", p->fd, p->times, rcvBytes);
+    }
+}
+
+void DoRttcV(DataExParam *p)
+{
+    // 构造数据：
+    uint8_t *sntf = NULL;
+    uint8_t *rcvf = NULL;
+    if (ConstructRttcData(&sntf, &rcvf, p->buflen) != HLC_OK) {
+        return;
+    }
+
+    size_t nvec = 1;
+    struct iovec writevec[1];
+    writevec[0].iov_base = sntf;
+    writevec[0].iov_len = p->buflen;
+    struct iovec readvec[1];
+    readvec[0].iov_base = rcvf;
+    readvec[0].iov_len = p->buflen;
+
+    ssize_t rcs = 0;
+    ssize_t rcc = 0;
+    ssize_t sntBytes = 0;
+    uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
+    uint64_t startT = 0;
+    int isFail = 0;
+    struct timespec t;
+    for (uint32_t i = 0; i < p->times; i++) {
+        // 打点1
+        startT = LatencyStart();
+        rcs = writev(p->fd, writevec, nvec);
+        if (UNLIKELY(rcs < 0)) {
+            printf("Rttcv fd=%d send fail, idx=%u, ret=%d, errno=%d.\n", p->fd, i, rcs, errno);
+            isFail = 1;
+            break;
+        }
+        rcc = readv(p->fd, readvec, nvec);
+        if (UNLIKELY(rcc <= 0)) {
+            printf("Rttcv fd=%d recv fail, idx=%u, ret=%d, errno=%d.\n", p->fd, i, rcc, errno);
+            isFail = 1;
+            break;
+        }
+        LatencyEnd(p->fd, TCP_RTT_V_LATENCY, startT);
+        if (g_dataCheckSwitch == DATA_CHECK_ON && DataCheckWithFd(p->fd, sntf, rcs, rcvf, rcc) != HLC_OK) {
+            isFail = 1;
+            break;
+        }
+        if (i + 1 < p->times) {
+            SpinSleep(timeInterval, &t);
+        }
+    }
+
+    FREE_PTR(sntf);
+    FREE_PTR(rcvf);
+    if (isFail) {
+        printf("Rttcv failed.\n");
+    } else {
+        printf("Rttcv success.\n");
+    }
+}
+
+void DoRttsV(DataExParam *p)
+{
+    uint8_t *rcvf = (uint8_t*)malloc(p->buflen);
+    if (rcvf == NULL) {
+        printf("Malloc recv buffer failed.\n");
+        return;
+    }
+
+    size_t nvec = 1;
+    struct iovec readvec[1];
+    readvec[0].iov_base = rcvf;
+    readvec[0].iov_len = p->buflen;
+
+    ssize_t rcs = 0;
+    ssize_t rcc = 0;
+    ssize_t sntBytes = 0;
+    uint64_t startT = 0;
+    int isFail = 0;
+    for (uint32_t i = 0; i < p->times; i++) {
+        rcc = readv(p->fd, readvec, nvec);
+        if (UNLIKELY(rcc <= 0)) {
+            printf("Rttsv fd=%d recv fail, idx=%u, ret=%d, errno=%d.\n", p->fd, i, rcc, errno);
+            isFail = 1;
+            break;
+        }
+        readvec[0].iov_len = rcc <= p->buflen ? rcc : p->buflen;
+        rcs = writev(p->fd, readvec, nvec);
+        if (UNLIKELY(rcs < 0)) {
+            printf("Rttsv fd=%d send fail, idx=%u, ret=%d, errno=%d\n", p->fd, i, rcs, errno);
+            isFail = 1;
+            break;
+        }
+    }
+
+    FREE_PTR(rcvf);
+    if (isFail) {
+        printf("Rttsv failed.\n");
+    } else {
+        printf("Rttsv success.\n");
+    }
+}
+
 void *ExecuteDataExchange(void *args)
 {
     DataExParam *p = (DataExParam*)args;
@@ -946,6 +1151,18 @@ void *ExecuteDataExchange(void *args)
             break;
         case RTTS:
             DoRtts(p);
+            break;
+        case WRITEV:
+            DoWritev(p);
+            break;
+        case READV:
+            DoReadv(p);
+            break;
+        case RTTCV:
+            DoRttcV(p);
+            break;
+        case RTTSV:
+            DoRttsV(p);
             break;
         default:
             printf("Unsupported operation.\n");
@@ -1028,6 +1245,79 @@ void ExecuteRtts(int argc, char *argv[])
         return;
     }
     arg->operation = RTTS;
+    ExecuteDataExchange(arg); // 内部释放了arg
+}
+
+void ExecuteWritev(int argc, char *argv[])
+{
+    DataExParam *arg = (DataExParam*)malloc(sizeof(DataExParam));
+    if (arg == NULL) {
+        printf("malloc arg fail.\n");
+        return;
+    }
+
+    if (CheckDataExchangeParam(argc, argv, arg) != HLC_OK) {
+        // 内部已经添加了打印
+        FREE_PTR(arg);
+        return;
+    }
+    arg->operation = WRITEV;
+
+    pthread_t tid;
+    pthread_create(&tid, NULL, ExecuteDataExchange, arg);
+    pthread_detach(tid);
+}
+
+void ExecuteReadv(int argc, char *argv[])
+{
+    DataExParam *arg = (DataExParam*)malloc(sizeof(DataExParam));
+    if (arg == NULL) {
+        printf("malloc arg fail.\n");
+        return;
+    }
+
+    if (CheckDataExchangeParam(argc, argv, arg) != HLC_OK) {
+        // 内部已经添加了打印
+        FREE_PTR(arg);
+        return;
+    }
+    arg->operation = READV;
+    pthread_t tid;
+    pthread_create(&tid, NULL, ExecuteDataExchange, arg);
+    pthread_detach(tid);
+}
+
+void ExecuteRttcV(int argc, char *argv[])
+{
+    DataExParam *arg = (DataExParam*)malloc(sizeof(DataExParam));
+    if (arg == NULL) {
+        printf("malloc arg fail.\n");
+        return;
+    }
+
+    if (CheckDataExchangeParam(argc, argv, arg) != HLC_OK) {
+        // 内部已经添加了打印
+        FREE_PTR(arg);
+        return;
+    }
+    arg->operation = RTTCV;
+    ExecuteDataExchange(arg); // 内部释放了arg
+}
+
+void ExecuteRttsV(int argc, char *argv[])
+{
+    DataExParam *arg = (DataExParam*)malloc(sizeof(DataExParam));
+    if (arg == NULL) {
+        printf("malloc arg fail.\n");
+        return;
+    }
+
+    if (CheckDataExchangeParam(argc, argv, arg) != HLC_OK) {
+        // 内部已经添加了打印
+        FREE_PTR(arg);
+        return;
+    }
+    arg->operation = RTTSV;
     ExecuteDataExchange(arg); // 内部释放了arg
 }
 

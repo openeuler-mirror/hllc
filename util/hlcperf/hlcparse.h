@@ -25,7 +25,11 @@ typedef enum {
     SEND,
     RECV,
     RTTC,
-    RTTS
+    RTTS,
+    WRITEV,
+    READV,
+    RTTCV,
+    RTTSV,
 } DATA_OPERATION;
 
 typedef enum {
