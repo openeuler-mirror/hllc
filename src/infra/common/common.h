@@ -83,6 +83,7 @@ static inline int Copy64Byte(int8_t *dst, int8_t *src)
 #define USEC_TO_NSEC 1000
 #define MSEC_TO_SEC 1000
 #define MAX_IP_PORT_STR_LEN 23
+#define DECIMAL_BASE 10
 static inline uint64_t GetCurNanoSeconds(void)
 {
     struct timespec ts;

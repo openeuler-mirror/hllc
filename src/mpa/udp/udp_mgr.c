@@ -81,6 +81,7 @@ RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag)
         *out = NULL; // 出参置空
         return ret;
     }
+
     return HLC_OK;
 }
 
@@ -465,7 +466,7 @@ static int RecvFromConnectAddr(UdpSocket * const udpSocket, uint8_t *buf, size_t
         }
     }
     if (addrLen != NULL) {
-        *addrLen = (socklen_t) sizeof(*srcAddr);
+        *addrLen = (socklen_t)sizeof(*srcAddr);
     }
     return recvSize;
 }
@@ -493,7 +494,7 @@ STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
             ((struct sockaddr_in *)srcAddr)->sin_family = AF_INET;
 
             if (addrLen != NULL) {
-                *addrLen = (socklen_t) sizeof(*srcAddr);
+                *addrLen = (socklen_t)sizeof(*srcAddr);
             }
         }
         cur = cur->next;

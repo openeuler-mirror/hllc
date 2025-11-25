@@ -450,6 +450,10 @@ static int RttCInit(char **sendBuf, char **recvBuf, uint32_t buflen)
 
 static int DataCheck(char *sendBuf, uint32_t buflen, char *recvBuf, int recvLen)
 {
+    if (recvLen != buflen) {
+        printf("Recv len error.\n");
+        return HLC_ERR;
+    }
     for (uint32_t i = 0; i < buflen; ++i) {
         if (sendBuf[i] != recvBuf[i]) {
             printf("Data check error.\n");
@@ -471,6 +475,8 @@ void RttC(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
     char *sendBuf = NULL;
     char *recvBuf = NULL;
     if (RttCInit(&sendBuf, &recvBuf, buflen) != HLC_OK) {
+        FREE_PTR(sendBuf);
+        FREE_PTR(recvBuf);
         return;
     }
 
@@ -767,7 +773,7 @@ int ParseInput(char *input)
 
     // 查找并执行命令
     for (Command *cmd = g_commands; cmd != NULL && cmd->name != NULL; cmd++) {
-        if (strcmp(args[0], cmd->name) == 0) {
+        if (args[0] != NULL && strcmp(args[0], cmd->name) == 0) {
             if (cmd->func == NULL) {
                 return HLC_ERR;
             }
