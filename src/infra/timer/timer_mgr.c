@@ -376,7 +376,7 @@ void TimerModuleDestroy(void)
             }
         }
     }
-    close(g_epollFd);
+    sys_close(g_epollFd);
     g_epollFd = -1;
     g_totalTimerNum = 0;
     g_timerModuleInitialized = 0;

@@ -10,11 +10,17 @@ set(LIBRARY_OUTPUT_PATH ${CMAKE_BINARY_DIR}/my_pkg_root/lib)
 set(RACK_MEM_INCLUDE_PATH ${PROJECT_SOURCE_PATH}/third_party/rack_mem)
 set(RACK_MEM_STUB_LIB_PATH ${CMAKE_BINARY_DIR}/my_pkg_root/stub)
 set(COMMON_LIBS
-    memfabric_client # rack_mem_lib
+    -lsecurec
     -lpthread # pthead
     -lrt # ipc shm
-    ubsm_sdk #ubshmem_lib
 )
+if (UT)
+    set(COMMON_LIBS
+        ${COMMON_LIBS}
+        memfabric_client
+        ubsm_sdk
+    )
+endif()
 
 if(PMU_ENABLE)
     add_definitions(-DPMU_ENABLE)
@@ -41,7 +47,7 @@ if(UT)
     )
 endif()
 
-add_subdirectory(third_party/rack_mem) # 编译libmemfabric_client.so
+add_subdirectory(third_party/rack_mem) # 编译libmemfabric_client.so与libubsm_sdk.so
 
 add_subdirectory(src)
 add_subdirectory(util)

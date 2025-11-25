@@ -57,7 +57,7 @@ RETURN_CODE IpcShmMunmap(SHM *shm)
         HLC_LOG_ERROR("Input shm param is invalid, addr is NULL.");
         return SHM_ERR_INPUT_INVALID;
     }
- 
+
     int ret = munmap(shm->addr, shm->len);
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("IPC unmap shm=\"%s\" failed, errno=%d.", shm->name, ret);
@@ -67,14 +67,14 @@ RETURN_CODE IpcShmMunmap(SHM *shm)
     HLC_LOG_INFO("IPC unmap shm=\"%s\" length=%ld success.", shm->name, shm->len);
     return HLC_OK;
 }
- 
+
 RETURN_CODE IpcShmFree(SHM *shm)
 {
     if (shm->addr == NULL) {
         HLC_LOG_ERROR("Input shm param is invalid, addr is NULL.");
         return SHM_ERR_INPUT_INVALID;
     }
- 
+
     // free
     int ret = shm_unlink(shm->name);
     if (ret != HLC_OK) {
@@ -85,7 +85,7 @@ RETURN_CODE IpcShmFree(SHM *shm)
         HLC_LOG_ERROR("IPC free shm=\"%s\" failed, errno=%d.", shm->name, errno);
         return SHM_ERR;
     }
- 
+
     HLC_LOG_INFO("IPC free local shm=\"%s\" success.", shm->name);
     return HLC_OK;
 }

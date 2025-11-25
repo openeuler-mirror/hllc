@@ -1,6 +1,7 @@
 /*
 * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
 */
+#define _GNU_SOURCE
 #include <stdlib.h>
 #include <assert.h>
 #include <errno.h>
@@ -12,15 +13,57 @@
 #include "hlc_config.h"
 #include "shm_def.h"
 #include "ubs_mem_def.h"
+#ifdef UT
+#include "ubs_mem.h"
+#endif
 #include "ub_event_cb.h"
 #include "shm_ubs.h"
 
 #define SHM_RIGHT_MODE 0666
 #define HLC_REGION_NAME_PREFIX "HlcONE2ALLRegion"
 char g_regionName[MAX_REGION_NAME_DESC_LENGTH] = {0};
-static RETURN_CODE UbsShmFuncsLoad(void);
+static RETURN_CODE UbsShmInterfacesLoad(void);
+
+#ifndef UT
+// 定义ubs相关接口, 同时解耦ubs相关so
 #define HLC_MK_UBSM(ret, fn, args) ret (*fn) args = NULL
 #include "declare_shm_ubs.h.tmpl"
+#endif
+
+RETURN_CODE UbsShmInterfacesLoad(void)
+{
+#ifndef UT
+    // 使用dlmopen在新的命名空间加载ubs_mem相关的接口指针
+    const char *ubsmSdkLocation = "/usr/local/ubs_mem/lib/libubsm_sdk.so";
+    void* dlhandler = dlmopen(LM_ID_NEWLM, ubsmSdkLocation, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE | RTLD_DEEPBIND);
+    if (dlhandler == NULL) {
+        HLC_LOG_ERROR("Dlmopen libubsm_sdk.so in \"%s\" failed.", ubsmSdkLocation);
+        return HLC_ERR;
+    }
+
+#define HLC_MK_UBSM_OPTIONAL(ret, fn, args)                                          \
+    do {                                                                             \
+        fn = dlsym(dlhandler, #fn);                                                  \
+    } while (0)
+
+#define HLC_MK_UBSM(ret, fn, args)                                                   \
+    do {                                                                             \
+        if ((fn) != NULL) {                                                          \
+            break;                                                                   \
+        }                                                                            \
+        HLC_MK_UBSM_OPTIONAL(ret, fn, args);                                         \
+        if ((fn) == NULL) {                                                          \
+            HLC_LOG_ERROR("Fail load ubs_mem func \"%s\" error:%s", #fn, dlerror()); \
+            return HLC_ERR;                                                          \
+        }                                                                            \
+    } while (0)
+#include "declare_shm_ubs.h.tmpl"
+
+    dlclose(dlhandler);
+    dlhandler = NULL;
+#endif
+    return HLC_OK;
+}
 
 static RETURN_CODE CreateUbsShmRegion(const char *regionName)
 {
@@ -106,24 +149,24 @@ RETURN_CODE UbsShmMunmap(SHM *shm)
         HLC_LOG_ERROR("Ubs input shm param is invalid, addr is NULL.");
         return SHM_ERR_INPUT_INVALID;
     }
- 
+
     int ret = ubsmem_shmem_unmap(shm->addr, shm->len);
     if (ret != UBSM_OK) {
         HLC_LOG_ERROR("Ubs unmap shm=\"%s\" length=%ld failed, ret=%d.", shm->name, shm->len, ret);
         return SHM_ERR;
     }
- 
+
     HLC_LOG_INFO("Ubs unmap shm=\"%s\" length=%ld success.", shm->name, shm->len);
     return HLC_OK;
 }
- 
+
 RETURN_CODE UbsShmFree(SHM *shm)
 {
     if (shm->addr == NULL) {
         HLC_LOG_ERROR("Ubs input shm param is invalid, addr is NULL.");
         return SHM_ERR_INPUT_INVALID;
     }
- 
+
     // free
     int ret = ubsmem_shmem_deallocate(shm->name);
     if (ret != UBSM_OK) {
@@ -134,7 +177,7 @@ RETURN_CODE UbsShmFree(SHM *shm)
         HLC_LOG_ERROR("Ubs free shm=\"%s\" failed, ret=%d.", shm->name, ret);
         return SHM_ERR;
     }
- 
+
     HLC_LOG_INFO("Ubs free local shm=\"%s\" length=%ld success.", shm->name, shm->len);
     return HLC_OK;
 }
@@ -221,52 +264,15 @@ void UbsMemLoggerPrint(int level, const char *msg)
     return;
 }
 
-static RETURN_CODE UbsShmFuncsLoad(void)
-{
-#ifndef UT
-    // load ubsm func by dlopen
-    const char *ubsmSdkLocation = "/usr/local/ubs_mem/lib/libubsm_sdk.so";
-    void* dlhandler = dlopen(ubsmSdkLocation, RTLD_NOW | RTLD_GLOBAL | RTLD_NODELETE | RTLD_DEEPBIND);
-    if (dlhandler == NULL) {
-        HLC_LOG_ERROR("DLOPEN Failed.");
-        return HLC_ERR;
-    }
-
-#define HLC_MK_UBSM_OPTIONAL(ret, fn, args)                                 \
-    do {                                                                    \
-        fn = dlsym(dlhandler, #fn);                                         \
-        if ((fn) == NULL) {                                                 \
-            HLC_LOG_ERROR("Failed to load handler, error:%s", dlerror());   \
-        }                                                                   \
-    } while (0)
-
-#define HLC_MK_UBSM(ret, fn, args)                                          \
-    do {                                                                    \
-        if ((fn) != NULL) {                                                 \
-            break;                                                          \
-        }                                                                   \
-        HLC_MK_UBSM_OPTIONAL(ret, fn, args);                                \
-        if ((fn) == NULL) {                                                 \
-            HLC_LOG_ERROR("Function handler if null.");                     \
-            return HLC_ERR;                                                 \
-        }                                                                   \
-    } while (0)
-#include "declare_shm_ubs.h.tmpl"
-    dlclose(dlhandler);
-    dlhandler = NULL;
-    return HLC_OK;
-#else
-    return HLC_OK;
-#endif
-}
-
 RETURN_CODE UbsShmInit(void)
 {
-    RETURN_CODE retCode = UbsShmFuncsLoad();
+    // 加载libubsm_sdk.so函数指针
+    RETURN_CODE retCode = UbsShmInterfacesLoad();
     if (retCode != HLC_OK) {
-        HLC_LOG_ERROR("Failed to load ubs shm functions. ret=%d.", retCode);
+        HLC_LOG_ERROR("Load ubs shm functions failed, ret=%d.", retCode);
         return HLC_ERR;
     }
+
     int ret = ubsmem_set_logger_level(UBSM_LOG_INFO_LEVEL);
     if (ret != UBSM_OK) {
         HLC_LOG_ERROR("Ubs set logger level failed, ret=%d.", ret);
@@ -280,6 +286,7 @@ RETURN_CODE UbsShmInit(void)
 
     if (UNLIKELY(ubsmem_local_nid_query(&g_hlcConfig->nodeLocation) != UBSM_OK)) {
         HLC_LOG_ERROR("Get local nid failed.");
+        return HLC_ERR;
     }
 
     if (UNLIKELY(ubsmem_shmem_faults_register(UbEventCallback) != UBSM_OK)) {
