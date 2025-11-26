@@ -1051,7 +1051,6 @@ void DoRttcV(DataExParam *p)
 
     ssize_t rcs = 0;
     ssize_t rcc = 0;
-    ssize_t sntBytes = 0;
     uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
     uint64_t startT = 0;
     int isFail = 0;
