@@ -37,7 +37,7 @@ HlcFunc g_hlcFunc[] = {
 };
 
 HLC_INIT_LEVEL g_hlcInitLevel = HLC_INIT_NONE;
-volatile bool g_isHlcInitFailed = false;
+bool g_isHlcInitFailed = false; // 由于hlcInit已加互斥锁，此处无需volatile
 pthread_mutex_t g_hlcInitLock = PTHREAD_MUTEX_INITIALIZER;
 
 int HlcInit(void)

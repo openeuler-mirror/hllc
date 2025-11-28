@@ -37,7 +37,7 @@ RETURN_CODE UbsShmInterfacesLoad(void)
     const char *ubsmSdkLocation = "/usr/local/ubs_mem/lib/libubsm_sdk.so";
     void* dlhandler = dlmopen(LM_ID_NEWLM, ubsmSdkLocation, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE | RTLD_DEEPBIND);
     if (dlhandler == NULL) {
-        HLC_LOG_ERROR("Dlmopen libubsm_sdk.so in \"%s\" failed.", ubsmSdkLocation);
+        HLC_LOG_ERROR("Dlmopen libubsm_sdk.so in \"%s\" failed, error:%s.", ubsmSdkLocation, dlerror());
         return HLC_ERR;
     }
 
