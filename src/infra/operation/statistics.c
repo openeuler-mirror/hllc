@@ -229,7 +229,7 @@ static RETURN_CODE HlcPrintfDelayStat(FILE *delayFile, uint32_t fd)
             continue;
         }
         const char* typeName = LATENCY_TYPE_ATTR[type].name;
-        if (type == TCP_RTT_LATENCY || type == UDP_RTT_LATENCY ||
+        if (type == TCP_RTT_LATENCY || type == UDP_RTT_LATENCY || type == TCP_RTT_V_LATENCY ||
             type == UBR_RTT_LATENCY || type == UDP_MULTI_RTT_LATENCY) {
             if (fprintf(delayFile, "[%s][HLC][%u][%s%s]%s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns), %s=%lu(ns)\n",
                 timeStr, fd, "1/2", typeName, "P50", data.p50/NUM_2, "P90", data.p90/NUM_2, "P95", data.p95/NUM_2,
