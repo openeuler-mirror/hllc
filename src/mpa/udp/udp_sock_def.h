@@ -46,4 +46,7 @@ typedef struct {
     size_t len;
 } MulticastStatusTable;
 
+#define GET_UDP_SOCKET(sockPtr) \
+    (UdpSocket *)((uint8_t *)(sockPtr) - __builtin_offsetof(UdpSocket, sock))
+
 #endif // UDP_SOCK_DEF_H_

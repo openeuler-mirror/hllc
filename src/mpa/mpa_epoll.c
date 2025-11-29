@@ -46,13 +46,13 @@ int EpollCreate(int epfd)
     }
     ATOMIC_INIT(epSocket->ep.cnt, 0);
     ATOMIC_INIT(epSocket->ep.quit, false);
-    g_socketMgr.table[epfd] = (Socket *)epSocket;
+    g_socketMgr.table[epfd] = &(epSocket->sock);
     return HLC_OK;
 }
 
 int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
 {
-    EpollSocket *epSocket = (EpollSocket *)g_socketMgr.table[epfd];
+    EpollSocket *epSocket = GET_EPOLL_SOCKET(g_socketMgr.table[epfd]);
     EventPoll *eventPoll = &epSocket->ep;
     SPIN_LOCK_GUARD(eventPoll->waitList->spinLock);
     switch (op) {
@@ -109,7 +109,7 @@ static int TcpListenEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *soc
         HLC_LOG_WARN("Listen socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
         return HLC_ERR;
     }
-    TcpListenSocket *tcpListen = (TcpListenSocket *)socket;
+    TcpListenSocket *tcpListen = GET_TCP_LISTEN_SOCKET(socket);
     RETURN_CODE rc = IsUbrListenerNeedProcess(tcpListen->listener, epItem.event.events);
     if (rc != HLC_OK) {
         return rc;
@@ -140,7 +140,7 @@ static int TcpCommEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socke
             HLC_LOG_WARN("Tcp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
             return HLC_ERR;
         }
-        TcpComSocket *tcpComm = (TcpComSocket *)socket;
+        TcpComSocket *tcpComm = GET_TCP_COM_SOCKET(socket);
         rc = IsUbrTrxReadable(tcpComm->trx, epItem.event.events);
         if (rc != HLC_OK) {
             return rc;
@@ -159,7 +159,7 @@ static int UdpEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
         HLC_LOG_WARN("Udp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
         return HLC_ERR;
     }
-    UdpSocket *udpSocket = (UdpSocket *)socket;
+    UdpSocket *udpSocket = GET_UDP_SOCKET(socket);
     RETURN_CODE rc = UdpSocketInEventReady(udpSocket, epItem.event.events);
     if (rc != HLC_OK) {
         return rc;
@@ -195,7 +195,7 @@ static int TcpCommEpOutProcess(EventPoll *eventPoll, EpItem epItem, Socket *sock
         HLC_LOG_WARN("Tcp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
         return HLC_ERR;
     }
-    TcpComSocket *tcpComm = (TcpComSocket *)socket;
+    TcpComSocket *tcpComm = GET_TCP_COM_SOCKET(socket);
     RETURN_CODE rc = IsUbrTrxWriteable(tcpComm->trx, epItem.event.events);
     if (rc != HLC_OK) {
         return rc;
@@ -281,7 +281,7 @@ STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, 
 
 int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout)
 {
-    EpollSocket *epSocket = (EpollSocket *)g_socketMgr.table[epfd];
+    EpollSocket *epSocket = GET_EPOLL_SOCKET(g_socketMgr.table[epfd]);
     EventPoll *eventPoll = &epSocket->ep;
     int rdCnt = 0;
     if (timeout == -1) {  // 阻塞模式epoll_wait

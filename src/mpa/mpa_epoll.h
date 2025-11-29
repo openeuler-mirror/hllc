@@ -61,6 +61,9 @@ typedef struct {
     EventPoll ep;   // 用户态epoll信息
 } EpollSocket;      // 借用g_socketMgr存储用户态epoll信息
 
+#define GET_EPOLL_SOCKET(sockPtr) \
+    (EpollSocket *)((uint8_t *)(sockPtr) - __builtin_offsetof(EpollSocket, sock))
+
 int EpollCreate(int epfd);
 int EpollCtl(int epfd, int op, int fd, struct epoll_event *event);
 int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout);

@@ -256,7 +256,7 @@ HLC_INTERCEPT(int, connect, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
 
     Socket *sock = g_socketMgr.table[fd];
     if (sock->type == SOCKET_TYPE_UDP) {
-        RETURN_CODE ret = UdpSocketConnect((UdpSocket *)sock, addr, len);
+        RETURN_CODE ret = UdpSocketConnect(GET_UDP_SOCKET(sock), addr, len);
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Udp Socket failed to connect.");
         }
@@ -326,7 +326,7 @@ HLC_INTERCEPT(ssize_t, sendto,
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
         return TcpSend(GET_TCP_COM_SOCKET(sock), buf, n, flags);
     } else if (sock->type == SOCKET_TYPE_UDP) {
-        return UdpSocketSendTo((UdpSocket *)sock, (const uint8_t *)buf, n, flags, addr, addrLen);
+        return UdpSocketSendTo(GET_UDP_SOCKET(sock), (const uint8_t *)buf, n, flags, addr, addrLen);
     }
 
     HLC_LOG_ERROR("Protocal not supported yet");
@@ -359,7 +359,7 @@ HLC_INTERCEPT(ssize_t, send, (int fd, const void *buf, size_t n, int flags))
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
         return TcpSend(GET_TCP_COM_SOCKET(sock), buf, n, flags);
     } else if (sock->type == SOCKET_TYPE_UDP) {
-        return UdpSocketSend((UdpSocket *)sock, (const uint8_t *)buf, n, flags);
+        return UdpSocketSend(GET_UDP_SOCKET(sock), (const uint8_t *)buf, n, flags);
     }
 
     HLC_LOG_ERROR("Protocal not supported yet");
@@ -399,7 +399,7 @@ HLC_INTERCEPT(ssize_t, recvfrom,
         }
         return TcpRecv(GET_TCP_COM_SOCKET(sock), buf, n, flags); // 是否要拆开打印日志
     } else if (sock->type == SOCKET_TYPE_UDP) {
-        return UdpSocketRecvfrom((UdpSocket *)sock, (uint8_t *)buf, n, flags, addr, addrLen);
+        return UdpSocketRecvfrom(GET_UDP_SOCKET(sock), (uint8_t *)buf, n, flags, addr, addrLen);
     }
 
     HLC_LOG_ERROR("Protocal not supported yet");
@@ -431,7 +431,7 @@ HLC_INTERCEPT(ssize_t, recv, (int fd, void *buf, size_t n, int flags))
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
         return TcpRecv(GET_TCP_COM_SOCKET(sock), buf, n, flags); // 是否要拆开打印日志
     } else if (sock->type == SOCKET_TYPE_UDP) {
-        return UdpSocketRecv((UdpSocket *)sock, (uint8_t *)buf, n, flags);
+        return UdpSocketRecv(GET_UDP_SOCKET(sock), (uint8_t *)buf, n, flags);
     }
 
     HLC_LOG_ERROR("Protocal not supported yet");
@@ -463,7 +463,7 @@ HLC_INTERCEPT(int, close, (int fd))
     }
 
     if (sock->type == SOCKET_TYPE_UDP) {
-        RETURN_CODE ret = UdpClose((UdpSocket *)sock);
+        RETURN_CODE ret = UdpClose(GET_UDP_SOCKET(sock));
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Failed to close udp socket.");
         }
@@ -527,7 +527,7 @@ HLC_INTERCEPT(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *eve
         errno = EPERM;
         return HLC_ERR;
     }
-    EpollSocket *epSocket = (EpollSocket *)socket;
+    EpollSocket *epSocket = GET_EPOLL_SOCKET(socket);
     if (UNLIKELY(ATOMIC_LOAD(epSocket->ep.quit))) {
         HLC_LOG_ERROR("Epoll ctl must be quit. epfd=%d.", epfd);
         errno = EBADF;
@@ -572,7 +572,7 @@ HLC_INTERCEPT(int, epoll_wait, (int epfd, struct epoll_event *events, int maxeve
         errno = EPERM;
         return HLC_ERR;
     }
-    EpollSocket *epSocket = (EpollSocket *)socket;
+    EpollSocket *epSocket = GET_EPOLL_SOCKET(socket);
     if (UNLIKELY(ATOMIC_LOAD(epSocket->ep.quit))) {
         HLC_LOG_ERROR("Epoll wait must be quit. epfd=%d.", epfd);
         errno = EBADF;
@@ -627,7 +627,7 @@ HLC_INTERCEPT(int, setsockopt, (int socket, int level, int option_name,
 
     Socket *sock = g_socketMgr.table[socket];
     if (sock->type == SOCKET_TYPE_UDP) {
-        RETURN_CODE ret = UdpSetSockOpt((UdpSocket *)sock, level, option_name, option_value, option_len);
+        RETURN_CODE ret = UdpSetSockOpt(GET_UDP_SOCKET(sock), level, option_name, option_value, option_len);
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Failed to set udp sock opt");
             return HLC_ERR;
