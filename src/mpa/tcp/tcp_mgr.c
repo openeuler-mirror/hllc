@@ -118,7 +118,12 @@ RETURN_CODE TcpListenSocketCreate(TcpSocket *tcpSock)
     FREE_PTR(tcpSock);
     tcpListenSock->sock.sock.type = SOCKET_TYPE_TCP_LISTEN;
     tcpListenSock->sock.sock.status = SOCKET_STATUS_LISTENED;
-    return InsertSocket(&tcpListenSock->sock.sock);
+    RETURN_CODE rc = InsertSocket(&tcpListenSock->sock.sock);
+    if (UNLIKELY(rc != HLC_OK)) {
+        FREE_PTR(tcpListenSock);
+        return rc;
+    }
+    return HLC_OK;
 }
 
 RETURN_CODE TcpComSocketCreate(TcpSocket *tcpSock, int fd, UbrTrx *ubrTrx, SOCKET_TYPE type)
@@ -134,7 +139,12 @@ RETURN_CODE TcpComSocketCreate(TcpSocket *tcpSock, int fd, UbrTrx *ubrTrx, SOCKE
     tcpComSock->sock.sock.fd = fd;
     tcpComSock->trx = ubrTrx;
     tcpComSock->sock.sock.type = type;
-    return InsertSocket(&tcpComSock->sock.sock);
+    RETURN_CODE rc = InsertSocket(&tcpComSock->sock.sock);
+    if (UNLIKELY(rc != HLC_OK)) {
+        FREE_PTR(tcpComSock);
+        return rc;
+    }
+    return HLC_OK;
 }
 
 static int AllocateSocketFd(void)
