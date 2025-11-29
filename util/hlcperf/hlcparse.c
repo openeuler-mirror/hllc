@@ -202,9 +202,8 @@ void ExcuteConnect(int argc, char *argv[])
     RETURN_CODE rc = UbrTrxConnect(argv[2], argv[1], 0, &clientTrx, UBR_TRX);
     if (rc == HLC_OK) {
         PrintfConnectDelay(0, UBR_CONNECT_LATENCY);
-        printf("Connect to server [%s:%u] success.\n", serverIp, serverPort);
         int connectFd = AddUbrTrxFdToMap(clientTrx, NULL, g_connectInitFd, 0);
-        printf("Client fd: %d\n", connectFd);
+        printf("Connect to server [%s:%u] success, fd=%d.\n", serverIp, serverPort, connectFd);
     } else if (rc == HLC_ERR_TIMEOUT) {
         printf("Connect time out.\n");
     } else if (rc == SHM_ERR) {
@@ -244,9 +243,8 @@ void ExcuteListen(int argc, char *argv[])
     UbrListener* listener = NULL;
     listener = UbrListenerCreate(argv[1], 0);
     if (listener != NULL) {
-        printf("Create listener success.\n");
         int listenFd = AddUbrTrxFdToMap(NULL, listener, g_listenInitFd, 1);
-        printf("Listen fd: %d\n", listenFd);
+        printf("Listen fd: %d.\n", listenFd);
     } else {
         printf("Create listener failed.\n");
     }
@@ -275,10 +273,9 @@ void ExcuteAccept(int argc, char *argv[])
     RETURN_CODE rc = HLC_RETRY;
     while ((rc = UbrListenerAccept(listener, 0, &serverTrx, UBR_TRX)) == HLC_RETRY) {};
     if (rc == HLC_OK) {
-        printf("Listener accept success.\n");
         PrintfConnectDelay(0, UBR_CONNECT_LATENCY);
         int acceptFd = AddUbrTrxFdToMap(serverTrx, NULL, g_acceptInitFd, 0);
-        printf("Server fd: %d\n", acceptFd);
+        printf("Accept serverFd=%d success, acceptFd=%d.\n", listenFd, acceptFd);
     } else if (rc == HLC_ERR_TIMEOUT) {
         printf("Accept time out.\n");
     } else if (rc == SHM_ERR_EXIST) {
