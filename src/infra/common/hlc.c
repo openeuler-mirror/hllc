@@ -4,6 +4,8 @@
 
 #include <stdio.h>
 #include <sysexits.h>
+#include <pthread.h>
+#include <stdbool.h>
 #include "common.h"
 #include "log.h"
 #include "socket_mgr.h"
@@ -35,12 +37,21 @@ HlcFunc g_hlcFunc[] = {
 };
 
 HLC_INIT_LEVEL g_hlcInitLevel = HLC_INIT_NONE;
+bool g_isHlcInitFailed = false; // 由于hlcInit已加互斥锁，此处无需volatile
+pthread_mutex_t g_hlcInitLock = PTHREAD_MUTEX_INITIALIZER;
 
 int HlcInit(void)
 {
+    LOCK_GUARD(g_hlcInitLock);
+
     if (g_hlcInitLevel >= HLC_INIT_ALL) {
         HLC_LOG_INFO("Hlc has been inited.");
         return HLC_OK;
+    }
+
+    if (g_isHlcInitFailed) {
+        HLC_LOG_ERROR("Hlc init has been failed.");
+        return HLC_ERR;
     }
 
     for (; g_hlcInitLevel < HLC_INIT_ALL; g_hlcInitLevel++) {
@@ -49,6 +60,7 @@ int HlcInit(void)
         if (initRet == HLC_OK) {
             continue;
         }
+        g_isHlcInitFailed = true; // 初始化失败
         HLC_LOG_ERROR("[%s] %s init fail, step : %d, Errcode : %d.",
             __func__, g_hlcFunc[step].stepName, step, initRet);
         // 防止rollback初始化为超大值
@@ -69,6 +81,7 @@ int HlcInit(void)
     HLC_LOG_INFO("This is a info log for test.");
     HLC_LOG_WARN("This is a warn log for test.");
     HLC_LOG_ERROR("This is a error log for test.");
+    g_isHlcInitFailed = false; // 初始化成功
     return HLC_OK;
 }
 

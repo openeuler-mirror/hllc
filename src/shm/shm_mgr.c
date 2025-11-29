@@ -7,7 +7,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "securec.h"
-#include "ubs_mem.h"
 #include "common.h"
 #include "log.h"
 #include "hlc_config.h"
@@ -72,9 +71,16 @@ RETURN_CODE ShmMgrInit(void)
     // 初始化配置
     if (g_shmType == SHM_TYPE_UBS) {
         if (UbsShmInit() != HLC_OK) {
-            HLC_LOG_ERROR("Init beiming ubs shm failed");
+            HLC_LOG_ERROR("Init beiming ubs shm failed.");
             return HLC_ERR;
         }
+#ifndef UT
+    } else if (g_shmType == SHM_TYPE_UB) {
+        if (UbShmInterfacesLoad() != HLC_OK) {
+            HLC_LOG_ERROR("Init RackMem failed.");
+            return HLC_ERR;
+        }
+#endif
     }
 
     HLC_LOG_INFO("shm mgr init success, shm type=%d.", g_shmType);

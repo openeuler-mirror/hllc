@@ -725,4 +725,5 @@ TEST_F(SelectTest, TEST_HLC_SELECT_STUB)
     stub.set(SelectEventProcess, SelectEventProcessStub);
     EXPECT_EQ(HlcSelect(&hlcselectArgs, &hlcFdset), 1);
     stub.reset(SelectEventProcess);
+    g_socketMgr.table[fd] = NULL;
 }

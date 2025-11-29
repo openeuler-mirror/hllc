@@ -1,16 +1,29 @@
 /*
 * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
 */
-
+#define _GNU_SOURCE
 #include <stdlib.h>
 #include <assert.h>
 #include <errno.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <sys/types.h>
+#include <dlfcn.h>
 #include "hlc_config.h"
 #include "log.h"
 #include "common.h"
+#include "rack_mem_def.h"
+#ifdef UT
+// UT中使用dynamic link的方式加载so验证
 #include "rack_mem_shm.h"
+#endif
 #include "shm_def.h"
 #include "shm_ub.h"
+
+#ifndef UT
+#define HLC_MK_UB(ret, fn, args) ret (*fn) args = NULL
+#include "declare_shm_ub.h.tmpl"
+#endif
 
 #ifdef NEW_RACK_SHM
 static int AquireFlagIfWrDelayComp(const int flag)
@@ -99,24 +112,24 @@ RETURN_CODE UbShmMunmap(SHM *shm)
         HLC_LOG_ERROR("Ub input shm param is invalid, addr is NULL.");
         return SHM_ERR_INPUT_INVALID;
     }
- 
+
     int ret = RackMemShmUnmmap(shm->addr, shm->len);
     if (ret != HOK) {
         HLC_LOG_ERROR("Ub unmap shm=\"%s\" length=%ld failed, ret=%d.", shm->name, shm->len, ret);
         return SHM_ERR;
     }
- 
+
     HLC_LOG_INFO("Ub unmap shm=\"%s\" length=%ld success.", shm->name, shm->len);
     return HLC_OK;
 }
- 
+
 RETURN_CODE UbShmFree(SHM *shm)
 {
     if (shm->addr == NULL) {
         HLC_LOG_ERROR("Ub input shm param is invalid, addr is NULL.");
         return SHM_ERR_INPUT_INVALID;
     }
- 
+
     // free
     int ret = RackMemShmDelete(shm->name);
     if (ret != HOK) {
@@ -127,7 +140,7 @@ RETURN_CODE UbShmFree(SHM *shm)
         HLC_LOG_ERROR("Ub free shm=\"%s\" failed, ret=%d.", shm->name, ret);
         return SHM_ERR;
     }
- 
+
     HLC_LOG_INFO("Ub free shm=\"%s\" length=%ld success.", shm->name, shm->len);
     return HLC_OK;
 }
@@ -210,5 +223,39 @@ RETURN_CODE UbShmRemoteFree(SHM *shm)
     }
 
     HLC_LOG_INFO("Free Remote shm=\"%s\" length=%ld success.", shm->name, shm->len);
+    return HLC_OK;
+}
+
+RETURN_CODE UbShmInterfacesLoad(void)
+{
+#ifndef UT
+    const char *memfabricLocation = "/usr/local/softbus/ctrlbus/lib/libmemfabric_client.so";
+    void *dlhandler = dlmopen(LM_ID_NEWLM, memfabricLocation, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE | RTLD_DEEPBIND);
+    if (dlhandler == NULL) {
+        HLC_LOG_ERROR("Dlmopen libmemfabric_client.so in \"%s\" failed, error:%s.", memfabricLocation, dlerror());
+        return HLC_ERR;
+    }
+
+#define HLC_MK_UB_OPTIONAL(ret, fn, args)                                            \
+    do {                                                                             \
+        fn = dlsym(dlhandler, #fn);                                                  \
+    } while (0)
+
+#define HLC_MK_UB(ret, fn, args)                                                      \
+    do {                                                                              \
+        if ((fn) != NULL) {                                                           \
+            break;                                                                    \
+        }                                                                             \
+        HLC_MK_UB_OPTIONAL(ret, fn, args);                                            \
+        if ((fn) == NULL) {                                                           \
+            HLC_LOG_ERROR("Fail load rack_mem func \"%s\" error:%s", #fn, dlerror()); \
+            return HLC_ERR;                                                           \
+        }                                                                             \
+    } while (0)
+#include "declare_shm_ub.h.tmpl"
+
+    dlclose(dlhandler);
+    dlhandler = NULL;
+#endif
     return HLC_OK;
 }

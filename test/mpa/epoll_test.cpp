@@ -240,6 +240,10 @@ TEST_F(EpollTest, TEST_EPOLL_CTL) {
     stub.set(IsExistInEpollList, ReturnOk);
     ASSERT_EQ(epoll_ctl(epfd, EPOLL_CTL_ADD, testFd, &event), -1);
     stub.reset(IsExistInEpollList);
+    if (g_socketMgr.table[testFd] != NULL) {
+        free(g_socketMgr.table[testFd]);
+        g_socketMgr.table[testFd] = NULL;
+    }
 }
 
 /**************** hlc epoll test ****************/
@@ -905,7 +909,7 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_STUB) {
     socket->status = SOCKET_STATUS_CLOSED;
     EpOutEventProcess(&eventP, epItem, socket);
 
-    int epfd = 8;
+    int epfd = 100;
     EpollSocket epSocket;
     g_socketMgr.table[epfd] = (Socket*)&epSocket;
     ATOMIC_STORE(epSocket.ep.quit, 1);
@@ -918,6 +922,7 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_STUB) {
     stub.set(EpollEventProcess, EpollEventProcessStub);
     EXPECT_EQ(EpollWait(epfd, &events, 10, -1), 1);
     stub.reset(EpollEventProcess);
+    g_socketMgr.table[epfd] = NULL;
 }
 
 TEST_F(EpollTest, TEST_HLC_MUXER_STUB) {

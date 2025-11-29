@@ -77,7 +77,6 @@ target_link_libraries(hlc_test PRIVATE
     ${COMMON_LIBS}
     gtest
     hlc
-    -lsecurec
 )
 
 # 增加asan编译选项

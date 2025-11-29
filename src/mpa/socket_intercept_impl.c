@@ -140,14 +140,12 @@ static void FreeRealSocketPtr(Socket **sockPtr)
 
 #define ENSURE_HLC_INIT(sys_call, ...)                                \
 do {                                                                  \
-    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_BASE)) {                   \
+    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {                    \
         int rc = HlcInit();                                           \
         if (rc != HLC_OK) {                                           \
             HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);    \
             return HLC_ERR;                                           \
         }                                                             \
-    } else if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {             \
-        return sys_call(__VA_ARGS__);                                 \
     }                                                                 \
 } while (0)
 

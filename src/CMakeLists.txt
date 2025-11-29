@@ -100,7 +100,6 @@ target_link_directories(hlc PRIVATE
 target_link_libraries(hlc PRIVATE
     ${COMMON_LIBS}
     -ldl
-    libsecurec.so
 )
 
 option(ENABLE_WARNING "Enable warning" ON)

@@ -22,6 +22,7 @@ RETURN_CODE UbShmLocalFree(SHM *shm);
 RETURN_CODE UbShmRemoteMalloc(SHM *shm);
 RETURN_CODE UbShmRemoteFree(SHM *shm);
 RETURN_CODE UbShmLocalMmap(SHM *shm, int prot);
+RETURN_CODE UbShmInterfacesLoad(void);
 #ifdef __cplusplus
 }
 #endif

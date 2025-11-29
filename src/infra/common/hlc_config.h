@@ -17,7 +17,7 @@
 #include "log.h"
 #include "cJSON.h"
 #include "shm_def.h"
-#include "ubs_mem.h"
+#include "ubs_mem_def.h"
 
 #ifdef UT
 #define HLC_CONFIG_PATH ROOT_PATH "/conf/hlc_config.json"
