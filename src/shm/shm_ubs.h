@@ -27,6 +27,13 @@ RETURN_CODE UbsShmInit(void);
 RETURN_CODE UbsShmFini(void);
 RETURN_CODE UbsShmLocalMmap(SHM *shm, int prot);
 void UbsMemLoggerPrint(int level, const char *msg);
+
+void *UbsShmCallback(void* args);
+RETURN_CODE UbsShmAddTimer(ShmList *shmList);
+RETURN_CODE InitShmTimer(ShmList **shmList);
+RETURN_CODE DestroyShmTimer(ShmList *shmList);
+RETURN_CODE AddShmToList(ShmList *shmList, SHM *shm);
+RETURN_CODE IsExistInShmList(ShmList *shmList, const SHM *shm);
 #ifdef __cplusplus
 }
 #endif

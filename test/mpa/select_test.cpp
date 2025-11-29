@@ -382,12 +382,14 @@ TEST_F(SelectTest, TEST_HLC_SELECT) {
     std::thread clientTh1(HlcSelectClient);
     clientTh1.join();
     serverTh1.join();
+    usleep(1000);
     printf("======== select non-block mode end ========\n");
 
     std::thread serverTh2(HlcSelectServer, listenFd, 50);   // timeout模式
     std::thread clientTh2(HlcSelectClient);
     clientTh2.join();
     serverTh2.join();
+    usleep(1000);
     printf("======== select timeout mode end ========\n");
 
     std::thread serverTh3(HlcSelectServer, listenFd, -1);   // 阻塞模式

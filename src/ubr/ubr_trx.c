@@ -102,6 +102,9 @@ STATIC RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm, const char
     RETURN_CODE rc = ShmLocalCalloc(localTrxShm);
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Trx apply local shared memory failed, local shm name=%s.", localTrxShm->name);
+        if (rc == SHM_ERR_EXIST || rc == SHM_ERR_NOT_FOUND) {
+            rc = UBR_ERR_ADDR_IN_USE;
+        }
         ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
@@ -1219,11 +1222,23 @@ RETURN_CODE UbrTrxFreeShm(UbrTrx *trx)
         return HLC_ERR;
     }
 
-    if (UNLIKELY(ShmMunmap(&trx->localShm) == SHM_ERR)) {
+    RETURN_CODE rc = HLC_OK;
+    rc = ShmMunmap(&trx->localShm);
+    if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Trx close, local unmap %s shm fail.", trx->localShm.name);
+        return HLC_ERR;
     }
 
-    RETURN_CODE rc = HLC_OK;
+    rc = ShmFree(&trx->localShm);
+    if (UNLIKELY(rc != HLC_OK)) {
+        if (UNLIKELY(rc == SHM_ERR_RESOURCE_ATTACHED || rc == SHM_ERR_NOT_FOUND)) {
+            HLC_LOG_INFO("Wait for %s remote free shm.", trx->remoteShm.name);
+            return HLC_OK;
+        }
+        HLC_LOG_ERROR("Wait for %s local shm free fail.", trx->localShm.name);
+        return HLC_ERR;
+    }
+
     size_t nameLen = strlen(trx->remoteShm.name);
     if (!(nameLen <= 0 || nameLen > SHM_MAX_NAME_LEN || trx->remoteShm.len <= 0)) {
         rc = ShmFree(&trx->remoteShm);
@@ -1234,15 +1249,6 @@ RETURN_CODE UbrTrxFreeShm(UbrTrx *trx)
             return HLC_OK;
         }
         HLC_LOG_ERROR("Wait for %s remote shm free fail.", trx->remoteShm.name);
-    }
-
-    rc = ShmFree(&trx->localShm);
-    if (UNLIKELY(rc != HLC_OK)) {
-        if (UNLIKELY(rc == SHM_ERR_NOT_FOUND)) {
-            HLC_LOG_INFO("Wait for %s remote free shm.", trx->remoteShm.name);
-            return HLC_OK;
-        }
-        HLC_LOG_ERROR("Wait for %s local shm free fail.", trx->localShm.name);
         return HLC_ERR;
     }
 

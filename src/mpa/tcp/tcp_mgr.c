@@ -346,7 +346,7 @@ static void *ConnectThreadFunc(void* arg)
         tcpSock->sock.bgErrno = ETIMEDOUT;
         HLC_LOG_ERROR("UbrTrx Connect timeout (fd=%d, status=%d, errno=%d %s)",
             tcpSock->sock.fd, status, ETIMEDOUT, strerror(ETIMEDOUT));
-    } else if (status == SHM_ERR_EXIST) {
+    } else if (status == UBR_ERR_ADDR_IN_USE) {
         HLC_LOG_ERROR("UbrTrx Connect failed (fd=%d, status=%d, errno=%d %s)",
             tcpSock->sock.fd, status, EADDRINUSE, strerror(EADDRINUSE));
         tcpSock->sock.bgErrno = EADDRINUSE;
@@ -450,7 +450,7 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
             errno = ETIMEDOUT;
             return HLC_ERR;
         }
-        if (status == SHM_ERR_EXIST) {
+        if (status == UBR_ERR_ADDR_IN_USE) {
             errno = EADDRINUSE;
             return HLC_ERR;
         }
