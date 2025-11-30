@@ -272,8 +272,6 @@ static void *DoUdpEpoll(void *arg)
 {
     struct epoll_event ev;
     if (g_muxerTrgMode == MUXER_TGR_ET) {
-        int flags = fcntl(g_sockfd, F_GETFL);
-        fcntl(g_sockfd, F_SETFL, flags | O_NONBLOCK);
         ev.events = EPOLLIN | EPOLLET; // 边缘触发模式
         ev.data.fd = g_sockfd;
     } else {

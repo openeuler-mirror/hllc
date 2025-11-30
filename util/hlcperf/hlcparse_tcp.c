@@ -345,8 +345,6 @@ static int EpollListenFdProcess(int listenFd)
     InitFdStats(cfd);
     struct epoll_event ev;
     if (g_muxerTrgMode == MUXER_TGR_ET) {
-        int flags = fcntl(cfd, F_GETFL);
-        fcntl(cfd, F_SETFL, flags | O_NONBLOCK);
         ev.events = EPOLLIN | EPOLLET; // 边缘触发模式
         ev.data.fd = cfd;
     } else {
@@ -466,9 +464,6 @@ static int SelectListenFdProcess(int listenFd)
     }
     printf("[Server] commFd=%d, accept success.\n", cfd);
     InitFdStats(cfd);
-    int flags = fcntl(cfd, F_GETFL);
-    flags |= O_NONBLOCK;
-    fcntl(cfd, F_SETFL, flags);
     g_commFds[cfd] = 1;
     return HLC_OK;
 }

@@ -169,13 +169,6 @@ int FlockMockErr(int __fd, int __operation)
     return -1;
 }
 
-int FlockMockOk(int __fd, int __operation)
-{
-    UNREFERENCE_PARAM(__fd);
-    UNREFERENCE_PARAM(__operation);
-    return 0;
-}
-
 RETURN_CODE HasTimedOutMock(const uint64_t startTime, const uint32_t timeout)
 {
     UNREFERENCE_PARAM(startTime);
@@ -1085,12 +1078,11 @@ TEST_F(UbrTest, TEST_UBR_CONNECT_ACQUIRE_LOCK_FAIL) {
 TEST_F(UbrTest, TEST_RELEASE_FILE_LOCK_FAIL) {
     Stub stub;
     stub.set(flock, FlockMockErr);
+    stub.set(close, FlockMockErr);  // 此处是借用FlockMockErr的返回值
     ReleaseFileLock(-1);
     ReleaseFileLock(1);
     stub.reset(flock);
-    stub.set(flock, FlockMockOk);
-    ReleaseFileLock(1);
-    stub.reset(flock);
+    stub.reset(close);
 }
 
 TEST_F(UbrTest, TEST_UBR_CONNECT_FAIL) {

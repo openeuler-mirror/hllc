@@ -153,7 +153,7 @@ static int AllocateSocketFd(void)
     int type = SOCK_STREAM;
     int protocol = 0;
 
-    int fd = socket(domain, type, protocol);
+    int fd = sys_socket(domain, type, protocol);
     if (fd < 0) {
         HLC_LOG_ERROR("socket() failed [domain=AF_INET type=SOCK_STREAM protocol=IPPROTO_TCP] "
             "(errno=%d %s)", errno, strerror(errno));
