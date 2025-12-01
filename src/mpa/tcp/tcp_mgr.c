@@ -182,7 +182,7 @@ static RETURN_CODE ParseIpAndPortFromShmName(char ip[INET_ADDRSTRLEN], uint16_t 
     }
 
     size_t ipLen = (size_t)(colon - shmName);
-    int ret = strncpy_s(ip, INET_ADDRSTRLEN - 1, shmName, ipLen);
+    int ret = strncpy_s(ip, INET_ADDRSTRLEN, shmName, ipLen);
     if (ret != 0) {
         HLC_LOG_ERROR("Parse ip addr string fail, ret=%d.", ret);
         return HLC_ERR;
