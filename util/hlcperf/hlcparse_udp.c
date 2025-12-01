@@ -61,7 +61,7 @@ SOCKET_STATUS g_sockStatus = SOCKET_STATUS_CREATED;
 struct sockaddr g_connectedAddr = {0};
 
 void ExecuteUdpSetMode(int argc, char *argv[]);
-void ExecuteUdpSetSockMod(int argc, char *argv[]);
+void ExecuteUdpSetSockMode(int argc, char *argv[]);
 void ExecuteUdpSend(int argc, char *argv[]);
 void ExecuteUdpSendTo(int argc, char *argv[]);
 void ExecuteUdpRecv(int argc, char *argv[]);
@@ -77,7 +77,7 @@ static uint8_t *ConstructSendBuf(size_t size);
 
 Command g_udpCommands[] = {
     {"setmode", ExecuteUdpSetMode, "setmode [none/select/epoll] [lt/et] [timeout]"},
-    {"setsockmod", ExecuteUdpSetSockMod, "setsockmod [multi/normal]"},
+    {"setsockmode", ExecuteUdpSetSockMode, "setsockmode [multi/normal]"},
     {"bind", ExecuteBind, "bind [local_ip:port]"},
     {"send", ExecuteUdpSend,
         "send [remote_ip:remote_port] [blocksize] [iops] [times]"},
@@ -166,7 +166,7 @@ void ExecuteBind(int argc, char *argv[])
     }
 }
 
-void ExecuteUdpSetSockMod(int argc, char *argv[])
+void ExecuteUdpSetSockMode(int argc, char *argv[])
 {
     if (g_sockStatus < SOCKET_STATUS_BIND) {
         printf("Please explicitly bind the socket first.\n");
@@ -507,7 +507,7 @@ void UdpDoSend(UdpDataExParam *p)
     FREE_PTR(buffer);
     if (!isFail) {
         double loss = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
-        printf("Send by fd=%d, send cnt=%u, sent bytes=%zd, loss rate = %.2f.\n", g_sockfd, p->times, sntBytes, loss);
+        printf("Send by fd=%d, loss rate = %.2f, sent bytes=%zd, send cnt=%u.\n", g_sockfd, loss, sntBytes, p->times);
     }
 }
 
@@ -564,8 +564,8 @@ void UdpDoSendTo(UdpDataExParam *p)
     FREE_PTR(buffer);
     if (!isFail) {
         double lossRate = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
-        printf("Send by fd=%d, send cnt=%u, sent bytes=%zd, loss rate = %.2f.\n", g_sockfd,
-            p->times, sntBytes, lossRate);
+        printf("Send by fd=%d, loss rate = %.2f, sent bytes=%zd, send cnt=%u.\n", g_sockfd,
+            lossRate, sntBytes, p->times);
     }
 }
 static inline void ConstructAddr(struct sockaddr_in *addr, const char *ip, uint16_t port)

@@ -296,7 +296,6 @@ void ExecuteListen(int argc, char *argv[])
     if (fd < 0) { // 不加回显，内部已经添加
         return;
     }
-    printf("Listen fd: %d.\n", fd);
 
     int rc = listen(fd, 0);
     if (rc < 0) {
@@ -305,7 +304,7 @@ void ExecuteListen(int argc, char *argv[])
         fd = -1;
         return;
     }
-    printf("Create tcp server success, listen fd=%d.\n", fd);
+    printf("Listen fd: %d.\n", fd);
     if (g_muxerMode == MUXER_EPOLL) {   // 在此之前去创建listenFd，并完成系统调用中的bind、listen操作，确保listenFd为可用的fd
         struct epoll_event ev;
         ev.events = EPOLLIN;
