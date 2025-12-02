@@ -270,15 +270,22 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
 {
     LOCK_GUARD(g_listenerLock);
     UbrListenerData *writePosListenQ = (UbrListenerData *)listenerQShm->addr + g_hlcConfig->nodeLocation;
-    writePosListenQ->clientData = *localTrxShm;     // 将自己的信息写到listernQ中
-    writePosListenQ->flag = UBR_MSG_CHUNK_EXIST;
+    UbrListenerData writePosMsg = {{0}, localTrxShm->len, UBR_MSG_CHUNK_EXIST};
+    int ret = strncpy_s(writePosMsg.name, SHM_MAX_NAME_BUFF_LEN, localTrxShm->name, SHM_MAX_NAME_BUFF_LEN - 1);
+    if (ret != 0) {
+        HLC_LOG_ERROR("Copy local shared memory name failed, ret=%d.", ret);
+        return HLC_ERR;
+    }
+    Copy64Byte((int8_t *)writePosListenQ, (int8_t *)&writePosMsg);
 
     uint32_t connectTimeout = g_hlcConfig->connectTimeout;
     uint64_t startTime = GetCurNanoSeconds();
     while (((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED) {
         if (HasTimedOut(startTime, connectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("Wait for the peer to accept failed.");
-            writePosListenQ->flag = UBR_MSG_CHUNK_NONE;
+            if (memset_s(writePosListenQ, sizeof(UbrListenerData), 0, sizeof(UbrListenerData)) != EOK) {
+                HLC_LOG_ERROR("Connect trx %s memset_s failed.", localName);
+            }
             return HLC_ERR_TIMEOUT;
         }
         usleep(1);
@@ -295,6 +302,11 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
     ((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag = UBR_STATE_CONNECTED;
     trx->ubrTx.trxState = UBR_STATE_CONNECTED;  //  设置ubrtrx状态为已连接
     trx->ubrRx.trxState = UBR_STATE_CONNECTED;
+    errno_t err = memset_s(writePosListenQ, sizeof(UbrListenerData), 0, sizeof(UbrListenerData));
+    if (err != EOK) {
+        HLC_LOG_ERROR("Connect trx %s memset_s failed, err = %d.", localName, err);
+        return HLC_ERR;
+    }
     ShmRemoteFree(listenerQShm);   // 解除映射listenerQ
     AcquireLinkInfoToMgr(listenerQShm->name, trx);
     return HLC_OK;
