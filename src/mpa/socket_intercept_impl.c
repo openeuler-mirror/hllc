@@ -13,6 +13,7 @@
 #include <netinet/in.h>
 #include <sys/epoll.h>
 #include <stdbool.h>
+#include <stdarg.h>
 #include "common.h"
 #include "log.h"
 #include "hlc_startup.h"
@@ -684,5 +685,24 @@ HLC_INTERCEPT(ssize_t, readv, (int fd, const struct iovec *iov, int iovcnt))
         HLC_LOG_ERROR("Socket type not supported yet.");
     }
 
+    return ret;
+}
+
+HLC_INTERCEPT(int, fcntl, (int fd, int cmd, ...))
+{
+    va_list args;
+    va_start(args, cmd);
+    unsigned long arg = va_arg(args, unsigned long);
+    va_end(args);
+    ENSURE_HLC_INIT(sys_fcntl, fd, cmd, arg);
+    int ret = sys_fcntl(fd, cmd, arg);
+
+    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
+        return ret;
+    }
+    if (cmd == F_SETFL && ret == 0) {
+        Socket *sock = g_socketMgr.table[fd];
+        sock->sflag = (uint32_t)arg;
+    }
     return ret;
 }
