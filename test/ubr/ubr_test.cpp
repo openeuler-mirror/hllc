@@ -18,6 +18,8 @@
 #include "hlc_config.h"
 #include "timer_mgr.h"
 #include "ubr_util.h"
+#include "tcp_socket_def.h"
+#include "tcp_mgr.h"
 
 #define SEND_BUF_LEN 101
 char g_listenName[SHM_MAX_NAME_BUFF_LEN] = {0};
@@ -816,13 +818,13 @@ TEST_F(UbrTest, TEST_UBR_SYN_CLOSE_CLIENT_SERVER) {
     sleep(1);
 }
 
-void WriteLinkMsg(UbrTrx *trx, const char *buf) {
+void WriteLinkMsg(TcpComSocket *sock, const char *buf) {
     // 使用 Writev 发送数据
     printf("Write start\n");
     struct iovec iov;
     iov.iov_base = (void *)buf;
     iov.iov_len = strlen(buf) + 1;
-    int sendLen = Writev(trx, &iov, 1, 0);
+    int sendLen = TcpWritev(sock, &iov, 1);
     printf("write success\n");
     assert(sendLen == (int)strlen(buf) + 1);
 
@@ -832,7 +834,7 @@ void WriteLinkMsg(UbrTrx *trx, const char *buf) {
         struct iovec recvIov;
         recvIov.iov_base = recvBuf;
         recvIov.iov_len = sizeof(recvBuf);
-        recvLen = Readv(trx, &recvIov, 1, 0);
+        recvLen = TcpReadv(sock, &recvIov, 1);
         if (recvLen != HLC_RETRY) {
             break;
         }
@@ -845,7 +847,7 @@ void WriteLinkMsg(UbrTrx *trx, const char *buf) {
     printf("Write end\n");
 }
 
-void ReadLinkMsg(UbrTrx *trx) {
+void ReadLinkMsg(TcpComSocket *sock) {
     printf("Read start\n");
     char recvBuf[1024];
     int recvLen = 0;
@@ -853,7 +855,7 @@ void ReadLinkMsg(UbrTrx *trx) {
         struct iovec recvIov;
         recvIov.iov_base = recvBuf;
         recvIov.iov_len = sizeof(recvBuf);
-        recvLen = Readv(trx, &recvIov, 1, 0);
+        recvLen = TcpReadv(sock, &recvIov, 1);
         if (recvLen != HLC_RETRY) {
             break;
         }
@@ -867,7 +869,7 @@ void ReadLinkMsg(UbrTrx *trx) {
     struct iovec sendIov;
     sendIov.iov_base = (void *)recvBuf;
     sendIov.iov_len = strlen(recvBuf) + 1;
-    int sendLen = Writev(trx, &sendIov, 1, 0);
+    int sendLen = TcpWritev(sock, &sendIov, 1);
     printf("sendLen = %d\n", sendLen);
     //assert(sendLen == recvLen);
     printf("Read End.\n");
@@ -875,6 +877,10 @@ void ReadLinkMsg(UbrTrx *trx) {
 
 TEST_F(UbrTest, TEST_UBR_RWV) {
     HLC_LOG_ERROR("TEST_UBR_RWV start.\n");
+    TcpComSocket clientSock;
+    clientSock.sock.sock.sflag = 0;
+    TcpComSocket serverSock;
+    serverSock.sock.sock.sflag = 0;
     UbrTrx *clientTrx = nullptr;
     UbrTrx *serverTrx = nullptr;
     UbrListener *listener = UbrListenerCreate(g_listenName, 0);
@@ -894,9 +900,13 @@ TEST_F(UbrTest, TEST_UBR_RWV) {
     } else {
         printf("Listener accept failed.\n");
     }
+    clientSock.trx = clientTrx;
+    clientSock.sock.sock.status = SOCKET_STATUS_CONNECTED;
+    serverSock.trx = serverTrx;
+    serverSock.sock.sock.status = SOCKET_STATUS_CONNECTED;
 
-    std::thread sendT(WriteLinkMsg, clientTrx, "TEST_UBR_CONNECT test");
-    std::thread recvT(ReadLinkMsg, serverTrx);
+    std::thread sendT(WriteLinkMsg, &clientSock, "TEST_UBR_CONNECT test");
+    std::thread recvT(ReadLinkMsg, &serverSock);
     clientT.join();
     sendT.join();
     recvT.join();
