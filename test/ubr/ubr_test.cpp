@@ -452,8 +452,8 @@ TEST_F(UbrTest, TEST_UBR_LISTENER_ACCEPT_FAIL) {
     UbrTrx *ubrTrx;
     EXPECT_EQ(UbrListenerAccept(&lst, 0, &ubrTrx, UBR_TRX), HLC_RETRY);
     ld[0].flag = UBR_MSG_CHUNK_EXIST;
-    EXPECT_EQ(UbrListenerAccept(&lst, 0, &ubrTrx, UBR_TRX), HLC_ERR);
-    ld[0].clientData.len = 1;
+    EXPECT_EQ(UbrListenerAccept(&lst, 0, &ubrTrx, UBR_TRX), HLC_RETRY);
+    ld[0].len = 1;
     stub.set(ShmRemoteMalloc, ShmRemoteMallocStub);
     EXPECT_EQ(UbrListenerAccept(&lst, 0, &ubrTrx, UBR_TRX), HLC_ERR);
     stub.reset(ShmRemoteMalloc);
@@ -783,8 +783,9 @@ TEST_F(UbrTest, TEST_UBR_SYN_CLOSE_CLIENT) {
     std::thread close1T(CloseMsg, clientTrx, std::ref(rc1));
     closeT.join();
     close1T.join();
+    usleep(100);
     if (rc == HLC_OK || rc1 == HLC_OK) {
-        printf("Disconnect success.");
+        printf("Disconnect success.\n");
     }
     ASSERT_EQ(GetActiveTimerNum(), timerNum);
     UbrListenerDestroy(listener);
@@ -802,7 +803,7 @@ TEST_F(UbrTest, TEST_UBR_SYN_CLOSE_CLIENT_SERVER) {
     std::thread closeT(CloseMsg, clientTrx, std::ref(closeRc));
     std::thread close1T(CloseMsg, serverTrx, std::ref(close1Rc));
     if (closeRc == HLC_OK || close1Rc == HLC_OK) {
-        printf("Disconnect success.");
+        printf("Disconnect success.\n");
     }
     closeT.join();
     close1T.join();

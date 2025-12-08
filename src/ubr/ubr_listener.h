@@ -18,8 +18,9 @@ extern "C" {
 #define UBR_LISTENER_DATA_LEN sizeof(UbrListenerData)
 #define SERVER_LISTENER_NAME_SUFFIX "LISTENER"
 
-typedef struct TagUbrListenerData {
-    SHM clientData; // client端发送建链请求时，用于保存client端数据的共享内存
+typedef struct __attribute__((aligned(64))) TagUbrListenerData {
+    char name[SHM_MAX_NAME_BUFF_LEN];
+    size_t len; // shm长度
     UbrMsgHdrFlag flag;
 } UbrListenerData;
 

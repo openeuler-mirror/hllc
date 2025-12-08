@@ -78,13 +78,13 @@ static RETURN_CODE CheckListenerAcceptParam(UbrListener *listener, UbrListenerDa
             continue;
         }
 
-        if (UNLIKELY((*listenerData)->clientData.name == NULL)) {
+        if (UNLIKELY((*listenerData)->name == NULL)) {
             HLC_LOG_ERROR("The request has no ubr name.");
-            return HLC_ERR;
+            return HLC_RETRY;
         }
-        if (UNLIKELY((*listenerData)->clientData.len == 0)) {
+        if (UNLIKELY((*listenerData)->len == 0)) {
             HLC_LOG_ERROR("The request trx shared memory length is 0.");
-            return HLC_ERR;
+            return HLC_RETRY;
         }
         listener->epListenerBits &= ~(1U << idx);
         listener->readListenCurPos = (readListenCurPos + 1) % ALL_NODE_NUM;
@@ -145,6 +145,34 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
     return HLC_OK;
 }
 
+static RETURN_CODE ApplyAcceptLocalShm(UbrListenerData *listenerData, SHM *localTrxShm)
+{
+    RETURN_CODE rc;
+    char clientName[SHM_MAX_NAME_BUFF_LEN];
+    rc = strncpy_s(clientName, SHM_MAX_NAME_BUFF_LEN, listenerData->name, SHM_MAX_NAME_BUFF_LEN - 1);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Copy client name failed, ret=%d.", rc);
+        return HLC_ERR;
+    }
+
+    char *clientIpPort = strrchr(clientName, '_');
+    if (clientIpPort != NULL) {
+        *clientIpPort = '\0';
+    }
+    int result = snprintf_s(localTrxShm->name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s",
+        clientName, SERVER_SHM_NAME_SUFFIX);
+    if (UNLIKELY(result < 0)) {
+        HLC_LOG_ERROR("Copy client shared memory name failed, ret=%d.", result);
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY((rc = ShmLocalCalloc(localTrxShm)) != HLC_OK)) {  // 本端共享内存
+        HLC_LOG_ERROR("Trx apply local shared memory failed.");
+        return rc;
+    }
+    return HLC_OK;
+}
+
 RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr, const UbrTrxType type)
 {
     UbrListenerData *listenerData = NULL;
@@ -152,8 +180,13 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
     if (UNLIKELY(rc != HLC_OK)) {
         return rc;
     }
-    SHM remoteTrxShm = listenerData->clientData;
-    remoteTrxShm.fd = fd;
+
+    SHM remoteTrxShm = {NULL, listenerData->len, 0, {0}, fd};
+    int ret = strncpy_s(remoteTrxShm.name, SHM_MAX_NAME_BUFF_LEN, listenerData->name, SHM_MAX_NAME_BUFF_LEN - 1);
+    if (ret != 0) {
+        HLC_LOG_ERROR("Copy local shared memory name failed, ret=%d.", ret);
+        return HLC_ERR;
+    }
     listenerData->flag = UBR_MSG_CHUNK_NONE;
     UbrSetSleepTask(UBR_TASK_ACCEPT_MAP_FRONT);  // 设置ACCEPT流程在map对端前超时
     if (UNLIKELY((rc = ShmRemoteMalloc(&remoteTrxShm)) != HLC_OK)) {  // 对端共享内存
@@ -163,20 +196,9 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
 
     size_t localServerShmLen = (size_t)(g_hlcConfig->dataQueueSize) * MB_TO_BYTE;
     SHM localTrxShm = {NULL, localServerShmLen, 0, {0}, fd}; // server端共享内存名称
-    char *clientIpPort = strrchr(listenerData->clientData.name, '_');
-    if (clientIpPort != NULL) {
-        *clientIpPort = '\0';
-    }
-    int result = snprintf_s(localTrxShm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s",
-        listenerData->clientData.name, SERVER_SHM_NAME_SUFFIX);
-    if (UNLIKELY(result < 0)) {
-        HLC_LOG_ERROR("Copy client shared memory name failed, ret=%d.", result);
-        ShmRemoteFree(&remoteTrxShm);
-        return HLC_ERR;
-    }
-
-    if (UNLIKELY((rc = ShmLocalCalloc(&localTrxShm)) != HLC_OK)) {  // 本端共享内存
-        HLC_LOG_ERROR("Trx apply local shared memory failed.");
+    rc = ApplyAcceptLocalShm(listenerData, &localTrxShm);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Apply accept local shm failed, local shm name=%s.", localTrxShm.name);
         ShmRemoteFree(&remoteTrxShm);
         return rc;
     }
