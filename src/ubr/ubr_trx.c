@@ -585,18 +585,9 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
     return (int)totalRecvLen;
 }
 
-ssize_t UbrTrxWritev(UbrTrx *trx, const struct iovec *iov, int iovcnt)
+static RETURN_CODE WritevHasEnoughSpace(UbrTrx *trx, size_t bufLen)
 {
-    if (UNLIKELY(CheckTrxSendPreCheck(trx) != HLC_OK)) {
-        return HLC_ERR;
-    }
     UbrDataStatusQMsg *dataStatusMsg = (UbrDataStatusQMsg *)trx->ubrTx.localDataStatusQ.addr;
-    UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrTx.remoteDataQ.addr;
-
-    size_t bufLen = 0;
-    for (int i = 0; i < iovcnt; i++) {
-        bufLen += iov[i].iov_len;
-    }
     uint32_t cap = trx->ubrTx.capacity;
     uint32_t tail = dataStatusMsg->tail;
     uint32_t remainChunkNum = (trx->ubrTx.writePos > tail) ? (tail + cap - trx->ubrTx.writePos) :
@@ -605,7 +596,25 @@ ssize_t UbrTrxWritev(UbrTrx *trx, const struct iovec *iov, int iovcnt)
     if (remainChunkNum < needMsgChunkNum) {
         return HLC_RETRY;
     }
+    return HLC_OK;
+}
 
+ssize_t UbrTrxWritev(UbrTrx *trx, const struct iovec *iov, int iovcnt)
+{
+    if (UNLIKELY(CheckTrxSendPreCheck(trx) != HLC_OK)) {
+        return HLC_ERR;
+    }
+
+    size_t bufLen = 0;
+    for (int i = 0; i < iovcnt; i++) {
+        bufLen += iov[i].iov_len;
+    }
+    RETURN_CODE rc = WritevHasEnoughSpace(trx, bufLen);
+    if (rc != HLC_OK) {
+        return rc;
+    }
+
+    UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrTx.remoteDataQ.addr;
     UbrMsgFormat *msg = &(trx->ubrTx.localMsgSpace);
     int curIov = 0;
     size_t curIovPos = 0;
@@ -658,31 +667,18 @@ ssize_t UbrTrxReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt)
     return UbrTrxReadvBlockMode(trx, iov, iovcnt);
 }
 
-ssize_t UbrTrxReadvBlockMode(UbrTrx *trx, const struct iovec *iov, int iovcnt)
+static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size_t remainBufLen)
 {
-    RETURN_CODE rc = HLC_OK;
-    if (UNLIKELY((rc = CheckTrxRecvParam(trx, iov, (uint32_t)iovcnt)) != HLC_OK)) {
-        return (rc == UBR_NOT_CONNECTED) ? 0 : rc;
-    }
-
     ssize_t totalRecvLen = 0;
-    size_t remainBufLen = 0;
     int iovIndex = 0;
     size_t iovPos = 0;
-    for (int i = 0; i< iovcnt; i++) {
-        remainBufLen += iov[i].iov_len;
-    }
+    UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localDataQ.addr;
     bool notEofEncountered = true;
-
-    UbrRx* ubrRx = &trx->ubrRx;
-    UbrMsgFormat *dataMsg = (UbrMsgFormat *)ubrRx->localDataQ.addr;
-    bool needUpdateEpollEofPos = ubrRx->readPos == ubrRx->epEofPos;
-
     while (notEofEncountered && remainBufLen > 0) {
         if (UNLIKELY(CheckTrxRecvPreCheck(trx) != HLC_OK)) {
             return HLC_ERR;
         }
-        UbrMsgFormat *currentChunk = &dataMsg[ubrRx->readPos];
+        UbrMsgFormat *currentChunk = &dataMsg[trx->ubrRx.readPos];
         uint8_t flag = currentChunk->header[UBR_MSG_FLAG_INDEX];
         if (flag == UBR_MSG_CHUNK_NONE) {
             continue;
@@ -715,10 +711,27 @@ ssize_t UbrTrxReadvBlockMode(UbrTrx *trx, const struct iovec *iov, int iovcnt)
             trx->ubrRx.readPos = (trx->ubrRx.readPos + 1) % trx->ubrRx.capacity;
         }
     }
+    return totalRecvLen;
+}
+
+ssize_t UbrTrxReadvBlockMode(UbrTrx *trx, const struct iovec *iov, int iovcnt)
+{
+    RETURN_CODE rc = HLC_OK;
+    if (UNLIKELY((rc = CheckTrxRecvParam(trx, iov, (uint32_t)iovcnt)) != HLC_OK)) {
+        return (rc == UBR_NOT_CONNECTED) ? 0 : rc;
+    }
+
+    size_t remainBufLen = 0;
+    for (int i = 0; i< iovcnt; i++) {
+        remainBufLen += iov[i].iov_len;
+    }
+
+    bool needUpdateEpollEofPos = trx->ubrRx.readPos == trx->ubrRx.epEofPos;
+    ssize_t totalRecvLen = StartReadv(trx, iov, iovcnt, remainBufLen);
 
     // 更新EOF位置
     if (needUpdateEpollEofPos) {
-        ubrRx->epEofPos = ubrRx->readPos;
+        trx->ubrRx.epEofPos = trx->ubrRx.readPos;
     }
     return totalRecvLen;
 }

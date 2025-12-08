@@ -805,5 +805,5 @@ ssize_t TcpReadv(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
         errno = EPIPE;
         return HLC_ERR;
     }
-    return rc; // 返回发送的字节数
+    return rc; // 返回接收的字节数
 }
