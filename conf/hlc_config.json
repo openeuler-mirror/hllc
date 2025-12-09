@@ -12,6 +12,10 @@
         "hlc_max_port": 51023,
         "ip": "127.0.0.1",
         "multicast_ip": "225.0.0.1",
+        "min_remote_udp_ip": "",
+        "max_remote_udp_ip": "",
+        "min_remote_multicast_ip": "",
+        "max_remote_multicast_ip": "",
         "muxer_spin_usec": 32,
         "muxer_max_usleep": 0
     },

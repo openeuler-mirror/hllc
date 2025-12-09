@@ -101,6 +101,10 @@ typedef struct TagHlcConfig {
     char ip[IP_MAX_SIZE];
     char multicastIp[IP_MAX_SIZE];
     char hostname[MAX_HOST_NAME_DESC_LENGTH];
+    char minRemoteUdpIp[IP_MAX_SIZE];
+    char maxRemoteUdpIp[IP_MAX_SIZE];
+    char minMulticastIp[IP_MAX_SIZE];
+    char maxMulticastIp[IP_MAX_SIZE];
 } HlcConfig;
 
 typedef enum TagHlcConfigType {

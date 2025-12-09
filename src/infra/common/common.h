@@ -30,6 +30,8 @@
 #include <atomic>
 using AtomicInt = std::atomic<int>;
 using AtomicBool = std::atomic<bool>;
+using AtomicUintFast64 = std::atomic<uint_fast64_t>;
+using AtomicUintFast8 = std::atomic<uint_fast8_t>;
 #define ATOMIC_INIT(var, value) var.store(value)
 #define ATOMIC_STORE(var, value) var.store(value)
 #define ATOMIC_LOAD(var) var.load()
@@ -40,6 +42,8 @@ using AtomicBool = std::atomic<bool>;
 #include <stdatomic.h>
 typedef atomic_int AtomicInt;
 typedef atomic_bool AtomicBool;
+typedef atomic_uint_fast64_t AtomicUintFast64;
+typedef atomic_uint_fast8_t AtomicUintFast8;
 #define ATOMIC_INIT(var, value) atomic_init(&(var), value)
 #define ATOMIC_STORE(var, value) atomic_store(&(var), value)
 #define ATOMIC_LOAD(var) atomic_load(&(var))
@@ -47,6 +51,7 @@ typedef atomic_bool AtomicBool;
 #define ATOMIC_SUB(var, value) atomic_fetch_sub(&(var), value)
 #define ATOMIC_COMPARE_EXCHANGE_STRONG(var, expected, desired) \
     atomic_compare_exchange_strong(&(var), &(expected), (desired))
+#define ATOMIC_FETCH_XOR()
 #endif
 
 #define MAX_NODE_NUM 8
