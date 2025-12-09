@@ -761,7 +761,7 @@ void DoSend(DataExParam *p)
         rc = send(p->fd, buffer, p->buflen, p->flag);
         // 打点2
         if (rc < 0) {
-            printf("Send to fd=%d fail, sendIdx=%d, ret=%d, errno=%d.\n", p->fd, i, rc, errno);
+            printf("Send to fd=%d fail, sendIdx=%d, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -799,7 +799,7 @@ void DoRecv(DataExParam *p)
         rc = recv(p->fd, buffer, p->buflen, p->flag);
         // 打点2
         if (rc < 0) {
-            printf("Recv to fd=%d fail, recvIdx=%d, ret=%d, errno=%d.\n", p->fd, i, rc, errno);
+            printf("Recv to fd=%d fail, recvIdx=%d, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
             isFail = 1;
             break;
         } else if (rc == 0) {
@@ -865,13 +865,13 @@ void DoRttc(DataExParam *p)
         startT = LatencyStart();
         rcs = send(p->fd, sntf, p->buflen, p->flag);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rttc fd=%d send fail, idx=%u, ret=%d, errno=%d.\n", p->fd, i, rcs, errno);
+            printf("Rttc fd=%d send fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
             isFail = 1;
             break;
         }
         rcc = recv(p->fd, rcvf, p->buflen, p->flag);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rttc fd=%d recv fail, idx=%u, ret=%d, errno=%d.\n", p->fd, i, rcc, errno);
+            printf("Rttc fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
             isFail = 1;
             break;
         }
@@ -910,13 +910,13 @@ void DoRtts(DataExParam *p)
     for (uint32_t i = 0; i < p->times; i++) {
         rcc = recv(p->fd, rcvf, p->buflen, p->flag);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rtts fd=%d recv fail, idx=%u, ret=%d, errno=%d.\n", p->fd, i, rcc, errno);
+            printf("Rtts fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
             isFail = 1;
             break;
         }
         rcs = send(p->fd, rcvf, (rcc <= p->buflen ? rcc : p->buflen), p->flag);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rtts fd=%d send fail, idx=%u, ret=%d, errno=%d\n", p->fd, i, rcs, errno);
+            printf("Rtts fd=%d send fail, idx=%u, ret=%zd, errno=%d\n", p->fd, i, rcs, errno);
             isFail = 1;
             break;
         }
@@ -960,7 +960,7 @@ void DoWritev(DataExParam *p)
         rc = writev(p->fd, vec, nvec);
         // 打点2
         if (rc < 0) {
-            printf("Writev to fd=%d fail, sendIdx=%d, ret=%d, errno=%d.\n", p->fd, i, rc, errno);
+            printf("Writev to fd=%d fail, sendIdx=%d, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -1004,7 +1004,7 @@ void DoReadv(DataExParam *p)
         rc = readv(p->fd, vec, nvec);
         // 打点2
         if (rc < 0) {
-            printf("Readv to fd=%d fail, recvIdx=%d, ret=%d, errno=%d.\n", p->fd, i, rc, errno);
+            printf("Readv to fd=%d fail, recvIdx=%d, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
             isFail = 1;
             break;
         } else if (rc == 0) {
@@ -1054,13 +1054,13 @@ void DoRttcV(DataExParam *p)
         startT = LatencyStart();
         rcs = writev(p->fd, writevec, nvec);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rttcv fd=%d send fail, idx=%u, ret=%d, errno=%d.\n", p->fd, i, rcs, errno);
+            printf("Rttcv fd=%d send fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
             isFail = 1;
             break;
         }
         rcc = readv(p->fd, readvec, nvec);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rttcv fd=%d recv fail, idx=%u, ret=%d, errno=%d.\n", p->fd, i, rcc, errno);
+            printf("Rttcv fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
             isFail = 1;
             break;
         }
@@ -1104,14 +1104,14 @@ void DoRttsV(DataExParam *p)
     for (uint32_t i = 0; i < p->times; i++) {
         rcc = readv(p->fd, readvec, nvec);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rttsv fd=%d recv fail, idx=%u, ret=%d, errno=%d.\n", p->fd, i, rcc, errno);
+            printf("Rttsv fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
             isFail = 1;
             break;
         }
         readvec[0].iov_len = rcc <= p->buflen ? rcc : p->buflen;
         rcs = writev(p->fd, readvec, nvec);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rttsv fd=%d send fail, idx=%u, ret=%d, errno=%d\n", p->fd, i, rcs, errno);
+            printf("Rttsv fd=%d send fail, idx=%u, ret=%zd, errno=%d\n", p->fd, i, rcs, errno);
             isFail = 1;
             break;
         }

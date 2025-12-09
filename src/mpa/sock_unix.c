@@ -17,6 +17,24 @@
 #include "declare_syscall.h.tmpl"
 
 static uint32_t g_isSysApiLoaded = 0;
+static const char* g_commonPaths[] = {
+    // Ubuntu/Debian x86_64
+    "/usr/lib/x86_64-linux-gnu/libc.so.6",
+    "/lib/x86_64-linux-gnu/libc.so.6",
+
+    // openEuler/CentOS/RHEL x86_64
+    "/usr/lib64/libc.so.6",
+    "/lib64/libc.so.6",
+
+    // Ubuntu/Debian arm64
+    "/usr/lib/aarch64-linux-gnu/libc.so.6",
+    "/lib/aarch64-linux-gnu/libc.so.6",
+
+    // 通用路径
+    "/usr/lib/libc.so.6",
+    "/lib/libc.so.6",
+    NULL
+};
 
 RETURN_CODE InitSyscall(void)
 {
@@ -26,8 +44,12 @@ RETURN_CODE InitSyscall(void)
 
     // dlopen加载函数
     void* dlhandle;
-    const char* lib = "/usr/lib64/libc.so.6";
-    dlhandle = dlopen(lib, RTLD_NOW | RTLD_GLOBAL);
+    for (int i = 0; g_commonPaths[i] != NULL; i++) {
+        dlhandle = dlopen(g_commonPaths[i], RTLD_NOW | RTLD_GLOBAL);
+        if (dlhandle != 0) {
+            break;
+        }
+    }
     if (dlhandle == 0) {
         return HLC_ERR;
     }

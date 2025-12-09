@@ -865,9 +865,9 @@ RETURN_CODE DataCheckWithFd(int fd, uint8_t *sntf, ssize_t sntlen, uint8_t *rcvf
     for (ssize_t i = 0; i < sntlen && i < rcvlen; i++) {
         if (sntf[i] != rcvf[i]) { /* 比较发送&接收数据是否一致 */
             printf("[fd=%d]Data check error.\n", fd);
-            printf("[fd=%d]Error data: send uint8_t=%u, recv uint8_t=%u, idx=%u.\n", fd, sntf[i], rcvf[i], i);
-            printf("[fd=%d]Send buffer len: %d\n", fd, sntlen);
-            printf("[fd=%d]Recv buffer len: %d\n", fd, rcvlen);
+            printf("[fd=%d]Error data: send uint8_t=%u, recv uint8_t=%u, idx=%zd.\n", fd, sntf[i], rcvf[i], i);
+            printf("[fd=%d]Send buffer len: %zd\n", fd, sntlen);
+            printf("[fd=%d]Recv buffer len: %zd\n", fd, rcvlen);
             return HLC_ERR;
         }
     }

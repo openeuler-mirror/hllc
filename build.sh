@@ -9,20 +9,23 @@ type=release
 pmu=disable
 sim=yes
 rpm=norpm
+deb=nodeb
 rack_type=old
 for arg in "$@"
 do
-    if [ "${arg^^}" == "PMU" ] ; then
+    if [ "${arg}" = "pmu" ] || [ "${arg}" = "PMU" ] ; then
         pmu="enable"
-    elif [ "${arg^^}" == "RPM" ] ; then
+    elif [ "${arg}" = "rpm" ] || [ "${arg}" = "RPM" ] ; then
         rpm="rpm"
-    elif [ "${arg^^}" == "NEWRACK" ] ; then
+    elif [ "${arg}" = "deb" ] || [ "${arg}" = "DEB" ] ; then
+        deb="deb"
+    elif [ "${arg}" = "newrack" ] || [ "${arg}" = "NEWRACK" ] ; then
         rack_type="new"
-    elif [ "${arg^^}" == "LS64" ] ; then
+    elif [ "${arg}" = "ls64" ] || [ "${arg}" = "LS64" ] ; then
         sim="no"
-    elif [ "${arg^^}" == "PHYSICAL" ] ; then
+    elif [ "${arg}" = "physical" ] || [ "${arg}" = "PHYSICAL" ] ; then
         sim="no"
-    elif [ "${arg^^}" == "UT" ] ; then
+    elif [ "${arg}" = "ut" ] || [ "${arg}" = "UT" ] ; then
         ut="yes"
     else
         type=${arg}
@@ -30,10 +33,10 @@ do
 done
 
 opt=""
-if [ ${pmu} == "enable" ] ; then
+if [ ${pmu} = "enable" ] ; then
     opt="${opt} -DPMU_ENABLE=1"
 fi
-if [ ${rack_type} == "new" ] ; then
+if [ ${rack_type} = "new" ] ; then
     opt="${opt} -DNEW_RACK_SHM=1"
 fi
 
@@ -54,14 +57,14 @@ mkdir -p ${cjson_dir}
 mkdir -p ${uthash_dir}
 
 make_gtest() {
-    if [[ ! -e "${gtest_dir}/usr" ]]; then
+    if [ ! -e "${gtest_dir}/usr" ]; then
         make gtest -j $(nproc)
         make install DESTDIR=${gtest_dir}
     fi
 }
 
 make_securec() {
-    if [[ ! -e "${securec_dir}/lib" ]]; then
+    if [ ! -e "${securec_dir}/lib" ]; then
         cd ${securec_dir}/src
         make
         cd -
@@ -70,7 +73,7 @@ make_securec() {
 
 make_env() {
     make_securec
-    if [ "$1" == "ut" ] ; then
+    if [ "$1" = "ut" ] ; then
         make_gtest
     fi
 }
@@ -87,7 +90,7 @@ do_pmu_build() {
 do_build_debug() {
     cd ${root_dir}/build
     packDirName="sim"
-    if [ "${sim}" == "no" ] ; then
+    if [ "${sim}" = "no" ] ; then
         localOpt="${opt} -DLS64=1"
         packDirName="physical"
     fi
@@ -97,15 +100,18 @@ do_build_debug() {
     make_env
     make -j $(nproc)
     cd ../package
-    if [ "${rpm}" == "rpm" ] ; then
+    if [ "${rpm}" = "rpm" ] ; then
         sh hlc_pack.sh debug ${packDirName}
+    fi
+    if [ "${deb}" = "deb" ] ; then
+        sh hlc_pack_deb.sh debug ${packDirName}
     fi
 }
 
 do_build_release() {
     cd ${root_dir}/build
     packDirName="sim"
-    if [ "${sim}" == "no" ] ; then
+    if [ "${sim}" = "no" ] ; then
         localOpt="${opt} -DLS64=1"
         packDirName="physical"
     fi
@@ -114,8 +120,11 @@ do_build_release() {
     make_env
     make -j $(nproc)
     cd ../package
-    if [ "${rpm}" == "rpm" ] ; then
+    if [ "${rpm}" = "rpm" ] ; then
         sh hlc_pack.sh ${packDirName}
+    fi
+    if [ "${deb}" = "deb" ] ; then
+        sh hlc_pack_deb.sh ${packDirName}
     fi
 }
 
@@ -123,7 +132,7 @@ do_build_nolat() {
     # build no-lat version rpm
     cd ${root_dir}/build
     packDirName="sim"
-    if [ "${sim}" == "no" ] ; then
+    if [ "${sim}" = "no" ] ; then
         localOpt="${opt} -DLS64=1"
         packDirName="physical"
     fi
@@ -132,8 +141,11 @@ do_build_nolat() {
     make_env
     make -j $(nproc)
     cd ../package
-    if [ "${rpm}" == "rpm" ] ; then
+    if [ "${rpm}" = "rpm" ] ; then
         sh hlc_pack.sh nolat ${packDirName}
+    fi
+    if [ "${deb}" = "deb" ] ; then
+        sh hlc_pack_deb.sh nolat ${packDirName}
     fi
     unset packDirName
 }
@@ -142,7 +154,7 @@ do_build_asan() {
     # build asan version rpm
     cd ${root_dir}/build
     packDirName="sim"
-    if [ "${sim}" == "no" ] ; then
+    if [ "${sim}" = "no" ] ; then
         localOpt="${opt} -DLS64=1"
         packDirName="physical"
     fi
@@ -151,8 +163,11 @@ do_build_asan() {
     make_env
     make -j $(nproc)
     cd ../package
-    if [ "${rpm}" == "rpm" ] ; then
+    if [ "${rpm}" = "rpm" ] ; then
         sh hlc_pack.sh asan ${packDirName}
+    fi
+    if [ "${deb}" = "deb" ] ; then
+        sh hlc_pack_deb.sh asan ${packDirName}
     fi
     unset packDirName
 }
@@ -160,14 +175,14 @@ do_build_asan() {
 do_build() {
     do_pmu_build
     cd build
-    if [ "${type}" == "all" ] || [ "${type}" == "ALL" ] ; then
+    if [ "${type}" = "all" ] || [ "${type}" = "ALL" ] ; then
         echo "Building Debug Physical Version"
         cd ${root_dir}
         rm -rf build
         mkdir -p build
         cd build
         sim="no"
-        do_build_debug ${rpm}
+        do_build_debug ${rpm} ${deb}
 
         echo "Building Debug Simulation Version"
         cd ${root_dir}
@@ -175,7 +190,7 @@ do_build() {
         mkdir -p build
         cd build
         sim="yes"
-        do_build_debug ${rpm}
+        do_build_debug ${rpm} ${deb}
 
         echo "Building No-latency Physical Version"
         cd ${root_dir}
@@ -183,7 +198,7 @@ do_build() {
         mkdir -p build
         cd build
         sim="no"
-        do_build_nolat ${rpm}
+        do_build_nolat ${rpm} ${deb}
 
         echo "Building No-latency Simulation Version"
         cd ${root_dir}
@@ -191,7 +206,7 @@ do_build() {
         mkdir -p build
         cd build
         sim="yes"
-        do_build_nolat ${rpm}
+        do_build_nolat ${rpm} ${deb}
 
         echo "Building Release Physical Version"
         cd ${root_dir}
@@ -199,7 +214,7 @@ do_build() {
         mkdir -p build
         cd build
         sim="no"
-        do_build_release ${rpm}
+        do_build_release ${rpm} ${deb}
 
         echo "Building Release Simulation Version"
         cd ${root_dir}
@@ -207,7 +222,7 @@ do_build() {
         mkdir -p build
         cd build
         sim="yes"
-        do_build_release ${rpm}
+        do_build_release ${rpm} ${deb}
 
         echo "Building Asan Physical Version"
         cd ${root_dir}
@@ -215,7 +230,7 @@ do_build() {
         mkdir -p build
         cd build
         sim="no"
-        do_build_asan ${rpm}
+        do_build_asan ${rpm} ${deb}
 
         echo "Building Asan Simulation Version"
         cd ${root_dir}
@@ -223,13 +238,13 @@ do_build() {
         mkdir -p build
         cd build
         sim="yes"
-        do_build_asan ${rpm}
+        do_build_asan ${rpm} ${deb}
 
-    elif [ "${type}" == "debug" ] || [ "${type}" == "DEBUG" ] ; then
+    elif [ "${type}" = "debug" ] || [ "${type}" = "DEBUG" ] ; then
         do_build_debug
-    elif [ "${type}" == "nolat" ] || [ "${type}" == "NOLAT" ] ; then
+    elif [ "${type}" = "nolat" ] || [ "${type}" = "NOLAT" ] ; then
         do_build_nolat
-    elif [ "${type}" == "asan" ] || [ "${type}" == "ASAN" ] ; then
+    elif [ "${type}" = "asan" ] || [ "${type}" = "ASAN" ] ; then
         do_build_asan
     else
         do_build_release
@@ -239,7 +254,7 @@ do_build() {
 do_ut() {
     do_pmu_build
     cd build
-    if [ "${type}" == "asan" ] || [ "${type}" == "ASAN" ] ; then
+    if [ "${type}" = "asan" ] || [ "${type}" = "ASAN" ] ; then
         export ASAN_OPTIONS="halt_on_error=0:detect_leaks=1:log_path=./asan_error_log:detect_odr_violation=0"
         cmake .. ${opt} -DCMAKE_BUILD_TYPE=Debug -DUT=1 -DUSE_ASAN=True
     else
@@ -261,7 +276,7 @@ do_ut() {
     mv test_detail.xml result/
 }
 
-if [ "$ut" == "yes" ] ; then
+if [ "$ut" = "yes" ] ; then
     do_ut
 else
     do_build

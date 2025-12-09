@@ -63,7 +63,7 @@ RETURN_CODE HlcLogLevelInit(void)
     return HLC_OK;
 }
 
-int HlcLogInit(void)
+RETURN_CODE HlcLogInit(void)
 {
     if (g_logInitialized) {
         return HLC_OK;

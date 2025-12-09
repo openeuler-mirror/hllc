@@ -244,7 +244,10 @@ void *TimerEpoll(void *args)
             struct epoll_event *event = &readyEvents[i];
             int32_t timerFd = event->data.fd;
             uint64_t exp = 0;
-            read(timerFd, &exp, sizeof(exp));
+            if (read(timerFd, &exp, sizeof(exp)) < 0) {
+                HLC_LOG_ERROR("Failed to read timerfd=%d. errno=%d", timerFd, errno);
+                continue;
+            }
             if (TimerFdCtxValidate((uint32_t)timerFd) != HLC_OK) {
                 HLC_LOG_ERROR("Timer ctx is not valid=%d", timerFd);
                 continue;
