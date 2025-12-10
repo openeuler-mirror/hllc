@@ -54,7 +54,9 @@ typedef struct {
 } UdpTrxComponent;
 
 typedef struct {
-    UdpTrxComponent **compnents;
+    UdpTrxComponent **components;
+    size_t portRangeSize;
+    size_t ipAddrRangeSize;
     AtomicUintFast64 version; // 最新的版本号
     uint64_t lastVersion; // 上次同步的版本号
     AtomicUintFast8 *portAccessBitMap; // 依据port范围确定，range/8
@@ -62,6 +64,8 @@ typedef struct {
 
 typedef struct {
     Socket sock;
+    UbrListener *normalListener; // 针对组播recvfrom接口，创建并启动后台任务进行accept
+    UbrListener *multicastListener; // 针对组播recvfrom接口，创建并启动后台任务进行accept
     UdpTrxRdlist rdlist; // udprecv使用的稠密表, 是否设置上限？
     UdpTrxTable trxTable;
 } UdpSocket;

@@ -105,6 +105,8 @@ typedef struct TagHlcConfig {
     char maxRemoteUdpIp[IP_MAX_SIZE];
     char minMulticastIp[IP_MAX_SIZE];
     char maxMulticastIp[IP_MAX_SIZE];
+    size_t udpRemoteIpRangeSize;
+    size_t udpMulticastIpRangeSize;
 } HlcConfig;
 
 typedef enum TagHlcConfigType {

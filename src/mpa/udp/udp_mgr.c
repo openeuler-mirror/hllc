@@ -127,7 +127,7 @@ ssize_t UdpSocketSendTo(UdpSocket *udpSock, const uint8_t *buf, const size_t siz
     /* 发送时只需根据ip(name)寻找trx，如无以往链接，则尝试建链 */
     /* 优先采用参数作为地址，其次尝试使用connect后的地址 */
     const struct sockaddr *queryKey = (destAddr == NULL ? &udpSock->sock.remoteAddr : destAddr);
-    if (IsMultcastAddr(queryKey)) {
+    if (IsMulticastAddr(queryKey)) {
         return MutilcastSendto(udpSock, buf, size, flags, queryKey, addrLen);
     }
 
