@@ -96,7 +96,7 @@ static int InitUdp(void)
 {
     g_sockfd = socket(AF_INET, SOCK_DGRAM, 0);
     if (g_sockfd < 0) {
-        printf("Create socket failed, errno=%d.\n");
+        printf("Create socket failed, errno=%d.\n", errno);
         return HLC_ERR;
     }
     printf("Socket created successfully fd:%d.\n", g_sockfd);
@@ -546,7 +546,7 @@ void UdpDoSendTo(UdpDataExParam *p)
             if (errno == EAGAIN) {
                 continue;
             }
-            printf("Send by fd=%d fail, sendIdx=%d, ret=%d, errno=%d.\n", g_sockfd, i, rc, errno);
+            printf("Send by fd=%d fail, sendIdx=%d, ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -603,7 +603,7 @@ void UdpDoRecv(UdpDataExParam *p)
         ssize_t rc = recv(g_sockfd, buffer, p->buflen, 0);
         // 打点2
         if (UNLIKELY(rc < 0)) {
-            printf("Recv to fd=%d fail, recvIdx=%d, ret=%d, errno=%d.\n", g_sockfd, i, rc, errno);
+            printf("Recv to fd=%d fail, recvIdx=%d, ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -646,7 +646,7 @@ void UdpDoRecvFrom(UdpDataExParam *p)
         ssize_t rc = recvfrom(g_sockfd, buffer, p->buflen, 0, (struct sockaddr *)&clientAddr, &len);
         // 打点2
         if (UNLIKELY(rc < 0)) {
-            printf("Recv to fd=%d fail, recvIdx=%d, ret=%d, errno=%d.\n", g_sockfd, i, rc, errno);
+            printf("Recv to fd=%d fail, recvIdx=%d, ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
             isFail = 1;
             break;
         } else if (rc > 0) {
@@ -710,14 +710,14 @@ static void UdpDoNormalRttc(const UdpDataExParam *p)
         sendByte = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
             (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
         if (UNLIKELY(sendByte < 0)) {
-            printf("Rttc fd=%d send fail, idx=%u, ret=%d, errno=%d.\n", g_sockfd, i, sendByte, errno);
+            printf("Rttc fd=%d send fail, idx=%u, ret=%zd, errno=%d.\n", g_sockfd, i, sendByte, errno);
             isFail = 1;
             break;
         }
 
         receiveByte = recvfrom(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT, NULL, NULL);
         if (UNLIKELY(receiveByte < 0)) {
-            printf("Rtts fd=%d recv fail, idx=%u, ret=%d, errno=%d.\n", g_sockfd, i, receiveByte, errno);
+            printf("Rtts fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", g_sockfd, i, receiveByte, errno);
             isFail = 1;
             break;
         }
@@ -761,7 +761,7 @@ static void UdpDoNormalRtts(const UdpDataExParam *p)
     for (uint32_t i = 0; i < p->times; i++) {
         rcc = recvfrom(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT, (struct sockaddr *)&clientAddr, &len);
         if (UNLIKELY(rcc < 0)) {
-            printf("Rtts fd=%d recv fail, idx=%u, ret=%d, errno=%d.\n", g_sockfd, i, rcc, errno);
+            printf("Rtts fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", g_sockfd, i, rcc, errno);
             isFail = 1;
             break;
         }
@@ -769,7 +769,7 @@ static void UdpDoNormalRtts(const UdpDataExParam *p)
         ssize_t rcs = sendto(g_sockfd, rcvf, (rcc <= p->buflen ? rcc : p->buflen), MSG_DONTWAIT,
             (const struct sockaddr *)&clientAddr, sizeof(struct sockaddr_in));
         if (UNLIKELY(rcs < 0)) {
-            printf("Rtts fd=%d send fail, idx=%u, ret=%d, errno=%d\n", g_sockfd, i, rcs, errno);
+            printf("Rtts fd=%d send fail, idx=%u, ret=%zd, errno=%d\n", g_sockfd, i, rcs, errno);
             isFail = 1;
             break;
         }
@@ -823,7 +823,7 @@ static void UdpDoMultRttc(UdpDataExParam *p)
         sendSize = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
             (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
         if (UNLIKELY(sendSize < 0)) {
-            printf("Rttc fd=%d send fail, idx=%u, ret=%d, errno=%d.\n", g_sockfd, i, sendSize, errno);
+            printf("Rttc fd=%d send fail, idx=%u, ret=%zd, errno=%d.\n", g_sockfd, i, sendSize, errno);
             goto exit;
         }
         do {
@@ -831,7 +831,7 @@ static void UdpDoMultRttc(UdpDataExParam *p)
             if (LIKELY(recvSize > 0)) {
                 recvCount++;
             } else if (UNLIKELY(recvSize < 0)) {
-                printf("Rtts fd=%d recv fail, idx=%u, ret=%d, errno=%d.\n", g_sockfd, i, recvSize, errno);
+                printf("Rtts fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", g_sockfd, i, recvSize, errno);
                 goto exit;
             }
         } while (recvCount < memberNum);
