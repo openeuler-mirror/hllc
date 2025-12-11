@@ -32,7 +32,7 @@ int IsMulticastAddr(const struct sockaddr *addr);
 bool IsMulticastAddrStr(const char *addrStr);
 int Ipv4AddrComparator(const struct sockaddr_in *ipv4Addr1, struct sockaddr_in *ipv4Addr2);
 RETURN_CODE Ipv4AddrStrComparator(const char *addr1, const char *addr2, int *res);
-size_t Ipv4AddrStrRangeSize(const char *addr1, const char *addr2);
+ssize_t Ipv4AddrStrRangeSize(const char *addr1, const char *addr2);
 #ifdef __cplusplus
 }
 #endif

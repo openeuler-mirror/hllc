@@ -41,7 +41,18 @@ static int RecvFromConnectAddr(UdpSocket * const udpSocket, uint8_t *buf, size_t
     struct sockaddr *srcAddr, socklen_t *addrLen);
 static RETURN_CODE CreateListener(UdpSocket *sock);
 static RETURN_CODE StartAcceptTimer(UdpSocket * const sock);
-static RETURN_CODE AutoBind(UdpSocket *sock);
+static RETURN_CODE UdpAutoBind(UdpSocket *sock);
+
+static RETURN_CODE InitUdpSocketRdList(UdpTrxRdlist *rdlist);
+static void DestoryUdpSocketRdlist(UdpTrxRdlist *rdlist);
+static RETURN_CODE InitUdpSocketTrxTable(UdpTrxTable *trxTable);
+static void CloseUdpTrxTableList(UbrTrx **trxList, size_t size);
+static void DestroyUdpTrxComponentsInner(UdpTrxComponent **components, size_t portRangeSize, size_t ipAddrRangeSize);
+static void DestoryUdpSocketTrxTable(UdpTrxTable *trxTable);
+static RETURN_CODE InitUdpSocket(UdpSocket *sock, int fd, int domain, int sflag);
+static void DestoryUdpSocket(UdpSocket *sock);
+static size_t GetMulticastStatusTableShmSize(void);
+
 #ifdef __cplusplus
 }
 #endif

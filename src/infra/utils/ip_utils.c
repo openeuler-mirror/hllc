@@ -190,8 +190,8 @@ RETURN_CODE Ipv4AddrStrComparator(const char *addr1, const char *addr2, int *res
 {
     struct sockaddr_in ipv4Addr1 = {0};
     struct sockaddr_in ipv4Addr2 = {0};
-    if (inet_pton(AF_INET, addr1, (struct sockaddr*)&ipv4Addr1) !=  1 ||
-        inet_pton(AF_INET, addr2, (struct sockaddr*)&ipv4Addr2) !=  1) {
+    if (inet_pton(AF_INET, addr1, &ipv4Addr1.sin_addr) !=  1 ||
+        inet_pton(AF_INET, addr2, &ipv4Addr2.sin_addr) !=  1) {
         HLC_LOG_ERROR("Ipv4 address %s or %s is invalid.");
         return HLC_ERR;
     }
@@ -200,18 +200,18 @@ RETURN_CODE Ipv4AddrStrComparator(const char *addr1, const char *addr2, int *res
     return HLC_OK;
 }
 
-size_t Ipv4AddrStrRangeSize(const char *addr1, const char *addr2)
+ssize_t Ipv4AddrStrRangeSize(const char *addr1, const char *addr2)
 {
-    struct sockaddr_in ipv4Addr1 = {0};
-    struct sockaddr_in ipv4Addr2 = {0};
-    if (inet_pton(AF_INET, addr1, (struct sockaddr*)&ipv4Addr1) !=  1 ||
-        inet_pton(AF_INET, addr2, (struct sockaddr*)&ipv4Addr2) !=  1) {
+    struct in_addr ipv4Addr1 = {0};
+    struct in_addr ipv4Addr2 = {0};
+    if (inet_pton(AF_INET, addr1, &ipv4Addr1.s_addr) !=  1 ||
+        inet_pton(AF_INET, addr2, &ipv4Addr2.s_addr) !=  1) {
         HLC_LOG_ERROR("Ipv4 address %s or %s is invalid.");
         return -1; // 小于0表示失败
     }
 
-    uint32_t hostIpv4Addr1 = ntohl(ipv4Addr1.sin_addr.s_addr);
-    uint32_t hostIpv4Addr2 = ntohl(ipv4Addr2.sin_addr.s_addr);
+    uint32_t hostIpv4Addr1 = ntohl(ipv4Addr1.s_addr);
+    uint32_t hostIpv4Addr2 = ntohl(ipv4Addr2.s_addr);
     if (hostIpv4Addr2 >= hostIpv4Addr1) {
         return (size_t)(hostIpv4Addr2 - hostIpv4Addr1 + 1);
     }

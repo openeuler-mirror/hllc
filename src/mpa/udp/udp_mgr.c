@@ -29,6 +29,229 @@
 
 MulticastStatusTable *g_statusTable = NULL;
 
+static RETURN_CODE InitUdpSocketRdList(UdpTrxRdlist *rdlist)
+{
+    if (rdlist == NULL) {
+        HLC_LOG_ERROR("Input socket ptr is NULL.");
+        return HLC_ERR;
+    }
+    rdlist->components = (UdpRdListComponent*)calloc(UDP_TRX_READLIST_CAP, sizeof(UdpRdListComponent));
+    if (rdlist->components == NULL) {
+        HLC_LOG_ERROR("Allocate udp socket readlist failed.");
+        return HLC_ERR;
+    }
+
+    // init rdlist
+    rdlist->size = 0;
+    rdlist->statIdx = 0;
+    return HLC_OK;
+}
+
+static void DestoryUdpSocketRdlist(UdpTrxRdlist *rdlist)
+{
+    if (rdlist == NULL) {
+        return; // 不需要清理
+    }
+
+    rdlist->statIdx = 0;
+    rdlist->size = 0;
+    if (rdlist->components == NULL) {
+        return;
+    }
+
+    UdpRdListComponent *components = rdlist->components;
+    rdlist->components = NULL;
+    FREE_PTR(components); // 直接清理，不需要关心trx*的释放
+}
+
+static RETURN_CODE InitUdpSocketTrxTable(UdpTrxTable *trxTable)
+{
+    if (trxTable == NULL) {
+        HLC_LOG_ERROR("Input udp trx table ptr is NULL.");
+        return HLC_ERR;
+    }
+
+    // 获取port大小
+    size_t portRangeSize = (size_t)(g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort);
+    size_t ipAddrRangeSize = (size_t)(g_hlcConfig->udpRemoteIpRangeSize + g_hlcConfig->udpMulticastIpRangeSize);
+    // 申请空间UdpTrxCompoent*[portRangeSize]
+    trxTable->components = (UdpTrxComponent**)calloc(portRangeSize, sizeof(UdpTrxComponent*));
+    if (trxTable->components == NULL) {
+        HLC_LOG_ERROR("Allocate udp socket trx table's components failed.");
+        return HLC_ERR;
+    }
+    // 申请空间UdpTrxComponent[ipAddrRangeSize]s
+    for (size_t i = 0; i < portRangeSize; i++) {
+        trxTable->components[i] = (UdpTrxComponent*)calloc(ipAddrRangeSize, sizeof(UdpTrxComponent));
+        if (trxTable->components[i] == NULL) {
+            HLC_LOG_ERROR("Allocate UdpTrxComponents failed.");
+            return HLC_ERR; // 资源由统一接口释放
+        }
+    }
+    // 申请portAccessBitMap, 空间大小为round(portRangeSize / 8)
+    size_t portBitmapSize = (portRangeSize + sizeof(uint8_t) - 1) / sizeof(uint8_t);
+    trxTable->portAccessBitMap = (AtomicUintFast8*)calloc(portBitmapSize, sizeof(AtomicUintFast8));
+    if (trxTable->portAccessBitMap == NULL) {
+        HLC_LOG_ERROR("Allocate udp socket trx table's port access bitmap failed.");
+        return HLC_ERR;
+    }
+
+    // 初始化字段
+    trxTable->portRangeSize = portRangeSize;
+    trxTable->ipAddrRangeSize = ipAddrRangeSize;
+    trxTable->lastVersion = 0;
+    ATOMIC_INIT(trxTable->version, 0);
+
+    for (int i = 0; i < portBitmapSize; i++) {
+        ATOMIC_INIT(trxTable->portAccessBitMap[i], 0);
+    }
+
+    return HLC_OK;
+}
+
+static void CloseUdpTrxTableList(UbrTrx **trxList, size_t size)
+{
+    if (trxList == NULL) {
+        return;
+    }
+
+    for (size_t i = 0; i < size; i++) {
+        if (trxList[i] == NULL) {
+            continue;
+        }
+
+        UbrTrxClose(trxList[i]);
+        trxList[i] = NULL;
+    }
+}
+
+static void DestroyUdpTrxComponentsInner(UdpTrxComponent **components, size_t portRangeSize, size_t ipAddrRangeSize)
+{
+    if (components == NULL) {
+        return;
+    }
+
+    for (size_t i = 0; i < portRangeSize; i++) {
+        if (components[i] == NULL) {
+            continue; // 未申请的则跳过
+        }
+        for (size_t j = 0; j < ipAddrRangeSize; i++) {
+            // clear single component
+            UdpTrxComponent *component = &components[i][j];
+            size_t size = component->type == UDP_TRX_TYPE_MULTICAST ? 8 : 1;
+            UbrTrx **trxList = component->trxlist;
+            component->trxlist = NULL;
+
+            // clear single component's trxList
+            CloseUdpTrxTableList(component->trxlist, size);
+            FREE_PTR(trxList);
+        }
+        FREE_PTR(components[i]); // free and setnull for components[i]
+    } // components 在外部释放
+}
+
+static void DestoryUdpSocketTrxTable(UdpTrxTable *trxTable)
+{
+    if (trxTable == NULL) {
+        return;
+    }
+    // save data pointer
+    size_t portRangeSize = trxTable->portRangeSize;
+    size_t ipAddrRangeSize = trxTable->ipAddrRangeSize;
+    UdpTrxComponent **components = trxTable->components;
+    AtomicUintFast8 *portAccessBitmap = trxTable->portAccessBitMap;
+    // clear outter access point
+    trxTable->portRangeSize = 0;
+    trxTable->ipAddrRangeSize = 0;
+    trxTable->components = NULL;
+    trxTable->portAccessBitMap = NULL;
+
+    // 释放portAccessBitmap
+    FREE_PTR(portAccessBitmap);
+    // 释放UdpTrxComponents
+    DestroyUdpTrxComponentsInner(components, portRangeSize, ipAddrRangeSize);
+    FREE_PTR(components);
+}
+
+static RETURN_CODE UdpAutoBind(UdpSocket *sock)
+{
+    uint16_t port = 0;
+    RETURN_CODE retCode = GetAvailablePort(&port, SOCKET_TYPE_UDP);
+    if (retCode != HLC_OK) {
+        HLC_LOG_ERROR("Failed to get a port num. ret=%d.", retCode);
+        return retCode;
+    }
+
+    struct sockaddr_in *addrIn = (struct sockaddr_in*)&sock->sock.localAddr;
+
+    // 设置ip
+    if (inet_pton(AF_INET, g_hlcConfig->ip, &addrIn->sin_addr) != 1) {
+        HLC_LOG_ERROR("Failed to set ip to udp socket localaddr.");
+        return HLC_ERR;
+    }
+    addrIn->sin_port = htons(port);
+    addrIn->sin_family = AF_INET;
+    return HLC_OK;
+}
+
+// 初始化UdpSocket内部数据结构
+static RETURN_CODE InitUdpSocket(UdpSocket *sock, int fd, int domain, int sflag)
+{
+    if (sock == NULL) {
+        HLC_LOG_ERROR("Udp socket ptr is NULL.");
+        return HLC_ERR;
+    }
+
+    /* 通用socket字段赋值 */
+    sock->sock.status = SOCKET_STATUS_CREATED;
+    sock->sock.sflag = (uint32_t)sflag;
+    sock->sock.type = SOCKET_TYPE_UDP;
+    sock->sock.fd = fd;
+    sock->sock.domain = domain;
+
+    RETURN_CODE ret;
+    /* UDP Socket字段赋值 */
+    if ((ret = InitUdpSocketRdList(&sock->rdlist)) != HLC_OK) {
+        HLC_LOG_ERROR("Failed to Init udp socket rdlist.");
+        return HLC_ERR;
+    }
+
+    if ((ret = InitUdpSocketTrxTable(&sock->trxTable)) != HLC_OK) {
+        HLC_LOG_ERROR("Failed to Init udp socket trxTable.");
+        return HLC_ERR;
+    }
+
+    if ((ret = CreateMulticastStatusTable()) != HLC_OK) {
+        HLC_LOG_ERROR("Failed to create multicast status table. ret=%d", ret);
+        return ret;
+    }
+
+    // 提前bind一个端口，避免send/recv等流程进行判断
+    ret = UdpAutoBind(sock);
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Failed to auto bind ip+port. ret=%d.", ret);
+        FREE_PTR(sock);
+        return ret;
+    }
+
+    return HLC_OK;
+}
+
+// 释放UdpSocket内部数据结构
+static void DestoryUdpSocket(UdpSocket *sock)
+{
+    if (sock == NULL) {
+        return;
+    }
+
+    // 释放rdlist, rdlist为成员不需要释放
+    DestoryUdpSocketRdlist(&sock->rdlist);
+    // 释放TrxTable, trxTable为成员不需要释放
+    DestoryUdpSocketTrxTable(&sock->trxTable);
+    // 尝试销毁组播表
+    DestroyMulticastStatusTable();
+}
+
 RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag)
 {
     if (out == NULL) {
@@ -42,40 +265,17 @@ RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag)
         return HLC_ERR;
     }
 
-    /* 通用socket字段赋值 */
-    sock->sock.status = SOCKET_STATUS_CREATED;
-    sock->sock.sflag = (uint32_t)sflag;
-    sock->sock.type = SOCKET_TYPE_UDP;
-    sock->sock.fd = fd;
-    sock->sock.domain = domain;
-
-    /* UDP Socket字段赋值 */
-    int retCode = pthread_rwlock_init(&sock->trxListRWLock, NULL);
-    if (retCode != 0) {
-        HLC_LOG_ERROR("Failed to init trx list rw lock. ret=%d.", retCode);
-        FREE_PTR(sock); // 释放申请的sock资源
+    if (InitUdpSocket(sock, fd, domain, sflag) != HLC_OK) {
+        HLC_LOG_ERROR("Init udp socket failed.");
+        // Destroy
+        DestoryUdpSocket(sock);
+        FREE_PTR(sock); // 清理udp socket;
+        *out = NULL;
         return HLC_ERR;
     }
-    
+
     /* 设置返回值 */
     *out = &(sock->sock);
-
-    RETURN_CODE ret = InitMulticastTrxTable(sock);
-    if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Failed to init multicast table.");
-        FREE_PTR(sock); // 释放申请的sock资源
-        *out = NULL; // 出参置空
-        return ret;
-    }
-
-    if ((ret = CreateMulticastStatusTable()) != HLC_OK) {
-        HLC_LOG_ERROR("Failed to create multicast status table. ret=%d", ret);
-        DestroyMulticastTrxTable(sock); // 回滚InitMulticastTrxTable分配的资源
-        FREE_PTR(sock); // 释放申请的sock资源
-        *out = NULL; // 出参置空
-        return ret;
-    }
-
     return HLC_OK;
 }
 
@@ -254,46 +454,22 @@ RETURN_CODE UdpClose(UdpSocket *const udpSocket)
     }
 
     udpSocket->sock.status = SOCKET_STATUS_CLOSING;
-
-    DeleteTimerSafe(udpSocket->listenerTimerFd);
-
-    DestroyMulticastTrxTable(udpSocket);
-    DestroyMulticastStatusTable();
+    RETURN_CODE res = HLC_OK;
+    // 删除timer
+    // 待添加删除timer
+    // 删除UdpSocket内部资源: rdlist, trxTable, MulticastTable
+    DestoryUdpSocket(udpSocket);
 
     RETURN_CODE ret = CloseUdpSocketListener(udpSocket);
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("Failed to cleanup udp socket listeners.");
-        return ret;
+        res = HLC_ERR;
     }
 
-    if (udpSocket->tail != NULL) {
-        udpSocket->tail->next = NULL; /* 断环 */
-    }
-    UbrTrxLinkNode *cur = udpSocket->trxList;
-    while (cur != NULL) {
-        ret = UbrTrxClose(cur->ubr);
-        if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Failed to close the trx");
-        }
-        UbrTrxLinkNode *toBeFreed = cur;
-        cur = cur->next;
-        FREE_PTR(toBeFreed);
-    }
-    udpSocket->trxList = NULL;
-    udpSocket->tail = NULL;
-    udpSocket->firstQueryNode = NULL;
-    udpSocket->listSize = 0;
-    udpSocket->connectedAddrSet = 0;
-
-    int retCode = pthread_rwlock_destroy(&udpSocket->trxListRWLock);
-    if (retCode != 0) {
-        HLC_LOG_ERROR("Failed to destroy trx list rw lock ret=%d.", retCode);
-        return HLC_ERR;
-    }
     udpSocket->sock.status = SOCKET_STATUS_CLOSED;
     LatencyEnd((uint32_t)udpSocket->sock.fd, UDP_CLOSE_LATENCY, startT);
     PrintfCloseDelay((uint32_t)udpSocket->sock.fd, UDP_CLOSE_LATENCY);
-    return HLC_OK;
+    return res;
 }
 
 STATIC INLINE RETURN_CODE FindTrx(const UdpSocket *udpSock, const struct sockaddr *addr, UbrTrx **trxPtr)
@@ -839,6 +1015,14 @@ RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent)
     return MPA_MUXER_NOT_READY;
 }
 
+static size_t GetMulticastStatusTableShmSize(void)
+{
+    size_t requiredMemory = (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort) * MAX_NODE_NUM *
+        g_hlcConfig->udpMulticastIpRangeSize * (sizeof(MulticastStatus));
+    size_t requiredBlock = (requiredMemory + SHM_ALLOC_UNIT_SIZE - 1) / SHM_ALLOC_UNIT_SIZE;
+    return requiredBlock * SHM_ALLOC_UNIT_SIZE;
+}
+
 RETURN_CODE CreateMulticastStatusTable(void)
 {
     sem_t *sem = sem_open(UDP_SOCKET_CREATE_SEM, O_CREAT, UDP_SOCKET_CREATE_SEM_PER, 1);
@@ -858,15 +1042,8 @@ RETURN_CODE CreateMulticastStatusTable(void)
         return HLC_ERR;
     }
 
-    uint64_t requiredMemory = (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort) * MAX_NODE_NUM *
-        ((uint32_t)sizeof(uint32_t));
-    if (requiredMemory > MULTICAST_STATUS_TABLE_MAX_SIZE_BYTE) {
-        HLC_LOG_ERROR("Required memory size is greater than max size");
-        FREE_PTR(g_statusTable);
-        return HLC_ERR;
-    }
-
-    SHM shm = {NULL, MULTICAST_STATUS_TABLE_MAX_SIZE_BYTE, 0, "", 0};
+    // 按照实际申请
+    SHM shm = {NULL, GetMulticastStatusTableShmSize(), 0, "", 0};
     int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%u",
         SHM_NAME_PREFIX, g_hlcConfig->multicastIp, g_hlcConfig->nodeLocation);
     if (ret < 0) {
@@ -891,7 +1068,7 @@ RETURN_CODE CreateMulticastStatusTable(void)
         return HLC_ERR;
     }
 
-    g_statusTable->statusTableAddr = shm.addr;
+    g_statusTable->statusTableAddr = (MulticastStatusTable*)shm.addr;
     g_statusTable->len = shm.len;
 
     return HLC_OK;
@@ -904,7 +1081,10 @@ void DestroyMulticastStatusTable(void)
         return;
     }
 
+
     SHM shm = {g_statusTable->statusTableAddr, g_statusTable->len, 0, "", 0};
+    FREE_PTR(g_statusTable);
+
     int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%u",
         SHM_NAME_PREFIX, g_hlcConfig->multicastIp, g_hlcConfig->nodeLocation);
     if (ret < 0) {
@@ -916,8 +1096,6 @@ void DestroyMulticastStatusTable(void)
     if (retCode != HLC_OK) {
         HLC_LOG_ERROR("Failed to free local shm. ret=%d", retCode);
     }
-
-    FREE_PTR(g_statusTable);
 }
 
 static RETURN_CODE MulticastNotifyNode(uint32_t nodeNum, uint32_t port)
@@ -968,19 +1146,4 @@ STATIC INLINE RETURN_CODE CheckConnectedStatus(uint32_t nodeIndex, uint32_t real
     uint32_t offset = (realPort - g_hlcConfig->hlcMinPort) *
         MAX_NODE_NUM * MULTICAST_TABLE_SLOT_SIZE_IN_BYTE + nodeIndex;
     return *(mem + offset) == CONNECTED ? HLC_OK : MPA_UDP_STATUS_NOT_CONNECTED;
-}
-
-static RETURN_CODE AutoBind(UdpSocket *sock)
-{
-    if (sock->sock.status >= SOCKET_STATUS_BIND) {
-        return HLC_OK;
-    }
-    struct sockaddr_in addrIn = *(struct sockaddr_in *)&sock->sock.localAddr;
-    addrIn.sin_port = htons(0);
-    int ret = BindAddrToSocket(&sock->sock, *(struct sockaddr *)&addrIn);
-    if (ret != HLC_OK) {
-        return HLC_ERR;
-    }
-    sock->sock.status = SOCKET_STATUS_BIND;
-    return HLC_OK;
 }

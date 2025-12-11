@@ -37,7 +37,12 @@ typedef struct {
 #define UDP_TRX_READLIST_CAP 1024 // 依据连接数，超过暂时drop
 
 typedef struct {
-    UbrTrx* trxs;
+    struct sockaddr remoteAddr;
+    UbrTrx *trx;
+} UdpRdListComponent;
+
+typedef struct {
+    UdpRdListComponent *components;
     size_t statIdx;
     size_t size;
 } UdpTrxRdlist;
@@ -50,7 +55,7 @@ typedef enum {
 typedef struct {
     UDP_TRX_TYPE type;
     bool isMulticastJoined;
-    UbrTrx *trxlist; // type为UDP_TRX_TYPE_NORMAL, size为1否则为8
+    UbrTrx **trxlist; // type为UDP_TRX_TYPE_NORMAL, size为1否则为8
 } UdpTrxComponent;
 
 typedef struct {
@@ -64,7 +69,7 @@ typedef struct {
 
 typedef struct {
     Socket sock;
-    UbrListener *normalListener; // 针对组播recvfrom接口，创建并启动后台任务进行accept
+    UbrListener *listener; // 针对组播recvfrom接口，创建并启动后台任务进行accept
     UbrListener *multicastListener; // 针对组播recvfrom接口，创建并启动后台任务进行accept
     UdpTrxRdlist rdlist; // udprecv使用的稠密表, 是否设置上限？
     UdpTrxTable trxTable;
