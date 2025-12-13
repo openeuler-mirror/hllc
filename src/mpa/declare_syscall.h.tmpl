@@ -14,14 +14,14 @@ HLC_MK_DECL(int, socket, (int domain, int type, int protocol));
 HLC_MK_DECL(int, bind, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len));
 HLC_MK_DECL(int, connect,(int fd, __CONST_SOCKADDR_ARG addr, socklen_t len));
 HLC_MK_DECL(int, listen, (int fd, int n));
-HLC_MK_DECL(int, accept, (int fd, __SOCKADDR_ARG addr, socklen_t *__restrict addr_len));
+HLC_MK_DECL(int, accept, (int fd, __SOCKADDR_ARG addr, socklen_t *__restrict addrLen));
 HLC_MK_DECL(ssize_t, send, (int fd, const void *buf, size_t n, int flags));
 HLC_MK_DECL(ssize_t, recv, (int fd, void *buf, size_t n, int flags));
 HLC_MK_DECL(int, close, (int fd));
 HLC_MK_DECL(ssize_t, sendto,
-    (int fd, const void *buf, size_t n, int flags, __CONST_SOCKADDR_ARG addr, socklen_t addr_len));
+    (int fd, const void *buf, size_t n, int flags, __CONST_SOCKADDR_ARG addr, socklen_t addrLen));
 HLC_MK_DECL(ssize_t, recvfrom,
-    (int fd, void *buf, size_t n, int flags, __SOCKADDR_ARG addr, socklen_t *addr_len));
+    (int fd, void *buf, size_t n, int flags, __SOCKADDR_ARG addr, socklen_t *addrLen));
 HLC_MK_DECL(int, epoll_create, (int size));
 HLC_MK_DECL(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *event));
 HLC_MK_DECL(int, epoll_wait, (int epfd, struct epoll_event *events, int maxevents, int timeout));

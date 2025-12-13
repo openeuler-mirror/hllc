@@ -330,8 +330,8 @@ STATIC RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
         sock->tail = sock->trxList;
     } else {
         sock->tail->next = (UbrTrxLinkNode *)malloc(sizeof(UbrTrxLinkNode));
-        if (UNLIKELY(sock->trxList == NULL)) {
-            HLC_LOG_ERROR("Failed to malloc trx list node.");
+        if (UNLIKELY(sock->tail->next == NULL)) {
+            HLC_LOG_ERROR("Failed to malloc trx next node.");
             return HLC_ERR;
         }
         sock->tail = sock->tail->next;
@@ -722,7 +722,7 @@ static RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
         }
         char nameBuf [SHM_MAX_NAME_BUFF_LEN];
         errno_t err = memcpy_s(nameBuf, SHM_MAX_NAME_BUFF_LEN,
-            ubrTrx->remoteShm.name + SHM_NAME_PREFIX_LENGTH, SHM_MAX_NAME_BUFF_LEN);
+            ubrTrx->remoteShm.name + SHM_NAME_PREFIX_LENGTH, SHM_MAX_NAME_BUFF_LEN - SHM_NAME_PREFIX_LENGTH);
         if (err != EOK) {
             HLC_LOG_ERROR("Failed to copy remote name. name=%s.", ubrTrx->remoteShm.name);
             return HLC_ERR;

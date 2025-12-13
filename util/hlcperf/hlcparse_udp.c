@@ -306,7 +306,7 @@ static void *DoUdpEpoll(void *arg)
     return NULL;
 }
 
-static void *DoUdpSelect()
+static void *DoUdpSelect(void *)
 {
     fd_set rdset;
     struct timeval timeout;
@@ -342,7 +342,7 @@ static void *DoUdpSelect()
     return NULL;
 }
 
-static void StartUdpSelectThread()
+static void StartUdpSelectThread(void)
 {
     pthread_t selectTid;
     pthread_create(&selectTid, NULL, DoUdpSelect, NULL);
@@ -470,10 +470,9 @@ void UdpDoSend(UdpDataExParam *p)
     if (ret != HLC_OK) {
         FREE_PTR(buffer);
         return;
-    }
-
-    if (SockAddrCmp((const struct sockaddr *)&serverAddr, &g_connectedAddr) == 0) {
+    } else if (SockAddrCmp((const struct sockaddr *)&serverAddr, &g_connectedAddr) == 0) {
         printf("Warning: the sockect is already connected. Please use sendto\n");
+        FREE_PTR(buffer);
         return;
     }
 

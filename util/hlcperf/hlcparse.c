@@ -105,7 +105,7 @@ int CheckIpport(const char *name, char *ip, uint16_t *port, int isCheckUbr)
     return HLC_OK;
 }
 
-static void InitUbrTrxFdMap()
+static void InitUbrTrxFdMap(void)
 {
     for (int i = 0; i < MAX_FD; ++i) {
         g_ubrtrxFdMap[i].valid = 0;
@@ -715,7 +715,7 @@ void ExcuteTimeout(int argc, char *argv[])
     printf("Set timeout success, timeout=%d.\n", timeout);
 }
 
-void PrintHelp()
+void PrintHelp(void)
 {
     printf("Command List: ubr tcp udp\n");
 }
@@ -780,7 +780,7 @@ int ParseInput(char *input)
     }
 
     for (Command *cmd = g_commonCmds; cmd != NULL && cmd->name != NULL; cmd++) {
-        if (strcmp(args[0], cmd->name) == 0) {
+        if (args[0] != NULL && strcmp(args[0], cmd->name) == 0) {
             if (cmd->func == NULL) {
                 return HLC_ERR;
             }

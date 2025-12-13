@@ -66,7 +66,7 @@ typedef enum {
 #define MAX_FD 1024
 #define PARAM_MAX_LENGTH 32
 
-void PrintHelp();
+void PrintHelp(void);
 int CheckIpport(const char *name, char *ip, uint16_t *port, int isCheckUbr);
 int CheckArgc(int argc, int expect);
 void AttachUbrCommand(Command **out);
