@@ -53,7 +53,7 @@ typedef struct {
     bool isSuccess;
 } RttStatistic;
 
-void PrintHelp()
+void PrintHelp(void)
 {
     printf("Command List:\n");
     printf("ping [ip]\n");
@@ -157,7 +157,7 @@ void HandlePing(SHM *localShm, SHM *remoteShm, RttStatistic *statistic, const ch
     }
 }
 
-RttStatistic *InitRttStatistic()
+RttStatistic *InitRttStatistic(void)
 {
     RttStatistic *statistic = (RttStatistic *)malloc(sizeof(RttStatistic));
     if (UNLIKELY(statistic == NULL)) {
@@ -332,7 +332,7 @@ void HlcSignalHandler(int signum)
     return;
 }
 
-int InitSignal()
+int InitSignal(void)
 {
     if (signal(SIGTERM, HlcSignalHandler) == SIG_ERR) {
         printf("Failed to caught signal SIGTERM.\n");

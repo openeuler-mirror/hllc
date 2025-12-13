@@ -617,7 +617,7 @@ int CheckEpollParams(int argc, char *argv[])
     return HLC_OK;
 }
 
-static void StartTcpSelectThread()
+static void StartTcpSelectThread(void)
 {
     pthread_t selectTid;
     pthread_create(&selectTid, NULL, DoTcpSelect, NULL);

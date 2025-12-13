@@ -236,8 +236,8 @@ RETURN_CODE IsUbrTrxReadable(UbrTrx *trx, uint32_t epEvent);
  */
 RETURN_CODE IsUbrTrxWriteable(UbrTrx *trx, uint32_t epEvent);
 
-ssize_t Writev(UbrTrx* tx, const struct iovec* iov, int iovcnt, int sflag);
-ssize_t Readv(UbrTrx* rx, const struct iovec* iov, int iovcnt, int sflag);
+ssize_t Writev(UbrTrx* trx, const struct iovec* iov, int iovcnt, int sflag);
+ssize_t Readv(UbrTrx* trx, const struct iovec* iov, int iovcnt, int sflag);
 RETURN_CODE UbrSetTimeout(UbrTaskStep taskType, int timeout);
 
 static inline void UbrSetSleepTask(UbrTaskStep taskType)
