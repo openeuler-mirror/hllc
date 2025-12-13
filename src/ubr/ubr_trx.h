@@ -132,10 +132,12 @@ typedef struct TagUbrTrx {
     uint64_t ubrId;
     uint32_t trxMgrIndex;
     UbrTrxType type;
+    UbrCloseType closeType;
     SHM localShm;
     SHM remoteShm;
     int timerFd;
     int hbTimerFd;  // 心跳定时器fd
+    int clearTimerFd;
     AtomicInt closeCnt;
     AtomicInt closeState;
 } UbrTrx;
@@ -192,6 +194,10 @@ RETURN_CODE UbrAddHBTimer(UbrTrx *trx);
 void *UbrTrxHBCallback(void *args);
 
 RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type);
+
+RETURN_CODE UbrAddAsynClearTimer(UbrTrx *trx);
+ 
+void *UbrAsynClearCallback(void *args);
 
 /**
  * @description: 将buf数据写入到tx的remoteDataQ中
@@ -251,11 +257,11 @@ static inline void UbrSetSleepTask(UbrTaskStep taskType)
 }
 
 /**
- * @description: 释放创建的共享内存
+ * @description: 解映射并释放创建的共享内存
  * @param *trx [in] 通信的trx
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
-RETURN_CODE UbrTrxFreeLocalShm(UbrTrx *trx);
+RETURN_CODE UbrTrxFreeShm(UbrTrx *trx);
 
 void PrewriteUbrTx(UbrTx *tx);
 void PrewriteUbrRx(UbrRx *rx);

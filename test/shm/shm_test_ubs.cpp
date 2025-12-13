@@ -197,6 +197,7 @@ TEST_F(ShmTestUbs, SHM_TEST_UBS_SHM_LOCAL_FREE) {
     EXPECT_EQ(ShmLocalFree(&shm), HLC_OK); // unmap失败，deallocate成功
     stub.reset(ubsmem_shmem_deallocate);
     stub.reset(ubsmem_shmem_unmap);
+    shm.addr = (uint8_t*)1;
     stub.set(ubsmem_shmem_unmap, ubsmem_shmem_unmap_success);
     stub.set(ubsmem_shmem_deallocate, ubsmem_shmem_deallocate_fail);
     EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR); // unmap成功，deallocate失败

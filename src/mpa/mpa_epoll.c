@@ -52,6 +52,10 @@ int EpollCreate(int epfd)
 
 int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
 {
+    if (UNLIKELY(g_socketMgr.table[epfd] == NULL)) {
+        errno = EBADF;
+        return HLC_ERR;
+    }
     EpollSocket *epSocket = GET_EPOLL_SOCKET(g_socketMgr.table[epfd]);
     EventPoll *eventPoll = &epSocket->ep;
     SPIN_LOCK_GUARD(eventPoll->waitList->spinLock);

@@ -111,6 +111,7 @@ typedef enum {
     SHM_ERR_INPUT_INVALID = -101,
     SHM_ERR_EXIST = -102,  // 从-100开始
     SHM_ERR_RESOURCE_ATTACHED = -103,
+    SHM_ERR_NOT_FOUND = -104,
 
     // MPA模块
     MPA_UDP_ERR = -200,

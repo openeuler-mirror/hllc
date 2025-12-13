@@ -787,6 +787,7 @@ TEST_F(UbrTest, TEST_UBR_SYN_CLOSE_CLIENT) {
     if (rc == HLC_OK || rc1 == HLC_OK) {
         printf("Disconnect success.\n");
     }
+    sleep(1);
     ASSERT_EQ(GetActiveTimerNum(), timerNum);
     UbrListenerDestroy(listener);
 }
@@ -807,6 +808,7 @@ TEST_F(UbrTest, TEST_UBR_SYN_CLOSE_CLIENT_SERVER) {
     }
     closeT.join();
     close1T.join();
+    sleep(1);
     ASSERT_EQ(GetActiveTimerNum(), timerNum);
  
     UbrListenerDestroy(listener);
@@ -1120,4 +1122,20 @@ TEST_F(UbrTest, TEST_UBR_CONNECT_FAIL) {
     stub.reset(AcquireFileLock);
 
     UbrListenerDestroy(listener);
+}
+
+void DestoryListerner(UbrListener *listener) {
+    UbrListenerDestroy(listener);
+}
+
+TEST_F(UbrTest, TEST_UBR_SYN_DESTORY_LISTENER_AND_ACCEPT) {
+    UbrListener *listener = UbrListenerCreate(g_listenName, 0);
+    std::thread destoryListerner(DestoryListerner, listener);
+    UbrTrx *serverTrx = nullptr;
+    RETURN_CODE rc= UbrListenerAccept(listener, 0, &serverTrx, UBR_TRX);
+    if (rc == HLC_OK) {
+        printf("UbrListenerAccept success\n");
+    }
+    ASSERT_NE(rc, HLC_OK);
+    destoryListerner.join();
 }

@@ -233,7 +233,7 @@ TEST_F(ShmTest, SHM_TEST_UB_SHM_LOCAL_FREE) {
     EXPECT_EQ(ShmLocalFree(&shm), HLC_OK); // unmap失败，delete成功
     stub.reset(RackMemShmDelete);
     stub.reset(RackMemShmUnmmap);
-
+    shm.addr = g_stubShm;
     // delete fail
     stub.set(RackMemShmUnmmap, RackMemShmUnmmapStub); // toreset
     stub.set(RackMemShmDelete, RackMemShmDeleteStubErr);

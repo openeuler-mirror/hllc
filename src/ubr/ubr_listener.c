@@ -18,6 +18,7 @@
 #include "common.h"
 #include "ubr_listener.h"
 
+pthread_mutex_t g_destroyListenerLock = PTHREAD_MUTEX_INITIALIZER;
 UbrListener *UbrListenerCreate(const char *listenerName, const uint32_t fd)
 {
     UbrListener *listener = NULL;
@@ -52,6 +53,7 @@ RETURN_CODE UbrListenerDestroy(UbrListener *listener)
         HLC_LOG_ERROR("The listener is null.");
         return HLC_ERR;
     }
+    LOCK_GUARD(g_destroyListenerLock);
     RETURN_CODE rc = ShmLocalFree(&listener->listenerShm);
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Free listener shared memory failed, ret=%d.", rc);
@@ -62,7 +64,7 @@ RETURN_CODE UbrListenerDestroy(UbrListener *listener)
 
 static RETURN_CODE CheckListenerAcceptParam(UbrListener *listener, UbrListenerData **listenerData)
 {
-    if (UNLIKELY(listener == NULL)) {
+    if (UNLIKELY(listener == NULL || listener->listenerShm.addr == NULL)) {
         HLC_LOG_ERROR("The listener is null.");
         return HLC_ERR;
     }
@@ -91,7 +93,7 @@ static RETURN_CODE CheckListenerAcceptParam(UbrListener *listener, UbrListenerDa
         return HLC_OK;
     }
     listener->readListenCurPos = (readListenCurPos + 1) % ALL_NODE_NUM;
-    HLC_LOG_INFO_LIMIT("No requests have arrived in the listener.");
+    HLC_LOG_INFO_LIMIT("No requests have arrived in the listener, listener name=%s.", listener->listenerShm.name);
     return HLC_RETRY;
 }
 
@@ -129,7 +131,7 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
     uint64_t startTime = GetCurNanoSeconds();
     while (((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED) {
         if (HasTimedOut(startTime, timeout) != HLC_OK) {
-            HLC_LOG_ERROR("Wait for the peer to connnect failed.");
+            HLC_LOG_ERROR("%s wait for the peer to connect failed.", localShm->name);
             return HLC_ERR_TIMEOUT;
         }
         usleep(1);
@@ -139,7 +141,7 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
     trx->ubrTx.trxState = UBR_STATE_CONNECTED;  //  设置ubrtrx状态为已连接
     trx->ubrRx.trxState = UBR_STATE_CONNECTED;
     if (UNLIKELY(UbrAddCloseTimer(trx) != HLC_OK || UbrAddHBTimer(trx) != HLC_OK)) {
-        HLC_LOG_ERROR("Ubr add timer failed.");
+        HLC_LOG_ERROR("Ubr %s add timer failed.", localShm->name);
         return HLC_ERR;
     }
     return HLC_OK;
@@ -176,6 +178,7 @@ static RETURN_CODE ApplyAcceptLocalShm(UbrListenerData *listenerData, SHM *local
 RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr, const UbrTrxType type)
 {
     UbrListenerData *listenerData = NULL;
+    LOCK_GUARD(g_destroyListenerLock);
     RETURN_CODE rc = CheckListenerAcceptParam(listener, &listenerData);
     if (UNLIKELY(rc != HLC_OK)) {
         return rc;
@@ -214,7 +217,7 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
     if (UNLIKELY((rc = UbrServerTrxInit(trx, &localTrxShm, &remoteTrxShm)) != HLC_OK)) {
         HLC_LOG_ERROR("Server trx init failed.");
         ShmRemoteFree(&remoteTrxShm);
-        UbrTrxFreeLocalShm(trx);
+        UbrTrxFreeShm(trx);
         ReleaseUbrTrxFromMgr(trx);
         return rc;
     }

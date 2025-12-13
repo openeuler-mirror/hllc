@@ -305,6 +305,10 @@ static void *ConnectThreadFunc(void* arg)
         tcpSock->sock.bgErrno = ETIMEDOUT;
         HLC_LOG_ERROR("UbrTrx Connect timeout (fd=%d, status=%d, errno=%d %s)",
             tcpSock->sock.fd, status, ETIMEDOUT, strerror(ETIMEDOUT));
+    } else if (status == SHM_ERR_EXIST) {
+        HLC_LOG_ERROR("UbrTrx Connect failed (fd=%d, status=%d, errno=%d %s)",
+            tcpSock->sock.fd, status, EADDRINUSE, strerror(EADDRINUSE));
+        tcpSock->sock.bgErrno = EADDRINUSE;
     } else if (status != HLC_OK || trx == NULL) {
         HLC_LOG_ERROR("UbrTrx Connect failed (fd=%d, status=%d, errno=%d %s)",
             tcpSock->sock.fd, status, ECONNREFUSED, strerror(ECONNREFUSED));
@@ -318,6 +322,7 @@ static void *ConnectThreadFunc(void* arg)
             tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
             tcpSock->sock.bgErrno = errno;
         } else {
+            usleep(1);
             FREE_PTR(tcpSock);
         }
     }
@@ -425,6 +430,10 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
             (uint32_t)tcpSock->sock.fd, &trx, TCP_TRX);
         if (status == HLC_ERR_TIMEOUT) {
             errno = ETIMEDOUT;
+            return HLC_ERR;
+        }
+        if (status == SHM_ERR_EXIST) {
+            errno = EADDRINUSE;
             return HLC_ERR;
         }
         if (status != HLC_OK || trx == NULL) {

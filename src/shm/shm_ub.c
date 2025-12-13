@@ -140,7 +140,7 @@ RETURN_CODE UbShmFree(SHM *shm)
         HLC_LOG_ERROR("Ub free shm=\"%s\" failed, ret=%d.", shm->name, ret);
         return SHM_ERR;
     }
-
+    shm->addr = NULL;
     HLC_LOG_INFO("Ub free shm=\"%s\" length=%ld success.", shm->name, shm->len);
     return HLC_OK;
 }
@@ -168,7 +168,7 @@ RETURN_CODE UbShmLocalFree(SHM *shm)
         HLC_LOG_ERROR("Delete shm=\"%s\" failed, ret=%d.", shm->name, ret);
         return SHM_ERR;
     }
-
+    shm->addr = NULL;
     HLC_LOG_INFO("Free Local shm=\"%s\" length=%ld success.", shm->name, shm->len);
     return HLC_OK;
 }
