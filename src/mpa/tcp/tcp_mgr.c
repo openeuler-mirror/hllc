@@ -80,19 +80,61 @@ static char* FormatIPv4Address(const struct sockaddr *addr)
     return result;
 }
 
+static RETURN_CODE TcpSocketAutoBind(TcpSocket *tcpSock)
+{
+    // assert(tcpSock != NULL)
+    if (tcpSock->sock.status >= SOCKET_STATUS_BIND) {
+        HLC_DEBUG_LOG("Socket has been bind.");
+        return HLC_OK;
+    }
+    struct sockaddr_in *addrIn = (struct sockaddr_in*)&tcpSock->sock.localAddr;
+    // port分配需要避开已使用过的，在公共bind函数处实现记录
+    char *configIP = g_hlcConfig->ip;
+    uint16_t port = 0;
+    RETURN_CODE ret = GetAvailablePort(&port, SOCKET_TYPE_TCP);
+    if (ret == MPA_PORT_FULL) {
+        HLC_LOG_ERROR("No available port for binding (fd=%d).", tcpSock->sock.fd);
+        errno = EADDRINUSE;
+        return HLC_ERR;
+    }
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Failed to get a port. ret=%d.", ret);
+        return HLC_ERR;
+    }
+
+    // 设置port
+    addrIn->sin_port = htons(port);
+    // ip从配置文件中获取
+    if (inet_pton(AF_INET, configIP, &addrIn->sin_addr) != 1) {
+        HLC_LOG_ERROR("Convert ipv4 string to uint32_t failed.");
+        return HLC_ERR;
+    }
+    // 设置Family
+    addrIn->sin_family = AF_INET;
+    tcpSock->sock.status = SOCKET_STATUS_BIND;
+    return HLC_OK;
+}
+
 RETURN_CODE TcpListenSocketCreate(TcpSocket *tcpSock)
 {
     if (tcpSock == NULL) {
         HLC_LOG_ERROR("TcpListenSocketCreate Input tcp socket is NULL.");
         return HLC_ERR;
     }
-    if (tcpSock->sock.status != SOCKET_STATUS_BIND) {
-        HLC_LOG_ERROR("Invalid socket state: expected BIND(%d), current status=%d (fd=%d)",
+
+    if (tcpSock->sock.status > SOCKET_STATUS_BIND) {
+        HLC_LOG_ERROR("Invalid socket state: expected BIND or CREATED(%d), current status=%d (fd=%d).",
             SOCKET_STATUS_BIND,
             tcpSock->sock.status,
             tcpSock->sock.fd);
         return HLC_ERR;
     }
+
+    if (TcpSocketAutoBind(tcpSock) != HLC_OK) {
+        HLC_LOG_ERROR("Tcp auto bind addr failed, portmap is empty.");
+        return HLC_ERR;
+    }
+
     char *lisenterName = FormatIPv4Address(&tcpSock->sock.localAddr);
     if (lisenterName == NULL) {
         HLC_LOG_ERROR("Failed to format bind address (fd=%d, family=%d)",
@@ -272,9 +314,8 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
         // 填充socket addr, 如果参数合法才填充
         // assert(ubrTrxPtr != NULL)
         if (FillSockAddrByShmName(addr, addrLen, ubrTrxPtr->remoteShm.name + SHM_NAME_PREFIX_LENGTH) != HLC_OK) {
-            HLC_LOG_ERROR("Fill Socket addr fail");
-            // 不释放资源，交给close接口释放, 包括fd, tcpcomsocket内存等
-            return -1;
+            HLC_LOG_WARN("Fill Socket addr fail");
+            // 此处不返回错误，accept接口支持参数为空时正常返回
         }
         g_socketMgr.table[fd]->status = SOCKET_STATUS_CONNECTED;
         return fd;
@@ -363,29 +404,6 @@ static RETURN_CODE TcpSocketPthreadCreate(TcpSocket *tcpSock, const struct socka
     return HLC_ERR;
 }
 
-static RETURN_CODE TcpSocketBindBeforeConnect(TcpSocket *tcpSock)
-{
-    struct sockaddr_in addrIn;
-    // port分配需要避开已使用过的，在公共bind函数处实现记录
-    char *configIP = g_hlcConfig->ip;
-    addrIn.sin_family = AF_INET;
-    uint16_t port = 0;
-    RETURN_CODE ret = GetAvailablePort(&port, SOCKET_TYPE_TCP);
-    if (ret == MPA_PORT_FULL) {
-        HLC_LOG_ERROR("No available port for binding (fd=%d)", tcpSock->sock.fd);
-        errno = EADDRINUSE;
-        return HLC_ERR;
-    }
-    if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Failed to get a port. ret=%d", ret);
-        return HLC_ERR;
-    }
-    inet_pton(AF_INET, configIP, &addrIn.sin_addr); // ip从配置文件中获取
-    memcpy_s(&tcpSock->sock.localAddr, sizeof(struct sockaddr_in), &addrIn, sizeof(struct sockaddr_in));
-    tcpSock->sock.status = SOCKET_STATUS_BIND;
-    return HLC_OK;
-}
-
 static RETURN_CODE HandleConnectStatus(TcpSocket *tcpSock)
 {
     if (tcpSock->sock.status >= SOCKET_STATUS_CONNECTED) {
@@ -408,7 +426,7 @@ static RETURN_CODE HandleConnectStatus(TcpSocket *tcpSock)
     }
     if (tcpSock->sock.status == SOCKET_STATUS_CREATED) {
         HLC_LOG_WARN("Socket not bound, auto-binding (fd=%d)", tcpSock->sock.fd);
-        if (TcpSocketBindBeforeConnect(tcpSock) != HLC_OK) {
+        if (TcpSocketAutoBind(tcpSock) != HLC_OK) {
             HLC_LOG_ERROR("Failed to bind socket before connect (fd=%d, errno=%d %s)",
                 tcpSock->sock.fd, errno, strerror(errno));
             return HLC_ERR;
@@ -700,9 +718,14 @@ ssize_t TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags)
     if (isNonBlock) {
         rc = UbrTrxRecv(sock->trx, buf, (uint32_t)buflen);
         if (UNLIKELY(rc == HLC_ERR)) {
-            HLC_LOG_ERROR("Non-blocking recv msg in failed, connection has been closed.");
+            if (sock->trx->ubrRx.trxState >= UBR_STATE_CLOSING) {
+                HLC_LOG_WARN("Non-blocking recv msg is failed, connection has been closed.");
+                errno = lastErrno;
+                return 0;
+            }
+            HLC_LOG_ERROR("Non-blocking recv msg is failed.");
             errno = EPIPE;
-            return HLC_ERR; // 被关闭
+            return HLC_ERR;
         } else if (UNLIKELY(rc == HLC_RETRY)) {
             // 重试
             errno = EAGAIN;
@@ -715,7 +738,12 @@ ssize_t TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags)
     // Block mode
     rc = UbrTrxRecvBlockMode(sock->trx, (uint8_t *)buf, (uint32_t)buflen);
     if (UNLIKELY(rc == HLC_ERR)) {
-        HLC_LOG_ERROR("Recv msg failed, connection has been closed.");
+        if (sock->trx->ubrRx.trxState >= UBR_STATE_CLOSING) {
+            HLC_LOG_WARN("Recv msg is failed, connection has been closed.");
+            errno = lastErrno;
+            return 0;
+        }
+        HLC_LOG_ERROR("Recv msg is failed.");
         errno = EPIPE;
         return HLC_ERR;
     }

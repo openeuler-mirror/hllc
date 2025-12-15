@@ -72,6 +72,25 @@ static int IsSupportedSocket(int domain, int type, int protocol)
 
     return 1;
 }
+
+static RETURN_CODE FilterInaddrAny(const struct sockaddr_in *in, struct sockaddr_in *out)
+{
+    if (in == NULL || out == NULL) {
+        HLC_LOG_ERROR("In or out addr is NULL.");
+        return HLC_ERR;
+    }
+
+    if (in->sin_addr.s_addr == htonl(INADDR_ANY)) {
+        (void)inet_pton(AF_INET, g_hlcConfig->ip, &out->sin_addr); // 不检查地址
+    } else {
+        out->sin_addr.s_addr = in->sin_addr.s_addr;
+    }
+
+    out->sin_family = in->sin_family;
+    out->sin_port = in->sin_port;
+    return HLC_OK;
+}
+
 static RETURN_CODE DoBind(uint32_t fd, __CONST_SOCKADDR_ARG addr, socklen_t len)
 {
     const struct sockaddr_in *iaddr = (const struct sockaddr_in*)(addr);
@@ -104,7 +123,15 @@ static RETURN_CODE DoBind(uint32_t fd, __CONST_SOCKADDR_ARG addr, socklen_t len)
         return HLC_ERR;
     }
 
-    errno_t err = memcpy_s(&g_socketMgr.table[fd]->localAddr, sizeof(g_socketMgr.table[fd]->localAddr), addr, len);
+    struct sockaddr_in filteredAddr = {0};
+    if (FilterInaddrAny(iaddr, &filteredAddr) != HLC_OK) {
+        HLC_LOG_ERROR("Failed to filter addr with INADDR_ANY.");
+        ReleasePort(port, sock->type);
+        return HLC_ERR;
+    }
+
+    errno_t err = memcpy_s(&g_socketMgr.table[fd]->localAddr, sizeof(g_socketMgr.table[fd]->localAddr),
+        (struct sockaddr*)&filteredAddr, len);
     if (UNLIKELY(err != EOK)) {
         HLC_LOG_ERROR("Failed to copy addr");
         ReleasePort(port, sock->type);
@@ -149,6 +176,46 @@ do {                                                                  \
         }                                                             \
     }                                                                 \
 } while (0)
+
+static RETURN_CODE CheckGetsocknameArgsWithoutFd(struct sockaddr *addr, socklen_t *addrLen)
+{
+    if (addr == NULL || addrLen == NULL) {
+        HLC_LOG_ERROR("Addr or addrLen is null.");
+        errno = EFAULT;
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
+
+static void GetHlcSocketname(Socket *sock, struct sockaddr *addr, socklen_t *addrLen)
+{
+    if (sock == NULL || addr == NULL || addrLen == NULL) {
+        HLC_DEBUG_LOG("Input params is NULL.");
+        return;
+    }
+
+    socklen_t inputLen = *addrLen;
+    *addrLen = sizeof(struct sockaddr_in);
+    if (inputLen == 0) {
+        HLC_DEBUG_LOG("Input addrLen is 0, don't write input addr buffer.");
+        return;
+    }
+
+    struct sockaddr_in *addrIn = (struct sockaddr_in*)addr;
+    *addrLen = sizeof(struct sockaddr_in);
+    if (sock->status < SOCKET_STATUS_BIND) {
+        // 返回0.0.0.0
+        addrIn->sin_family = AF_INET;
+        addrIn->sin_port = htons(0);
+        addrIn->sin_addr.s_addr = htonl(INADDR_ANY);
+    } else {
+        struct sockaddr_in *localAddr = (struct sockaddr_in*)&sock->localAddr;
+        addrIn->sin_family = localAddr->sin_family;
+        addrIn->sin_addr.s_addr = localAddr->sin_addr.s_addr;
+        addrIn->sin_port = localAddr->sin_port;
+    }
+}
 
 HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
 {
@@ -705,4 +772,21 @@ HLC_INTERCEPT(int, fcntl, (int fd, int cmd, ...))
         sock->sflag = (uint32_t)arg;
     }
     return ret;
+}
+
+HLC_INTERCEPT(int, getsockname, (int fd, __SOCKADDR_ARG addr, socklen_t *addrLen))
+{
+    ENSURE_HLC_INIT(getsockname, fd, addr, addrLen);
+
+    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
+        return sys_getsockname(fd, addr, addrLen);
+    }
+
+    if (CheckGetsocknameArgsWithoutFd(addr, addrLen) != HLC_OK) {
+        HLC_LOG_ERROR("Getsockname args is error.");
+        return HLC_ERR;
+    }
+
+    GetHlcSocketname(g_socketMgr.table[fd], addr, addrLen);
+    return HLC_OK;
 }

@@ -92,6 +92,7 @@ TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_TEST_FD_OUT_OF_CAP) {
     EXPECT_EQ(recv(-1, NULL, 0, 0), -1);
     EXPECT_EQ(sendto(-1, NULL, 0, 0, NULL, 0), -1);
     EXPECT_EQ(recvfrom(-1, NULL, 0, 0, NULL, NULL), -1);
+    EXPECT_EQ(getsockname(-1, NULL, NULL), -1);
 }
 
 TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_TEST_REMOVE_SOCKET_BY_BIND) {
@@ -155,4 +156,108 @@ TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_TEST_SEND_RECV_PARAM_FAIL) {
     EXPECT_EQ(recvfrom(fd, data, 1, 0, NULL, NULL), 0);
     EXPECT_EQ(errno, 0);
     CloseSocketFd(fd); // 释放刚刚创建的comsock并关闭fd
+}
+
+#define CLOSEFD(fd) \
+    do { \
+        close(fd); \
+        fd = -1; \
+    } while(0)
+
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_TEST_GETSOCKNAME)
+{
+    struct sockaddr_in addr;
+    socklen_t addrLen = sizeof(struct sockaddr_in);
+    int fd = socket(2, 1, 0);
+    EXPECT_EQ(getsockname(fd, NULL, NULL), -1);
+    EXPECT_EQ(errno, EFAULT);
+    EXPECT_EQ(getsockname(fd, (struct sockaddr*)&addr, NULL), -1);
+    EXPECT_EQ(errno, EFAULT);
+    EXPECT_EQ(getsockname(fd, NULL, &addrLen), -1);
+    EXPECT_EQ(errno, EFAULT);
+    CLOSEFD(fd);
+}
+
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_TEST_GETSOCKNAME_ADDRLEN_ZERO)
+{
+    int fd = socket(2, 1, 0);
+    char buffer1[1] = {0};
+    socklen_t addrLen = 0;
+    EXPECT_EQ(getsockname(fd, (struct sockaddr*)buffer1, &addrLen), 0);
+    EXPECT_EQ(addrLen, sizeof(sockaddr_in));
+    CLOSEFD(fd);
+}
+
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_TEST_GETSOCKNAME_NOT_BIND)
+{
+    struct sockaddr_in addr = {0};
+    socklen_t addrLen = sizeof(struct sockaddr_in);
+    int fd = socket(2, 1, 0);
+    ASSERT_NE(fd, -1);
+    EXPECT_EQ(getsockname(fd, (struct sockaddr*)&addr, &addrLen), 0);
+    EXPECT_EQ(addrLen, sizeof(struct sockaddr_in));
+    EXPECT_EQ(addr.sin_family, AF_INET);
+    EXPECT_EQ(addr.sin_port, htons(0));
+    char ip1[INET_ADDRSTRLEN] = {0};
+    inet_ntop(AF_INET, &addr.sin_addr, ip1, sizeof(ip1));
+    EXPECT_EQ(strcmp(ip1, "0.0.0.0"), 0);
+    CLOSEFD(fd);
+}
+
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_TEST_AUTO_BIND)
+{
+    struct sockaddr_in addr = {0};
+    socklen_t addrLen = sizeof(struct sockaddr_in);
+    int fd = socket(2, 1, 0);
+    ASSERT_NE(fd, -1);
+    ASSERT_EQ(listen(fd, 0), 0);
+    EXPECT_EQ(getsockname(fd, (struct sockaddr*)&addr, &addrLen), 0);
+    EXPECT_EQ(addrLen, sizeof(struct sockaddr_in));
+    EXPECT_EQ(addr.sin_family, AF_INET);
+    char ip[INET_ADDRSTRLEN] = {0};
+    inet_ntop(AF_INET, &addr.sin_addr, ip, sizeof(ip));
+    EXPECT_EQ(strcmp(ip, g_hlcConfig->ip), 0);
+    CLOSEFD(fd);
+}
+
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_TEST_BIND_INADDR_ANY)
+{
+    struct sockaddr_in addr = {0};
+    socklen_t addrLen = sizeof(struct sockaddr_in);
+    int fd = socket(2, 1, 0);
+    ASSERT_NE(fd, -1);
+    struct sockaddr_in a;
+    a.sin_family = AF_INET;
+    a.sin_port = htons(50010);
+    a.sin_addr.s_addr = INADDR_ANY;
+    ASSERT_EQ(bind(fd, (struct sockaddr*)&a, sizeof(struct sockaddr_in)), 0);
+    EXPECT_EQ(getsockname(fd, (struct sockaddr*)&addr, &addrLen), 0);
+    EXPECT_EQ(addrLen, sizeof(struct sockaddr_in));
+    EXPECT_EQ(addr.sin_family, AF_INET);
+    EXPECT_EQ(addr.sin_port, htons(50010));
+    char ip[INET_ADDRSTRLEN] = {0};
+    inet_ntop(AF_INET, &addr.sin_addr, ip, sizeof(ip));
+    EXPECT_EQ(strcmp(ip, g_hlcConfig->ip), 0);
+    CLOSEFD(fd);
+}
+
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_TEST_BIND_NORMAL)
+{
+    struct sockaddr_in addr;
+    socklen_t addrLen = sizeof(struct sockaddr_in);
+    int fd = socket(2, 1, 0);
+    ASSERT_NE(fd, -1);
+    struct sockaddr_in a;
+    a.sin_family = AF_INET;
+    a.sin_port = htons(50010);
+    a.sin_addr.s_addr = inet_addr("127.0.0.1");
+    ASSERT_EQ(bind(fd, (struct sockaddr*)&a, sizeof(struct sockaddr_in)), 0);
+    EXPECT_EQ(getsockname(fd, (struct sockaddr*)&addr, &addrLen), 0);
+    EXPECT_EQ(addrLen, sizeof(struct sockaddr_in));
+    EXPECT_EQ(addr.sin_family, AF_INET);
+    EXPECT_EQ(addr.sin_port, htons(50010));
+    char ip[INET_ADDRSTRLEN] = {0};
+    inet_ntop(AF_INET, &addr.sin_addr, ip, sizeof(ip));
+    EXPECT_EQ(strcmp(ip, "127.0.0.1"), 0);
+    CLOSEFD(fd);
 }
