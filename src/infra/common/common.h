@@ -53,6 +53,8 @@ typedef atomic_uint_fast8_t AtomicUintFast8;
     atomic_compare_exchange_strong(&(var), &(expected), (desired))
 #define ATOMIC_FETCH_XOR()
 #endif
+#define isb() __asm__ __volatile__("isb" ::: "memory")
+#define dsb() __asm__ __volatile__("dsb sy" ::: "memory")
 
 #define MAX_NODE_NUM 8
 #define IPV4_FIRST_BYTE_OFFSET 24
@@ -128,6 +130,7 @@ typedef enum {
     MPA_PORT_OUTRANGE = -205,
     MPA_PORT_TAKEN = -206,
     MPA_UDP_STATUS_NOT_CONNECTED = -207,
+    MPA_UDP_STATUS_ALREADY_CONNECTED,
     // ubr模块
     UBR_NOT_CONNECTED = -300,
     UBR_ERR_ADDR_IN_USE = -301,

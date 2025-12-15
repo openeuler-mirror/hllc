@@ -229,7 +229,7 @@ void *TimerEpoll(void *args)
         if (UNLIKELY(readyNum == -1)) {
             error_t err = errno;
             if (err == EINTR) {
-                HLC_LOG_ERROR("Epoll wait was interrupted. errno=%d.", err);
+                HLC_LOG_WARN_LIMIT("Epoll wait was interrupted. errno=%d.", err);
                 continue;
             } else if (err == EBADF) {
                 /* 防止timer module 被destroyed 后（g_epollFd = -1), 该方法无法正确回收退出 */

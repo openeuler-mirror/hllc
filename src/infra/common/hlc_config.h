@@ -11,6 +11,7 @@
 #include <string.h>
 #include <limits.h>
 #include <errno.h>
+#include <netinet/in.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include "validation_utils.h"

@@ -7,16 +7,14 @@
 #ifndef UDP_SOCK_DEF_H_
 #define UDP_SOCK_DEF_H_
 #include <pthread.h>
-#include "uthash.h"
 #include "socket_def.h"
-#include "shm_def.h"
 #include "ubr_trx.h"
 #include "ubr_listener.h"
 #include "common.h"
 
 typedef struct UbrTrxLinkNode {
     struct sockaddr remoteAddr;
-    uint32_t isMulticast;
+    uint32_t multicastFlag;
     UbrTrx *ubr;
     struct UbrTrxLinkNode *next;
 } UbrTrxLinkNode;
@@ -52,9 +50,15 @@ typedef enum {
     UDP_TRX_TYPE_MULTICAST,
 } UDP_TRX_TYPE;
 
+typedef enum {
+    MP_IS_NOT_MULTICAST_TRX = 0,
+    MP_NOT_JOINED,
+    MP_JOINED
+} UDP_MULTICAST_PARAM;
+
 typedef struct {
     UDP_TRX_TYPE type;
-    bool isMulticastJoined;
+    uint8_t isMulticastJoined;
     UbrTrx **trxlist; // type为UDP_TRX_TYPE_NORMAL, size为1否则为8
 } UdpTrxComponent;
 
@@ -69,10 +73,13 @@ typedef struct {
 
 typedef struct {
     Socket sock;
-    UbrListener *listener; // 针对组播recvfrom接口，创建并启动后台任务进行accept
-    UbrListener *multicastListener; // 针对组播recvfrom接口，创建并启动后台任务进行accept
+    UbrListener *listener;
+    /* TODO 是否只支持加入单一个组播域 */
+    UbrListener *multicastListener;
+    uint32_t listenerTimerFd;
     UdpTrxRdlist rdlist; // udprecv使用的稠密表, 是否设置上限？
     UdpTrxTable trxTable;
+    uint8_t connectedAddrSet;
 } UdpSocket;
 
 #define GET_UDP_SOCKET(sockPtr) \

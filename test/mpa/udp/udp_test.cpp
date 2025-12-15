@@ -393,7 +393,7 @@ TEST_F(UdpTest, UDP_MOCK_MULTICAST_SEND_TEST) {
     UdpSocket *memSock = (UdpSocket *)g_socketMgr.table[memFd];
 
     struct sockaddr bindAddr;
-    IpStr2SockAddr("127.0.0.1:50060", &bindAddr);
+    IpPortStr2SockAddr("127.0.0.1:50060", &bindAddr);
     int ret = bind(memFd, &bindAddr, sizeof(bindAddr));
     EXPECT_GT(fd, 0);
     EXPECT_EQ(sock->sock.fd, fd);

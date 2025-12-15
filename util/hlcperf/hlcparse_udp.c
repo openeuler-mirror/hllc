@@ -149,7 +149,7 @@ void ExecuteBind(int argc, char *argv[])
     }
 
     struct sockaddr bindAddr;
-    RETURN_CODE ret = IpStr2SockAddr(argv[1], &bindAddr);
+    RETURN_CODE ret = IpPortStr2SockAddr(argv[1], &bindAddr);
     if (ret != HLC_OK) {
         printf("Failed to convert string to addr.");
         return;

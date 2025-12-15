@@ -7,7 +7,7 @@
 #include "validation_utils.h"
 #include "ip_utils.h"
 
-RETURN_CODE IpStr2SockAddr(const char *ipstr, struct sockaddr *addr)
+RETURN_CODE IpPortStr2SockAddr(const char *ipstr, struct sockaddr *addr)
 {
     char *copy = strdup(ipstr);
     if (UNLIKELY(!copy)) {
@@ -119,7 +119,7 @@ RETURN_CODE IpHexStr2SockAddr(const char *ipstr, struct sockaddr *addr)
 
     sin->sin_port = ntohs((uint16_t)portVal);
     sin->sin_addr.s_addr = ntohl((uint32_t)addrVal);
-
+    sin->sin_family = AF_INET;
     free(copy);
     copy = NULL;
     return HLC_OK;
@@ -162,14 +162,15 @@ bool IsMulticastAddrStr(const char *addrStr)
         return false;
     }
 
-    struct sockaddr addr = {0};
-    if (inet_pton(AF_INET, addrStr, &addr) != 1) {
+    struct sockaddr_in ipv4Addr = {0};
+    if (inet_pton(AF_INET, addrStr, &ipv4Addr.sin_addr) != 1) {
         HLC_LOG_ERROR("Multicast addr is not a ipv4 address.");
         return false;
     }
 
-    struct sockaddr_in *ipv4Addr = (struct sockaddr_in *)&addr;
-    uint32_t ipv4AddrNum = (uint32_t)ipv4Addr->sin_addr.s_addr;
+    printf("addr: %u\n", ipv4Addr.sin_addr.s_addr);
+    uint32_t ipv4AddrNum = ntohl(ipv4Addr.sin_addr.s_addr);
+    printf("ipstr:%s, ipv4AddrNum:%08x.\n", addrStr, ipv4AddrNum);
     return ipv4AddrNum >= MULTICAST_ADDRESS_MIN && ipv4AddrNum <= MULTICAST_ADDRESS_MAX;
 }
 
