@@ -158,7 +158,7 @@ void SelectClient()
     struct sockaddr_in serverAddr;
     serverAddr.sin_family = AF_INET;
     serverAddr.sin_port = htons(SERVER_LISTEN_PORT);
-    serverAddr.sin_addr.s_addr = INADDR_ANY;
+    inet_pton(AF_INET, "127.0.0.1", &serverAddr.sin_addr);
     ASSERT_NE(connect(cfd, (struct sockaddr*)&serverAddr, sizeof(struct sockaddr_in)), -1);
 
     char sendBuf[BUFFER_SIZE] = {0};
@@ -185,7 +185,7 @@ TEST_F(SelectTest, TEST_SYS_SELECT_TCP) {
     struct sockaddr_in localAddr;
     localAddr.sin_family = AF_INET;
     localAddr.sin_port = htons(SERVER_LISTEN_PORT);
-    localAddr.sin_addr.s_addr = INADDR_ANY;
+    inet_pton(AF_INET, "127.0.0.1", &localAddr.sin_addr);
     socklen_t addrLen = (socklen_t)sizeof(struct sockaddr_in);
     int rc = bind(listenFd, (struct sockaddr*)&localAddr, sizeof(struct sockaddr_in));
     if(rc == -1) {
@@ -513,7 +513,7 @@ TEST_F(SelectTest, TEST_SYS_SELECT_UDP)
     fcntl(serverFd, F_SETFL, flags | O_NONBLOCK);    // 设置非阻塞模式
     serverAddr.sin_family = AF_INET;
     serverAddr.sin_port = htons(serverPort);
-    serverAddr.sin_addr.s_addr = INADDR_ANY;
+    inet_pton(AF_INET, "127.0.0.1", &serverAddr.sin_addr);
     rc = bind(serverFd, (struct sockaddr*)&serverAddr, sizeof(serverAddr));
     if (rc == -1) {
         printf("[Server] bind failed. errno=%d\n", errno);

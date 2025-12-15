@@ -31,5 +31,6 @@ HLC_MK_DECL(int, setsockopt, (int socket, int level, int option_name,
 HLC_MK_DECL(ssize_t, readv, (int fd, const struct iovec *iov, int iovcnt));
 HLC_MK_DECL(ssize_t, writev, (int fd, const struct iovec *iov, int iovcnt));
 HLC_MK_DECL(int, fcntl, (int fd, int cmd, ...));
+HLC_MK_DECL(int, getsockname, (int fd, __SOCKADDR_ARG addr, socklen_t *__restrict len));
 #undef HLC_MK_DECL
 #undef HLC_MK_DECL_OPTIONAL
