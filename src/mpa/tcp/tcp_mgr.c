@@ -751,3 +751,87 @@ ssize_t TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags)
     errno = lastErrno;
     return rc; // 返回发送的字节数
 }
+
+ssize_t TcpWritev(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
+{
+    __builtin_prefetch((void*)&(sock->trx->ubrTx.localMsgSpace), 1, 1); // 以写方式预取，访问为顺序读写
+    Socket *innerSock = &sock->sock.sock;
+    if (UNLIKELY(innerSock->status >= SOCKET_STATUS_CLOSING)) { // 错误使用情况，正在close或close后调用
+        HLC_LOG_ERROR("Tcp connection has been closed normally, fd=%d.", innerSock->fd);
+        errno = EPIPE;
+        return HLC_ERR;
+    }
+
+    int isNonBlock = innerSock->sflag & O_NONBLOCK;
+    RETURN_CODE ret = CheckTcpConnectForSendRecv(innerSock, isNonBlock);
+    if (UNLIKELY(ret != HLC_OK)) {
+        HLC_LOG_ERROR("Tcp socket has not connected, fd=%d.", innerSock->fd);
+        return ret;
+    }
+
+    // Non-block mode
+    ssize_t rc = 0;
+    if (isNonBlock) {
+        rc = UbrTrxWritev(sock->trx, iov, iovcnt);
+        if (UNLIKELY(rc == HLC_ERR)) {
+            HLC_LOG_ERROR("Non-blocking send msg in failed, connection has been closed.");
+            errno = EPIPE;
+            return HLC_ERR;
+        } else if (UNLIKELY(rc == HLC_RETRY)) {
+            errno = EAGAIN;
+            return HLC_ERR;
+        }
+        return rc; // ret: sent data's byte n
+    }
+
+    // Block mode
+    while ((rc = UbrTrxWritev(sock->trx, iov, iovcnt)) == HLC_RETRY) {}
+    if (UNLIKELY(rc == HLC_ERR)) {
+        HLC_LOG_ERROR("Send msg failed, connection has been closed.");
+        errno = EPIPE;
+        return HLC_ERR;
+    }
+    return rc;
+}
+ 
+ssize_t TcpReadv(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
+{
+    Socket *innerSock = &sock->sock.sock;
+    if (UNLIKELY(innerSock->status >= SOCKET_STATUS_CLOSING)) { // close后调用, 链接被关闭
+        HLC_LOG_ERROR("Tcp connection has been closed normally, fd=%d.", innerSock->fd);
+        return 0; // 被正常关闭
+    }
+
+    int isNonBlock = innerSock->sflag & O_NONBLOCK;
+    RETURN_CODE ret = CheckTcpConnectForSendRecv(innerSock, isNonBlock);
+    if (UNLIKELY(ret != HLC_OK)) {
+        HLC_LOG_ERROR("Tcp socket has not connected, fd=%d.", innerSock->fd);
+        return ret;
+    }
+
+    ssize_t rc = 0;
+    // Non-block mode
+    if (isNonBlock) {
+        rc = UbrTrxReadv(sock->trx, iov, iovcnt);
+        if (UNLIKELY(rc == HLC_ERR)) {
+            HLC_LOG_ERROR("Non-blocking readv msg in failed, connection has been closed.");
+            errno = EPIPE;
+            return HLC_ERR; // 被关闭
+        } else if (UNLIKELY(rc == HLC_RETRY)) {
+            // 重试
+            errno = EAGAIN;
+            return HLC_ERR;
+        }
+
+        return rc; // recvd pkt's bytes
+    }
+
+    // Block mode
+    rc = UbrTrxReadvBlockMode(sock->trx, iov, iovcnt);
+    if (UNLIKELY(rc == HLC_ERR)) {
+        HLC_LOG_ERROR("Readv msg failed, connection has been closed.");
+        errno = EPIPE;
+        return HLC_ERR;
+    }
+    return rc; // 返回接收的字节数
+}

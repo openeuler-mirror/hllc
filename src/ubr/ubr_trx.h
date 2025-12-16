@@ -226,6 +226,10 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen);
  */
 int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *buf, uint32_t bufLen);
 
+ssize_t UbrTrxWritev(UbrTrx *trx, const struct iovec *iov, int iovcnt);
+ssize_t UbrTrxReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt);
+ssize_t UbrTrxReadvBlockMode(UbrTrx *trx, const struct iovec *iov, int iovcnt);
+
 /**
  * @description: 判断当前trx是否有可读数据
  * @param *trx [in] 通信的trx
@@ -242,8 +246,6 @@ RETURN_CODE IsUbrTrxReadable(UbrTrx *trx, uint32_t epEvent);
  */
 RETURN_CODE IsUbrTrxWriteable(UbrTrx *trx, uint32_t epEvent);
 
-ssize_t Writev(UbrTrx* trx, const struct iovec* iov, int iovcnt, int sflag);
-ssize_t Readv(UbrTrx* trx, const struct iovec* iov, int iovcnt, int sflag);
 RETURN_CODE UbrSetTimeout(UbrTaskStep taskType, int timeout);
 
 static inline void UbrSetSleepTask(UbrTaskStep taskType)

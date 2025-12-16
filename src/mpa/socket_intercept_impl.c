@@ -712,23 +712,26 @@ HLC_INTERCEPT(ssize_t, writev, (int fd, const struct iovec *iov, int iovcnt))
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         return sys_writev(fd, iov, iovcnt);
     }
-    Socket *sock = g_socketMgr.table[fd];
-    int flags = fcntl(fd, F_GETFL, 0);
-    ssize_t ret = 0;
-    if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
-        TcpComSocket *tcpSock = GET_TCP_COM_SOCKET(sock);
-        Socket *innerSock = &tcpSock->sock.sock;
-        if (UNLIKELY(innerSock->status >= SOCKET_STATUS_CLOSING)) { // 错误使用情况，正在close或close后调用
-            HLC_LOG_ERROR("Tcp connection has been closed normally, fd=%d.", innerSock->fd);
-            errno = EPIPE;
-            return HLC_ERR;
-        }
-        ret = Writev(tcpSock->trx, iov, iovcnt, flags & SOCK_NONBLOCK);
-    } else {
-        HLC_LOG_ERROR("Socket type not supported yet.");
+
+    if (UNLIKELY(iov == NULL)) {
+        HLC_LOG_ERROR("Tcp writev failed, input iovec is NULL.");
+        errno = EFAULT;
+        return HLC_ERR;
     }
 
-    return ret;
+    Socket *sock = g_socketMgr.table[fd];
+    if (UNLIKELY(sock->type < SOCKET_TYPE_TCP_SERVER)) {
+        HLC_LOG_ERROR("Writev failed, socket type=%d, which is invalid.", sock->type);
+        errno = EFAULT;
+        return HLC_ERR;
+    }
+ 
+    if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
+        return TcpWritev(GET_TCP_COM_SOCKET(sock), iov, iovcnt);
+    }
+ 
+    HLC_LOG_ERROR("Protocal not supported yet.");
+    return HLC_ERR;
 }
 
 HLC_INTERCEPT(ssize_t, readv, (int fd, const struct iovec *iov, int iovcnt))
@@ -737,22 +740,23 @@ HLC_INTERCEPT(ssize_t, readv, (int fd, const struct iovec *iov, int iovcnt))
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         return sys_readv(fd, iov, iovcnt);
     }
-    Socket *sock = g_socketMgr.table[fd];
-    int flags = fcntl(fd, F_GETFL, 0);
-    ssize_t ret = 0;
-    if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
-        TcpComSocket *tcpSock = GET_TCP_COM_SOCKET(sock);
-        Socket *innerSock = &tcpSock->sock.sock;
-        if (UNLIKELY(innerSock->status >= SOCKET_STATUS_CLOSING)) { // close后调用, 链接被关闭
-            HLC_LOG_ERROR("Tcp connection has been closed normally, fd=%d.", innerSock->fd);
-            return 0;
-        }
-        ret = Readv(tcpSock->trx, iov, iovcnt, flags & SOCK_NONBLOCK);
-    } else {
-        HLC_LOG_ERROR("Socket type not supported yet.");
+    if (UNLIKELY(iov == NULL)) {
+        HLC_LOG_ERROR("Tcp readv failed, input iovec is NULL.");
+        errno = EFAULT;
+        return HLC_ERR;
     }
 
-    return ret;
+    Socket *sock = g_socketMgr.table[fd];
+    if (UNLIKELY(sock->type < SOCKET_TYPE_TCP_SERVER)) {
+        HLC_LOG_ERROR("Readv failed, socket type=%d, which is invalid.", sock->type);
+        errno = EFAULT;
+        return HLC_ERR;
+    }
+    if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
+        return TcpReadv(GET_TCP_COM_SOCKET(sock), iov, iovcnt);
+    }
+    HLC_LOG_ERROR("Protocal not supported yet.");
+    return HLC_ERR;
 }
 
 HLC_INTERCEPT(int, fcntl, (int fd, int cmd, ...))
