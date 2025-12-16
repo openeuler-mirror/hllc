@@ -135,15 +135,15 @@ RETURN_CODE TcpListenSocketCreate(TcpSocket *tcpSock)
         return HLC_ERR;
     }
 
-    char *lisenterName = FormatIPv4Address(&tcpSock->sock.localAddr);
-    if (lisenterName == NULL) {
+    char *listenerName = FormatIPv4Address(&tcpSock->sock.localAddr);
+    if (listenerName == NULL) {
         HLC_LOG_ERROR("Failed to format bind address (fd=%d, family=%d)",
             tcpSock->sock.fd,
             tcpSock->sock.localAddr.sa_family);
         return HLC_ERR;
     }
-    UbrListener *listener = UbrListenerCreate(lisenterName, (const uint32_t)tcpSock->sock.fd);
-    FREE_PTR(lisenterName);
+    UbrListener *listener = UbrListenerCreate(listenerName, (const uint32_t)tcpSock->sock.fd);
+    FREE_PTR(listenerName);
     if (listener == NULL) {
         HLC_LOG_ERROR("Failed to create listener on fd=%d", tcpSock->sock.fd);
         return HLC_ERR;

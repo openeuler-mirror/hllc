@@ -53,6 +53,7 @@ int EpollCreate(int epfd)
 int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
 {
     if (UNLIKELY(g_socketMgr.table[epfd] == NULL)) {
+        HLC_LOG_ERROR("Hlc epoll ctl input invalid epfd, epoll fd=%d.", epfd);
         errno = EBADF;
         return HLC_ERR;
     }
@@ -81,6 +82,12 @@ int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
             if (UNLIKELY(rc != HLC_OK)) {
                 HLC_LOG_ERROR("Hlc epoll ctl modify invalid fd. epoll fd=%d, ctl fd=%d.", epfd, fd);
                 return rc;
+            }
+            Socket *socket = g_socketMgr.table[fd];
+            if (socket != NULL && (socket->type == SOCKET_TYPE_TCP_CLIENT || socket->type == SOCKET_TYPE_TCP_SERVER)) {
+                TcpComSocket *tcpComm = GET_TCP_COM_SOCKET(socket);
+                tcpComm->trx->ubrTx.epLastCap = 0;
+                tcpComm->trx->ubrRx.epEtAvailable = 1;
             }
             return HLC_OK;
         }
@@ -135,7 +142,7 @@ static int TcpCommEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socke
                 break;
             }
             if (socket->closeFlag) {
-                return HLC_ERR;
+                return MPA_MUXER_NOT_READY;
             }
             socket->closeFlag = 1;
             break;
@@ -183,9 +190,10 @@ STATIC int EpInEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
         case SOCKET_TYPE_TCP_CLIENT:
         case SOCKET_TYPE_TCP_SERVER:
             return TcpCommEpInProcess(eventPoll, epItem, socket);
-        case SOCKET_TYPE_UDP: {
+        case SOCKET_TYPE_UDP:
             return UdpEpInProcess(eventPoll, epItem, socket);
-        }
+        case SOCKET_TYPE_TCP:
+            return HLC_RETRY;
         default:
             HLC_LOG_ERROR("Invalid socket type. type=%d", socket->type);
             return HLC_ERR;
@@ -217,6 +225,8 @@ STATIC int EpOutEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket
         case SOCKET_TYPE_TCP_CLIENT:
         case SOCKET_TYPE_TCP_SERVER:
             return TcpCommEpOutProcess(eventPoll, epItem, socket);
+        case SOCKET_TYPE_TCP:
+            return HLC_RETRY;
         default:
             HLC_LOG_ERROR("Invalid socket type. type=%d", socket->type);
             return HLC_ERR;

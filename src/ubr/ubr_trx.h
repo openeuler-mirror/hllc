@@ -93,6 +93,7 @@ typedef struct TagUbrDataStatusQMsg {
 } UbrDataStatusQMsg;
 
 typedef struct TagUbrEventQMsg {
+    uint64_t ioId; // 每次发送会+1, 对端ep通过这个id来判断有一个新的数据包到来，触发et模式的epoll，只在localRxEventQ中读
     EventQState flag;
 } UbrEventQMsg;
 
@@ -106,6 +107,7 @@ typedef struct TagUbrTx {
     UbrAddrInfo remoteRxEventQ;
     UbrAddrInfo localDataStatusQ;
     UbrAddrInfo localTxEventQ;
+    uint64_t outIoId; // 记录本端发送数据的id，epoll et模式使用
     uint32_t writePos;
     uint32_t capacity;
     UbrMsgFormat localMsgSpace;
@@ -119,12 +121,14 @@ typedef struct TagUbrRx {
     UbrAddrInfo localRxEventQ;
     UbrAddrInfo remoteDataStatusQ;
     UbrAddrInfo remoteTxEventQ;
+    uint64_t inIoId; // 记录对端发送数据的id，epoll et模式使用
     uint32_t readPos;
     uint32_t capacity;
     uint32_t dealMsgNum;
     uint32_t dealMsgMaxCnt;
     uint32_t epEofPos;  // epoll ET模式下指向当前未读数据, 最后一个eof位置的后一个位置
     EventQState trxState;   // 异常断链场景下不能访问共享内存（会触发新的故障），使用私有内存作为状态标志
+    uint8_t epEtAvailable; // 当已经触发过一次ep，但没有进行recv或recv没有完全收包或对端没有send时，就不再进行ep判断
 } UbrRx;
 
 typedef struct TagUbrTrx {
