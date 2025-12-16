@@ -210,7 +210,7 @@ static RETURN_CODE HlcConfigRelatedCheck(void)
 {
     // 0.convert ip str to in_addr
     IpAddr *ipaddrs[IPADDR_NEED_TO_FILL] = {&g_hlcConfig->minRemoteUdpIp, &g_hlcConfig->maxRemoteUdpIp,
-        &g_hlcConfig->minMulticastIp, &g_hlcConfig->maxMulticastIp}; 
+        &g_hlcConfig->minMulticastIp, &g_hlcConfig->maxMulticastIp};
     for (int i = 0; i < IPADDR_NEED_TO_FILL; i++) {
         if (FillIpAddr(ipaddrs[i]) != HLC_OK) {
             HLC_LOG_ERROR("Fill IpAddr failed at idx=%d.", i);

@@ -118,11 +118,6 @@ int UT_pthread_rwlock_init_fail(pthread_rwlock_t *lock, const pthread_rwlockattr
     return -1;
 }
 
-RETURN_CODE UT_InitMulticastTrxTable(UdpSocket * const sock)
-{
-    return HLC_ERR;
-}
-
 RETURN_CODE UT_CreateMulticastStatusTable(void)
 {
     return HLC_ERR;
@@ -439,11 +434,7 @@ TEST_F(UdpTest, UDP_CREATE_SOCKET_FAILED) {
     EXPECT_EQ(fd, -1);
 
     stub.reset(pthread_rwlock_init);
-    stub.set(InitMulticastTrxTable, UT_InitMulticastTrxTable);
-    fd = socket(AF_INET, SOCK_DGRAM, 0);
-    EXPECT_EQ(fd, -1);
 
-    stub.reset(InitMulticastTrxTable);
     stub.set(CreateMulticastStatusTable, UT_CreateMulticastStatusTable);
     fd = socket(AF_INET, SOCK_DGRAM, 0);
     EXPECT_EQ(fd, -1);

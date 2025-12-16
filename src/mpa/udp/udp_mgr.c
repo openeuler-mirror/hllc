@@ -335,7 +335,7 @@ ssize_t UdpSocketSendTo(UdpSocket *udpSock, const uint8_t *buf, const size_t siz
         ret = RequestNewConnection(udpSock, queryKey, &sockTrx);
         if (ret != HLC_OK) {
             HLC_LOG_WARN("Failed to add connection to udp socket. Package dropped. ret=%d.", ret);
-            return (ssize_t) size;  //TODO 需要判断size 没有在 ssize_t中越界。
+            return (ssize_t)size;  //TODO 需要判断size 没有在 ssize_t中越界。
         }
     } else if (ret != HLC_OK) {
         HLC_LOG_ERROR("Error occured when finding trx");
@@ -365,7 +365,7 @@ ssize_t UdpSocketRecv(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag)
 
 static RETURN_CODE Index2IpStr(uint32_t ipIndex, uint32_t portIndex, struct sockaddr *addr)
 {
-    int64_t normalRange =IPV4Offset(g_hlcConfig->minRemoteUdpIp.addr.s_addr, g_hlcConfig->maxRemoteUdpIp.addr.s_addr);
+    int64_t normalRange = IPV4Offset(g_hlcConfig->minRemoteUdpIp.addr.s_addr, g_hlcConfig->maxRemoteUdpIp.addr.s_addr);
     struct sockaddr_in *addrIn = (struct sockaddr_in *)addr;
     if (ipIndex > normalRange) {
         /* index 在组播的范围 */
@@ -400,9 +400,9 @@ static RETURN_CODE ConstructRdList(UdpSocket *sock)
     }
     RETURN_CODE ret = HLC_ERR;
     uint16_t nextIndex = 0;
-    for(uint32_t portIndex = 0; portIndex < sock->trxTable.portRangeSize; portIndex++) {
+    for (uint32_t portIndex = 0; portIndex < sock->trxTable.portRangeSize; portIndex++) {
         // TODO 利用map
-        for(uint32_t ipIndex = 0; ipIndex < sock->trxTable.ipAddrRangeSize; ipIndex++) {
+        for (uint32_t ipIndex = 0; ipIndex < sock->trxTable.ipAddrRangeSize; ipIndex++) {
             UdpTrxComponent *component = &sock->trxTable.components[portIndex][ipIndex];
             if (component->trxlist == NULL) {
                 continue;
@@ -423,7 +423,7 @@ static RETURN_CODE ConstructRdList(UdpSocket *sock)
                 /* 如果已加入该组播域，需要把所有node对应port trx加入 rdlist中 */
                 for (uint8_t trxIndex = 0; trxIndex < MAX_NODE_NUM; trxIndex++) {
                     if (component->trxlist[trxIndex] != NULL) {
-                        ret = GetRemoteAddrFromMemName(component->trxlist[trxIndex]->remoteShm.name, 
+                        ret = GetRemoteAddrFromMemName(component->trxlist[trxIndex]->remoteShm.name,
                             &sock->sock.localAddr, &sock->rdlist.components[nextIndex].remoteAddr);
                         sock->rdlist.components[nextIndex++].trx = component->trxlist[trxIndex];
                         sock->rdlist.size++;
@@ -614,7 +614,7 @@ STATIC RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
 
 
     /* 更新trx table 版本号 */
-    dsb();
+    DSB();
     ATOMIC_ADD(sock->trxTable.version, 1);
 
     return HLC_OK;
@@ -792,7 +792,7 @@ static RETURN_CODE AddMulticastTrx(UdpSocket * const sock, const struct sockaddr
     GetTrxComponent(sock, multicastAddr, &component);
     if (UNLIKELY(component->trxlist == NULL)) {
         component->trxlist = (UbrTrx **)calloc(MAX_NODE_NUM, sizeof(UbrTrx *));
-        if(component->trxlist == NULL) {
+        if (component->trxlist == NULL) {
             HLC_LOG_ERROR("Failed to allocate mem for ubrtrx. errno=%d.", errno);
             return HLC_ERR;
         }
@@ -988,7 +988,7 @@ static RETURN_CODE GetMulticastIpFromMemName(const char *name, struct sockaddr *
 {
     char hexIpStr[MAX_HEX_IP_STR_LEN] = {0};
     RETURN_CODE ret = HLC_ERR;
-    if ((ret = sscanf(name, "%*[^_]_%*[^_]_%*[^_]_%13[^_]", hexIpStr)) != 1) {
+    if ((ret = sscanf_s(name, "%*[^_]_%*[^_]_%*[^_]_%13[^_]", hexIpStr, sizeof(hexIpStr))) != 1) {
         HLC_LOG_ERROR("Failed to extract hex ipstr. name=%s, ret=%d.", name, ret);
         return HLC_ERR;
     }
@@ -1104,17 +1104,6 @@ RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent)
         return MPA_MUXER_NOT_READY;
     }
 
-    // UbrTrxLinkNode *headNode = udpSocket->trxList;
-    // UbrTrxLinkNode *curNode = udpSocket->trxList;
-    // if (curNode == NULL) {
-    //     return MPA_MUXER_NOT_READY;
-    // }
-    // do {
-    //     if (IsUbrTrxReadable(curNode->ubr, epEvent) == HLC_OK) {
-    //         return HLC_OK;
-    //     }
-    //     curNode = curNode->next;
-    // } while (curNode != headNode);
     return MPA_MUXER_NOT_READY;
 }
 
