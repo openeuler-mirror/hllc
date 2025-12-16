@@ -216,6 +216,11 @@ static RETURN_CODE InitUdpSocket(UdpSocket *sock, int fd, int domain, int sflag)
         return HLC_ERR;
     }
 
+    if ((ret = InitUdpSocketRdList(&sock->epollRdList)) != HLC_OK) {
+        HLC_LOG_ERROR("Failed to Init udp socket epollRdList.");
+        return HLC_ERR;
+    }
+
     if ((ret = InitUdpSocketTrxTable(&sock->trxTable)) != HLC_OK) {
         HLC_LOG_ERROR("Failed to Init udp socket trxTable.");
         return HLC_ERR;
@@ -244,8 +249,9 @@ static void DestoryUdpSocket(UdpSocket *sock)
         return;
     }
 
-    // 释放rdlist, rdlist为成员不需要释放
     DestoryUdpSocketRdlist(&sock->rdlist);
+    DestoryUdpSocketRdlist(&sock->epollRdList);
+
     // 释放TrxTable, trxTable为成员不需要释放
     DestoryUdpSocketTrxTable(&sock->trxTable);
     // 尝试销毁组播表
@@ -387,14 +393,15 @@ static RETURN_CODE Index2IpStr(uint32_t ipIndex, uint32_t portIndex, struct sock
     return HLC_OK;
 }
 
-static RETURN_CODE ConstructRdList(UdpSocket *sock)
+static RETURN_CODE ConstructRdList(UdpSocket *sock, RdListType type)
 {
-    FREE_PTR(sock->rdlist.components);
-    sock->rdlist.size = 0;
-    sock->rdlist.statIdx = 0;
+    UdpTrxRdlist *rdlist = type == RD_NORMAL ? &sock->rdlist : &sock->epollRdList;
+    FREE_PTR(rdlist->components);
+    rdlist->size = 0;
+    rdlist->statIdx = 0;
 
-    sock->rdlist.components = (UdpRdListComponent *)calloc(UDP_TRX_READLIST_CAP, sizeof(UdpRdListComponent));
-    if (sock->rdlist.components == NULL) {
+    rdlist->components = (UdpRdListComponent *)calloc(UDP_TRX_READLIST_CAP, sizeof(UdpRdListComponent));
+    if (rdlist->components == NULL) {
         HLC_LOG_ERROR("Failed to calloc ubr trx array for rdlist. errno=%d.", errno);
         return HLC_ERR;
     }
@@ -412,21 +419,21 @@ static RETURN_CODE ConstructRdList(UdpSocket *sock)
                 continue;
             }
             if (component->type == UDP_TRX_TYPE_NORMAL) {
-                ret = Index2IpStr(ipIndex, portIndex, &sock->rdlist.components[nextIndex].remoteAddr);
+                ret = Index2IpStr(ipIndex, portIndex, &rdlist->components[nextIndex].remoteAddr);
                 if (ret != HLC_OK) {
                     HLC_LOG_ERROR("Failed to constuct sockaddr from indexes. ret=%d.", ret);
                     return HLC_ERR;
                 }
-                sock->rdlist.components[nextIndex++].trx = component->trxlist[0];
-                sock->rdlist.size++;
+                rdlist->components[nextIndex++].trx = component->trxlist[0];
+                rdlist->size++;
             } else if (component->type == UDP_TRX_TYPE_MULTICAST) {
                 /* 如果已加入该组播域，需要把所有node对应port trx加入 rdlist中 */
                 for (uint8_t trxIndex = 0; trxIndex < MAX_NODE_NUM; trxIndex++) {
                     if (component->trxlist[trxIndex] != NULL) {
                         ret = GetRemoteAddrFromMemName(component->trxlist[trxIndex]->remoteShm.name,
-                            &sock->sock.localAddr, &sock->rdlist.components[nextIndex].remoteAddr);
-                        sock->rdlist.components[nextIndex++].trx = component->trxlist[trxIndex];
-                        sock->rdlist.size++;
+                            &sock->sock.localAddr, &rdlist->components[nextIndex].remoteAddr);
+                        rdlist->components[nextIndex++].trx = component->trxlist[trxIndex];
+                        rdlist->size++;
                     }
                 }
             }
@@ -470,7 +477,7 @@ ssize_t UdpSocketRecvfrom(UdpSocket *udpSocket, uint8_t *buf, size_t size, int f
     }
 
     if (curVersion != udpSocket->trxTable.lastVersion) {
-        ret = ConstructRdList(udpSocket);
+        ret = ConstructRdList(udpSocket, RD_NORMAL);
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Failed to re-scan rd list. ret=%d", ret);
             return HLC_ERR;
@@ -1104,6 +1111,21 @@ RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent)
         return MPA_MUXER_NOT_READY;
     }
 
+    /* 先将epoll的rdlist更新到最新 */
+    uint64_t curVersion = ATOMIC_LOAD(udpSocket->trxTable.version);
+    if (curVersion != udpSocket->trxTable.epollLastVersion) {
+        RETURN_CODE ret = ConstructRdList(udpSocket, RD_EPOLL);
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Failed to construct epoll's rdlist. ret=%d.", ret);
+            return HLC_ERR;
+        }
+    }
+
+    for (uint32_t i = 0; i < udpSocket->epollRdList.size; i++) {
+        if (IsUbrTrxReadable(udpSocket->epollRdList.components[i].trx, epEvent) == HLC_OK) {
+            return HLC_OK;
+        }
+    }
     return MPA_MUXER_NOT_READY;
 }
 

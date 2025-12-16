@@ -51,6 +51,11 @@ typedef enum {
 } UDP_TRX_TYPE;
 
 typedef enum {
+    RD_NORMAL,
+    RD_EPOLL
+} RdListType;
+
+typedef enum {
     MP_IS_NOT_MULTICAST_TRX = 0,
     MP_NOT_JOINED,
     MP_JOINED
@@ -68,6 +73,7 @@ typedef struct {
     size_t ipAddrRangeSize;
     AtomicUintFast64 version; // 最新的版本号
     uint64_t lastVersion; // 上次同步的版本号
+    uint64_t epollLastVersion; // 上次同步epollrdlist 时的版本
     AtomicUintFast8 *portAccessBitMap; // 依据port范围确定，range/8
 } UdpTrxTable;
 
@@ -78,6 +84,7 @@ typedef struct {
     UbrListener *multicastListener;
     uint32_t listenerTimerFd;
     UdpTrxRdlist rdlist; // udprecv使用的稠密表, 是否设置上限？
+    UdpTrxRdlist epollRdList;
     UdpTrxTable trxTable;
     uint8_t connectedAddrSet;
 } UdpSocket;

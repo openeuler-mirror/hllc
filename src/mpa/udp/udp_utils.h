@@ -59,7 +59,7 @@ static size_t GetMulticastStatusTableShmSize(void);
  * @returns RETURN_CODE
  */
 static RETURN_CODE GetRemoteAddrFromMemName(const char *name, const struct sockaddr *localAddr, struct sockaddr *addr);
-static RETURN_CODE ConstructRdList(UdpSocket *sock);
+static RETURN_CODE ConstructRdList(UdpSocket *sock, RdListType type);
 static RETURN_CODE Index2IpStr(uint32_t ipIndex, uint32_t portIndex, struct sockaddr *addr);
 static RETURN_CODE GetMulticastIpFromMemName(const char *name, struct sockaddr *addr);
 static inline void GetTrxComponent(const UdpSocket *sock, const struct sockaddr *addr, UdpTrxComponent **component);
