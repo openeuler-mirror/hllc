@@ -280,6 +280,8 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
 
     uint32_t connectTimeout = g_hlcConfig->connectTimeout;
     uint64_t startTime = GetCurNanoSeconds();
+    uint32_t retryInterval = g_hlcConfig->eventQTimerInterval;
+    uint32_t retryTimes = 0;
     while (((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED) {
         if (HasTimedOut(startTime, connectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("%s wait for the peer to accept timeout.", localTrxShm->name);
@@ -289,6 +291,12 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
             return HLC_ERR_TIMEOUT;
         }
         usleep(1);
+
+        retryTimes++;
+        if (UNLIKELY(retryTimes % retryInterval == 0 && retryTimes / retryInterval <= WRITE_LISTENER_RETRY_MAX_NUM)) {
+            Copy64Byte((int8_t *)writePosListenQ, (int8_t *)&writePosMsg);
+            HLC_DEBUG_LOG("Wait for the peer to accept, retry times=%u.", retryTimes / retryInterval);
+        }
     }
 
     RETURN_CODE rc = UbrMapRemoteShmAddTimer(localTrxShm, trx, localName);
