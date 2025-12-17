@@ -900,6 +900,7 @@ RETURN_CODE UbrAddCloseTimer(UbrTrx *trx)
         .it_interval = {.tv_sec = 0, .tv_nsec = eventQTimerInterval},
         .it_value = {.tv_sec = 0, .tv_nsec = 1}
     };
+    printf("UbrAddCloseTimer: trx:%p\n", trx);
     int timerFd = TimerStart(&timeSpec, UbrTrxCloseCallback, (void*)trx);
     if (UNLIKELY(timerFd == -1)) {
         HLC_LOG_ERROR("Start ubr close timer failed, trx local name=%s", trx->localShm.name);

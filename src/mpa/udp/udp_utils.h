@@ -33,7 +33,7 @@ static RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
     uint32_t maxTry, uint32_t multicastFlag);
 static RETURN_CODE CloseUdpSocketListener(UdpSocket * const udpSocket);
 static RETURN_CODE MulticastNotifyNode(uint32_t nodeNum, uint32_t mulRangeIndex, uint32_t port);
-static INLINE RETURN_CODE CheckJoinedStatus(uint32_t nodeNum, uint32_t rangeIndex, uint32_t realPort);
+STATIC INLINE RETURN_CODE CheckJoinedStatus(uint32_t nodeNum, uint32_t rangeIndex, uint32_t realPort);
 STATIC INLINE RETURN_CODE CheckConnectedStatus(uint32_t nodeNum, uint32_t rangeIdex, uint32_t portIndex);
 static int RecvFromConnectAddr(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
     struct sockaddr *srcAddr, socklen_t *addrLen);
@@ -58,9 +58,10 @@ static size_t GetMulticastStatusTableShmSize(void);
  * @param addr - 用作返回选出的地址
  * @returns RETURN_CODE
  */
-static RETURN_CODE GetRemoteAddrFromMemName(const char *name, const struct sockaddr *localAddr, struct sockaddr *addr);
+static RETURN_CODE GetRemoteAddrFromMemName(const char *name, const struct sockaddr *localAddr, struct sockaddr *addr, 
+    UDP_TRX_TYPE type);
 static RETURN_CODE ConstructRdList(UdpSocket *sock, RdListType type);
-static RETURN_CODE Index2IpStr(uint32_t ipIndex, uint32_t portIndex, struct sockaddr *addr);
+static RETURN_CODE Index2Ip(uint32_t ipIndex, uint32_t portIndex, struct sockaddr *addr);
 static RETURN_CODE GetMulticastIpFromMemName(const char *name, struct sockaddr *addr);
 static inline void GetTrxComponent(const UdpSocket *sock, const struct sockaddr *addr, UdpTrxComponent **component);
 #ifdef __cplusplus
