@@ -22,6 +22,8 @@
 #include "securec.h"
 #include "ubr_trx.h"
 #include "statistics.h"
+#include "tcp_socket_def.h"
+#include "socket_mgr.h"
 
 #define MAX_BYTE_NUM 255
 #define PARAM_MAX_LENGTH 32
@@ -212,6 +214,21 @@ void ExecuteSwitchDataCheck(int argc, char *argv[])
     printf("Data Check switch is \"%s\".\n", argv[1]);
 }
 
+static int CheckIpAndPort(char *argv[], char *clientIp, char *serverIp, uint16_t *clientPort, uint16_t *serverPort)
+{
+    if ((CheckIpport(argv[1], clientIp, clientPort, 0) != HLC_OK) ||
+        (CheckIpport(argv[2], serverIp, serverPort, 0) != HLC_OK)) {  // 索引为2的参数
+        printf("Invalid [ip:port] format.\n");
+        return -1;
+    }
+
+    if (strncmp(clientIp, g_hlcConfig->ip, MAX_IP_LENGTH) != 0) {
+        printf("Request ip not match hlc config ip, ipStr=%s, ipconfig=%s\n", clientIp, g_hlcConfig->ip);
+        return -1;
+    }
+    return 0;
+}
+
 void ExecuteConnect(int argc, char *argv[])
 {
     if (argc != ARGS_NUM_3) {
@@ -223,14 +240,7 @@ void ExecuteConnect(int argc, char *argv[])
     uint16_t clientPort = 0;
     char serverIp[MAX_IP_LENGTH] = {0};
     uint16_t serverPort = 0;
-    if ((CheckIpport(argv[1], clientIp, &clientPort, 0) != HLC_OK) ||
-        (CheckIpport(argv[2], serverIp, &serverPort, 0) != HLC_OK)) {  // 索引为2的参数
-        printf("Invalid [ip:port] format.\n");
-        return;
-    }
-
-    if (strncmp(clientIp, g_hlcConfig->ip, MAX_IP_LENGTH) != 0) {
-        printf("Request ip not match hlc config ip, ipStr=%s, ipconfig=%s\n", clientIp, g_hlcConfig->ip);
+    if (CheckIpAndPort(argv, clientIp, serverIp, &clientPort, &serverPort) != 0) {
         return;
     }
 
@@ -265,6 +275,9 @@ void ExecuteConnect(int argc, char *argv[])
     }
     errno = lastErrno;
     printf("Connect to server success, fd=%d.\n", fd);
+    TcpComSocket *tcpComSocket = GET_TCP_COM_SOCKET(g_socketMgr.table[fd]);
+    printf("name: %s, addr: %p.\n",
+        tcpComSocket->trx->localShm.name, tcpComSocket->trx->localShm.addr);
     PrintfConnectDelay(fd, TCP_CONNECT_LATENCY);
 }
 
@@ -305,6 +318,9 @@ void ExecuteListen(int argc, char *argv[])
         return;
     }
     printf("Listen fd: %d.\n", fd);
+    TcpListenSocket *tcpListenSocket = GET_TCP_LISTEN_SOCKET(g_socketMgr.table[fd]);
+    printf("name: %s, addr: %p.\n",
+        tcpListenSocket->listener->listenerShm.name, tcpListenSocket->listener->listenerShm.addr);
     if (g_muxerMode == MUXER_EPOLL) {   // 在此之前去创建listenFd，并完成系统调用中的bind、listen操作，确保listenFd为可用的fd
         struct epoll_event ev;
         ev.events = EPOLLIN;
@@ -701,6 +717,9 @@ void ExecuteAccept(int argc, char *argv[])
 
     printf("Accept serverFd=%d success, acceptFd=%d, client addr=\"%s\" port=%u.\n",
         serverFd, fd, inet_ntoa(clientAddr.sin_addr), ntohs(clientAddr.sin_port));
+    TcpComSocket *tcpComSocket = GET_TCP_COM_SOCKET(g_socketMgr.table[fd]);
+    printf("name: %s, addr: %p.\n",
+        tcpComSocket->trx->localShm.name, tcpComSocket->trx->localShm.addr);
 }
 
 void ExecuteClose(int argc, char *argv[])

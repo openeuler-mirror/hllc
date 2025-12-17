@@ -306,7 +306,7 @@ static void *DoUdpEpoll(void *arg)
     return NULL;
 }
 
-static void *DoUdpSelect(void *)
+static void *DoUdpSelect(void *arg)
 {
     fd_set rdset;
     struct timeval timeout;
