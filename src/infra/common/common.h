@@ -112,6 +112,7 @@ typedef enum {
     SHM_ERR_EXIST = -102,  // 从-100开始
     SHM_ERR_RESOURCE_ATTACHED = -103,
     SHM_ERR_NOT_FOUND = -104,
+    SHM_ERR_UBSM_NET_ERR = -105,
 
     // MPA模块
     MPA_UDP_ERR = -200,
@@ -124,6 +125,7 @@ typedef enum {
     MPA_UDP_STATUS_NOT_CONNECTED = -207,
     // ubr模块
     UBR_NOT_CONNECTED = -300,
+    UBR_ERR_ADDR_IN_USE = -301,
 } RETURN_CODE;
 
 #define ALIGN_BYTES 0x40

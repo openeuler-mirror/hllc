@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 #include <string.h>
+#include <thread>
 #include <errno.h>
 #include "gtest/gtest.h"
 #include "securec.h"
@@ -159,6 +160,26 @@ int snprintf_s_fail(char *strDest, size_t destMax, size_t count, const char *for
     return -1;
 }
 
+RETURN_CODE UbsShmAddTimerSuccess(void)
+{
+    return HLC_OK;
+}
+
+RETURN_CODE UbsShmAddTimerFail(void)
+{
+    return HLC_ERR;
+}
+
+RETURN_CODE DestoryShmTimerSuccess(ShmList *shmList)
+{
+    return HLC_OK;
+}
+
+RETURN_CODE DestroyShmTimerFail(ShmList *shmList)
+{
+    return HLC_ERR;
+}
+
 TEST_F(ShmTestUbs, SHM_TEST_UBS_SHM_LOCAL_MALLOC) {
     SetShmType(SHM_TYPE_UBS);
     SHM shm;
@@ -303,8 +324,108 @@ TEST_F(ShmTestUbs, SHM_TEST_UBS_FINI) {
     ShmMgrFini();
     stub.reset(ubsmem_finalize);
     stub.set(ubsmem_finalize, ubsmem_finalize_success);
+    stub.set(DestroyShmTimer, DestroyShmTimerFail);
+    EXPECT_EQ(UbsShmFini(), HLC_ERR);
+    stub.reset(DestroyShmTimer);
+    stub.set(DestroyShmTimer, DestoryShmTimerSuccess);
     EXPECT_EQ(UbsShmFini(), HLC_OK);
     ShmMgrFini();
+    stub.reset(DestroyShmTimer);
     stub.reset(ubsmem_finalize);
     g_hlcConfig->shmType = type;
+}
+
+static void TraverseShmList(ShmList* shmList)
+{
+    if (shmList == NULL) {
+        // printf("ShmList is NULL.\n");
+        return;
+    }
+    if (shmList->head == NULL) {
+        // printf("ShmList is empty.\n");
+        return;
+    }
+    pthread_mutex_lock(&shmList->shmLock);
+    ShmListNode *currentNode = shmList->head;
+    int n = 0;
+    while (currentNode != NULL) {
+        SHM shm = currentNode->shm;
+        printf("SHM Name: %s, Address: %p, Length: %ld, n=%d\n", shm.name, shm.addr, shm.len, n++);
+        currentNode = currentNode->next;
+    }
+    pthread_mutex_unlock(&shmList->shmLock);
+}
+
+TEST_F(ShmTestUbs, SHM_TEST_UBS_LIST_ADD_SHM) {
+    ShmList* shmList = NULL;
+    Stub stub;
+    stub.set(UbsShmAddTimer, UbsShmAddTimerSuccess);
+    EXPECT_EQ(InitShmTimer(&shmList), HLC_OK);
+    stub.reset(UbsShmAddTimer);
+    SHM shm = {NULL, SHM_ALLOC_UNIT_SIZE, 0, "127.0.0.1:50000_C", 0};
+    shm.addr = (uint8_t*)1;
+    EXPECT_EQ(AddShmToList(shmList, &shm), HLC_OK);
+    EXPECT_EQ(AddShmToList(shmList, &shm), HLC_ERR);
+    stub.set(ubsmem_shmem_unmap, ubsmem_shmem_unmap_success);
+    stub.set(ubsmem_shmem_deallocate, ubsmem_shmem_deallocate_success);
+    UbsShmCallback((void*)shmList);
+    TraverseShmList(shmList);
+    EXPECT_NE(IsExistInShmList(shmList, &shm), HLC_OK);
+    stub.reset(ubsmem_shmem_deallocate);
+    stub.reset(ubsmem_shmem_unmap);
+    FREE_PTR(shmList);
+}
+
+void AddShmT(ShmList* shmList, SHM shm, int count) {
+    char name[SHM_MAX_NAME_BUFF_LEN] = {0};
+    snprintf_s(name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s", shm.name);
+    for (int i = 0; i < count; i++){
+        snprintf_s(shm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%d", name, i);
+        EXPECT_EQ(AddShmToList(shmList, &shm), HLC_OK);
+    }
+}
+
+TEST_F(ShmTestUbs, SHM_TEST_UBS_LIST_ADD_SHM_SYN) {
+    ShmList* shmList = NULL;
+    Stub stub;
+    stub.set(UbsShmAddTimer, UbsShmAddTimerSuccess);
+    EXPECT_EQ(InitShmTimer(&shmList), HLC_OK);
+    stub.reset(UbsShmAddTimer);
+    SHM shm = {NULL, SHM_ALLOC_UNIT_SIZE, 0, "127.0.0.1:50000_C", 0};
+    shm.addr = (uint8_t*)1;
+    std::thread addShmT(AddShmT, shmList, shm, 5);
+    SHM shm1 = {NULL, SHM_ALLOC_UNIT_SIZE, 0, "127.0.0.1:50000_S", 0};
+    shm1.addr = (uint8_t*)1;
+    AddShmT(shmList, shm1, 5);
+    addShmT.join();
+    TraverseShmList(shmList);
+    UbsShmCallback((void*)shmList);
+    TraverseShmList(shmList);
+    EXPECT_NE(IsExistInShmList(shmList, &shm), HLC_OK);
+    stub.reset(ubsmem_shmem_deallocate);
+    stub.reset(ubsmem_shmem_unmap);
+    FREE_PTR(shmList);
+}
+
+TEST_F(ShmTestUbs, SHM_TEST_UBS_LIST_MUL_ADD_DEL) {
+    ShmList* shmList = NULL;
+    Stub stub;
+    stub.set(UbsShmAddTimer, UbsShmAddTimerSuccess);
+    EXPECT_EQ(InitShmTimer(&shmList), HLC_OK);
+    stub.reset(UbsShmAddTimer);
+    SHM shm = {NULL, SHM_ALLOC_UNIT_SIZE, 0, "127.0.0.1:50000_C", 0};
+    shm.addr = (uint8_t*)1;
+    SHM shm1 = {NULL, SHM_ALLOC_UNIT_SIZE, 0, "127.0.0.1:50000_S", 0};
+    shm1.addr = (uint8_t*)1;
+    for (int i = 0; i < 5; i++) {
+        EXPECT_EQ(AddShmToList(shmList, &shm), HLC_OK);
+        EXPECT_EQ(AddShmToList(shmList, &shm1), HLC_OK);
+        TraverseShmList(shmList);
+        UbsShmCallback((void*)shmList);
+        EXPECT_NE(IsExistInShmList(shmList, &shm), HLC_OK);
+    }
+    TraverseShmList(shmList);
+    stub.reset(ubsmem_shmem_deallocate);
+    stub.reset(ubsmem_shmem_unmap);
+    FREE_PTR(shmList);
 }

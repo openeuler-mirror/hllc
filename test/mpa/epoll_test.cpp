@@ -161,18 +161,21 @@ TEST_F(EpollTest, TEST_SYS_EPOLL_TCP) {
     std::thread clientTh1(SysClient);
     clientTh1.join();
     serverTh1.join();
+    usleep(1000);
     printf("======== sysepoll non-block mode end ========\n");
 
     std::thread serverTh2(SysServer, listenFd, 50);   // timeout模式
     std::thread clientTh2(SysClient);
     clientTh2.join();
     serverTh2.join();
+    usleep(1000);
     printf("======== sysepoll timeout mode end ========\n");
 
     std::thread serverTh3(SysServer, listenFd, -1);   // 阻塞模式
     std::thread clientTh3(SysClient);
     clientTh3.join();
     serverTh3.join();
+    usleep(1000);
     printf("======== sysepoll block mode end ========\n");
     close(listenFd);
 }
@@ -802,6 +805,7 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_UDP) {
     std::thread clientTh1(HlcClientUdp, cfd, SYS_IO_NUM, serverPort);
     clientTh1.join();
     serverTh1.join();
+    usleep(1000);
     printf("======== hlcepoll non-block mode end ========\n");
     close(serverFd);
     close(cfd);

@@ -6,11 +6,13 @@
 #include <assert.h>
 #include <errno.h>
 #include <dlfcn.h>
+#include <time.h>
+#include <timer_mgr.h>
+#include <thread_lock.h>
 #include "securec.h"
 #include "hlc_config.h"
 #include "log.h"
 #include "common.h"
-#include "hlc_config.h"
 #include "shm_def.h"
 #include "ubs_mem_def.h"
 #ifdef UT
@@ -22,6 +24,8 @@
 #define SHM_RIGHT_MODE 0666
 #define HLC_REGION_NAME_PREFIX "HlcONE2ALLRegion"
 char g_regionName[MAX_REGION_NAME_DESC_LENGTH] = {0};
+int g_shmTimerFd = 0;
+ShmList *g_shmList = NULL;
 static RETURN_CODE UbsShmInterfacesLoad(void);
 
 #ifndef UT
@@ -67,8 +71,15 @@ RETURN_CODE UbsShmInterfacesLoad(void)
 
 static RETURN_CODE CreateUbsShmRegion(const char *regionName)
 {
+    int ret = snprintf_s(g_regionName, MAX_REGION_NAME_DESC_LENGTH, MAX_REGION_NAME_DESC_LENGTH - 1, "%s_%u",
+        HLC_REGION_NAME_PREFIX, g_hlcConfig->nodeLocation);
+    if (ret < 0) {
+        HLC_LOG_ERROR("Snprintf_s region name failed, ret=%d.", ret);
+        return HLC_ERR;
+    }
+
     ubsmem_regions_t regions = {0}; // 16 * (48 + 1) bytes, 约0.8k
-    int ret = ubsmem_lookup_regions(&regions);
+    ret = ubsmem_lookup_regions(&regions);
     if (ret != UBSM_OK || regions.region[0].host_num <= 0) {
         HLC_LOG_ERROR("Ubs lookup share region failed, ret=%d, region.num=%d.", ret, regions.region[0].host_num);
         return HLC_ERR;
@@ -132,6 +143,9 @@ do {
     ret = ubsmem_shmem_map(NULL, shm->len, PROT_READ | PROT_WRITE, MAP_SHARED, shm->name, 0, (void**)&(shm->addr));
     if (ret != UBSM_OK) {
         HLC_LOG_ERROR("Ubs map shm=\"%s\" failed, ret=%d.", shm->name, ret);
+        if (ret == UBSM_ERR_NOT_FOUND) {
+            return SHM_ERR_NOT_FOUND;
+        }
         ubsmem_shmem_deallocate(shm->name);
         return SHM_ERR;
     }
@@ -152,6 +166,11 @@ RETURN_CODE UbsShmMunmap(SHM *shm)
 
     int ret = ubsmem_shmem_unmap(shm->addr, shm->len);
     if (ret != UBSM_OK) {
+        if (ret == UBSM_ERR_NET) {
+            HLC_LOG_ERROR("Ubs unmap shm=\"%s\" failed, ubsm net err=%d.", shm->name, ret);
+            AddShmToList(g_shmList, shm);
+            return SHM_ERR_UBSM_NET_ERR;
+        }
         HLC_LOG_ERROR("Ubs unmap shm=\"%s\" length=%ld failed, ret=%d.", shm->name, shm->len, ret);
         return SHM_ERR;
     }
@@ -195,6 +214,11 @@ RETURN_CODE UbsShmLocalFree(SHM *shm)
 
     int ret = ubsmem_shmem_unmap(shm->addr, shm->len);
     if (ret != UBSM_OK) {
+        if (ret == UBSM_ERR_NET) {
+            HLC_LOG_ERROR("Ubs unmap shm=\"%s\" failed, ubsm net err=%d.", shm->name, ret);
+            AddShmToList(g_shmList, shm);
+            return SHM_ERR_UBSM_NET_ERR;
+        }
         HLC_LOG_ERROR("Ubs unmap shm=\"%s\" length=%ld failed, ret=%d.", shm->name, shm->len, ret); // 不返回
     }
 
@@ -247,6 +271,11 @@ RETURN_CODE UbsShmRemoteFree(SHM *shm)
 
     int ret = ubsmem_shmem_unmap(shm->addr, shm->len);
     if (ret != UBSM_OK) {
+        if (ret == UBSM_ERR_NET) {
+            HLC_LOG_ERROR("Ubs unmap shm=\"%s\" failed, ubsm net err=%d.", shm->name, ret);
+            AddShmToList(g_shmList, shm);
+            return SHM_ERR_UBSM_NET_ERR;
+        }
         HLC_LOG_ERROR("Ubs unmap shm=\"%s\" length=%ld failed, ret=%d.", shm->name, shm->len, ret);
         return SHM_ERR;
     }
@@ -311,15 +340,13 @@ RETURN_CODE UbsShmInit(void)
         return HLC_ERR;
     }
 
-    ret = snprintf_s(g_regionName, MAX_REGION_NAME_DESC_LENGTH, MAX_REGION_NAME_DESC_LENGTH - 1, "%s_%u",
-        HLC_REGION_NAME_PREFIX, g_hlcConfig->nodeLocation);
-    if (ret < 0) {
-        HLC_LOG_ERROR("Snprintf_s region name failed, ret=%d.", ret);
+    if (CreateUbsShmRegion(g_regionName) != HLC_OK) {
+        HLC_LOG_ERROR("Create Ubs region failed.");
         return HLC_ERR;
     }
 
-    if (CreateUbsShmRegion(g_regionName) != HLC_OK) {
-        HLC_LOG_ERROR("Create Ubs region failed.");
+    if (InitShmTimer(&g_shmList) != HLC_OK) {
+        HLC_LOG_ERROR("Ubs shm list init failed.");
         return HLC_ERR;
     }
 
@@ -335,6 +362,192 @@ RETURN_CODE UbsShmFini(void)
         return HLC_ERR;
     }
 
+    if (UNLIKELY(DestroyShmTimer(g_shmList) != HLC_OK)) {
+        HLC_LOG_ERROR("Ubs shm list finalize failed.");
+        return HLC_ERR;
+    }
+
     HLC_LOG_INFO("Ubs shm finalize success.");
+    return HLC_OK;
+}
+
+static void DeleteShmToList(ShmList* shmList)
+{
+    if (shmList == NULL || shmList->head == NULL) {
+        return;
+    }
+
+    ShmListNode *curNode = shmList->head;
+    shmList->head = curNode->next;
+    if (shmList->head != NULL) {
+        shmList->head->prev = NULL;
+    } else {
+        shmList->tail = NULL;
+    }
+    HLC_LOG_INFO("Delete shm to list, name=%s, size=%d.", curNode->shm.name, shmList->size);
+    FREE_PTR(curNode);
+    shmList->size--;
+}
+
+void *UbsShmCallback(void* args)
+{
+    ShmList *shmList = (ShmList*)args;
+    if (UNLIKELY(shmList == NULL)) {
+        HLC_LOG_ERROR("Shm list is null.");
+        return NULL;
+    }
+
+    LOCK_GUARD(shmList->shmLock);
+    while (shmList->head != NULL) {
+        SHM shm = shmList->head->shm;
+        if (shm.addr == NULL) {
+            HLC_LOG_ERROR("Ubs input shm param is invalid, addr is NULL.");
+            return NULL;
+        }
+
+        int ret = ubsmem_shmem_unmap(shm.addr, shm.len);
+        if (ret != UBSM_OK) {
+            if (ret == UBSM_ERR_NET) {
+                return NULL;
+            }
+            HLC_LOG_ERROR("Ubs unmap shm=\"%s\" length=%ld failed, ret=%d.", shm.name, shm.len, ret);
+            return NULL;
+        }
+        HLC_LOG_INFO("Ubs unmap shm=\"%s\" length=%ld success.", shm.name, shm.len);
+
+        ret = ubsmem_shmem_deallocate(shm.name);
+        if (ret != UBSM_OK) {
+            DeleteShmToList(shmList);
+            HLC_LOG_ERROR("Ubs delete shm=\"%s\" failed, ret=%d.", shm.name, ret);
+            return NULL;
+        }
+        DeleteShmToList(shmList);
+        HLC_LOG_INFO("Ubs free local shm=\"%s\" length=%ld success.", shm.name, shm.len);
+    }
+
+    return NULL;
+}
+
+RETURN_CODE UbsShmAddTimer(ShmList *shmList)
+{
+    if (UNLIKELY(g_hlcConfig == NULL)) {
+        HLC_LOG_ERROR("SHM add timer failed, hlc config is null.");
+        return HLC_ERR;
+    }
+
+    uint32_t timerInterval = g_hlcConfig->flyingIoTimeOut;
+    struct itimerspec timeSpec = {
+        .it_interval = {.tv_sec = timerInterval, .tv_nsec = 0},
+        .it_value = {.tv_sec = 0, .tv_nsec = 1}
+    };
+    int timerFd = TimerStart(&timeSpec, UbsShmCallback, (void*)shmList);
+    if (UNLIKELY(timerFd == -1)) {
+        HLC_LOG_ERROR("Start shm timer failed.");
+        return HLC_ERR;
+    }
+    g_shmTimerFd = timerFd;
+
+    return HLC_OK;
+}
+
+RETURN_CODE InitShmTimer(ShmList **shmList)
+{
+    *shmList = (ShmList *)malloc(sizeof(ShmList));
+    if (*shmList == NULL) {
+        HLC_LOG_ERROR("Malloc shm list failed.");
+        return HLC_ERR;
+    }
+    (*shmList)->head = NULL;
+    (*shmList)->tail = NULL;
+    (*shmList)->size = 0;
+
+    if (pthread_mutex_init(&(*shmList)->shmLock, NULL) != 0) {
+        HLC_LOG_ERROR("Init shm list mutex failed.");
+        FREE_PTR(*shmList);
+        return HLC_ERR;
+    }
+
+    if (UbsShmAddTimer(*shmList) == HLC_ERR) {
+        HLC_LOG_ERROR("Ubs add timer failed.");
+        FREE_PTR(*shmList);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+RETURN_CODE DestroyShmTimer(ShmList *shmList)
+{
+    DeleteTimerSafe((uint32_t)g_shmTimerFd);
+    if (shmList == NULL) {
+        HLC_LOG_WARN("Shm list is null.");
+        return HLC_ERR;
+    }
+    ShmListNode* current = shmList->head;
+    ShmListNode* next;
+
+    while (current != NULL) {
+        next = current->next;
+        free(current);
+        current = next;
+    }
+    pthread_mutex_destroy(&shmList->shmLock);
+    FREE_PTR(shmList);
+    return HLC_OK;
+}
+
+RETURN_CODE IsExistInShmList(ShmList *shmList, const SHM *shm)
+{
+    LOCK_GUARD(shmList->shmLock);
+    if (UNLIKELY(shmList == NULL)) {
+        HLC_LOG_INFO("Shm list is null.");
+        return HLC_ERR;
+    }
+
+    ShmListNode *curNode = shmList->head;
+    while (curNode != NULL) {
+        if (strcmp(curNode->shm.name, shm->name) == 0 && curNode->shm.len == shm->len) {
+            return HLC_OK;
+        }
+        curNode = curNode->next;
+    }
+    return HLC_ERR;
+}
+
+RETURN_CODE AddShmToList(ShmList *shmList, SHM *shm)
+{
+    if (shmList == NULL || shm == NULL) {
+        HLC_LOG_ERROR("Shm list or shm is null.");
+        return HLC_ERR;
+    }
+
+    if (IsExistInShmList(shmList, shm) == HLC_OK) {
+        HLC_LOG_INFO("Shm name=%s is exist in shm list.", shm->name);
+        return HLC_ERR;
+    }
+
+    ShmListNode *newShmNode = (ShmListNode *)malloc(sizeof(ShmListNode));
+    if (newShmNode == NULL) {
+        HLC_LOG_ERROR("Malloc shm node failed.");
+        return HLC_ERR;
+    }
+
+    if (memcpy_s(&newShmNode->shm, sizeof(SHM), shm, sizeof(SHM)) != EOK) {
+        HLC_LOG_ERROR("Memcpy shm name %s fail.", shm->name);
+        FREE_PTR(newShmNode);
+        return HLC_ERR;
+    }
+
+    LOCK_GUARD(shmList->shmLock);
+    newShmNode->next = NULL;
+    newShmNode->prev = shmList->tail;
+    if (shmList->tail) {
+        shmList->tail->next = newShmNode;
+        shmList->tail = newShmNode;
+    } else {
+        shmList->head = newShmNode;
+        shmList->tail = newShmNode;
+    }
+    shmList->size++;
+    HLC_LOG_INFO("Add shm to list success, shm name=%s, size=%lu.", shm->name, shmList->size);
     return HLC_OK;
 }

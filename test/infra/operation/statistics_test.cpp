@@ -110,16 +110,15 @@ TEST_F(StatisticsTest, STAT_INIT_SUCCESS) {
         LatencyEnd(1, TCP_RTT_LATENCY, start);
     }
     g_hlcConfig->statPrintfCycle = 2;
-
-    EXPECT_EQ(GetActiveTimerNum(), 0);
+    uint32_t timerNum = GetActiveTimerNum();
     ASSERT_EQ(HlcStatInit(), HLC_OK);
-    EXPECT_EQ(GetActiveTimerNum(), 3);
+    EXPECT_EQ(GetActiveTimerNum(), timerNum + 3);
     printf("g_delayFd=%d,g_linkFd=%d,g_ubeventFd=%d\n", g_delayFd, g_linkFd,g_ubeventFd);
     sleep(g_hlcConfig->statPrintfCycle + 1);
     DeleteTimerSafe(g_delayFd);
     DeleteTimerSafe(g_linkFd);
     DeleteTimerSafe(g_ubeventFd);
-    EXPECT_EQ(GetActiveTimerNum(), 0);
+    EXPECT_EQ(GetActiveTimerNum(), timerNum);
     DestroyFdStats(1);
 }
 
@@ -287,57 +286,59 @@ TEST_F(StatisticsTest, PTHREAD_MUTEX_LOCK_FAIL) {
 2. 打印到link_info.txt文件失败，定时器删除
 **************************************************************************** */
 TEST_F(StatisticsTest, OPEN_FILE_OR_LOCK_FAIL) {
+    uint32_t timerNum = GetActiveTimerNum();
     StatTimerCreate();
     Stub stub;
     stub.set(OpenAndLockFile, OpenAndLockFileMock);
     HlcPrintfDelayStatInfoCallBack(NULL);
     stub.reset(OpenAndLockFile);
     DeleteTimerSafe(g_delayFd);
-    EXPECT_EQ(GetActiveTimerNum(), 2);
+    EXPECT_EQ(GetActiveTimerNum(), timerNum + 2);
 
     stub.set(OpenAndLockFile, OpenAndLockFileMock);
     HlcPrintfLinkInfoCallBack(NULL);
     stub.reset(OpenAndLockFile);
     DeleteTimerSafe(g_linkFd);
-    EXPECT_EQ(GetActiveTimerNum(), 1);
+    EXPECT_EQ(GetActiveTimerNum(), timerNum + 1);
 
     stub.set(OpenAndLockFile, OpenAndLockFileMock);
     HLCPrintfUbEventCallBack(NULL);
     stub.reset(OpenAndLockFile);
     DeleteTimerSafe(g_ubeventFd);
-    EXPECT_EQ(GetActiveTimerNum(), 0);
+    EXPECT_EQ(GetActiveTimerNum(), timerNum);
 }
 
 TEST_F(StatisticsTest, PRINT_FILE_FAIL) {
+    uint32_t timerNum = GetActiveTimerNum();
     StatTimerCreate();
     Stub stub;
     stub.set(HlcPrintfDelayStatInfo, PrintfDelayStatInfoMock);
     HlcPrintfDelayStatInfoCallBack(NULL);
     DeleteTimerSafe(g_delayFd);
     stub.reset(HlcPrintfDelayStatInfo);
-    EXPECT_EQ(GetActiveTimerNum(), 2);
+    EXPECT_EQ(GetActiveTimerNum(), timerNum + 2);
     EXPECT_EQ(g_hlcConfig->statPrintfSwitch, STAT_OFF);
     g_hlcConfig->statPrintfSwitch = STAT_UP;
     stub.set(HlcPrintfLinkInfo, HlcPrintfLinkInfoMock);
     HlcPrintfLinkInfoCallBack(NULL);
     stub.reset(HlcPrintfLinkInfo);
     DeleteTimerSafe(g_linkFd);
-    EXPECT_EQ(GetActiveTimerNum(), 1);
+    EXPECT_EQ(GetActiveTimerNum(), timerNum + 1);
     stub.set(HlcPrintfUbEventInfo, HlcPrintfLinkInfoMock);
     HLCPrintfUbEventCallBack(NULL);
     stub.reset(HlcPrintfUbEventInfo);
     DeleteTimerSafe(g_ubeventFd);
-    EXPECT_EQ(GetActiveTimerNum(), 0);
+    EXPECT_EQ(GetActiveTimerNum(), timerNum);
 }
 
 TEST_F(StatisticsTest, CLOSE_FILE_OR_UNLOCK_FAIL) {
+    uint32_t timerNum = GetActiveTimerNum();
     StatTimerCreate();
-
     Stub stub;
     stub.set(UnlockAndCloseFile, UnlockAndCloseFileMock);
     HlcPrintfLinkInfoCallBack(NULL);
     DeleteTimerSafe(g_linkFd);
-    EXPECT_EQ(GetActiveTimerNum(), 2);
+    EXPECT_EQ(GetActiveTimerNum(), timerNum + 2);
     EXPECT_EQ(g_hlcConfig->statPrintfSwitch, STAT_OFF);
     g_hlcConfig->statPrintfSwitch = STAT_UP;
 
@@ -345,7 +346,7 @@ TEST_F(StatisticsTest, CLOSE_FILE_OR_UNLOCK_FAIL) {
     HLCPrintfUbEventCallBack(NULL);
     DeleteTimerSafe(g_delayFd);
     DeleteTimerSafe(g_ubeventFd);
-    EXPECT_EQ(GetActiveTimerNum(), 0);
+    EXPECT_EQ(GetActiveTimerNum(), timerNum);
     stub.reset(UnlockAndCloseFile);
     const char *fileBaseName = HLC_DELAY_FILE_BASE_NAME;
     FILE* filePtr = NULL;
