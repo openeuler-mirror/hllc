@@ -294,7 +294,6 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
             return HLC_ERR_TIMEOUT;
         }
         usleep(1);
-
         retryTimes++;
         if (UNLIKELY(retryTimes % retryInterval == 0 && retryTimes / retryInterval <= WRITE_LISTENER_RETRY_MAX_NUM)) {
             Copy64Byte((int8_t *)writePosListenQ, (int8_t *)&writePosMsg);
@@ -302,6 +301,11 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
         }
     }
 
+    errno_t err = memset_s(writePosListenQ, sizeof(UbrListenerData), 0, sizeof(UbrListenerData));
+    if (err != EOK) {
+        HLC_LOG_ERROR("Connect trx %s memset_s failed, err = %d.", localName, err);
+        return HLC_ERR;
+    }
     RETURN_CODE rc = UbrMapRemoteShmAddTimer(localTrxShm, trx, localName);
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Connect Trx failed, local shm name=%s", localTrxShm->name);
@@ -313,11 +317,7 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
     ((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag = UBR_STATE_CONNECTED;
     trx->ubrTx.trxState = UBR_STATE_CONNECTED;  //  设置ubrtrx状态为已连接
     trx->ubrRx.trxState = UBR_STATE_CONNECTED;
-    errno_t err = memset_s(writePosListenQ, sizeof(UbrListenerData), 0, sizeof(UbrListenerData));
-    if (err != EOK) {
-        HLC_LOG_ERROR("Connect trx %s memset_s failed, err = %d.", localName, err);
-        return HLC_ERR;
-    }
+
     ShmRemoteFree(listenerQShm);   // 解除映射listenerQ
     AcquireLinkInfoToMgr(listenerQShm->name, trx);
     return HLC_OK;
