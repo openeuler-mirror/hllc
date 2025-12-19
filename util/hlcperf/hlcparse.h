@@ -30,6 +30,8 @@ typedef enum {
     READV,
     RTTCV,
     RTTSV,
+    RTTCS,
+    RTTSS,
 } DATA_OPERATION;
 
 typedef enum {

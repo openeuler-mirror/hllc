@@ -52,6 +52,7 @@ MUXER_TGR_MODE g_muxerTrgMode = MUXER_TGR_LT;
 int g_epfd = -1;
 uint8_t g_lstFds[FD_SETSIZE] = {0};
 uint8_t g_commFds[FD_SETSIZE] = {0};
+uint8_t g_activeStandbyFds[FD_SETSIZE] = {0};
 pthread_mutex_t g_commMutexs[FD_SETSIZE] = {[0 ... FD_SETSIZE - 1] = PTHREAD_MUTEX_INITIALIZER};
 struct timeval g_selectTimeout = {0};
 pthread_mutex_t g_selectMutex = PTHREAD_MUTEX_INITIALIZER;  // 用于防止select和close fd并发执行
@@ -72,6 +73,9 @@ void ExecuteReadv(int argc, char *argv[]);
 void ExecuteRttcV(int argc, char *argv[]);
 void ExecuteRttsV(int argc, char *argv[]);
 void ExecuteTimeout(int argc, char *argv[]);
+void ExecuteSetStandby(int argc, char *argv[]);
+void ExecuteRttcStandby(int argc, char *argv[]);
+void ExecuteRttsStandby(int argc, char *argv[]);
 
 Command g_tcpCommands[] = {
     {"switchcheck", ExecuteSwitchDataCheck, "switchcheck [on/off]"},
@@ -85,12 +89,15 @@ Command g_tcpCommands[] = {
     {"recv", ExecuteRecv, "recv [connectfd/acceptfd] [buflen] [iops] [times] [nonblock/block]"},
     {"rttc", ExecuteRttc, "rttc [connectfd/acceptfd] [blocksize] [iops] [times] [nonblock/block]"},
     {"rtts", ExecuteRtts, "rtts [connectfd/acceptfd] [buflen] [iops] [times] [nonblock/block]"},
+    {"rttcs", ExecuteRttcStandby, "rttcs [connectfd/acceptfd] [blocksize] [iops] [times] [nonblock/block]"},
+    {"rttss", ExecuteRttsStandby, "rttss [connectfd/acceptfd] [buflen] [iops] [times] [nonblock/block]"},
     {"writev", ExecuteWritev, "writev [connectfd/acceptfd] [blocksize] [iops] [times] [nonblock/block]"},
     {"readv", ExecuteReadv, "readv [connectfd/acceptfd] [buflen] [iops] [times] [nonblock/block]"},
     {"rttcv", ExecuteRttcV, "rttcv [connectfd/acceptfd] [blocksize] [iops] [times] [nonblock/block]"},
     {"rttsv", ExecuteRttsV, "rttsv [connectfd/acceptfd] [buflen] [iops] [times] [nonblock/block]"},
     {"timeout", ExecuteTimeout, "timeout [0:connect front map/1:connect after map/2:accept front map"
         "/3:connect after map/4:close] [time]"},
+    {"setstandby", ExecuteSetStandby, "setstandby [activefd] [standbyfd]"},
     {NULL, NULL, NULL} // 结束标记
 };
 
@@ -1144,6 +1151,161 @@ void DoRttsV(DataExParam *p)
     }
 }
 
+static int CheckFd(int fd)
+{
+    if (UNLIKELY(fd < 0 || fd >= (int)g_socketMgr.capacity || g_socketMgr.table[fd] == NULL)) {
+        return -1;
+    }
+    return 0;
+}
+
+static int ActiveStandbySwitchRttc(DataExParam *p, uint8_t *sntf, uint8_t *rcvf, uint32_t pos)
+{
+    ssize_t rcs = 0, rcc = 0, sntBytes = 0;
+    uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
+    int isFail = 0;
+    uint64_t startT = 0;
+    struct timespec t;
+    if (p->fd < 0 || p->fd >= FD_SETSIZE) {
+        return 1;
+    }
+    int standbyFd = g_activeStandbyFds[p->fd];
+    if (UNLIKELY(CheckFd(standbyFd) < 0)) {
+        printf("standby fd is invalid, fd=%d, standbyFd=%d.\n", p->fd, standbyFd);
+        return 1;
+    }
+    uint32_t i = pos;
+    for (i = pos; i < p->times; i++) {
+        // 打点1
+        startT = LatencyStart();
+        rcs = send(standbyFd, sntf, p->buflen, p->flag);
+        if (UNLIKELY(rcs < 0)) {
+            printf("Rttcs fd=%d send fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
+            isFail = 1;
+            break;
+        }
+        rcc = recv(standbyFd, rcvf, p->buflen, p->flag);
+        if (UNLIKELY(rcc <= 0)) {
+            printf("Rttcs fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
+            isFail = 1;
+            break;
+        }
+        LatencyEnd(standbyFd, TCP_RTT_LATENCY, startT);
+        if (g_dataCheckSwitch == DATA_CHECK_ON && DataCheckWithFd(standbyFd, sntf, rcs, rcvf, rcc) != HLC_OK) {
+            isFail = 1;
+            break;
+        }
+        if (i + 1 < p->times) {
+            SpinSleep(timeInterval, &t);
+        }
+    }
+    if (isFail == 0) {
+        sntf[0] = 0xFE; // 设置recv结束标志位
+        rcs = send(standbyFd, sntf, p->buflen, p->flag);
+        if (UNLIKELY(rcs < 0)) {
+            printf("Rttcs fd=%d send fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
+            isFail = 1;
+        }
+    }
+    return isFail;
+}
+
+void DoRttcS(DataExParam *p)
+{
+    // 构造数据：
+    uint8_t *sntf = NULL;
+    uint8_t *rcvf = NULL;
+    if (ConstructRttcData(&sntf, &rcvf, p->buflen) != HLC_OK) {
+        return;
+    }
+
+    ssize_t rcs = 0;
+    ssize_t rcc = 0;
+    ssize_t sntBytes = 0;
+    uint64_t startT = 0;
+    uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
+    int isFail = 0;
+    struct timespec t;
+    uint32_t i;
+    for (i = 0; i < p->times; i++) {
+        // 打点1
+        startT = LatencyStart();
+        rcs = send(p->fd, sntf, p->buflen, p->flag);
+        if (UNLIKELY(rcs < 0)) {
+            printf("Rttcs fd=%d send fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
+            isFail = 1;
+            break;
+        }
+        rcc = recv(p->fd, rcvf, p->buflen, p->flag);
+        if (UNLIKELY(rcc <= 0)) {
+            printf("Rttcs fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
+            isFail = 1;
+            break;
+        }
+        LatencyEnd(p->fd, TCP_RTT_LATENCY, startT);
+        if (g_dataCheckSwitch == DATA_CHECK_ON && DataCheckWithFd(p->fd, sntf, rcs, rcvf, rcc) != HLC_OK) {
+            isFail = 1;
+            break;
+        }
+        if (i + 1 < p->times) {
+            SpinSleep(timeInterval, &t);
+        }
+    }
+
+    if (isFail == 1 && i < p->times) {
+        printf("Current link failure, switch to standby link.\n");
+        isFail = ActiveStandbySwitchRttc(p, sntf, rcvf, i);
+    }
+    FREE_PTR(sntf);
+    FREE_PTR(rcvf);
+    if (isFail) {
+        printf("Rttcs failed.\n");
+    } else {
+        printf("Rttcs success.\n");
+    }
+}
+
+void DoRttsS(DataExParam *p)
+{
+    uint8_t *rcvf = (uint8_t*)malloc(p->buflen);
+    if (rcvf == NULL) {
+        printf("Malloc recv buffer failed.\n");
+        return;
+    }
+
+    ssize_t sntBytes = 0;
+    uint64_t startT = 0;
+    ssize_t rcs = 0;
+    ssize_t rcc = 0;
+    int isFail = 0;
+    for (uint32_t i = 0; i < p->times; i++) {
+        rcc = recv(p->fd, rcvf, p->buflen, p->flag);
+        if (UNLIKELY(rcc <= 0)) {
+            printf("Rttss fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
+            isFail = 1;
+            break;
+        }
+        if (UNLIKELY(rcvf[0] == 0xFE)) {
+            printf("Rttss fd=%d recv end, idx=%u\n", p->fd, i);
+            isFail = 0;
+            break;
+        }
+        rcs = send(p->fd, rcvf, (rcc <= p->buflen ? rcc : p->buflen), p->flag);
+        if (UNLIKELY(rcs < 0)) {
+            printf("Rttss fd=%d send fail, idx=%u, ret=%zd, errno=%d\n", p->fd, i, rcs, errno);
+            isFail = 1;
+            break;
+        }
+    }
+
+    FREE_PTR(rcvf);
+    if (isFail) {
+        printf("Rttss failed.\n");
+    } else {
+        printf("Rttss success.\n");
+    }
+}
+
 void *ExecuteDataExchange(void *args)
 {
     DataExParam *p = (DataExParam*)args;
@@ -1175,6 +1337,12 @@ void *ExecuteDataExchange(void *args)
             break;
         case RTTSV:
             DoRttsV(p);
+            break;
+        case RTTCS:
+            DoRttcS(p);
+            break;
+        case RTTSS:
+            DoRttsS(p);
             break;
         default:
             printf("Unsupported operation.\n");
@@ -1353,4 +1521,63 @@ void ExecuteTimeout(int argc, char *argv[])
         return;
     }
     printf("Set timeout success, timeout=%d.\n", timeout);
+}
+
+void ExecuteSetStandby(int argc, char *argv[])
+{
+    if (argc != ARGS_NUM_3) {
+        printf("Invalid arg num.\n");
+        return;
+    }
+    int activeFd = atoi(argv[1]);
+    int standbyFd = atoi(argv[ARGS_NUM_2]);
+    if (activeFd < 0 || activeFd >= FD_SETSIZE || standbyFd < 0 || standbyFd >= FD_SETSIZE) {
+        printf("Invalid fd.\n");
+        return;
+    }
+    if (CheckFd(activeFd) == -1) {
+        printf("Active fd is invalid.\n");
+        return;
+    }
+
+    if (CheckFd(standbyFd) == -1) {
+        printf("Standby fd is invalid.\n");
+        return;
+    }
+    g_activeStandbyFds[activeFd] = standbyFd;
+    printf("Set standby success, activeFd=%d, standbyFd=%d.\n", activeFd, standbyFd);
+}
+
+void ExecuteRttcStandby(int argc, char *argv[])
+{
+    DataExParam *arg = (DataExParam*)malloc(sizeof(DataExParam));
+    if (arg == NULL) {
+        printf("malloc arg fail.\n");
+        return;
+    }
+
+    if (CheckDataExchangeParam(argc, argv, arg) != HLC_OK) {
+        // 内部已经添加了打印
+        FREE_PTR(arg);
+        return;
+    }
+    arg->operation = RTTCS;
+    ExecuteDataExchange(arg); // 内部释放了arg
+}
+
+void ExecuteRttsStandby(int argc, char *argv[])
+{
+    DataExParam *arg = (DataExParam*)malloc(sizeof(DataExParam));
+    if (arg == NULL) {
+        printf("malloc arg fail.\n");
+        return;
+    }
+
+    if (CheckDataExchangeParam(argc, argv, arg) != HLC_OK) {
+        // 内部已经添加了打印
+        FREE_PTR(arg);
+        return;
+    }
+    arg->operation = RTTSS;
+    ExecuteDataExchange(arg); // 内部释放了arg
 }
