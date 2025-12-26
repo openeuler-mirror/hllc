@@ -88,6 +88,7 @@ static RETURN_CODE CheckListenerAcceptParam(UbrListener *listener, UbrListenerDa
             HLC_LOG_ERROR("The request trx shared memory length is 0.");
             return HLC_RETRY;
         }
+        (*listenerData)->flag = UBR_MSG_CHUNK_NONE;
         listener->epListenerBits &= ~(1U << idx);
         listener->readListenCurPos = (readListenCurPos + 1) % ALL_NODE_NUM;
         return HLC_OK;
@@ -190,7 +191,6 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
         HLC_LOG_ERROR("Copy local shared memory name failed, ret=%d.", ret);
         return HLC_ERR;
     }
-    listenerData->flag = UBR_MSG_CHUNK_NONE;
     UbrSetSleepTask(UBR_TASK_ACCEPT_MAP_FRONT);  // 设置ACCEPT流程在map对端前超时
     if (UNLIKELY((rc = ShmRemoteMalloc(&remoteTrxShm)) != HLC_OK)) {  // 对端共享内存
         HLC_LOG_ERROR("Trx apply remote shared memory failed.");

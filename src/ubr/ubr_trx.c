@@ -416,6 +416,8 @@ int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
     uint32_t totalSendLen = 0;
     uint32_t remainBufLen = bufLen;
     uint8_t isLastPkt = 0;
+    trx->ubrTx.outIoId++;
+    ((UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr)->ioId = trx->ubrTx.outIoId;
     while (remainBufLen > 0) {
         isLastPkt = (uint8_t)(remainBufLen <= UBR_MSG_PAYLOAD_LEN);
         // 2.1 本地组装64字节数据包
@@ -489,8 +491,9 @@ static inline void UpdateDataQTail(UbrTrx *trx)
 int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
 {
     // 1. ubr状态判断
-    if (UNLIKELY(CheckTrxRecvPreCheck(trx) != HLC_OK)) {
-        return HLC_ERR;
+    RETURN_CODE rc = HLC_OK;
+    if (UNLIKELY((rc = CheckTrxRecvParam(trx, dest, bufLen)) != HLC_OK)) {
+        return (rc == UBR_NOT_CONNECTED) ? 0 : rc;
     }
 
     int32_t totalCopied = 0;
@@ -540,7 +543,7 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
     if (needUpdateEpollEofPos) {
         ubrRx->epEofPos = ubrRx->readPos;
     }
-
+    ubrRx->epEtAvailable = 1;
     return (int)totalCopied;
 }
 
@@ -552,48 +555,11 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
     }
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localDataQ.addr;
     uint32_t readPosEnd = trx->ubrRx.readPos;
-    uint8_t eof = 0;
-    for (uint8_t flag; (flag = dataMsg[readPosEnd].header[UBR_MSG_FLAG_INDEX]) != UBR_MSG_CHUNK_NONE;) {
-        readPosEnd = (readPosEnd + 1) % trx->ubrRx.capacity;
-        if (flag == UBR_MSG_CHUNK_EOF) {
-            eof = 1;
-            break;
-        }
-    }
-    if (!eof) {
+    uint8_t flag = dataMsg[readPosEnd].header[UBR_MSG_FLAG_INDEX];
+    if (flag == UBR_MSG_CHUNK_NONE) {
         return HLC_RETRY;
     }
-    trx->ubrRx.epEofPos = (trx->ubrRx.readPos == trx->ubrRx.epEofPos) ? readPosEnd : trx->ubrRx.epEofPos;
-
-    uint32_t totalRecvLen = 0;
-    uint32_t remainBufLen = bufLen;
-    while (trx->ubrRx.readPos != readPosEnd) {
-        if (remainBufLen == 0) {
-            return (int)totalRecvLen;
-        }
-        if (UNLIKELY(CheckTrxRecvPreCheck(trx) != HLC_OK)) {
-            return HLC_ERR;
-        }
-        uint8_t chunkMsgLen = dataMsg[trx->ubrRx.readPos].header[UBR_MSG_LEN_INDEX];
-        uint8_t curIndex = dataMsg[trx->ubrRx.readPos].header[UBR_MSG_CUR_INDEX];
-        uint8_t recvLen = remainBufLen > (uint8_t)(chunkMsgLen - curIndex) ?
-            (uint8_t)(chunkMsgLen - curIndex) : (uint8_t)remainBufLen;
-        int ret = memcpy_s((uint8_t *)buf + totalRecvLen, remainBufLen,
-            dataMsg[trx->ubrRx.readPos].payload.inner + curIndex, recvLen);
-        if (UNLIKELY(ret != EOK)) {
-            HLC_LOG_ERROR("Trx recv failed, memcpy failed, ret=%d.", ret);
-            return HLC_ERR;
-        }
-        totalRecvLen += recvLen;
-        remainBufLen -= recvLen;
-        dataMsg[trx->ubrRx.readPos].header[UBR_MSG_CUR_INDEX] += recvLen;
-        if (dataMsg[trx->ubrRx.readPos].header[UBR_MSG_CUR_INDEX] == chunkMsgLen) {
-            dataMsg[trx->ubrRx.readPos].header[UBR_MSG_FLAG_INDEX] = UBR_MSG_CHUNK_NONE;
-            UpdateDataQTail(trx);
-            trx->ubrRx.readPos = (trx->ubrRx.readPos + 1) % trx->ubrRx.capacity;
-        }
-    }
-    return (int)totalRecvLen;
+    return UbrTrxRecvBlockMode(trx, buf, bufLen);
 }
 
 static RETURN_CODE WritevHasEnoughSpace(UbrTrx *trx, size_t bufLen)
@@ -635,6 +601,8 @@ ssize_t UbrTrxWritev(UbrTrx *trx, const struct iovec *iov, int iovcnt)
     size_t fulled = 0;
     uint8_t isLastPkt = 0;
     uint8_t curPktLen = 0;
+    trx->ubrTx.outIoId++;
+    ((UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr)->ioId = trx->ubrTx.outIoId;
     while (bufLen > 0) {
         isLastPkt = (uint8_t)(bufLen <= UBR_MSG_PAYLOAD_LEN);
         curPktLen = isLastPkt ? (uint8_t)bufLen : UBR_MSG_PAYLOAD_LEN;
@@ -744,6 +712,7 @@ ssize_t UbrTrxReadvBlockMode(UbrTrx *trx, const struct iovec *iov, int iovcnt)
     if (needUpdateEpollEofPos) {
         trx->ubrRx.epEofPos = trx->ubrRx.readPos;
     }
+    trx->ubrRx.epEtAvailable = 1;
     return totalRecvLen;
 }
 
@@ -1129,6 +1098,15 @@ RETURN_CODE IsUbrTrxReadable(UbrTrx *trx, uint32_t epEvent)
         HLC_LOG_ERROR("The trx localShm to be checked is NULL.");
         return HLC_ERR;
     }
+    if (UNLIKELY(trx->ubrTx.trxState != UBR_STATE_CONNECTED)) {
+        HLC_LOG_ERROR("The trx is not connected state.");
+        return HLC_ERR;
+    }
+
+    uint64_t ioId = ((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->ioId;
+    if ((epEvent & EPOLLET) && ((!trx->ubrRx.epEtAvailable && ioId == trx->ubrRx.inIoId))) {
+        return MPA_MUXER_NOT_READY;
+    }
 
     uint32_t readPosEnd = trx->ubrRx.readPos;
     if (epEvent & EPOLLET) {
@@ -1136,20 +1114,13 @@ RETURN_CODE IsUbrTrxReadable(UbrTrx *trx, uint32_t epEvent)
     }
 
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localDataQ.addr;
-    uint8_t eof = 0;
-    for (uint8_t flag; CheckTrxRecvPreCheck(trx) == HLC_OK &&
-        (flag = dataMsg[readPosEnd].header[UBR_MSG_FLAG_INDEX]) != UBR_MSG_CHUNK_NONE;) {
-        readPosEnd = (readPosEnd + 1) % trx->ubrRx.capacity;
-        if (flag == UBR_MSG_CHUNK_EOF) {
-            eof = 1;
-            break;
-        }
-    }
-    if (!eof) {
+    uint8_t flag = dataMsg[readPosEnd].header[UBR_MSG_FLAG_INDEX];
+    if (flag == UBR_MSG_CHUNK_NONE) {
         return MPA_MUXER_NOT_READY;
     }
     if (epEvent & EPOLLET) {
-        trx->ubrRx.epEofPos = readPosEnd;
+        trx->ubrRx.epEtAvailable = 0;
+        trx->ubrRx.inIoId = ioId;
     }
     return HLC_OK;
 }
@@ -1184,10 +1155,11 @@ RETURN_CODE IsUbrTrxWriteable(UbrTrx *trx, uint32_t epEvent)
     uint32_t remainChunkNum = (trx->ubrTx.writePos > tail) ? (tail + cap - trx->ubrTx.writePos) :
         (tail - trx->ubrTx.writePos);
     if (remainChunkNum == 0) {
+        trx->ubrTx.epLastCap = remainChunkNum;
         return MPA_MUXER_NOT_READY;
     }
 
-    if ((epEvent & EPOLLET) && trx->ubrTx.epLastCap >= remainChunkNum) {
+    if ((epEvent & EPOLLET) && (trx->ubrTx.epLastCap >= remainChunkNum)) {
         trx->ubrTx.epLastCap = remainChunkNum;
         return MPA_MUXER_NOT_READY;
     }
