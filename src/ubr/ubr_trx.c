@@ -283,8 +283,6 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
 
     uint32_t connectTimeout = g_hlcConfig->connectTimeout;
     uint64_t startTime = GetCurNanoSeconds();
-    uint32_t retryInterval = g_hlcConfig->eventQTimerInterval;
-    uint32_t retryTimes = 0;
     while (((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED) {
         if (HasTimedOut(startTime, connectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("%s wait for the peer to accept timeout.", localTrxShm->name);
@@ -294,11 +292,6 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
             return HLC_ERR_TIMEOUT;
         }
         usleep(1);
-        retryTimes++;
-        if (UNLIKELY(retryTimes % retryInterval == 0 && retryTimes / retryInterval <= WRITE_LISTENER_RETRY_MAX_NUM)) {
-            Copy64Byte((int8_t *)writePosListenQ, (int8_t *)&writePosMsg);
-            HLC_DEBUG_LOG("Wait for the peer to accept, retry times=%u.", retryTimes / retryInterval);
-        }
     }
 
     errno_t err = memset_s(writePosListenQ, sizeof(UbrListenerData), 0, sizeof(UbrListenerData));
@@ -340,14 +333,8 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const
         return HLC_ERR;
     }
 
-    if (UNLIKELY((rc = ShmRemoteMalloc(&listenerQShm)) != HLC_OK)) {
-        HLC_LOG_ERROR("Trx apply listenerQ shm %s failed, local shm name=%s", listenerQShm.name, localName);
-        return rc;
-    }
-
     if (UNLIKELY((rc = AcquireUbrTrxFromMgr(ubrTrxPtr)) != HLC_OK)) {   // 申请ubrtrx
         HLC_LOG_ERROR("Acquire ubrtrx failed, localName=%s.", localName);
-        ShmRemoteFree(&listenerQShm);
         return rc;
     }
 
@@ -357,15 +344,22 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const
     SHM localTrxShm = {NULL, localClientShmLen, 0, {0}, fd};  // 申请本端共享内存
     if (UNLIKELY((rc = ApplyAndMapLocalShm(trx, &localTrxShm, localName)) != HLC_OK)) {    // 本端共享内存
         HLC_LOG_ERROR("Trx apply or map local shared memory failed, localName=%s.", localName);
-        ShmRemoteFree(&listenerQShm);
         return rc;
     }
+
     int lockfd = -1;
     if (UNLIKELY((rc = AcquireFileLock(listenerName, &lockfd, LOCK_FILE_MODE)) != HLC_OK)) {
         HLC_LOG_ERROR("Acquire file lock failed, localName=%s, rc=%d.", localName, rc);
         ShmLocalFree(&localTrxShm);
-        ShmRemoteFree(&listenerQShm);
         ReleaseUbrTrxFromMgr(trx);
+        return rc;
+    }
+
+    if (UNLIKELY((rc = ShmRemoteMalloc(&listenerQShm)) != HLC_OK)) {
+        HLC_LOG_ERROR("Trx apply listenerQ shm %s failed, local shm name=%s", listenerQShm.name, localName);
+        ShmLocalFree(&localTrxShm);
+        ReleaseUbrTrxFromMgr(trx);
+        ReleaseFileLock(lockfd);
         return rc;
     }
 
