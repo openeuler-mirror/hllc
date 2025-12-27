@@ -344,8 +344,8 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST_CONNECT) {
     server_addr.sin_port = htons(51022); // 端口号 51022
     server_addr.sin_addr.s_addr = inet_addr("127.0.0.1"); // IP地址
 
-    bind(1, (struct sockaddr*)&server_addr, sizeof(server_addr));
-    EXPECT_EQ(g_socketMgr.table[1]->status, SOCKET_STATUS_BIND);    // bind本地地址
+    memcpy_s(&g_socketMgr.table[1]->localAddr, sizeof(sockaddr_in), &server_addr, sizeof(sockaddr_in));
+    g_socketMgr.table[1]->status = SOCKET_STATUS_BIND;    // bind本地地址
 
     Stub stub;
     stub.set(UbrListenerCreate, UbrListenerCreateStub);

@@ -25,12 +25,12 @@ extern "C" {
 RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag);
 RETURN_CODE UdpSocketConnect(UdpSocket *udpSock, const struct sockaddr *addr, socklen_t addrLen);
 ssize_t UdpSocketSend(UdpSocket * const udpSock, const uint8_t *buf, const size_t size, int flags);
-ssize_t UdpSocketSendTo(UdpSocket * const udpSock, const uint8_t *buf, const size_t size, int flags,
+ssize_t UdpSocketSendTo(UdpSocket *udpSock, const uint8_t *buf, const size_t size, int flags,
     const struct sockaddr *destAddr, socklen_t addrLen);
 ssize_t UdpSocketRecv(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag);
 ssize_t UdpSocketRecvfrom(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag,
     struct sockaddr *srcAddr, socklen_t *addrLen);
-RETURN_CODE UdpSetSockOpt(UdpSocket * const udpSocket, int level, int optionName,
+RETURN_CODE UdpSetSockOpt(UdpSocket *udpSocket, int level, int optionName,
     const void *optionValue, socklen_t optionLen);
 RETURN_CODE UdpClose(UdpSocket *const udpSocket);
 RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent);

@@ -15,13 +15,13 @@
 #include "common.h"
 #include "hlc_config.h"
 #include "log.h"
-#include "port_map_op.h"
 #include "latency_mgr.h"
 #include "socket_mgr.h"
 #include "tcp_socket_def.h"
 #include "ubr_trx.h"
 #include "ubr_listener.h"
 #include "statistics.h"
+#include "port_mgr.h"
 #include "tcp_mgr.h"
 
 #define PORT_MAX_LEN 6
@@ -87,31 +87,14 @@ static RETURN_CODE TcpSocketAutoBind(TcpSocket *tcpSock)
         HLC_DEBUG_LOG("Socket has been bind.");
         return HLC_OK;
     }
-    struct sockaddr_in *addrIn = (struct sockaddr_in*)&tcpSock->sock.localAddr;
-    // port分配需要避开已使用过的，在公共bind函数处实现记录
-    char *configIP = g_hlcConfig->ip;
-    uint16_t port = 0;
-    RETURN_CODE ret = GetAvailablePort(&port, SOCKET_TYPE_TCP);
-    if (ret == MPA_PORT_FULL) {
-        HLC_LOG_ERROR("No available port for binding (fd=%d).", tcpSock->sock.fd);
-        errno = EADDRINUSE;
-        return HLC_ERR;
-    }
+    struct sockaddr_in addrIn = *(struct sockaddr_in *)&(tcpSock->sock.localAddr);
+    addrIn.sin_port = htons(0);
+    int ret = BindAddrToSocket(&tcpSock->sock, *(struct sockaddr *)&addrIn);
     if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Failed to get a port. ret=%d.", ret);
         return HLC_ERR;
     }
-
-    // 设置port
-    addrIn->sin_port = htons(port);
-    // ip从配置文件中获取
-    if (inet_pton(AF_INET, configIP, &addrIn->sin_addr) != 1) {
-        HLC_LOG_ERROR("Convert ipv4 string to uint32_t failed.");
-        return HLC_ERR;
-    }
-    // 设置Family
-    addrIn->sin_family = AF_INET;
     tcpSock->sock.status = SOCKET_STATUS_BIND;
+    tcpSock->sock.localAddrLen = sizeof(struct sockaddr_in);
     return HLC_OK;
 }
 
@@ -542,17 +525,8 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
         HLC_LOG_ERROR("Tcp socket is NULL.");
         return HLC_ERR;
     }
-    RETURN_CODE ret = HLC_ERR;
+    RETURN_CODE ret = HLC_OK;
     int fd = tcpSock->sock.fd;
-    if (tcpSock->sock.status >= SOCKET_STATUS_BIND) {
-        uint16_t port = ntohs(((struct sockaddr_in *)(&tcpSock->sock.localAddr))->sin_port);
-        ret = ReleasePort(port, SOCKET_TYPE_TCP);
-        if (ret != HLC_OK && ret != MPA_PORT_OUTRANGE) {
-            HLC_LOG_ERROR("Failed to return port to port map. ret=%d", ret);
-            return HLC_ERR;
-        }
-    }
-    ret = HLC_OK;
     switch (tcpSock->sock.type) {
         case SOCKET_TYPE_TCP_LISTEN:{
             TcpListenSocket *tcpListenSock = GET_TCP_LISTEN_SOCKET(&tcpSock->sock);
@@ -583,7 +557,6 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
     }
     LatencyEnd((uint32_t)fd, TCP_CLOSE_LATENCY, start);
     PrintfCloseDelay((uint32_t)fd, TCP_CLOSE_LATENCY);
-    sys_close(fd);
     return ret;
 }
 
