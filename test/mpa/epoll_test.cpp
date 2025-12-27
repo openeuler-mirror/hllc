@@ -120,7 +120,7 @@ void SysClient()
     struct sockaddr_in serverAddr;
     serverAddr.sin_family = AF_INET;
     serverAddr.sin_port = htons(SERVER_LISTEN_PORT);
-    inet_pton(AF_INET, "127.0.0.1", &serverAddr.sin_addr);
+    inet_pton(AF_INET, "127.0.0.1", &serverAddr.sin_addr.s_addr);
     ASSERT_NE(connect(cfd, (struct sockaddr*)&serverAddr, sizeof(struct sockaddr_in)), -1);
     char sendBuf[BUFFER_SIZE] = {0};
     for (uint32_t i = 0; i < BUFFER_SIZE - 1; ++i) {
@@ -731,7 +731,7 @@ TEST_F(EpollTest, TEST_SYS_EPOLL_UDP) {
     fcntl(serverFd, F_SETFL, flags | O_NONBLOCK);    // 设置非阻塞模式
     serverAddr.sin_family = AF_INET;
     serverAddr.sin_port = htons(serverPort);
-    inet_pton(AF_INET, "127.0.0.1", &serverAddr.sin_addr);
+    inet_pton(AF_INET, "127.0.0.1", &serverAddr.sin_addr.s_addr);
     rc = bind(serverFd, (struct sockaddr*)&serverAddr, sizeof(serverAddr));
     if (rc == -1) {
         printf("[Server] bind failed. errno=%d\n", errno);
@@ -826,7 +826,7 @@ void HlcClientEpollout(uint8_t isEtMode, uint32_t &triggerCnt)
     ASSERT_NE(cfd, -1);
     struct sockaddr_in serverAddr;
     serverAddr.sin_family = AF_INET;
-    inet_pton(AF_INET, "127.0.0.1", &serverAddr.sin_addr);
+    inet_pton(AF_INET, "127.0.0.1", &serverAddr.sin_addr.s_addr);
     serverAddr.sin_port = htons(50323);
     int rc = connect(cfd, (struct sockaddr*)&serverAddr, sizeof(struct sockaddr_in));
     ASSERT_NE(rc, -1);
@@ -860,7 +860,7 @@ TEST_F(EpollTest, TEST_HLC_EPOLLOUT) {
     ASSERT_NE(listenFd, -1);
     struct sockaddr_in serverAddr;
     serverAddr.sin_family = AF_INET;
-    inet_pton(AF_INET, "127.0.0.1", &serverAddr.sin_addr);
+    inet_pton(AF_INET, "127.0.0.1", &serverAddr.sin_addr.s_addr);
     serverAddr.sin_port = htons(50323);
 
     int rc = bind(listenFd, (struct sockaddr*)&serverAddr, sizeof(serverAddr));

@@ -18,13 +18,13 @@
 #include "hlc_config.h"
 #include "common.h"
 #include "shm_def.h"
-#include "port_map_op.h"
 #include "shm_mgr.h"
 #include "ubr_trx.h"
 #include "ip_utils.h"
 #include "ubr_listener.h"
 #include "timer_mgr.h"
 #include "udp_utils.h"
+#include "port_mgr.h"
 #include "udp_mgr.h"
 
 MulticastStatusTable *g_statusTable = NULL;
@@ -49,13 +49,6 @@ RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag)
     sock->sock.fd = fd;
     sock->sock.domain = domain;
 
-    RETURN_CODE ret = AutoBind(sock);
-    if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Failed to auto bind ip+port. ret=%d.", ret);
-        FREE_PTR(sock);
-        return ret;
-    }
-
     /* UDP Socket字段赋值 */
     int retCode = pthread_rwlock_init(&sock->trxListRWLock, NULL);
     if (retCode != 0) {
@@ -67,7 +60,7 @@ RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag)
     /* 设置返回值 */
     *out = &(sock->sock);
 
-    ret = InitMulticastTrxTable(sock);
+    RETURN_CODE ret = InitMulticastTrxTable(sock);
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("Failed to init multicast table.");
         FREE_PTR(sock); // 释放申请的sock资源
@@ -108,7 +101,7 @@ ssize_t UdpSocketSend(UdpSocket * const udpSock, const uint8_t *buf, const size_
     return UdpSocketSendTo(udpSock, buf, size, flags, NULL, 0);
 }
 
-ssize_t UdpSocketSendTo(UdpSocket * const udpSock, const uint8_t *buf, const size_t size, int flags,
+ssize_t UdpSocketSendTo(UdpSocket *udpSock, const uint8_t *buf, const size_t size, int flags,
     const struct sockaddr *destAddr, socklen_t addrLen)
 {
     if (udpSock == NULL) {
@@ -123,6 +116,12 @@ ssize_t UdpSocketSendTo(UdpSocket * const udpSock, const uint8_t *buf, const siz
         HLC_LOG_ERROR("Destination required.");
         return -1;
     }
+
+    RETURN_CODE ret = AutoBind(udpSock);
+    if (ret != HLC_OK) {
+        return -1;
+    }
+
     UbrTrx *sockTrx = NULL;
 
     /* 发送时只需根据ip(name)寻找trx，如无以往链接，则尝试建链 */
@@ -132,7 +131,7 @@ ssize_t UdpSocketSendTo(UdpSocket * const udpSock, const uint8_t *buf, const siz
         return MutilcastSendto(udpSock, buf, size, flags, queryKey, addrLen);
     }
 
-    RETURN_CODE ret = FindTrx(udpSock, queryKey, &sockTrx);
+    ret = FindTrx(udpSock, queryKey, &sockTrx);
     if (UNLIKELY(ret == MPA_UDP_NO_TRX)) {
         HLC_LOG_WARN("Failed to find exist trx. Request a connection now.");
         ret = RequestNewConnection(udpSock, queryKey, &sockTrx);
@@ -176,7 +175,11 @@ ssize_t UdpSocketRecvfrom(UdpSocket *udpSocket, uint8_t *buf, size_t size, int f
         HLC_LOG_ERROR("Invalid socket.");
         return -1;
     }
-    RETURN_CODE ret = HLC_ERR;
+    RETURN_CODE ret = AutoBind(udpSocket);
+    if (ret != HLC_OK) {
+        return -1;
+    }
+    ret = HLC_ERR;
     if (UNLIKELY(udpSocket->listener == NULL)) {
         if ((ret = CreateListener(udpSocket)) != HLC_OK) {
             return -1;
@@ -213,21 +216,27 @@ ssize_t UdpSocketRecvfrom(UdpSocket *udpSocket, uint8_t *buf, size_t size, int f
     return recvSize;
 }
 
-RETURN_CODE UdpSetSockOpt(UdpSocket * const udpSocket, int level, int optionName,
+RETURN_CODE UdpSetSockOpt(UdpSocket *udpSocket, int level, int optionName,
     const void *optionValue, socklen_t optionLen)
 {
     UNREFERENCE_PARAM(optionLen);
     UNREFERENCE_PARAM(level);
+
+    RETURN_CODE ret = AutoBind(udpSocket);
+    if (ret != HLC_OK) {
+        return -1;
+    }
+
     /* 目前只支持组播相关配置，加入组播域和退出组播域 */
     /* 上层需保证optioname的正确性 */
     if (optionName == IP_DROP_MEMBERSHIP) {
-        RETURN_CODE ret = LeaveMulticastGroup(udpSocket);
+        ret = LeaveMulticastGroup(udpSocket);
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Failed to leave multicast group.");
             return ret;
         }
     } else if (optionName == IP_ADD_MEMBERSHIP) {
-        RETURN_CODE ret = JoinMulticastGroup(udpSocket, (const struct ip_mreq  *)optionValue);
+        ret = JoinMulticastGroup(udpSocket, (const struct ip_mreq  *)optionValue);
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Failed to join multicast group.");
             return ret;
@@ -275,12 +284,6 @@ RETURN_CODE UdpClose(UdpSocket *const udpSocket)
     udpSocket->firstQueryNode = NULL;
     udpSocket->listSize = 0;
     udpSocket->connectedAddrSet = 0;
-
-    ret = ReleasePort(ntohs(((struct sockaddr_in *)(&udpSocket->sock.localAddr))->sin_port), SOCKET_TYPE_UDP);
-    if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Failed to return the port. ret=%d", ret);
-        return ret;
-    }
 
     int retCode = pthread_rwlock_destroy(&udpSocket->trxListRWLock);
     if (retCode != 0) {
@@ -969,25 +972,15 @@ STATIC INLINE RETURN_CODE CheckConnectedStatus(uint32_t nodeIndex, uint32_t real
 
 static RETURN_CODE AutoBind(UdpSocket *sock)
 {
-    uint16_t port = 0;
-    RETURN_CODE retCode = GetAvailablePort(&port, SOCKET_TYPE_UDP);
-    if (retCode != HLC_OK) {
-        HLC_LOG_ERROR("Failed to get a port num. ret=%d.", retCode);
-        return retCode;
+    if (sock->sock.status >= SOCKET_STATUS_BIND) {
+        return HLC_OK;
     }
-
-    char ipStr [MAX_IP_PORT_STR_LEN];
-    int ret = sprintf_s(ipStr, MAX_IP_PORT_STR_LEN, "%s:%u", g_hlcConfig->ip, port);
-    if (ret < 0) {
-        HLC_LOG_ERROR("Failed to construct ip str. errno=%d", errno);
+    struct sockaddr_in addrIn = *(struct sockaddr_in *)&sock->sock.localAddr;
+    addrIn.sin_port = htons(0);
+    int ret = BindAddrToSocket(&sock->sock, *(struct sockaddr *)&addrIn);
+    if (ret != HLC_OK) {
         return HLC_ERR;
     }
-
-    retCode = IpStr2SockAddr(ipStr, &sock->sock.localAddr);
-    if (retCode != HLC_OK) {
-        HLC_LOG_ERROR("Failed to convert ip str. ret=%d", retCode);
-        return HLC_ERR;
-    }
-
+    sock->sock.status = SOCKET_STATUS_BIND;
     return HLC_OK;
 }

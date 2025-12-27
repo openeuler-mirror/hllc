@@ -249,13 +249,13 @@ TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_TEST_BIND_NORMAL)
     ASSERT_NE(fd, -1);
     struct sockaddr_in a;
     a.sin_family = AF_INET;
-    a.sin_port = htons(50010);
+    a.sin_port = htons(50011);
     a.sin_addr.s_addr = inet_addr("127.0.0.1");
     ASSERT_EQ(bind(fd, (struct sockaddr*)&a, sizeof(struct sockaddr_in)), 0);
     EXPECT_EQ(getsockname(fd, (struct sockaddr*)&addr, &addrLen), 0);
     EXPECT_EQ(addrLen, sizeof(struct sockaddr_in));
     EXPECT_EQ(addr.sin_family, AF_INET);
-    EXPECT_EQ(addr.sin_port, htons(50010));
+    EXPECT_EQ(addr.sin_port, htons(50011));
     char ip[INET_ADDRSTRLEN] = {0};
     inet_ntop(AF_INET, &addr.sin_addr, ip, sizeof(ip));
     EXPECT_EQ(strcmp(ip, "127.0.0.1"), 0);

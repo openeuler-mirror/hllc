@@ -21,13 +21,13 @@
 #include "ip_utils.h"
 #include "latency_mgr.h"
 #include "hlc_config.h"
-#include "port_map_op.h"
 #include "latency_mgr.h"
 #include "tcp_mgr.h"
 #include "udp_mgr.h"
 #include "mpa_epoll.h"
 #include "socket_mgr.h"
 #include "mpa_select.h"
+#include "port_mgr.h"
 
 #define strong_alias(name, aliasname) \
     extern typeof (name) aliasname __attribute__ ((alias (#name), visibility("default")))
@@ -73,74 +73,26 @@ static int IsSupportedSocket(int domain, int type, int protocol)
     return 1;
 }
 
-static RETURN_CODE FilterInaddrAny(const struct sockaddr_in *in, struct sockaddr_in *out)
-{
-    if (in == NULL || out == NULL) {
-        HLC_LOG_ERROR("In or out addr is NULL.");
-        return HLC_ERR;
-    }
-
-    if (in->sin_addr.s_addr == htonl(INADDR_ANY)) {
-        (void)inet_pton(AF_INET, g_hlcConfig->ip, &out->sin_addr); // 不检查地址
-    } else {
-        out->sin_addr.s_addr = in->sin_addr.s_addr;
-    }
-
-    out->sin_family = in->sin_family;
-    out->sin_port = in->sin_port;
-    return HLC_OK;
-}
-
 static RETURN_CODE DoBind(uint32_t fd, __CONST_SOCKADDR_ARG addr, socklen_t len)
 {
-    const struct sockaddr_in *iaddr = (const struct sockaddr_in*)(addr);
-    uint16_t port = ntohs(iaddr->sin_port);
-
-    if (SockAddrCmp(&g_socketMgr.table[fd]->localAddr, addr) == 1) {
-        g_socketMgr.table[fd]->status = SOCKET_STATUS_BIND;
-        g_socketMgr.table[fd]->localAddrLen = len;
-
+    Socket *sock = g_socketMgr.table[fd];
+    if (SockAddrCmp(&sock->localAddr, addr) == 1 &&
+        ((struct sockaddr_in*)(&sock->localAddr))->sin_addr.s_addr != htonl(INADDR_ANY)) {
+        sock->status = SOCKET_STATUS_BIND;
+        sock->localAddrLen = len;
         return HLC_OK;
     }
-    Socket *sock = g_socketMgr.table[fd];
-    RETURN_CODE ret = TakePort(port, sock->type);
-    if (UNLIKELY(ret == MPA_PORT_TAKEN)) {
-        errno = EADDRNOTAVAIL;
-        HLC_LOG_ERROR("Port has already been taken.");
+
+    int ret = BindAddrToSocket(sock, *addr);
+    if (ret != HLC_OK) {
         return HLC_ERR;
     }
 
-    if (UNLIKELY(ret != HLC_OK)) {
-        HLC_LOG_ERROR("Failed to take the port ret=%d", ret);
-        errno = EINVAL;
-        return HLC_ERR;
-    }
-
-    ret = ReleasePort(ntohs(((struct sockaddr_in *)sock)->sin_port), sock->type);
-    if (UNLIKELY(ret != HLC_OK && ret != MPA_PORT_OUTRANGE)) {
-        HLC_LOG_ERROR("Failed to return port to port map. ret=%d", ret);
-        ReleasePort(port, sock->type);
-        return HLC_ERR;
-    }
-
-    struct sockaddr_in filteredAddr = {0};
-    if (FilterInaddrAny(iaddr, &filteredAddr) != HLC_OK) {
-        HLC_LOG_ERROR("Failed to filter addr with INADDR_ANY.");
-        ReleasePort(port, sock->type);
-        return HLC_ERR;
-    }
-
-    errno_t err = memcpy_s(&g_socketMgr.table[fd]->localAddr, sizeof(g_socketMgr.table[fd]->localAddr),
-        (struct sockaddr*)&filteredAddr, len);
-    if (UNLIKELY(err != EOK)) {
-        HLC_LOG_ERROR("Failed to copy addr");
-        ReleasePort(port, sock->type);
-        return HLC_ERR;
-    }
-    g_socketMgr.table[fd]->status = SOCKET_STATUS_BIND;
-    g_socketMgr.table[fd]->localAddrLen = len;
+    sock->status = SOCKET_STATUS_BIND;
+    sock->localAddrLen = len;
     return HLC_OK;
 }
+
 static inline int IsFdOutOfCapacity(int fd)
 {
     return fd < 0 || fd >= (int)g_socketMgr.capacity;
@@ -530,20 +482,21 @@ HLC_INTERCEPT(int, close, (int fd))
         return HLC_OK;
     }
 
+    RETURN_CODE ret = HLC_OK;
     if (sock->type == SOCKET_TYPE_UDP) {
-        RETURN_CODE ret = UdpClose(GET_UDP_SOCKET(sock));
+        ret = UdpClose(GET_UDP_SOCKET(sock));
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Failed to close udp socket.");
         }
+        sys_close(fd);
         free(sock);
-        g_socketMgr.table[fd] = NULL;
-        return ret;
+    } else {
+        ret = TcpSocketClose(GET_TCP_SOCKET(sock));
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Failed to close tcp socket.");
+        }
     }
     g_socketMgr.table[fd] = NULL;
-    RETURN_CODE ret = TcpSocketClose(GET_TCP_SOCKET(sock));
-    if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Failed to close tcp socket.");
-    }
     DestroyFdStats(fd);
     return ret;
 }
