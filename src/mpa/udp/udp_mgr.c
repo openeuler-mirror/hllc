@@ -174,22 +174,17 @@ static void DestoryUdpSocketTrxTable(UdpTrxTable *trxTable)
 
 static RETURN_CODE UdpAutoBind(UdpSocket *sock)
 {
-    uint16_t port = 0;
-    RETURN_CODE retCode = GetAvailablePort(&port, SOCKET_TYPE_UDP);
-    if (retCode != HLC_OK) {
-        HLC_LOG_ERROR("Failed to get a port num. ret=%d.", retCode);
-        return retCode;
+    if (sock->sock.status >= SOCKET_STATUS_BIND) {
+        return HLC_OK;
     }
-
-    struct sockaddr_in *addrIn = (struct sockaddr_in*)&sock->sock.localAddr;
-
-    // 设置ip
-    if (inet_pton(AF_INET, g_hlcConfig->ip, &addrIn->sin_addr) != 1) {
-        HLC_LOG_ERROR("Failed to set ip to udp socket localaddr.");
+    struct sockaddr_in addrIn = *(struct sockaddr_in *)&sock->sock.localAddr;
+    addrIn.sin_port = htons(0);
+    int ret = BindAddrToSocket(&sock->sock, *(struct sockaddr *)&addrIn);
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Failed to bind addr to socket, ret =%d.", ret);
         return HLC_ERR;
     }
-    addrIn->sin_port = htons(port);
-    addrIn->sin_family = AF_INET;
+    sock->sock.status = SOCKET_STATUS_BIND;
     return HLC_OK;
 }
 
@@ -227,14 +222,6 @@ static RETURN_CODE InitUdpSocket(UdpSocket *sock, int fd, int domain, int sflag)
 
     if ((ret = CreateMulticastStatusTable()) != HLC_OK) {
         HLC_LOG_ERROR("Failed to create multicast status table. ret=%d", ret);
-        return ret;
-    }
-
-    // 提前bind一个端口，避免send/recv等流程进行判断
-    ret = UdpAutoBind(sock);
-    if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Failed to auto bind ip+port. ret=%d.", ret);
-        FREE_PTR(sock);
         return ret;
     }
 
@@ -328,6 +315,12 @@ ssize_t UdpSocketSendTo(UdpSocket *udpSock, const uint8_t *buf, const size_t siz
         return -1;
     }
 
+    RETURN_CODE ret = UdpAutoBind(udpSock);
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Failed to auto bind ip+port. ret=%d.", ret);
+        return ret;
+    }
+
     UbrTrx *sockTrx = NULL;
 
     const struct sockaddr *queryKey = (destAddr == NULL ? &udpSock->sock.remoteAddr : destAddr);
@@ -335,7 +328,7 @@ ssize_t UdpSocketSendTo(UdpSocket *udpSock, const uint8_t *buf, const size_t siz
         return MutilcastSendto(udpSock, buf, size, flags, queryKey, addrLen);
     }
 
-    RETURN_CODE ret = FindTrx(udpSock, queryKey, &sockTrx);
+    ret = FindTrx(udpSock, queryKey, &sockTrx);
     if (UNLIKELY(ret == MPA_UDP_NO_TRX)) {
         HLC_LOG_WARN("Failed to find exist trx. Request a connection now.");
         ret = RequestNewConnection(udpSock, queryKey, &sockTrx);
@@ -451,7 +444,7 @@ ssize_t UdpSocketRecvfrom(UdpSocket *udpSocket, uint8_t *buf, size_t size, int f
         HLC_LOG_ERROR("Invalid socket.");
         return -1;
     }
-    RETURN_CODE ret = AutoBind(udpSocket);
+    RETURN_CODE ret = UdpAutoBind(udpSocket);
     if (ret != HLC_OK) {
         return -1;
     }
@@ -506,9 +499,10 @@ RETURN_CODE UdpSetSockOpt(UdpSocket *udpSocket, int level, int optionName,
     UNREFERENCE_PARAM(optionLen);
     UNREFERENCE_PARAM(level);
 
-    RETURN_CODE ret = AutoBind(udpSocket);
+    RETURN_CODE ret = UdpAutoBind(udpSocket);
     if (ret != HLC_OK) {
-        return -1;
+        HLC_LOG_ERROR("Failed to auto bind ip+port. ret=%d.", ret);
+        return ret;
     }
 
     /* 目前只支持组播相关配置，加入组播域和退出组播域 */

@@ -100,9 +100,6 @@ static int InitUdp(void)
         return HLC_ERR;
     }
     printf("Socket created successfully fd:%d.\n", g_sockfd);
-    char ipStr[MAX_IP_PORT_STR_LEN];
-    SockAddr2IpStr(&g_socketMgr.table[g_sockfd]->localAddr, ipStr, MAX_IP_PORT_STR_LEN);
-    printf("Socket is auto-bound to %s.\n", ipStr);
     return HLC_OK;
 }
 
