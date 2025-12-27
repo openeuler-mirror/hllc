@@ -151,7 +151,6 @@ static void FreeFullDataInfo(LatencyTaskStat **taskStat)
         }
         FREE_PTR(currentStat->slots);
     }
-    FREE_PTR(*taskStat);
 }
 
 static RETURN_CODE HlcPrintfFullData(uint32_t fd)
@@ -257,36 +256,47 @@ RETURN_CODE HlcPrintfDelayStatInfo(FILE *delayFile)
         return HLC_ERR;
     }
 
+    g_printfTaskStats = calloc(LATENCY_TASK_TYPE_NUM, sizeof(LatencyTaskStat));
+    if (g_printfTaskStats == NULL) {
+        HLC_LOG_ERROR("Failed to create space for taskStat. errno=%d.", errno);
+        return HLC_ERR;
+    }
     for (uint32_t fd = 0; fd < g_hlcConfig->maxSystemFd; fd++) {
         if (g_latencyStats[fd].tasks == NULL) {
             continue;
         }
 
         g_maxSize = 0;
-        g_printfTaskStats = calloc(LATENCY_TASK_TYPE_NUM, sizeof(LatencyTaskStat));
-        if (g_printfTaskStats == NULL) {
-            HLC_LOG_ERROR("Failed to create space for taskStat. errno=%d.", errno);
+        if (memset_s(g_printfTaskStats, sizeof(LatencyTaskStat) * LATENCY_TASK_TYPE_NUM,
+            0, sizeof(LatencyTaskStat) * LATENCY_TASK_TYPE_NUM) != EOK) {
+            HLC_LOG_ERROR("Failed to memset_s g_printfTaskStats");
+            FreeFullDataInfo(&g_printfTaskStats);
+            FREE_PTR(g_printfTaskStats);
             return HLC_ERR;
         }
         if (UNLIKELY(AcquireFullDelayData(&g_printfTaskStats, fd, &g_maxSize) != HLC_OK)) {
             HLC_LOG_ERROR("Failed to acquire full delay data");
             FreeFullDataInfo(&g_printfTaskStats);
+            FREE_PTR(g_printfTaskStats);
             return HLC_ERR;
         }
 
         if (UNLIKELY(HlcPrintfFullData(fd) != HLC_OK)) {
             HLC_LOG_ERROR("Failed to printf full data");
             FreeFullDataInfo(&g_printfTaskStats);
+            FREE_PTR(g_printfTaskStats);
             return HLC_ERR;
         }
 
         if (UNLIKELY(HlcPrintfDelayStat(delayFile, fd) != HLC_OK)) {
             HLC_LOG_ERROR("Failed to printf delay stat");
             FreeFullDataInfo(&g_printfTaskStats);
+            FREE_PTR(g_printfTaskStats);
             return HLC_ERR;
         }
+        FreeFullDataInfo(&g_printfTaskStats);
     }
-
+    FREE_PTR(g_printfTaskStats);
     return HLC_OK;
 }
 
@@ -533,14 +543,14 @@ int HlcStatInit(void)
     }
 
     if (HlcStatTimerCreate(HLC_LINK_FILE_BASE_NAME, HLC_STAT_FILE_EXTENSION) != HLC_OK) {
-        DeleteTimer((uint32_t)g_delayFd);
+        DeleteTimerSafe((uint32_t)g_delayFd);
         HLC_LOG_ERROR("Hlc create link timer failed.");
         return HLC_ERR;
     }
 
     if (HlcStatTimerCreate(HLC_UB_EVENT_FILE_BASE_NAME, HLC_STAT_FILE_EXTENSION) != HLC_OK) {
-        DeleteTimer((uint32_t)g_delayFd);
-        DeleteTimer((uint32_t)g_linkFd);
+        DeleteTimerSafe((uint32_t)g_delayFd);
+        DeleteTimerSafe((uint32_t)g_linkFd);
         HLC_LOG_ERROR("Hlc create ubevent statistic timer failed.");
     }
 
@@ -551,12 +561,12 @@ int HlcStatInit(void)
 void HlcStatDeInit(void)
 {
     if (g_linkFd >= 0) {
-        DeleteTimer((uint32_t)g_linkFd);
+        DeleteTimerSafe((uint32_t)g_linkFd);
         g_linkFd = -1;
     }
 
     if (g_delayFd >= 0) {
-        DeleteTimer((uint32_t)g_delayFd);
+        DeleteTimerSafe((uint32_t)g_delayFd);
         g_delayFd = -1;
     }
 }
@@ -581,6 +591,7 @@ RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskTy
     LatencyStatSlot *slot = LatencyPopFullData(type, fd, &size);
     uint64_t latencyData = LatencyPeek(slot);
     if (latencyData == 0) {
+        FREE_PTR(slot);
         return HLC_OK;
     }
 
@@ -588,11 +599,13 @@ RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskTy
     char timeStr[MAX_TIME_STRING_SIZE] = {0};
     if (HlcGetTimeStr(timeStr, sizeof(timeStr), "%Y-%m-%d %H:%M:%S") == NULL) {
         HLC_LOG_ERROR("Failed to get time string");
+        FREE_PTR(slot);
         return HLC_ERR;
     }
 
     if (OpenAndLockFile(fileBaseName, &statFile, LOCK) != HLC_OK) {
         HLC_LOG_ERROR("Failed to open to link file");
+        FREE_PTR(slot);
         return HLC_ERR;
     }
 
@@ -602,13 +615,16 @@ RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskTy
             HLC_LOG_ERROR("Failed to unlock or close delay file");
         }
         HLC_LOG_ERROR("Failed to write to delay file=%s", typeName);
+        FREE_PTR(slot);
         return HLC_ERR;
     }
 
     if (UnlockAndCloseFile(&statFile, LOCK) != HLC_OK) {
         HLC_LOG_ERROR("Failed to unlock or close delay file");
+        FREE_PTR(slot);
         return HLC_ERR;
     }
+    FREE_PTR(slot);
     return HLC_OK;
 }
 
@@ -654,12 +670,13 @@ static RETURN_CODE PrintfFullDataInfoByType(FILE *file, const LatencyTaskType ty
     uint32_t size = 0;
     LatencyStatSlot *slot = LatencyPopFullData(type, fd, &size);
     if (slot == NULL || size == 0) {
-        printf("slot is null or size is zero");
+        FREE_PTR(slot);
         return HLC_OK;
     }
 
     if (isFileExist == 0 && fprintf(file, "%s\n", LATENCY_TYPE_ATTR[type].name) < 0) {
         HLC_LOG_ERROR("Failed to write to full data file");
+        FREE_PTR(slot);
         return HLC_ERR;
     }
 
@@ -669,6 +686,7 @@ static RETURN_CODE PrintfFullDataInfoByType(FILE *file, const LatencyTaskType ty
         }
         if (fprintf(file, "%lu\n", slot[i].latency) < 0) {
             HLC_LOG_ERROR("Failed to write to full data file");
+            FREE_PTR(slot);
             return HLC_ERR;
         }
     }

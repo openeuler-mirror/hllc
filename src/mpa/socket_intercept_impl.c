@@ -705,14 +705,12 @@ HLC_INTERCEPT(int, setsockopt, (int socket, int level, int option_name,
     return sys_setsockopt(socket, level, option_name, option_value, option_len);
 }
 
-
 HLC_INTERCEPT(ssize_t, writev, (int fd, const struct iovec *iov, int iovcnt))
 {
     ENSURE_HLC_INIT(sys_writev, fd, iov, iovcnt);
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         return sys_writev(fd, iov, iovcnt);
     }
-
     if (UNLIKELY(iov == NULL)) {
         HLC_LOG_ERROR("Tcp writev failed, input iovec is NULL.");
         errno = EFAULT;
@@ -725,11 +723,10 @@ HLC_INTERCEPT(ssize_t, writev, (int fd, const struct iovec *iov, int iovcnt))
         errno = EFAULT;
         return HLC_ERR;
     }
- 
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
         return TcpWritev(GET_TCP_COM_SOCKET(sock), iov, iovcnt);
     }
- 
+
     HLC_LOG_ERROR("Protocal not supported yet.");
     return HLC_ERR;
 }

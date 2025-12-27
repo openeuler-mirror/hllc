@@ -43,7 +43,7 @@ STATIC uint32_t SortSlots(LatencyStatSlot *slots, uint32_t cap)
         while (j >= 0 && greater) {
             LatencySlotCopy(slots + (j + 1), slots + j);
             j--;
-            greater = !(slots[j].latency) || (tmp.latency != 0 && slots[j].latency > tmp.latency);
+            greater = (j >= 0) && (!(slots[j].latency) || (tmp.latency != 0 && slots[j].latency > tmp.latency));
         }
         LatencySlotCopy(slots + j + 1, &tmp);
     }
