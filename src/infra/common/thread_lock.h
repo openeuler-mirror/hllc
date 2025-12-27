@@ -6,6 +6,8 @@
 
 #include <unistd.h>
 #include <stdlib.h>
+#include <fcntl.h>
+#include <semaphore.h>
 #include <pthread.h>
 #include "common.h"
 #include "log.h"
@@ -63,6 +65,39 @@ static inline void UnlockRWLock(pthread_rwlock_t **rwLock)
     pthread_rwlock_t *__attribute__((cleanup(UnlockRWLock))) _writeLockPtr = ({ \
         pthread_rwlock_wrlock(&(writeLockPtr));                                         \
         &(writeLockPtr);                                                            \
+    })
+
+static inline void PostSemWithClose(sem_t **sem)
+{
+    if (LIKELY(sem != NULL && *sem != NULL)) {
+        sem_post(*sem);
+        sem_close(*sem);
+        *sem = NULL;
+        sem = NULL;
+    } else {
+        HLC_LOG_ERROR("Invalid input for semaphore.");
+    }
+}
+
+static inline void PostSem(sem_t **sem)
+{
+    if (LIKELY(sem != NULL && *sem != NULL)) {
+        sem_post(*sem);
+    } else {
+        HLC_LOG_ERROR("Invalid input for semaphore.");
+    }
+}
+
+#define SEMAPHORE_WAIT_GUARD_WITH_CLOSE(semPtr)                        \
+    sem_t *__attribute__((cleanup(PostSemWithClose))) _semPtr = ({    \
+        sem_wait(semPtr);                                               \
+        semPtr;                                                         \
+    })
+
+#define SEMAPHORE_WAIT_GUARD(semPtr)                                   \
+    sem_t *__attribute__((cleanup(PostSem))) _semPtr = ({    \
+        sem_wait(semPtr);                                               \
+        semPtr;                                                         \
     })
 
 #ifdef __cplusplus

@@ -8,6 +8,8 @@
 #include <errno.h>
 #include <string.h>
 #include <time.h>
+#include <fcntl.h>
+#include <semaphore.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -22,7 +24,6 @@
 #include "ip_utils.h"
 #include "ubr_listener.h"
 #include "timer_mgr.h"
-#include "validation_utils.h"
 #include "udp_utils.h"
 #include "udp_mgr.h"
 
@@ -837,6 +838,12 @@ RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent)
 
 RETURN_CODE CreateMulticastStatusTable(void)
 {
+    sem_t *sem = sem_open(UDP_SOCKET_CREATE_SEM, O_CREAT, UDP_SOCKET_CREATE_SEM_PER, 1);
+    if (sem == SEM_FAILED) {
+        HLC_LOG_ERROR("Failed to open a semaphore with name: %s, errno=%d.", UDP_SOCKET_CREATE_SEM, errno);
+        return HLC_ERR;
+    }
+    SEMAPHORE_WAIT_GUARD_WITH_CLOSE(sem);
     if (g_statusTable != NULL) {
         HLC_LOG_INFO("The multicast status table should only be inited once.");
         return HLC_OK;
