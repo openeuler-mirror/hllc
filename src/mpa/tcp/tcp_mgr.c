@@ -318,12 +318,11 @@ static void *ConnectThreadFunc(void* arg)
     TcpSocket* tcpSock = params->tcpSock;
 
     UbrTrx *trx = NULL;
-    int status = UbrTrxConnect(
-        FormatIPv4Address((struct sockaddr*)&params->addr),
-        FormatIPv4Address((struct sockaddr*)&tcpSock->sock.localAddr),
-        (uint32_t)params->fd,
-        &trx,
-        TCP_TRX);
+    char *listenerName = FormatIPv4Address((struct sockaddr*)&params->addr);
+    char *localName = FormatIPv4Address((struct sockaddr*)&tcpSock->sock.localAddr);
+    int status = UbrTrxConnect(listenerName, localName, (uint32_t)params->fd, &trx, TCP_TRX);
+    FREE_PTR(listenerName);
+    FREE_PTR(localName);
     if (status == HLC_ERR_TIMEOUT) {
         // 超时
         tcpSock->sock.bgErrno = ETIMEDOUT;
@@ -426,9 +425,11 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
     if (!(tcpSock->sock.sflag & SOCK_NONBLOCK)) {
         tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
         UbrTrx *trx = NULL;
-        int status = UbrTrxConnect(FormatIPv4Address(addr),
-            FormatIPv4Address((const struct sockaddr*)&tcpSock->sock.localAddr),
-            (uint32_t)tcpSock->sock.fd, &trx, TCP_TRX);
+        char *listenerName = FormatIPv4Address(addr);
+        char *localName = FormatIPv4Address((const struct sockaddr*)&tcpSock->sock.localAddr);
+        int status = UbrTrxConnect(listenerName, localName, (uint32_t)tcpSock->sock.fd, &trx, TCP_TRX);
+        FREE_PTR(listenerName);
+        FREE_PTR(localName);
         if (status == HLC_ERR_TIMEOUT) {
             errno = ETIMEDOUT;
             return HLC_ERR;
