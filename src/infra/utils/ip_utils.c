@@ -117,8 +117,8 @@ RETURN_CODE IpHexStr2SockAddr(const char *ipstr, struct sockaddr *addr)
 
     struct sockaddr_in *sin = (struct sockaddr_in *)addr;
 
-    sin->sin_port = ntohs((uint16_t)portVal);
-    sin->sin_addr.s_addr = ntohl((uint32_t)addrVal);
+    sin->sin_port = htons((uint16_t)portVal);
+    sin->sin_addr.s_addr = htonl((uint32_t)addrVal);
     sin->sin_family = AF_INET;
     free(copy);
     copy = NULL;
@@ -167,10 +167,7 @@ bool IsMulticastAddrStr(const char *addrStr)
         HLC_LOG_ERROR("Multicast addr is not a ipv4 address.");
         return false;
     }
-
-    printf("addr: %u\n", ipv4Addr.sin_addr.s_addr);
     uint32_t ipv4AddrNum = ntohl(ipv4Addr.sin_addr.s_addr);
-    printf("ipstr:%s, ipv4AddrNum:%08x.\n", addrStr, ipv4AddrNum);
     return ipv4AddrNum >= MULTICAST_ADDRESS_MIN && ipv4AddrNum <= MULTICAST_ADDRESS_MAX;
 }
 
@@ -214,7 +211,7 @@ ssize_t Ipv4AddrStrRangeSize(const char *addr1, const char *addr2)
     uint32_t hostIpv4Addr1 = ntohl(ipv4Addr1.s_addr);
     uint32_t hostIpv4Addr2 = ntohl(ipv4Addr2.s_addr);
     if (hostIpv4Addr2 >= hostIpv4Addr1) {
-        return (size_t)(hostIpv4Addr2 - hostIpv4Addr1 + 1);
+        return (ssize_t)(hostIpv4Addr2 - hostIpv4Addr1 + 1);
     }
 
     return -1;

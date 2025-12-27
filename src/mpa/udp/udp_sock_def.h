@@ -80,7 +80,6 @@ typedef struct {
 typedef struct {
     Socket sock;
     UbrListener *listener;
-    /* TODO 是否只支持加入单一个组播域 */
     UbrListener *multicastListener;
     uint32_t listenerTimerFd;
     UdpTrxRdlist rdlist; // udprecv使用的稠密表, 是否设置上限？

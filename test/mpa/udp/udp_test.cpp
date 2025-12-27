@@ -58,7 +58,7 @@ RETURN_CODE UT_UbrListernerAccept(UbrListener *listener, uint32_t fd, UbrTrx **u
     UNREFERENCE_PARAM(fd);
     UNREFERENCE_PARAM(type);
     *ubrTrxPtr = (UbrTrx *)malloc(sizeof(UbrTrx));
-    strcpy((*ubrTrxPtr)->remoteShm.name, "HLC_7F000001:C382_CLIENT");
+    strcpy((*ubrTrxPtr)->remoteShm.name, "HLC_7F000001:C380_7F000001:C382_C");
     return HLC_OK;
 }
 RETURN_CODE UT_UbrListernerMulticastAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr,
@@ -67,7 +67,7 @@ RETURN_CODE UT_UbrListernerMulticastAccept(UbrListener *listener, uint32_t fd, U
     UNREFERENCE_PARAM(listener);
     UNREFERENCE_PARAM(fd);
     *ubrTrxPtr = (UbrTrx *)malloc(sizeof(UbrTrx));
-    strcpy((*ubrTrxPtr)->remoteShm.name, "7F000001:C382_E1000001:C38C_1_C");
+    strcpy((*ubrTrxPtr)->remoteShm.name, "HLC_7F000001:C382_E1000001:C38C_1_C");
     return HLC_OK;
 }
 
@@ -76,7 +76,7 @@ RETURN_CODE UT_UbrListernerAccept2(UbrListener *listener, uint32_t fd, UbrTrx **
     UNREFERENCE_PARAM(listener);
     UNREFERENCE_PARAM(fd);
     *ubrTrxPtr = (UbrTrx *)malloc(sizeof(UbrTrx));
-    strcpy((*ubrTrxPtr)->remoteShm.name, "HLC_127.0.0.1:50060_CLIENT");
+    strcpy((*ubrTrxPtr)->remoteShm.name, "HLC_7F000001:C380_7F000001:C382_C");
     return HLC_OK;
 }
 

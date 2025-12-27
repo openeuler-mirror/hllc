@@ -309,21 +309,22 @@ ssize_t UdpSocketSend(UdpSocket * const udpSock, const uint8_t *buf, const size_
 ssize_t UdpSocketSendTo(UdpSocket *udpSock, const uint8_t *buf, const size_t size, int flags,
     const struct sockaddr *destAddr, socklen_t addrLen)
 {
-    if (udpSock == NULL) {
+    if (UNLIKELY(udpSock == NULL)) {
         errno = EBADF;
         HLC_LOG_ERROR("Invalid socket.");
         return -1;
     }
 
-    if (destAddr == NULL && udpSock->connectedAddrSet == 0) {
+    if (UNLIKELY(destAddr == NULL && udpSock->connectedAddrSet == 0)) {
         /* 没有有效地址 */
         errno = EDESTADDRREQ; /* Destination address required */
         HLC_LOG_ERROR("Destination required.");
         return -1;
     }
 
-    RETURN_CODE ret = AutoBind(udpSock);
-    if (ret != HLC_OK) {
+    if (UNLIKELY(size > UDP_MAX_PACK_SIZE)) {
+        errno = EMSGSIZE;
+        HLC_LOG_ERROR("The package size is too large, size=%lu, limit=%lu.", size, UDP_MAX_PACK_SIZE);
         return -1;
     }
 
@@ -334,13 +335,13 @@ ssize_t UdpSocketSendTo(UdpSocket *udpSock, const uint8_t *buf, const size_t siz
         return MutilcastSendto(udpSock, buf, size, flags, queryKey, addrLen);
     }
 
-    ret = FindTrx(udpSock, queryKey, &sockTrx);
+    RETURN_CODE ret = FindTrx(udpSock, queryKey, &sockTrx);
     if (UNLIKELY(ret == MPA_UDP_NO_TRX)) {
         HLC_LOG_WARN("Failed to find exist trx. Request a connection now.");
         ret = RequestNewConnection(udpSock, queryKey, &sockTrx);
         if (ret != HLC_OK) {
             HLC_LOG_WARN("Failed to add connection to udp socket. Package dropped. ret=%d.", ret);
-            return (ssize_t)size;  //TODO 需要判断size 没有在 ssize_t中越界。
+            return (ssize_t)size;
         }
     } else if (ret != HLC_OK) {
         HLC_LOG_ERROR("Error occured when finding trx");
@@ -407,7 +408,6 @@ static RETURN_CODE ConstructRdList(UdpSocket *sock, RdListType type)
     RETURN_CODE ret = HLC_ERR;
     uint16_t nextIndex = 0;
     for (uint32_t portIndex = 0; portIndex < sock->trxTable.portRangeSize; portIndex++) {
-        // TODO 利用map
         for (uint32_t ipIndex = 0; ipIndex < sock->trxTable.ipAddrRangeSize; ipIndex++) {
             UdpTrxComponent *component = &sock->trxTable.components[portIndex][ipIndex];
             if (component->trxlist == NULL) {
@@ -491,7 +491,6 @@ scann:
 
     int recvSize = FairRecv(udpSocket, buf, size, srcAddr, addrLen);
     if (UNLIKELY(recvSize == MPA_UDP_OLD_RDLIST)) {
-        printf("need to re-scan\n");
         goto scann;
     }
     if (recvSize < 0) {
@@ -590,9 +589,7 @@ STATIC RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
 {
     UdpTrxComponent *component = NULL;
     GetTrxComponent(sock, addr, &component);
-
     if (multicastFlag == MP_IS_NOT_MULTICAST_TRX) {
-        printf("start adding trx\n");
         if (UNLIKELY(component->trxlist == NULL)) {
             /* 首次创建 trx 列表 */
             component->trxlist = (UbrTrx **)calloc(1, sizeof(UbrTrx *));
@@ -604,9 +601,7 @@ STATIC RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
         component->type = UDP_TRX_TYPE_NORMAL;
         component->isMulticastJoined = 0;
         component->trxlist[0] = trx;
-        printf("add ok\n");
     } else {
-        printf("Multicast add\n");
         if (UNLIKELY(component->trxlist == NULL)) {
             component->trxlist = (UbrTrx **)calloc(MAX_NODE_NUM, sizeof(UbrTrx *));
             if (component->trxlist == NULL) {
@@ -1050,13 +1045,13 @@ static RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
 {
     UbrTrx *ubrTrx = NULL;
     uint32_t retry = 0;
+
     while (retry++ < maxTry) {
         RETURN_CODE ret = UbrListenerAccept(listener, (uint32_t)udpSock->sock.fd, &ubrTrx, UDP_TRX);
         if (ret != HLC_OK) {
             HLC_LOG_WARN_LIMIT("Failed to accept a connection.");
             continue;
         }
-        printf("get one\n");
         struct sockaddr remoteAddr = {0};
         if (multicastFlag == MP_IS_NOT_MULTICAST_TRX) {
             ret = GetRemoteAddrFromMemName(ubrTrx->remoteShm.name, &udpSock->sock.localAddr, &remoteAddr,
@@ -1068,7 +1063,6 @@ static RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
             HLC_LOG_ERROR("Failed to get addr from memory name. ret=%d.", ret);
             return HLC_ERR;
         }
-
         ret = AddTrx(udpSock, &remoteAddr, ubrTrx, multicastFlag);
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Failed to add trx to recv socket fd=%d.", udpSock->sock.fd);
@@ -1270,7 +1264,6 @@ static RETURN_CODE MulticastNotifyNode(uint32_t nodeNum, uint32_t mulRangeIndex,
     MulticastStatus *mem = (MulticastStatus *)shm.addr;
     uint64_t offset = (mulRangeIndex * (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort) * MAX_NODE_NUM) +
         portIndex * MAX_NODE_NUM + g_hlcConfig->nodeLocation;
-    printf("addr :%p, offset : %lu\n", mem, offset);
     mem[offset].joinedStatus = 1;
 
     retCode = ShmRemoteFree(&shm);
