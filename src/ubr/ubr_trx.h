@@ -38,7 +38,6 @@ extern "C" {
 #define SHM_NAME_PREFIX_LENGTH 4 // "HLC_"
 #define SERVER_SHM_NAME_SUFFIX "S"
 #define CLIENT_SHM_NAME_SUFFIX "C"
-#define WRITE_LISTENER_RETRY_MAX_NUM 3
 
 #ifdef UT
 #define LOCK_FILE_DIR_PATH ROOT_PATH "/hlc/tmp"
