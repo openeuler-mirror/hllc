@@ -191,6 +191,8 @@ RETURN_CODE UbrTrxClose(UbrTrx *trx);
 
 RETURN_CODE UbrAddCloseTimer(UbrTrx *trx);
 
+RETURN_CODE UbrAddTimer(UbrTrx *trx);
+
 void *UbrTrxCloseCallback(void *args);
 
 RETURN_CODE UbrAddHBTimer(UbrTrx *trx);
