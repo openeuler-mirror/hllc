@@ -411,6 +411,10 @@ static RETURN_CODE FillRdList(uint32_t ipIndex, uint32_t portIndex, const UdpSoc
     } else if (component->type == UDP_TRX_TYPE_MULTICAST) {
         /* 如果已加入该组播域，需要把所有node对应port trx加入 rdlist中 */
         for (uint8_t trxIndex = 0; trxIndex < MAX_NODE_NUM; trxIndex++) {
+            if (UNLIKELY(rdList->size >= UDP_TRX_READLIST_CAP)) {
+                HLC_LOG_ERROR("Reaches the maxium of rdlist.");
+                return MPA_UDP_RDLIST_FULL;
+            }
             if (component->trxlist[trxIndex] != NULL) {
                 ret = GetRemoteAddrFromMemName(component->trxlist[trxIndex]->remoteShm.name,
                     &sock->sock.localAddr, &rdList->components[rdList->size].remoteAddr, UDP_TRX_TYPE_MULTICAST);
@@ -450,6 +454,24 @@ static RETURN_CODE ConstructRdList(UdpSocket *sock, RdListType type)
     return HLC_OK;
 }
 
+RETURN_CODE HlcUdpListen(UdpSocket *udpSocket)
+{
+    RETURN_CODE ret = HLC_ERR;
+    if (udpSocket->listener == NULL) {
+        if ((ret = CreateListener(udpSocket)) != HLC_OK) {
+            return -1;
+        }
+    }
+
+    if (udpSocket->listenerTimerFd == 0) {
+        ret = StartAcceptTimer(udpSocket);
+        if (ret == HLC_ERR) {
+            return -1;
+        }
+    }
+    return HLC_OK;
+}
+
 ssize_t UdpSocketRecvfrom(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag,
     struct sockaddr *srcAddr, socklen_t *addrLen)
 {
@@ -470,7 +492,7 @@ ssize_t UdpSocketRecvfrom(UdpSocket *udpSocket, uint8_t *buf, size_t size, int f
         }
     }
 
-    if (udpSocket->listenerTimerFd == 0) {
+    if (UNLIKELY(udpSocket->listenerTimerFd == 0)) {
         ret = StartAcceptTimer(udpSocket);
         if (ret == HLC_ERR) {
             return -1;
@@ -637,7 +659,7 @@ STATIC RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
 
 STATIC RETURN_CODE RequestNewConnection(UdpSocket * const udpSock, const struct sockaddr *addr, UbrTrx **sockTrx)
 {
-    char remoteIp [MAX_IP_PORT_STR_LEN];
+    char remoteIp[MAX_IP_PORT_STR_LEN];
     /* 将sockaddr 转变为 ip:port结构的string */
     SockAddr2IpStr(addr, remoteIp, MAX_IP_PORT_STR_LEN);
 
@@ -645,7 +667,7 @@ STATIC RETURN_CODE RequestNewConnection(UdpSocket * const udpSock, const struct 
     SockAddr2IpHexStr(addr, remoteIpHex, MAX_IP_PORT_STR_LEN);
 
     /* 用于构造_c _s内存的共享内存名 */
-    char memName [SHM_MAX_NAME_LEN] = {0};
+    char memName[SHM_MAX_NAME_LEN] = {0};
 
     char localIp[MAX_IP_PORT_STR_LEN] = {0};
     SockAddr2IpHexStr(&udpSock->sock.localAddr, localIp, MAX_IP_PORT_STR_LEN);
