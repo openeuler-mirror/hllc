@@ -411,7 +411,6 @@ RETURN_CODE HlcConfigInit(void)
         return HLC_ERR;
     }
 
-
     if (gethostname(g_hlcConfig->hostname, MAX_HOST_NAME_DESC_LENGTH) != 0) {
         HLC_LOG_ERROR("hlc config gethostname failed, errno=%d.\n", errno);
         return HLC_ERR;
