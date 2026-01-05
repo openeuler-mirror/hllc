@@ -47,7 +47,7 @@ static RETURN_CODE InitUdpSocketRdList(UdpTrxRdlist *rdlist)
     return HLC_OK;
 }
 
-static void DestoryUdpSocketRdlist(UdpTrxRdlist *rdlist)
+static void DestroyUdpSocketRdlist(UdpTrxRdlist *rdlist)
 {
     if (rdlist == NULL) {
         return; // 不需要清理
@@ -149,7 +149,7 @@ static void DestroyUdpTrxComponentsInner(UdpTrxComponent **components, size_t po
     } // components 在外部释放
 }
 
-static void DestoryUdpSocketTrxTable(UdpTrxTable *trxTable)
+static void DestroyUdpSocketTrxTable(UdpTrxTable *trxTable)
 {
     if (trxTable == NULL) {
         return;
@@ -229,17 +229,17 @@ static RETURN_CODE InitUdpSocket(UdpSocket *sock, int fd, int domain, int sflag)
 }
 
 // 释放UdpSocket内部数据结构
-static void DestoryUdpSocket(UdpSocket *sock)
+static void DestroyUdpSocket(UdpSocket *sock)
 {
     if (sock == NULL) {
         return;
     }
 
-    DestoryUdpSocketRdlist(&sock->rdlist);
-    DestoryUdpSocketRdlist(&sock->epollRdList);
+    DestroyUdpSocketRdlist(&sock->rdlist);
+    DestroyUdpSocketRdlist(&sock->epollRdList);
 
     // 释放TrxTable, trxTable为成员不需要释放
-    DestoryUdpSocketTrxTable(&sock->trxTable);
+    DestroyUdpSocketTrxTable(&sock->trxTable);
     // 尝试销毁组播表
     DestroyMulticastStatusTable();
 }
@@ -260,7 +260,7 @@ RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag)
     if (InitUdpSocket(sock, fd, domain, sflag) != HLC_OK) {
         HLC_LOG_ERROR("Init udp socket failed.");
         // Destroy
-        DestoryUdpSocket(sock);
+        DestroyUdpSocket(sock);
         FREE_PTR(sock); // 清理udp socket;
         *out = NULL;
         return HLC_ERR;
@@ -325,7 +325,7 @@ ssize_t UdpSocketSendTo(UdpSocket *udpSock, const uint8_t *buf, const size_t siz
 
     const struct sockaddr *queryKey = (destAddr == NULL ? &udpSock->sock.remoteAddr : destAddr);
     if (IsMulticastAddr(queryKey)) {
-        return MutilcastSendto(udpSock, buf, size, flags, queryKey, addrLen);
+        return MulticastSendto(udpSock, buf, size, flags, queryKey, addrLen);
     }
 
     ret = FindTrx(udpSock, queryKey, &sockTrx);
@@ -573,7 +573,7 @@ RETURN_CODE UdpClose(UdpSocket *const udpSocket)
     // 删除timer
     DeleteTimerSafe(udpSocket->listenerTimerFd);
     // 删除UdpSocket内部资源: rdlist, trxTable, MulticastTable
-    DestoryUdpSocket(udpSocket);
+    DestroyUdpSocket(udpSocket);
 
     RETURN_CODE ret = CloseUdpSocketListener(udpSocket);
     if (ret != HLC_OK) {
@@ -925,7 +925,7 @@ static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
     return successFlag == 1 ? HLC_OK : HLC_RETRY;
 }
 
-static ssize_t MutilcastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t size, int flags,
+static ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t size, int flags,
     const struct sockaddr *destAddr, socklen_t addrLen)
 {
     UNREFERENCE_PARAM(flags);

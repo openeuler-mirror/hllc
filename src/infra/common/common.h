@@ -51,7 +51,6 @@ typedef atomic_uint_fast8_t AtomicUintFast8;
 #define ATOMIC_SUB(var, value) atomic_fetch_sub(&(var), value)
 #define ATOMIC_COMPARE_EXCHANGE_STRONG(var, expected, desired) \
     atomic_compare_exchange_strong(&(var), &(expected), (desired))
-#define ATOMIC_FETCH_XOR()
 #endif
 #define ISB() __asm__ __volatile__("isb" ::: "memory")
 #define DSB() __asm__ __volatile__("dsb sy" ::: "memory")

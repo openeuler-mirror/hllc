@@ -82,7 +82,7 @@ typedef struct {
     UbrListener *listener;
     UbrListener *multicastListener;
     uint32_t listenerTimerFd;
-    UdpTrxRdlist rdlist; // udprecv使用的稠密表, 是否设置上限？
+    UdpTrxRdlist rdlist;
     UdpTrxRdlist epollRdList;
     UdpTrxTable trxTable;
     uint8_t connectedAddrSet;

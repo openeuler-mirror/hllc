@@ -171,7 +171,7 @@ bool IsMulticastAddrStr(const char *addrStr)
     return ipv4AddrNum >= MULTICAST_ADDRESS_MIN && ipv4AddrNum <= MULTICAST_ADDRESS_MAX;
 }
 
-int Ipv4AddrComparator(const struct sockaddr_in *ipv4Addr1, struct sockaddr_in *ipv4Addr2)
+int Ipv4AddrComparator(const struct sockaddr_in *ipv4Addr1, const struct sockaddr_in *ipv4Addr2)
 {
     uint32_t hostIpv4Addr1 = ntohl(ipv4Addr1->sin_addr.s_addr);
     uint32_t hostIpv4Addr2 = ntohl(ipv4Addr2->sin_addr.s_addr);

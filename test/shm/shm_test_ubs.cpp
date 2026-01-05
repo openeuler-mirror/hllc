@@ -170,7 +170,7 @@ RETURN_CODE UbsShmAddTimerFail(void)
     return HLC_ERR;
 }
 
-RETURN_CODE DestoryShmTimerSuccess(ShmList *shmList)
+RETURN_CODE DestroyShmTimerSuccess(ShmList *shmList)
 {
     return HLC_OK;
 }
@@ -327,7 +327,7 @@ TEST_F(ShmTestUbs, SHM_TEST_UBS_FINI) {
     stub.set(DestroyShmTimer, DestroyShmTimerFail);
     EXPECT_EQ(UbsShmFini(), HLC_ERR);
     stub.reset(DestroyShmTimer);
-    stub.set(DestroyShmTimer, DestoryShmTimerSuccess);
+    stub.set(DestroyShmTimer, DestroyShmTimerSuccess);
     EXPECT_EQ(UbsShmFini(), HLC_OK);
     ShmMgrFini();
     stub.reset(DestroyShmTimer);

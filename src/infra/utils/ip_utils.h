@@ -31,7 +31,7 @@ RETURN_CODE IpHexStr2SockAddr(const char *ipstr, struct sockaddr *addr);
 int SockAddrCmp(const struct sockaddr *addr1, const struct sockaddr *addr2);
 int IsMulticastAddr(const struct sockaddr *addr);
 bool IsMulticastAddrStr(const char *addrStr);
-int Ipv4AddrComparator(const struct sockaddr_in *ipv4Addr1, struct sockaddr_in *ipv4Addr2);
+int Ipv4AddrComparator(const struct sockaddr_in *ipv4Addr1, const struct sockaddr_in *ipv4Addr2);
 RETURN_CODE Ipv4AddrStrComparator(const char *addr1, const char *addr2, int *res);
 ssize_t Ipv4AddrStrRangeSize(const char *addr1, const char *addr2);
 static inline int64_t IPV4Offset(in_addr_t baseAddr, in_addr_t endAddr)

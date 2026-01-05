@@ -425,7 +425,7 @@ TEST_F(UbrTest, TEST_UBR_LISTENER_CREATE_FAIL) {
     stub.reset(ShmLocalCalloc);
 }
 
-TEST_F(UbrTest, TEST_UBR_LISTENER_DESTORY_FAIL) {
+TEST_F(UbrTest, TEST_UBR_LISTENER_DESTROY_FAIL) {
     EXPECT_EQ(UbrListenerDestroy(NULL), HLC_ERR);
 }
 
@@ -1134,13 +1134,13 @@ TEST_F(UbrTest, TEST_UBR_CONNECT_FAIL) {
     UbrListenerDestroy(listener);
 }
 
-void DestoryListerner(UbrListener *listener) {
+void DestroyListerner(UbrListener *listener) {
     UbrListenerDestroy(listener);
 }
 
-TEST_F(UbrTest, TEST_UBR_SYN_DESTORY_LISTENER_AND_ACCEPT) {
+TEST_F(UbrTest, TEST_UBR_SYN_DESTROY_LISTENER_AND_ACCEPT) {
     UbrListener *listener = UbrListenerCreate(g_listenName, 0);
-    std::thread destoryListerner(DestoryListerner, listener);
+    std::thread destoryListerner(DestroyListerner, listener);
     UbrTrx *serverTrx = nullptr;
     RETURN_CODE rc= UbrListenerAccept(listener, 0, &serverTrx, UBR_TRX);
     if (rc == HLC_OK) {

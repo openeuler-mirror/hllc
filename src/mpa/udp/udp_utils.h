@@ -25,7 +25,7 @@ STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
 static RETURN_CODE AddMulticastTrx(UdpSocket * const sock, const struct sockaddr *multicastAddr,
     const uint32_t remoteNode, UbrTrx * const trx);
 static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sockaddr *multicastAddr);
-static ssize_t MutilcastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t size, int flags,
+static ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t size, int flags,
     const struct sockaddr *destAddr, socklen_t addrLen);
 static RETURN_CODE JoinMulticastGroup(UdpSocket * const sock, const struct ip_mreq *mreq);
 static RETURN_CODE LeaveMulticastGroup(UdpSocket * const sock);
@@ -42,13 +42,13 @@ static RETURN_CODE StartAcceptTimer(UdpSocket * const sock);
 static RETURN_CODE UdpAutoBind(UdpSocket *sock);
 
 static RETURN_CODE InitUdpSocketRdList(UdpTrxRdlist *rdlist);
-static void DestoryUdpSocketRdlist(UdpTrxRdlist *rdlist);
+static void DestroyUdpSocketRdlist(UdpTrxRdlist *rdlist);
 static RETURN_CODE InitUdpSocketTrxTable(UdpTrxTable *trxTable);
 static void CloseUdpTrxTableList(UbrTrx **trxList, size_t size);
 static void DestroyUdpTrxComponentsInner(UdpTrxComponent **components, size_t portRangeSize, size_t ipAddrRangeSize);
-static void DestoryUdpSocketTrxTable(UdpTrxTable *trxTable);
+static void DestroyUdpSocketTrxTable(UdpTrxTable *trxTable);
 static RETURN_CODE InitUdpSocket(UdpSocket *sock, int fd, int domain, int sflag);
-static void DestoryUdpSocket(UdpSocket *sock);
+static void DestroyUdpSocket(UdpSocket *sock);
 static size_t GetMulticastStatusTableShmSize(void);
 /**
  * 从trx共享内存名字中解析出对端的ip addr。
