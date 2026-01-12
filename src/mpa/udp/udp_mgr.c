@@ -833,7 +833,7 @@ STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
 }
 
 static RETURN_CODE AddMulticastTrx(UdpSocket * const sock, const struct sockaddr *multicastAddr,
-    const uint32_t remoteNode, UbrTrx * const trx)
+    const uint32_t remoteNodeIndex, UbrTrx * const trx)
 {
     UdpTrxComponent *component = NULL;
     GetTrxComponent(sock, multicastAddr, &component);
@@ -844,7 +844,7 @@ static RETURN_CODE AddMulticastTrx(UdpSocket * const sock, const struct sockaddr
             return HLC_ERR;
         }
     }
-    component->trxlist[remoteNode] = trx;
+    component->trxlist[remoteNodeIndex] = trx;
     component->type = UDP_TRX_TYPE_MULTICAST;
     return HLC_OK;
 }
@@ -882,14 +882,14 @@ static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
     int successFlag = 0;
 
     /* node location 从 1开始 */
-    for (uint32_t node = 1; node <= MAX_NODE_NUM; node++) {
-        RETURN_CODE retCode = CheckJoinedStatus(node, (uint32_t)ipRangeIndex, portIndex);
+    for (uint32_t nodeIndex = 0; nodeIndex < MAX_NODE_NUM; nodeIndex++) {
+        RETURN_CODE retCode = CheckJoinedStatus(nodeIndex, (uint32_t)ipRangeIndex, portIndex);
         if (LIKELY(retCode != HLC_OK)) {
             continue;
         }
         char remoteName[SHM_MAX_NAME_LEN];
         char memName[SHM_MAX_NAME_LEN];
-        retCode = ConstructNamesForConnect(multicastAddr, &sock->sock.localAddr, remoteName, memName, node);
+        retCode = ConstructNamesForConnect(multicastAddr, &sock->sock.localAddr, remoteName, memName, nodeIndex + 1);
         if (retCode != HLC_OK) {
             HLC_LOG_ERROR("Failed to construct mem names for connection, ret=%d.");
             return HLC_ERR;
@@ -909,14 +909,14 @@ static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
             continue;
         }
 
-        retCode = AddMulticastTrx(sock, multicastAddr, node, ubrTrx);
+        retCode = AddMulticastTrx(sock, multicastAddr, nodeIndex, ubrTrx);
         if (retCode != HLC_OK) {
             HLC_LOG_ERROR("Failed to add trx to container. rc=%d.", retCode);
             continue;
         }
 
         uint32_t offset = ((uint32_t)ipRangeIndex * (uint32_t)sock->trxTable.portRangeSize * MAX_NODE_NUM) +
-            portIndex * MAX_NODE_NUM + node;
+            portIndex * MAX_NODE_NUM + nodeIndex;
         (g_statusTable->statusTableAddr + offset)->connectedStatus = 1;
         successFlag = 1;
     }
@@ -945,12 +945,12 @@ static ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const 
     int64_t ipRangeIndex = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr,
     ((const struct sockaddr_in *)destAddr)->sin_addr.s_addr);
 
-    for (uint32_t node = 0; node < MAX_NODE_NUM; node++) {
-        if (CheckConnectedStatus(node, (uint32_t)ipRangeIndex, portIndex) != HLC_OK) {
+    for (uint32_t nodeIndex = 0; nodeIndex < MAX_NODE_NUM; nodeIndex++) {
+        if (CheckConnectedStatus(nodeIndex, (uint32_t)ipRangeIndex, portIndex) != HLC_OK) {
             continue;
         }
         UbrTrx *trx = sock->trxTable.components[portIndex][g_hlcConfig->udpRemoteIpRangeSize + (uint32_t)ipRangeIndex]
-            .trxlist[node];
+            .trxlist[nodeIndex];
         int sendSize = UbrTrxSend(trx, buf, (uint32_t)size);
         if (sendSize == HLC_RETRY) {
             HLC_LOG_ERROR_LIMIT("Failed to send the message. Dataq is probably full. ret=%d", sendSize);
@@ -1000,12 +1000,12 @@ static RETURN_CODE JoinMulticastGroup(UdpSocket * const sock, const struct ip_mr
     sock->multicastListener = listener;
 
     uint16_t portIndex = ntohs(addrIn.sin_port) - (uint16_t)g_hlcConfig->hlcMinPort;
-    for (uint32_t node = 1; node <= MAX_NODE_NUM; node++) {
-        if (node == g_hlcConfig->nodeLocation) {
+    for (uint32_t nodeLocation = 1; nodeLocation <= MAX_NODE_NUM; nodeLocation++) {
+        if (nodeLocation == g_hlcConfig->nodeLocation) {
             continue;
         }
         int64_t rangeIndex = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, addrIn.sin_addr.s_addr);
-        RETURN_CODE retCode = MulticastNotifyNode(node, (uint32_t)rangeIndex, portIndex);
+        RETURN_CODE retCode = MulticastNotifyNode(nodeLocation, (uint32_t)rangeIndex, portIndex);
         if (retCode != HLC_OK) {
             continue;
         }
@@ -1286,10 +1286,11 @@ void DestroyMulticastStatusTable(void)
     }
 }
 
-static RETURN_CODE MulticastNotifyNode(uint32_t nodeNum, uint32_t mulRangeIndex, uint32_t portIndex)
+static RETURN_CODE MulticastNotifyNode(uint32_t nodeLocation, uint32_t mulRangeIndex, uint32_t portIndex)
 {
     SHM shm = {NULL, MULTICAST_STATUS_TABLE_MAX_SIZE_BYTE, 0, "", 0};
-    int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%u", SHM_NAME_PREFIX, g_hlcConfig->multicastIp, nodeNum);
+    int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%u", SHM_NAME_PREFIX,
+        g_hlcConfig->multicastIp, nodeLocation);
     if (ret < 0) {
         HLC_LOG_ERROR("Failed to construct the remote status table's shm name. ret = %d", ret);
         return HLC_ERR;
@@ -1302,8 +1303,8 @@ static RETURN_CODE MulticastNotifyNode(uint32_t nodeNum, uint32_t mulRangeIndex,
     }
 
     MulticastStatus *mem = (MulticastStatus *)shm.addr;
-    uint64_t offset = (mulRangeIndex * (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort) * MAX_NODE_NUM) +
-        portIndex * MAX_NODE_NUM + g_hlcConfig->nodeLocation;
+    uint64_t offset = (mulRangeIndex * (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1) * MAX_NODE_NUM) +
+        portIndex * MAX_NODE_NUM + g_hlcConfig->nodeLocation - 1;
     mem[offset].joinedStatus = 1;
 
     retCode = ShmRemoteFree(&shm);
@@ -1315,14 +1316,14 @@ static RETURN_CODE MulticastNotifyNode(uint32_t nodeNum, uint32_t mulRangeIndex,
     return HLC_OK;
 }
 
-STATIC INLINE RETURN_CODE CheckJoinedStatus(uint32_t nodeNum, uint32_t rangeIndex, uint32_t realPort)
+STATIC INLINE RETURN_CODE CheckJoinedStatus(uint32_t nodeIndex, uint32_t rangeIndex, uint32_t realPort)
 {
-    if (nodeNum == g_hlcConfig->nodeLocation) {
+    if (nodeIndex == g_hlcConfig->nodeLocation - 1) {
         return MPA_UDP_STATUS_NOT_JOINED;
     }
 
-    uint64_t offset = (rangeIndex * (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort) * MAX_NODE_NUM) +
-        realPort * MAX_NODE_NUM + nodeNum;
+    uint64_t offset = (rangeIndex * (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1) * MAX_NODE_NUM) +
+        realPort * MAX_NODE_NUM + nodeIndex;
     MulticastStatus *status = g_statusTable->statusTableAddr + offset;
     if (status->connectedStatus == 1) {
         return MPA_UDP_STATUS_ALREADY_CONNECTED;
@@ -1330,13 +1331,13 @@ STATIC INLINE RETURN_CODE CheckJoinedStatus(uint32_t nodeNum, uint32_t rangeInde
     return status->joinedStatus == 0 ? MPA_UDP_STATUS_NOT_JOINED : HLC_OK;
 }
 
-STATIC INLINE RETURN_CODE CheckConnectedStatus(uint32_t nodeNum, uint32_t rangeIndex, uint32_t realPort)
+STATIC INLINE RETURN_CODE CheckConnectedStatus(uint32_t nodeIndex, uint32_t rangeIndex, uint32_t realPort)
 {
-    if (nodeNum == g_hlcConfig->nodeLocation) {
+    if (nodeIndex == g_hlcConfig->nodeLocation - 1) {
         return MPA_UDP_STATUS_NOT_CONNECTED;
     }
-    uint64_t offset = (rangeIndex * (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort) * MAX_NODE_NUM) +
-        realPort * MAX_NODE_NUM + nodeNum;
+    uint64_t offset = (rangeIndex * (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1) * MAX_NODE_NUM) +
+        realPort * MAX_NODE_NUM + nodeIndex;
     MulticastStatus *status = g_statusTable->statusTableAddr + offset;
 
     return status->connectedStatus == 0 ? MPA_UDP_STATUS_NOT_CONNECTED : HLC_OK;

@@ -23,7 +23,7 @@ void *AcceptNewConnection(void *args);
 STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
     struct sockaddr *srcAddr, socklen_t *addrLen);
 static RETURN_CODE AddMulticastTrx(UdpSocket * const sock, const struct sockaddr *multicastAddr,
-    const uint32_t remoteNode, UbrTrx * const trx);
+    const uint32_t remoteNodeIndex, UbrTrx * const trx);
 static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sockaddr *multicastAddr);
 static ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t size, int flags,
     const struct sockaddr *destAddr, socklen_t addrLen);
@@ -32,9 +32,9 @@ static RETURN_CODE LeaveMulticastGroup(UdpSocket * const sock);
 static RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
     uint32_t maxTry, uint32_t multicastFlag);
 static RETURN_CODE CloseUdpSocketListener(UdpSocket * const udpSocket);
-static RETURN_CODE MulticastNotifyNode(uint32_t nodeNum, uint32_t mulRangeIndex, uint32_t portIndex);
-STATIC INLINE RETURN_CODE CheckJoinedStatus(uint32_t nodeNum, uint32_t rangeIndex, uint32_t realPort);
-STATIC INLINE RETURN_CODE CheckConnectedStatus(uint32_t nodeNum, uint32_t rangeIndex, uint32_t realPort);
+static RETURN_CODE MulticastNotifyNode(uint32_t nodeLocation, uint32_t mulRangeIndex, uint32_t portIndex);
+STATIC INLINE RETURN_CODE CheckJoinedStatus(uint32_t nodeIndex, uint32_t rangeIndex, uint32_t realPort);
+STATIC INLINE RETURN_CODE CheckConnectedStatus(uint32_t nodeIndex, uint32_t rangeIndex, uint32_t realPort);
 static int RecvFromConnectAddr(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
     struct sockaddr *srcAddr, socklen_t *addrLen);
 static RETURN_CODE CreateListener(UdpSocket *sock);
