@@ -424,7 +424,7 @@ TEST_F(UdpTest, UDP_MOCK_MULTICAST_SEND_TEST) {
     stub.set(CheckConnectedStatus, UT_CheckConnectedStatus);
 
     struct ip_mreq mreq;
-    mreq.imr_multiaddr.s_addr = inet_addr(g_hlcConfig->multicastIp);
+    mreq.imr_multiaddr.s_addr = inet_addr("225.0.0.1");
     g_hlcConfig->nodeLocation = 1;
     ret = setsockopt(memFd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq));
     g_hlcConfig->nodeLocation = 0;

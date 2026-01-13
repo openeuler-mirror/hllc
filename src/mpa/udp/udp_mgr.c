@@ -1234,7 +1234,7 @@ RETURN_CODE CreateMulticastStatusTable(void)
     // 按照实际申请
     SHM shm = {NULL, GetMulticastStatusTableShmSize(), 0, "", 0};
     int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%u",
-        SHM_NAME_PREFIX, g_hlcConfig->multicastIp, g_hlcConfig->nodeLocation);
+        SHM_NAME_PREFIX, MULTICAST_STATUS_TABLE_NAME, g_hlcConfig->nodeLocation);
     if (ret < 0) {
         HLC_LOG_ERROR("Failed to construct status table's shm name. ret = %d", ret);
         FREE_PTR(g_statusTable);
@@ -1274,7 +1274,7 @@ void DestroyMulticastStatusTable(void)
     FREE_PTR(g_statusTable);
 
     int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%u",
-        SHM_NAME_PREFIX, g_hlcConfig->multicastIp, g_hlcConfig->nodeLocation);
+        SHM_NAME_PREFIX, MULTICAST_STATUS_TABLE_NAME, g_hlcConfig->nodeLocation);
     if (ret < 0) {
         HLC_LOG_ERROR("Failed to construct status table's shm name. ret = %d", ret);
         return;
@@ -1290,7 +1290,7 @@ static RETURN_CODE MulticastNotifyNode(uint32_t nodeLocation, uint32_t mulRangeI
 {
     SHM shm = {NULL, MULTICAST_STATUS_TABLE_MAX_SIZE_BYTE, 0, "", 0};
     int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%u", SHM_NAME_PREFIX,
-        g_hlcConfig->multicastIp, nodeLocation);
+        MULTICAST_STATUS_TABLE_NAME, nodeLocation);
     if (ret < 0) {
         HLC_LOG_ERROR("Failed to construct the remote status table's shm name. ret = %d", ret);
         return HLC_ERR;

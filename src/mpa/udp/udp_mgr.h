@@ -22,6 +22,7 @@ extern "C" {
 #define UDP_SOCKET_CREATE_SEM "/HLC_UDP_SOCKET_CREATE_SEM"
 #define UDP_SOCKET_CREATE_SEM_PER 0644
 
+#define MULTICAST_STATUS_TABLE_NAME "MULTICAST_STATUS_TABLE"
 #define UDP_MAX_PACK_SIZE 65535
 RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag);
 RETURN_CODE UdpSocketConnect(UdpSocket *udpSock, const struct sockaddr *addr, socklen_t addrLen);

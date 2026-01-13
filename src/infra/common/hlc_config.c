@@ -267,8 +267,6 @@ RETURN_CODE HlcConfigParse(cJSON **json)
         {"hlc_max_port", "mpa", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->hlcMaxPort, MIN_PORT, MAX_PORT, 0, ValidateNumberRange},
         {"ip", "mpa", HLC_CONFIG_TYPE_STRING, g_hlcConfig->ip, 0, 0, IP_MAX_SIZE, ValidateIpMask},
-        {"multicast_ip", "mpa", HLC_CONFIG_TYPE_STRING, g_hlcConfig->multicastIp, 0, 0, IP_MAX_SIZE,
-            ValidateMulticastIp},
         {"min_remote_udp_ip", "mpa", HLC_CONFIG_TYPE_STRING, g_hlcConfig->minRemoteUdpIp.ip, 0, 0, IP_MAX_SIZE,
             ValidateIpMask},
         {"max_remote_udp_ip", "mpa", HLC_CONFIG_TYPE_STRING, g_hlcConfig->maxRemoteUdpIp.ip, 0, 0, IP_MAX_SIZE,

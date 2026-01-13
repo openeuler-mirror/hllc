@@ -106,7 +106,6 @@ typedef struct TagHlcConfig {
     uint32_t hbTimerIntervalSec;
     uint32_t hbRetryCnt;
     char ip[IP_MAX_SIZE];
-    char multicastIp[IP_MAX_SIZE];
     char hostname[MAX_HOST_NAME_DESC_LENGTH];
     IpAddr minRemoteUdpIp;
     IpAddr maxRemoteUdpIp;
