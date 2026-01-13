@@ -728,19 +728,19 @@ HLC_INTERCEPT(int, fcntl, (int fd, int cmd, ...))
     return ret;
 }
 
-HLC_INTERCEPT(int, getsockname, (int fd, __SOCKADDR_ARG addr, socklen_t *addrLen))
+HLC_INTERCEPT(int, getsockname, (int fd, __SOCKADDR_ARG addr, socklen_t *len))
 {
-    ENSURE_HLC_INIT(getsockname, fd, addr, addrLen);
+    ENSURE_HLC_INIT(getsockname, fd, addr, len);
 
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
-        return sys_getsockname(fd, addr, addrLen);
+        return sys_getsockname(fd, addr, len);
     }
 
-    if (CheckGetsocknameArgsWithoutFd(addr, addrLen) != HLC_OK) {
+    if (CheckGetsocknameArgsWithoutFd(addr, len) != HLC_OK) {
         HLC_LOG_ERROR("Getsockname args is error.");
         return HLC_ERR;
     }
 
-    GetHlcSocketname(g_socketMgr.table[fd], addr, addrLen);
+    GetHlcSocketname(g_socketMgr.table[fd], addr, len);
     return HLC_OK;
 }
