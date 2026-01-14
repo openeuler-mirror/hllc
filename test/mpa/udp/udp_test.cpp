@@ -420,14 +420,12 @@ TEST_F(UdpTest, UDP_MOCK_MULTICAST_SEND_TEST) {
     stub.set(UbrTrxSend, UT_UbrTrxSend);
     stub.set(UbrTrxClose, UT_UbrTrxClose);
     stub.set(UbrListenerCreate, UT_UbrListenerCreate);
-    stub.set(CheckJoinedStatus, UT_CheckJoinedStatus);
-    stub.set(CheckConnectedStatus, UT_CheckConnectedStatus);
 
     struct ip_mreq mreq;
     mreq.imr_multiaddr.s_addr = inet_addr("225.0.0.1");
-    g_hlcConfig->nodeLocation = 1;
+    g_hlcConfig->nodeLocation = 2;
     ret = setsockopt(memFd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq));
-    g_hlcConfig->nodeLocation = 0;
+    g_hlcConfig->nodeLocation = 1;
 
     struct sockaddr_in addr;
     char ip[IP_MAX_SIZE]= "225.0.0.1";
