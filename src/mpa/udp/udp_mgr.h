@@ -22,6 +22,8 @@ extern "C" {
 #define UDP_SOCKET_CREATE_SEM "/HLC_UDP_SOCKET_CREATE_SEM"
 #define UDP_SOCKET_CREATE_SEM_PER 0644
 
+#define MULTICAST_STATUS_TABLE_NAME "MULTICAST_STATUS_TABLE"
+#define UDP_MAX_PACK_SIZE 65535
 RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag);
 RETURN_CODE UdpSocketConnect(UdpSocket *udpSock, const struct sockaddr *addr, socklen_t addrLen);
 ssize_t UdpSocketSend(UdpSocket * const udpSock, const uint8_t *buf, const size_t size, int flags);
@@ -36,6 +38,7 @@ RETURN_CODE UdpClose(UdpSocket *const udpSocket);
 RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent);
 RETURN_CODE CreateMulticastStatusTable(void);
 void DestroyMulticastStatusTable(void);
+RETURN_CODE HlcUdpListen(UdpSocket *udpSocket);
 #ifdef __cplusplus
 }
 #endif

@@ -427,7 +427,7 @@ int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
         // 2.2 发送数据包
         Copy64Byte((int8_t *)&dataMsg[trx->ubrTx.writePos], (int8_t *)msg);
 #ifdef UT
-        asm volatile("dsb sy" ::: "memory");
+        DSB();
         dataMsg[trx->ubrTx.writePos].header[UBR_MSG_FLAG_INDEX] = isLastPkt ? UBR_MSG_CHUNK_EOF : UBR_MSG_CHUNK_EXIST;
 #endif
         // 2.3 更新标志位与发送数据量

@@ -90,6 +90,14 @@ static RETURN_CODE DoBind(uint32_t fd, __CONST_SOCKADDR_ARG addr, socklen_t len)
 
     sock->status = SOCKET_STATUS_BIND;
     sock->localAddrLen = len;
+
+    if (sock->type == SOCKET_TYPE_UDP) {
+        RETURN_CODE retCode = HlcUdpListen((UdpSocket *)sock);
+        if (retCode != HLC_OK) {
+            HLC_LOG_ERROR("Failed to create udp listener, ret=%d.", retCode);
+            return HLC_ERR;
+        }
+    }
     return HLC_OK;
 }
 

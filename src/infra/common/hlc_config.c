@@ -3,6 +3,7 @@
  */
 
 #include <unistd.h>
+#include "ip_utils.h"
 #include "hlc_config.h"
 
 HlcConfig* g_hlcConfig = NULL;
@@ -45,6 +46,18 @@ static RETURN_CODE ValidateIpMask(const char *key, const void *value, const int 
     const char *ip = (const char*)value;
     if (IsIpv4Str(ip) != HLC_OK) {
         HLC_LOG_ERROR("HLC config item %s validate error, checkout ip format", key);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE ValidateMulticastIp(const char *key, const void *value, const int minValue, const int maxValue)
+{
+    UNREFERENCE_PARAM(minValue);
+    UNREFERENCE_PARAM(maxValue);
+    const char *ip = (const char*)value;
+    if (!IsMulticastAddrStr(ip)) {
+        HLC_LOG_ERROR("HLC config item %s validate error, check whether it matches multicast's format ", key);
         return HLC_ERR;
     }
     return HLC_OK;
@@ -178,6 +191,62 @@ STATIC RETURN_CODE ProcessConfigItem(ConfigItem *item, cJSON **json)
     return HLC_OK;
 }
 
+static RETURN_CODE FillIpAddr(IpAddr *ipaddr)
+{
+    if (ipaddr == NULL) {
+        HLC_LOG_ERROR("Input ptr is NULL.");
+        return HLC_ERR;
+    }
+
+    if (inet_pton(AF_INET, ipaddr->ip, &ipaddr->addr) != 1) {
+        HLC_LOG_ERROR("Convert ip str to sockaddr failed.");
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
+
+static RETURN_CODE HlcConfigRelatedCheck(void)
+{
+    // 0.convert ip str to in_addr
+    IpAddr *ipaddrs[IPADDR_NEED_TO_FILL] = {&g_hlcConfig->minRemoteUdpIp, &g_hlcConfig->maxRemoteUdpIp,
+        &g_hlcConfig->minMulticastIp, &g_hlcConfig->maxMulticastIp};
+    for (int i = 0; i < IPADDR_NEED_TO_FILL; i++) {
+        if (FillIpAddr(ipaddrs[i]) != HLC_OK) {
+            HLC_LOG_ERROR("Fill IpAddr failed at idx=%d.", i);
+            return HLC_ERR;
+        }
+    }
+
+    int cmpRes;
+    // 1. check udp address min <= max
+    if (Ipv4AddrStrComparator(g_hlcConfig->minRemoteUdpIp.ip, g_hlcConfig->maxRemoteUdpIp.ip, &cmpRes) != HLC_OK ||
+        cmpRes > 0) {
+        HLC_LOG_ERROR("Config min_remote_udp_ip '%s' need to be less than max_remote_udp_ip '%s'.",
+            g_hlcConfig->minRemoteUdpIp, g_hlcConfig->maxRemoteUdpIp);
+        return HLC_ERR;
+    }
+    // 2. check udp multicast address min <=max
+    if (Ipv4AddrStrComparator(g_hlcConfig->minRemoteUdpIp.ip, g_hlcConfig->maxRemoteUdpIp.ip, &cmpRes) != HLC_OK ||
+        cmpRes > 0) {
+        HLC_LOG_ERROR("Config min_remote_multicast_ip '%s' need to be less than max_remote_multicast_ip '%s'.",
+            g_hlcConfig->minMulticastIp, g_hlcConfig->maxMulticastIp);
+        return HLC_ERR;
+    }
+
+    // 3. cache ip range size
+    g_hlcConfig->udpRemoteIpRangeSize = Ipv4AddrStrRangeSize(g_hlcConfig->minRemoteUdpIp.ip,
+        g_hlcConfig->maxRemoteUdpIp.ip);
+    g_hlcConfig->udpMulticastIpRangeSize = Ipv4AddrStrRangeSize(g_hlcConfig->minMulticastIp.ip,
+        g_hlcConfig->maxMulticastIp.ip);
+    if (g_hlcConfig->udpRemoteIpRangeSize < 0 || g_hlcConfig->udpMulticastIpRangeSize < 0) {
+        HLC_LOG_ERROR("Udp remote ip range size or multicast ip range size is less then 0.");
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
+
 RETURN_CODE HlcConfigParse(cJSON **json)
 {
     ConfigItem configItems[] = {
@@ -198,7 +267,14 @@ RETURN_CODE HlcConfigParse(cJSON **json)
         {"hlc_max_port", "mpa", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->hlcMaxPort, MIN_PORT, MAX_PORT, 0, ValidateNumberRange},
         {"ip", "mpa", HLC_CONFIG_TYPE_STRING, g_hlcConfig->ip, 0, 0, IP_MAX_SIZE, ValidateIpMask},
-        {"multicast_ip", "mpa", HLC_CONFIG_TYPE_STRING, g_hlcConfig->multicastIp, 0, 0, IP_MAX_SIZE, ValidateIpMask},
+        {"min_remote_udp_ip", "mpa", HLC_CONFIG_TYPE_STRING, g_hlcConfig->minRemoteUdpIp.ip, 0, 0, IP_MAX_SIZE,
+            ValidateIpMask},
+        {"max_remote_udp_ip", "mpa", HLC_CONFIG_TYPE_STRING, g_hlcConfig->maxRemoteUdpIp.ip, 0, 0, IP_MAX_SIZE,
+            ValidateIpMask},
+        {"min_remote_multicast_ip", "mpa", HLC_CONFIG_TYPE_STRING, g_hlcConfig->minMulticastIp.ip, 0, 0, IP_MAX_SIZE,
+            ValidateMulticastIp},
+        {"max_remote_multicast_ip", "mpa", HLC_CONFIG_TYPE_STRING, g_hlcConfig->maxMulticastIp.ip, 0, 0, IP_MAX_SIZE,
+            ValidateMulticastIp},
         {"muxer_spin_usec", "mpa", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->muxerSpinUsec,
             MPA_MUXER_SPIN_USERC_MIN, MPA_MUXER_SPIN_USERC_MAX, 0, ValidateNumberRange},
         {"muxer_max_usleep", "mpa", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->muxerMaxUsleep,
@@ -326,6 +402,13 @@ RETURN_CODE HlcConfigInit(void)
     }
 
     cJSON_Delete(json);
+
+    ret = HlcConfigRelatedCheck();
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Hlc config check failed.");
+        return HLC_ERR;
+    }
+
     if (gethostname(g_hlcConfig->hostname, MAX_HOST_NAME_DESC_LENGTH) != 0) {
         HLC_LOG_ERROR("hlc config gethostname failed, errno=%d.\n", errno);
         return HLC_ERR;

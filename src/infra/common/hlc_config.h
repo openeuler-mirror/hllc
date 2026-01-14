@@ -11,7 +11,9 @@
 #include <string.h>
 #include <limits.h>
 #include <errno.h>
+#include <netinet/in.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include "validation_utils.h"
 #include "common.h"
 #include "log.h"
@@ -65,11 +67,16 @@
 #define MPA_MUXER_SPIN_USERC_MAX INT32_MAX
 #define MPA_MUXER_MAX_USLEEP_MIN 0
 #define MPA_MUXER_MAX_USLEEP_MAX INT32_MAX
-
+#define IPADDR_NEED_TO_FILL 4
 #ifdef __cplusplus
 extern "C"
 {
 #endif
+
+typedef struct {
+    char ip[IP_MAX_SIZE];
+    struct in_addr addr;
+} IpAddr;
 
 typedef struct TagHlcConfig {
     uint32_t maxSystemFd;          // 系统最大fd
@@ -99,8 +106,13 @@ typedef struct TagHlcConfig {
     uint32_t hbTimerIntervalSec;
     uint32_t hbRetryCnt;
     char ip[IP_MAX_SIZE];
-    char multicastIp[IP_MAX_SIZE];
     char hostname[MAX_HOST_NAME_DESC_LENGTH];
+    IpAddr minRemoteUdpIp;
+    IpAddr maxRemoteUdpIp;
+    IpAddr minMulticastIp;
+    IpAddr maxMulticastIp;
+    ssize_t udpRemoteIpRangeSize;
+    ssize_t udpMulticastIpRangeSize;
 } HlcConfig;
 
 typedef enum TagHlcConfigType {

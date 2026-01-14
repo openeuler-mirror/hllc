@@ -30,6 +30,8 @@
 #include <atomic>
 using AtomicInt = std::atomic<int>;
 using AtomicBool = std::atomic<bool>;
+using AtomicUintFast64 = std::atomic<uint_fast64_t>;
+using AtomicUintFast8 = std::atomic<uint_fast8_t>;
 #define ATOMIC_INIT(var, value) var.store(value)
 #define ATOMIC_STORE(var, value) var.store(value)
 #define ATOMIC_LOAD(var) var.load()
@@ -40,6 +42,8 @@ using AtomicBool = std::atomic<bool>;
 #include <stdatomic.h>
 typedef atomic_int AtomicInt;
 typedef atomic_bool AtomicBool;
+typedef atomic_uint_fast64_t AtomicUintFast64;
+typedef atomic_uint_fast8_t AtomicUintFast8;
 #define ATOMIC_INIT(var, value) atomic_init(&(var), value)
 #define ATOMIC_STORE(var, value) atomic_store(&(var), value)
 #define ATOMIC_LOAD(var) atomic_load(&(var))
@@ -48,6 +52,8 @@ typedef atomic_bool AtomicBool;
 #define ATOMIC_COMPARE_EXCHANGE_STRONG(var, expected, desired) \
     atomic_compare_exchange_strong(&(var), &(expected), (desired))
 #endif
+#define ISB() __asm__ __volatile__("isb" ::: "memory")
+#define DSB() __asm__ __volatile__("dsb sy" ::: "memory")
 
 #define MAX_NODE_NUM 8
 #define IPV4_FIRST_BYTE_OFFSET 24
@@ -123,6 +129,9 @@ typedef enum {
     MPA_PORT_OUTRANGE = -205,
     MPA_PORT_TAKEN = -206,
     MPA_UDP_STATUS_NOT_CONNECTED = -207,
+    MPA_UDP_STATUS_ALREADY_CONNECTED = -208,
+    MPA_UDP_OLD_RDLIST = -209,
+    MPA_UDP_RDLIST_FULL = -210,
     // ubr模块
     UBR_NOT_CONNECTED = -300,
     UBR_ERR_ADDR_IN_USE = -301,

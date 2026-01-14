@@ -7,7 +7,7 @@
 #include "validation_utils.h"
 #include "ip_utils.h"
 
-RETURN_CODE IpStr2SockAddr(const char *ipstr, struct sockaddr *addr)
+RETURN_CODE IpPortStr2SockAddr(const char *ipstr, struct sockaddr *addr)
 {
     char *copy = strdup(ipstr);
     if (UNLIKELY(!copy)) {
@@ -117,9 +117,9 @@ RETURN_CODE IpHexStr2SockAddr(const char *ipstr, struct sockaddr *addr)
 
     struct sockaddr_in *sin = (struct sockaddr_in *)addr;
 
-    sin->sin_port = ntohs((uint16_t)portVal);
-    sin->sin_addr.s_addr = ntohl((uint32_t)addrVal);
-
+    sin->sin_port = htons((uint16_t)portVal);
+    sin->sin_addr.s_addr = htonl((uint32_t)addrVal);
+    sin->sin_family = AF_INET;
     free(copy);
     copy = NULL;
     return HLC_OK;
@@ -143,7 +143,7 @@ int SockAddrCmp(const struct sockaddr *addr1, const struct sockaddr *addr2)
     return 1;
 }
 
-int IsMultcastAddr(const struct sockaddr *addr)
+int IsMulticastAddr(const struct sockaddr *addr)
 {
     if (UNLIKELY(addr->sa_family != AF_INET)) {
         HLC_LOG_ERROR("Unsupported type of address.");
@@ -153,4 +153,66 @@ int IsMultcastAddr(const struct sockaddr *addr)
     const struct sockaddr_in *addrIn = (const struct sockaddr_in *)addr;
     uint64_t firstByte = ntohl(addrIn->sin_addr.s_addr) >> IPV4_FIRST_BYTE_OFFSET;
     return firstByte >= MULTICAST_FIRST_BYTE_MIN && firstByte <= MULTICAST_FIRST_BYTE_MAX;
+}
+
+bool IsMulticastAddrStr(const char *addrStr)
+{
+    if (UNLIKELY(addrStr == NULL)) {
+        HLC_LOG_ERROR("Multicast addr is null.");
+        return false;
+    }
+
+    struct sockaddr_in ipv4Addr = {0};
+    if (inet_pton(AF_INET, addrStr, &ipv4Addr.sin_addr) != 1) {
+        HLC_LOG_ERROR("Multicast addr is not a ipv4 address.");
+        return false;
+    }
+    uint32_t ipv4AddrNum = ntohl(ipv4Addr.sin_addr.s_addr);
+    return ipv4AddrNum >= MULTICAST_ADDRESS_MIN && ipv4AddrNum <= MULTICAST_ADDRESS_MAX;
+}
+
+int Ipv4AddrComparator(const struct sockaddr_in *ipv4Addr1, const struct sockaddr_in *ipv4Addr2)
+{
+    uint32_t hostIpv4Addr1 = ntohl(ipv4Addr1->sin_addr.s_addr);
+    uint32_t hostIpv4Addr2 = ntohl(ipv4Addr2->sin_addr.s_addr);
+    if (hostIpv4Addr1 < hostIpv4Addr2) {
+        return -1;
+    } else if (hostIpv4Addr1 == hostIpv4Addr2) {
+        return 0;
+    } else {
+        return 1;
+    }
+}
+
+RETURN_CODE Ipv4AddrStrComparator(const char *addr1, const char *addr2, int *res)
+{
+    struct sockaddr_in ipv4Addr1 = {0};
+    struct sockaddr_in ipv4Addr2 = {0};
+    if (inet_pton(AF_INET, addr1, &ipv4Addr1.sin_addr) !=  1 ||
+        inet_pton(AF_INET, addr2, &ipv4Addr2.sin_addr) !=  1) {
+        HLC_LOG_ERROR("Ipv4 address %s or %s is invalid.");
+        return HLC_ERR;
+    }
+
+    *res = Ipv4AddrComparator(&ipv4Addr1, &ipv4Addr2);
+    return HLC_OK;
+}
+
+ssize_t Ipv4AddrStrRangeSize(const char *addr1, const char *addr2)
+{
+    struct in_addr ipv4Addr1 = {0};
+    struct in_addr ipv4Addr2 = {0};
+    if (inet_pton(AF_INET, addr1, &ipv4Addr1.s_addr) !=  1 ||
+        inet_pton(AF_INET, addr2, &ipv4Addr2.s_addr) !=  1) {
+        HLC_LOG_ERROR("Ipv4 address %s or %s is invalid.");
+        return -1; // 小于0表示失败
+    }
+
+    uint32_t hostIpv4Addr1 = ntohl(ipv4Addr1.s_addr);
+    uint32_t hostIpv4Addr2 = ntohl(ipv4Addr2.s_addr);
+    if (hostIpv4Addr2 >= hostIpv4Addr1) {
+        return (ssize_t)(hostIpv4Addr2 - hostIpv4Addr1 + 1);
+    }
+
+    return -1;
 }

@@ -17,6 +17,7 @@
 #include "latency_mgr.h"
 #include "socket_def.h"
 #include "socket_mgr.h"
+#include "udp_sock_def.h"
 #include "common.h"
 #include "ip_utils.h"
 #include "statistics.h"
@@ -61,7 +62,7 @@ SOCKET_STATUS g_sockStatus = SOCKET_STATUS_CREATED;
 struct sockaddr g_connectedAddr = {0};
 
 void ExecuteUdpSetMode(int argc, char *argv[]);
-void ExecuteUdpSetSockMode(int argc, char *argv[]);
+void ExecuteUdpSetSockOpt(int argc, char *argv[]);
 void ExecuteUdpSend(int argc, char *argv[]);
 void ExecuteUdpSendTo(int argc, char *argv[]);
 void ExecuteUdpRecv(int argc, char *argv[]);
@@ -77,7 +78,7 @@ static uint8_t *ConstructSendBuf(size_t size);
 
 Command g_udpCommands[] = {
     {"setmode", ExecuteUdpSetMode, "setmode [none/select/epoll] [lt/et] [timeout]"},
-    {"setsockmode", ExecuteUdpSetSockMode, "setsockmode [multi/normal]"},
+    {"setsockopt", ExecuteUdpSetSockOpt, "setsockopt [multi/normal] [multicast ip]"},
     {"bind", ExecuteBind, "bind [local_ip:port]"},
     {"send", ExecuteUdpSend,
         "send [remote_ip:remote_port] [blocksize] [iops] [times]"},
@@ -100,9 +101,6 @@ static int InitUdp(void)
         return HLC_ERR;
     }
     printf("Socket created successfully fd:%d.\n", g_sockfd);
-    char ipStr[MAX_IP_PORT_STR_LEN];
-    SockAddr2IpStr(&g_socketMgr.table[g_sockfd]->localAddr, ipStr, MAX_IP_PORT_STR_LEN);
-    printf("Socket is auto-bound to %s.\n", ipStr);
     return HLC_OK;
 }
 
@@ -149,7 +147,7 @@ void ExecuteBind(int argc, char *argv[])
     }
 
     struct sockaddr bindAddr;
-    RETURN_CODE ret = IpStr2SockAddr(argv[1], &bindAddr);
+    RETURN_CODE ret = IpPortStr2SockAddr(argv[1], &bindAddr);
     if (ret != HLC_OK) {
         printf("Failed to convert string to addr.");
         return;
@@ -166,14 +164,14 @@ void ExecuteBind(int argc, char *argv[])
     }
 }
 
-void ExecuteUdpSetSockMode(int argc, char *argv[])
+void ExecuteUdpSetSockOpt(int argc, char *argv[])
 {
     if (g_sockStatus < SOCKET_STATUS_BIND) {
         printf("Please explicitly bind the socket first.\n");
         return;
     }
 
-    if (argc != ARGS_NUM_2) {
+    if (argc != ARGS_NUM_3) {
         printf("Invalid arg num.\n");
         return;
     }
@@ -181,14 +179,29 @@ void ExecuteUdpSetSockMode(int argc, char *argv[])
     if (strcmp(argv[1], "multi") == 0) {
         g_udpSockMode = SOCK_MODE_MULIT;
         struct ip_mreq mreq;
-        mreq.imr_multiaddr.s_addr = inet_addr(g_hlcConfig->multicastIp);
-        int ret = setsockopt(g_sockfd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq));
+        struct sockaddr_in *addrIn = (struct sockaddr_in *)&(((UdpSocket *)g_socketMgr.table[g_sockfd])
+            ->sock.localAddr);
+        uint16_t port = ntohs(addrIn->sin_port);
+
+        char multiIpstr[MAX_IP_PORT_STR_LEN] = {0};
+        int ret = sprintf_s(multiIpstr, MAX_IP_PORT_STR_LEN, "%s:%u", argv[2], port);
+        if (ret < 0) {
+            printf("Failed to construct multicast ip, ret=%d\n", ret);
+            return;
+        }
+        struct sockaddr addr = {0};
+        RETURN_CODE retCode = IpPortStr2SockAddr(multiIpstr, &addr);
+        if (retCode != HLC_OK) {
+            printf("Failed to construct multicast ip addr struct, ret=%d\n", retCode);
+            return;
+        }
+
+        mreq.imr_multiaddr.s_addr = ((struct sockaddr_in *)&addr)->sin_addr.s_addr;
+        ret = setsockopt(g_sockfd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq));
         if (ret != 0) {
             printf("Failed to set sockopt as multicast.\n");
             return;
         }
-    } else if (strcmp(argv[1], "normal") == 0) {
-        g_udpSockMode = SOCK_MODE_NORMAL;
     } else {
         printf("Invalid sock mode, \"multi\" or \"normal\" are needed.\n");
         return;
