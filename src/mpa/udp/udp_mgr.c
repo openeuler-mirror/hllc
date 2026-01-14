@@ -640,14 +640,22 @@ STATIC RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
                 return HLC_ERR;
             }
         }
-        uint16_t remoteNode = 0;
-        if (sscanf_s(trx->localShm.name, "%*[^_]_%*[^_]_%hu", &remoteNode) != 1) {
+        uint16_t remoteNodeLocation = 0;
+        int retNum = 0;
+        if (multicastFlag == MP_NOT_JOINED) {
+            /* 通常来自于connect获得到的trx, 所以需要获取对端的nodelocation */
+            retNum = sscanf_s(trx->localShm.name, "%*[^_]_%*[^_]_%*[^_]_%*[^_]_%hu", &remoteNodeLocation);
+        } else {
+            /* 通常来自于组播listener的accept，需要获取对端的nodelocation */
+            retNum = sscanf_s(trx->localShm.name, "%*[^_]_%*[^_]_%hu", &remoteNodeLocation);
+        }
+        if (retNum != 1) {
             HLC_LOG_ERROR("Failed to extract remote node num. errno=%d.", errno);
             return HLC_ERR;
         }
         component->type = UDP_TRX_TYPE_MULTICAST;
         component->isMulticastJoined = multicastFlag == MP_NOT_JOINED ? 0 : 1;
-        component->trxlist[remoteNode] = trx;
+        component->trxlist[remoteNodeLocation - 1] = trx;
     }
 
     /* 更新trx table 版本号 */
@@ -807,6 +815,10 @@ STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
         if (UNLIKELY(udpSocket->trxTable.version != udpSocket->trxTable.lastVersion)) {
             return MPA_UDP_OLD_RDLIST;
         }
+        if (udpSocket->rdlist.size == 0) {
+            /* 阻塞直到有值 */
+            continue;
+        }
         UdpRdListComponent *curComponent = udpSocket->rdlist.components + curIndex;
         UbrTrx *trx = curComponent->trx;
         recvSize = UbrTrxRecv(trx, buf, (uint32_t)size);
@@ -830,23 +842,6 @@ STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
     }
 
     return recvSize;
-}
-
-static RETURN_CODE AddMulticastTrx(UdpSocket * const sock, const struct sockaddr *multicastAddr,
-    const uint32_t remoteNodeIndex, UbrTrx * const trx)
-{
-    UdpTrxComponent *component = NULL;
-    GetTrxComponent(sock, multicastAddr, &component);
-    if (UNLIKELY(component->trxlist == NULL)) {
-        component->trxlist = (UbrTrx **)calloc(MAX_NODE_NUM, sizeof(UbrTrx *));
-        if (component->trxlist == NULL) {
-            HLC_LOG_ERROR("Failed to allocate mem for ubrtrx. errno=%d.", errno);
-            return HLC_ERR;
-        }
-    }
-    component->trxlist[remoteNodeIndex] = trx;
-    component->type = UDP_TRX_TYPE_MULTICAST;
-    return HLC_OK;
 }
 
 static RETURN_CODE ConstructNamesForConnect(const struct sockaddr *remoteAddr, const struct sockaddr *localAddr,
@@ -909,7 +904,7 @@ static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
             continue;
         }
 
-        retCode = AddMulticastTrx(sock, multicastAddr, nodeIndex, ubrTrx);
+        retCode = AddTrx(sock, multicastAddr, ubrTrx, MP_NOT_JOINED);
         if (retCode != HLC_OK) {
             HLC_LOG_ERROR("Failed to add trx to container. rc=%d.", retCode);
             continue;
@@ -1072,7 +1067,6 @@ static RETURN_CODE GetMulticastIpFromMemName(const char *name, struct sockaddr *
         HLC_LOG_ERROR("Failed to extract hex ipstr. name=%s, ret=%d.", name, ret);
         return HLC_ERR;
     }
-
     ret = IpHexStr2SockAddr(hexIpStr, addr);
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("Failed to convert hex str to sockaddr. str:%s, ret=%d.", hexIpStr, ret);

@@ -22,8 +22,6 @@ STATIC RETURN_CODE RequestNewConnection(UdpSocket * const udpSock, const struct 
 void *AcceptNewConnection(void *args);
 STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
     struct sockaddr *srcAddr, socklen_t *addrLen);
-static RETURN_CODE AddMulticastTrx(UdpSocket * const sock, const struct sockaddr *multicastAddr,
-    const uint32_t remoteNodeIndex, UbrTrx * const trx);
 static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sockaddr *multicastAddr);
 static ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t size, int flags,
     const struct sockaddr *destAddr, socklen_t addrLen);

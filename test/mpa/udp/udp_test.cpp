@@ -33,6 +33,7 @@ RETURN_CODE UT_UbrTrxConnect(const char *listenerName, const char *localName, co
     UNREFERENCE_PARAM(type);
 
     *ubrTrxPtr = (UbrTrx *)malloc(sizeof(UbrTrx));
+    strcpy((*ubrTrxPtr)->localShm.name, "HLC_7F000001:C380_1_E1000001:C382_2_C");
     return HLC_OK;
 }
 RETURN_CODE UT_CheckJoinedStatus(uint32_t nodeNum, uint32_t rangeIndex, uint32_t realPort)
@@ -67,16 +68,7 @@ RETURN_CODE UT_UbrListernerMulticastAccept(UbrListener *listener, uint32_t fd, U
     UNREFERENCE_PARAM(listener);
     UNREFERENCE_PARAM(fd);
     *ubrTrxPtr = (UbrTrx *)malloc(sizeof(UbrTrx));
-    strcpy((*ubrTrxPtr)->remoteShm.name, "HLC_7F000001:C382_E1000001:C38C_1_C");
-    return HLC_OK;
-}
-
-RETURN_CODE UT_UbrListernerAccept2(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr)
-{
-    UNREFERENCE_PARAM(listener);
-    UNREFERENCE_PARAM(fd);
-    *ubrTrxPtr = (UbrTrx *)malloc(sizeof(UbrTrx));
-    strcpy((*ubrTrxPtr)->remoteShm.name, "HLC_7F000001:C380_7F000001:C382_C");
+    strcpy((*ubrTrxPtr)->remoteShm.name, "HLC_7F000001:C380_1_E1000001:C382_2_C");
     return HLC_OK;
 }
 
@@ -359,7 +351,6 @@ TEST_F(UdpTest, UDP_MOCK_MULTI_RECV_TEST) {
     ssize_t size = recv(fd, buf, BUF_LEN, 0);
     EXPECT_EQ(size, BUF_LEN);
 
-    stub.set(UbrListenerAccept, UT_UbrListernerAccept2);
     struct sockaddr_in sin = {0};
     socklen_t len = 0;
     size = recvfrom(fd, buf, BUF_LEN, 0, (struct sockaddr *)&sin, &len);
