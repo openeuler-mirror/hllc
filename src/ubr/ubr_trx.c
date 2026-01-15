@@ -227,6 +227,21 @@ STATIC void ReleaseFileLock(int lockFd)
     return;
 }
 
+RETURN_CODE UbrAddTimer(UbrTrx *trx)
+{
+    if (UNLIKELY(UbrAddCloseTimer(trx) != HLC_OK)) {
+        HLC_LOG_ERROR("Ubr %s add closed timer failed.", trx->localShm.name);
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY(UbrAddHBTimer(trx) != HLC_OK)) {
+        DeleteTimerSafe((uint32_t)trx->timerFd);
+        HLC_LOG_ERROR("Ubr %s add heartbeat timer failed.", trx->localShm.name);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
 static RETURN_CODE UbrMapRemoteShmAddTimer(SHM *localTrxShm, UbrTrx *trx, const char *localName)
 {
     uint64_t startTime = GetCurNanoSeconds();
@@ -247,12 +262,10 @@ static RETURN_CODE UbrMapRemoteShmAddTimer(SHM *localTrxShm, UbrTrx *trx, const 
         return rc;
     }
 
-    rc = UbrAddCloseTimer(trx);
-    rc |= UbrAddHBTimer(trx);
-    if (UNLIKELY(rc != HLC_OK)) {
+    if (UNLIKELY(UbrAddTimer(trx) != HLC_OK)) {
         HLC_LOG_ERROR("Ubr add timer failed, localName=%s.", localName);
         ShmRemoteFree(&remoteTrxShm);
-        return rc;
+        return HLC_ERR;
     }
 
     UbrSetSleepTask(UBR_TASK_CONNECT_MAP_AFTER); // 设置connect流程在map对端后超时

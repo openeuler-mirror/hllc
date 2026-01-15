@@ -121,6 +121,11 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
     ((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->tail = remoteDataMsgCap - 1;
     ((UbrDataStatusQMsg *)(trx->ubrRx.remoteDataStatusQ.addr))->tail = localDataMsgCap - 1;
 
+    if (UNLIKELY(UbrAddTimer(trx) != HLC_OK)) {
+        HLC_LOG_ERROR("Ubr add timer failed, localName=%s.", localShm->name);
+        return HLC_ERR;
+    }
+
     uint32_t connectTimeout = ((UbrDataStatusQMsg *)(remoteShm->addr + DATASTATUSQ_ADDR_OFFSET))->timeout;
     uint32_t acceptTimeout = g_hlcConfig->connectTimeout;
     uint32_t timeout = (acceptTimeout > connectTimeout) ? connectTimeout : acceptTimeout;
@@ -133,6 +138,8 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
     while (((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED) {
         if (HasTimedOut(startTime, timeout) != HLC_OK) {
             HLC_LOG_ERROR("%s wait for the peer to connect failed.", localShm->name);
+            DeleteTimerSafe((uint32_t)trx->hbTimerFd);
+            DeleteTimerSafe((uint32_t)trx->timerFd);
             return HLC_ERR_TIMEOUT;
         }
         usleep(1);
@@ -141,10 +148,6 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
     ((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag = UBR_STATE_CONNECTED;
     trx->ubrTx.trxState = UBR_STATE_CONNECTED;  //  设置ubrtrx状态为已连接
     trx->ubrRx.trxState = UBR_STATE_CONNECTED;
-    if (UNLIKELY(UbrAddCloseTimer(trx) != HLC_OK || UbrAddHBTimer(trx) != HLC_OK)) {
-        HLC_LOG_ERROR("Ubr %s add timer failed.", localShm->name);
-        return HLC_ERR;
-    }
     return HLC_OK;
 }
 
