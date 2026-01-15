@@ -388,25 +388,27 @@ static RETURN_CODE TcpSocketPthreadCreate(TcpSocket *tcpSock, const struct socka
 
 static RETURN_CODE HandleConnectStatus(TcpSocket *tcpSock)
 {
-    if (tcpSock->sock.status >= SOCKET_STATUS_CONNECTED) {
+    SOCKET_STATUS status = tcpSock->sock.status;
+    int bgErrno = tcpSock->sock.bgErrno;
+    if (status >= SOCKET_STATUS_CONNECTED) {
         HLC_LOG_ERROR("Socket already connected (fd=%d, status=%d)",
-            tcpSock->sock.fd, tcpSock->sock.status);
+            tcpSock->sock.fd, status);
         errno = EISCONN;
         return HLC_ERR;
     }
-    if (tcpSock->sock.status == SOCKET_STATUS_CONNECTING) {
+    if (status == SOCKET_STATUS_CONNECTING) {
         HLC_DEBUG_LOG("Socket is connecting (fd=%d, status=%d)",
-            tcpSock->sock.fd, tcpSock->sock.status);
-        errno = tcpSock->sock.bgErrno ? tcpSock->sock.bgErrno : EALREADY;
+            tcpSock->sock.fd, status);
+        errno = bgErrno ? bgErrno : EALREADY;
         return HLC_ERR;
     }
-    if (tcpSock->sock.status != SOCKET_STATUS_CREATED && tcpSock->sock.status != SOCKET_STATUS_BIND) {
+    if (status != SOCKET_STATUS_CREATED && status != SOCKET_STATUS_BIND) {
         HLC_LOG_ERROR("Invalid socket state for connect: %d (expected CREATED(%d) or BIND(%d))",
-            tcpSock->sock.status, SOCKET_STATUS_CREATED, SOCKET_STATUS_BIND);
+            status, SOCKET_STATUS_CREATED, SOCKET_STATUS_BIND);
         errno = EBADF;
         return HLC_ERR;
     }
-    if (tcpSock->sock.status == SOCKET_STATUS_CREATED) {
+    if (status == SOCKET_STATUS_CREATED) {
         HLC_LOG_WARN("Socket not bound, auto-binding (fd=%d)", tcpSock->sock.fd);
         if (TcpSocketAutoBind(tcpSock) != HLC_OK) {
             HLC_LOG_ERROR("Failed to bind socket before connect (fd=%d, errno=%d %s)",
