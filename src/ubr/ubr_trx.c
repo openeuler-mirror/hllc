@@ -286,7 +286,7 @@ static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
 {
     LOCK_GUARD(g_listenerLock);
     UbrListenerData *writePosListenQ = (UbrListenerData *)listenerQShm->addr + g_hlcConfig->nodeLocation;
-    UbrListenerData writePosMsg = {{0}, localTrxShm->len, UBR_MSG_CHUNK_EXIST};
+    UbrListenerData writePosMsg = {{0}, localTrxShm->len, UBR_MSG_CHUNK_EXIST, g_hlcConfig->connectTimeout};
     int ret = strncpy_s(writePosMsg.name, SHM_MAX_NAME_BUFF_LEN, localTrxShm->name, SHM_MAX_NAME_BUFF_LEN - 1);
     if (ret != 0) {
         HLC_LOG_ERROR("Copy local shared memory name failed, ret=%d.", ret);
