@@ -45,5 +45,6 @@ typedef struct {
     socklen_t localAddrLen;
     struct sockaddr remoteAddr;
     socklen_t remoteAddrLen;
+    UbrCloseType closeType;     // 标识断链是主动发起的，还是由对端发起的; ep只在对端发起断链才触发本端的读事件
 } Socket; // socket的父类
 #endif // SOCKET_DEF_H_

@@ -87,7 +87,6 @@ int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
             if (socket != NULL && (socket->type == SOCKET_TYPE_TCP_CLIENT || socket->type == SOCKET_TYPE_TCP_SERVER)) {
                 TcpComSocket *tcpComm = GET_TCP_COM_SOCKET(socket);
                 tcpComm->trx->ubrTx.epLastCap = 0;
-                tcpComm->trx->ubrRx.epEtAvailable = 1;
             }
             return HLC_OK;
         }
@@ -137,7 +136,7 @@ static int TcpCommEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socke
     RETURN_CODE rc = HLC_OK;
     do {
         if ((socket->status >= SOCKET_STATUS_CLOSING) &&
-            g_socketMgr.table[socket->fd] != NULL) {    // g_socketMgr.table[socket->fd]不为空说明本端还没有调用close
+            socket->closeType == UBR_CALL_BACK_CLOSE) {
             if (!(epItem.event.events & EPOLLET)) {
                 break;
             }

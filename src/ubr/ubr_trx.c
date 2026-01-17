@@ -550,7 +550,6 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
     if (needUpdateEpollEofPos) {
         ubrRx->epEofPos = ubrRx->readPos;
     }
-    ubrRx->epEtAvailable = 1;
     return (int)totalCopied;
 }
 
@@ -719,7 +718,6 @@ ssize_t UbrTrxReadvBlockMode(UbrTrx *trx, const struct iovec *iov, int iovcnt)
     if (needUpdateEpollEofPos) {
         trx->ubrRx.epEofPos = trx->ubrRx.readPos;
     }
-    trx->ubrRx.epEtAvailable = 1;
     return totalRecvLen;
 }
 
@@ -1112,7 +1110,7 @@ RETURN_CODE IsUbrTrxReadable(UbrTrx *trx, uint32_t epEvent)
     }
 
     uint64_t ioId = ((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->ioId;
-    if ((epEvent & EPOLLET) && ((!trx->ubrRx.epEtAvailable && ioId == trx->ubrRx.inIoId))) {
+    if ((epEvent & EPOLLET) && ioId == trx->ubrRx.inIoId) {
         return MPA_MUXER_NOT_READY;
     }
 
@@ -1127,7 +1125,6 @@ RETURN_CODE IsUbrTrxReadable(UbrTrx *trx, uint32_t epEvent)
         return MPA_MUXER_NOT_READY;
     }
     if (epEvent & EPOLLET) {
-        trx->ubrRx.epEtAvailable = 0;
         trx->ubrRx.inIoId = ioId;
     }
     return HLC_OK;

@@ -895,6 +895,7 @@ STATIC void EpollEventProcessStub(EventPoll *eventPoll, struct epoll_event *even
 RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent);
 TEST_F(EpollTest, TEST_HLC_EPOLL_STUB) {
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_NE(fd, -1);
     Socket *socket = g_socketMgr.table[fd];
     EventPoll eventP;
     eventP.rdllist = nullptr;
@@ -902,6 +903,7 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_STUB) {
     EpItem epItem = {.fd = fd, .event = {.events = EPOLLIN | EPOLLET, .data = {.fd = fd}}};
     socket->type = SOCKET_TYPE_TCP_SERVER;
     socket->status = SOCKET_STATUS_CLOSED;
+    socket->closeType = UBR_CALL_BACK_CLOSE;
     socket->closeFlag = 0;
     EpInEventProcess(&eventP, epItem, socket);
     EpInEventProcess(&eventP, epItem, socket);
@@ -936,6 +938,7 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_STUB) {
     EXPECT_EQ(EpollWait(epfd, &events, 10, -1), 1);
     stub.reset(EpollEventProcess);
     g_socketMgr.table[epfd] = NULL;
+    close(fd);
 }
 
 TEST_F(EpollTest, TEST_HLC_MUXER_STUB) {
