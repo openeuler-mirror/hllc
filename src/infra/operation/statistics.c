@@ -628,10 +628,30 @@ RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskTy
     return HLC_OK;
 }
 
+static RETURN_CODE ClearFreeDelay(uint32_t fd, LatencyTaskType type)
+{
+    if (g_hlcConfig == NULL) {
+        HLC_LOG_ERROR("HlcStatInit config is null");
+        return HLC_ERR;
+    }
+
+    if (LATENCY_TYPE_ATTR[type].runtimeSlotSize != 1) {
+        HLC_LOG_ERROR("Printf type error=", type);
+        return HLC_ERR;
+    }
+    uint32_t size = 0;
+    LatencyStatSlot *slot = LatencyPopFullData(type, fd, &size);
+    FREE_PTR(slot);
+    return HLC_OK;
+}
+
 void PrintfConnectDelay(uint32_t fd, LatencyTaskType type)
 {
+    if (type < 0 || type >= LATENCY_TASK_TYPE_NUM) {
+        return;
+    }
     if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, type, fd) != HLC_OK) {
-        HLC_LOG_WARN("Print connect UBR_CONNECT_LATENCY delay info failed.\n");
+        HLC_LOG_WARN("Print connect %s delay info failed.\n", LATENCY_TYPE_ATTR[type].name);
         return;
     }
 
@@ -642,25 +662,32 @@ void PrintfConnectDelay(uint32_t fd, LatencyTaskType type)
 
     if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, SHM_REMOTE_MALLOC_LATENCY, fd) != HLC_OK) {
         HLC_LOG_WARN("Print connect SHM_REMOTE_MALLOC_LATENCY delay info failed.\n");
+        return;
+    }
+
+    if (ClearFreeDelay(fd, SHM_REMOTE_FREE_LATENCY) != HLC_OK) {
+        HLC_LOG_WARN("Print Clear free delay info failed.\n");
     }
     return;
 }
 
 void PrintfCloseDelay(uint32_t fd, LatencyTaskType type)
 {
-    if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, type, fd) != HLC_OK) {
-        HLC_LOG_WARN("Print close UBR_CLOSE_LATENCY delay info failed.\n");
+    if (type < 0 || type >= LATENCY_TASK_TYPE_NUM) {
         return;
     }
-
-    if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, SHM_LOCAL_FREE_LATENCY, fd) != HLC_OK) {
-        HLC_LOG_WARN("Print connect SHM_LOCAL_FREE_LATENCY delay info failed.\n");
-        return;
+    if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, type, fd) != HLC_OK) {
+        HLC_LOG_WARN("Print close %s delay info failed.\n", LATENCY_TYPE_ATTR[type].name);
     }
 
     if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, SHM_REMOTE_FREE_LATENCY, fd) != HLC_OK) {
-        HLC_LOG_WARN("Print connect SHM_REMOTE_FREE_LATENCY delay info failed.\n");
+        HLC_LOG_WARN("Print close SHM_REMOTE_FREE_LATENCY delay info failed.\n");
     }
+
+    if (HlcPrintfLinkDelayInfo(HLC_DELAY_FILE_BASE_NAME, SHM_LOCAL_FREE_LATENCY, fd) != HLC_OK) {
+        HLC_LOG_WARN("Print close SHM_LOCAL_FREE_LATENCY delay info failed.\n");
+    }
+
     return;
 }
 
