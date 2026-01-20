@@ -223,14 +223,14 @@ static RETURN_CODE HlcConfigRelatedCheck(void)
     if (Ipv4AddrStrComparator(g_hlcConfig->minRemoteUdpIp.ip, g_hlcConfig->maxRemoteUdpIp.ip, &cmpRes) != HLC_OK ||
         cmpRes > 0) {
         HLC_LOG_ERROR("Config min_remote_udp_ip '%s' need to be less than max_remote_udp_ip '%s'.",
-            g_hlcConfig->minRemoteUdpIp, g_hlcConfig->maxRemoteUdpIp);
+            g_hlcConfig->minRemoteUdpIp.ip, g_hlcConfig->maxRemoteUdpIp.ip);
         return HLC_ERR;
     }
     // 2. check udp multicast address min <=max
     if (Ipv4AddrStrComparator(g_hlcConfig->minMulticastIp.ip, g_hlcConfig->maxMulticastIp.ip, &cmpRes) != HLC_OK ||
         cmpRes > 0) {
         HLC_LOG_ERROR("Config min_remote_multicast_ip '%s' need to be less than max_remote_multicast_ip '%s'.",
-            g_hlcConfig->minMulticastIp, g_hlcConfig->maxMulticastIp);
+            g_hlcConfig->minMulticastIp.ip, g_hlcConfig->maxMulticastIp.ip);
         return HLC_ERR;
     }
 
@@ -241,6 +241,14 @@ static RETURN_CODE HlcConfigRelatedCheck(void)
         g_hlcConfig->maxMulticastIp.ip);
     if (g_hlcConfig->udpRemoteIpRangeSize < 0 || g_hlcConfig->udpMulticastIpRangeSize < 0) {
         HLC_LOG_ERROR("Udp remote ip range size or multicast ip range size is less then 0.");
+        return HLC_ERR;
+    }
+
+    // 4. check ip in range of udp
+    if ((Ipv4AddrStrComparator(g_hlcConfig->ip, g_hlcConfig->maxRemoteUdpIp.ip, &cmpRes) != HLC_OK || cmpRes > 0) ||
+        (Ipv4AddrStrComparator(g_hlcConfig->ip, g_hlcConfig->minRemoteUdpIp.ip, &cmpRes) != HLC_OK || cmpRes < 0)) {
+        HLC_LOG_ERROR("Config ip '%s' need to be in range of min_remote_udp_ip '%s' and max_remote_udp_ip '%s'.",
+            g_hlcConfig->ip, g_hlcConfig->minRemoteUdpIp.ip, g_hlcConfig->maxRemoteUdpIp.ip);
         return HLC_ERR;
     }
 
