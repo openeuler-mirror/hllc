@@ -227,7 +227,7 @@ static RETURN_CODE HlcConfigRelatedCheck(void)
         return HLC_ERR;
     }
     // 2. check udp multicast address min <=max
-    if (Ipv4AddrStrComparator(g_hlcConfig->minRemoteUdpIp.ip, g_hlcConfig->maxRemoteUdpIp.ip, &cmpRes) != HLC_OK ||
+    if (Ipv4AddrStrComparator(g_hlcConfig->minMulticastIp.ip, g_hlcConfig->maxMulticastIp.ip, &cmpRes) != HLC_OK ||
         cmpRes > 0) {
         HLC_LOG_ERROR("Config min_remote_multicast_ip '%s' need to be less than max_remote_multicast_ip '%s'.",
             g_hlcConfig->minMulticastIp, g_hlcConfig->maxMulticastIp);
