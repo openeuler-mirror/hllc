@@ -198,7 +198,6 @@ STATIC int EpInEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
             HLC_LOG_ERROR("Invalid socket type. type=%d", socket->type);
             return HLC_ERR;
     }
-    return HLC_ERR;
 }
 
 static int TcpCommEpOutProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
@@ -231,7 +230,6 @@ STATIC int EpOutEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket
             HLC_LOG_ERROR("Invalid socket type. type=%d", socket->type);
             return HLC_ERR;
     }
-    return HLC_ERR;
 }
 
 static void HlcEpollProcess(EventPoll *eventPoll)
