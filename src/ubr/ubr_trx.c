@@ -777,14 +777,15 @@ void *UbrAsynClearCallback(void *args)
         HLC_LOG_ERROR("Trx close, wait for local shm %s free fail.", trx->localShm.name);
     }
 
+#ifndef UT
+    DeleteTimer((uint32_t)trx->clearTimerFd);
+#endif
+    PrintfCloseDelay((uint32_t)trx->remoteShm.fd, UBR_CLOSE_LATENCY);
+
     if (UNLIKELY(ReleaseUbrTrxFromMgr(trx) != HLC_OK)) {
         HLC_LOG_ERROR("Trx close, release shm %s trx failed.", trx->localShm.name);
     }
     ReleaseLinkInfoFromMgr(trx);
-
-#ifndef UT
-    DeleteTimer((uint32_t)trx->clearTimerFd);
-#endif
     return NULL;
 }
 
