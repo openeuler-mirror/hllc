@@ -98,7 +98,7 @@ static RETURN_CODE CheckListenerAcceptParam(UbrListener *listener, UbrListenerDa
     return HLC_RETRY;
 }
 
-static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
+static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm, const UbrListenerData *listenerData)
 {
     RETURN_CODE rc = UbrTrxMapShm(trx, localShm, remoteShm); // ubrtrx映射共享内存
     if (UNLIKELY(rc != HLC_OK)) {
@@ -126,7 +126,7 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
         return HLC_ERR;
     }
 
-    uint32_t connectTimeout = ((UbrDataStatusQMsg *)(remoteShm->addr + DATASTATUSQ_ADDR_OFFSET))->timeout;
+    uint32_t connectTimeout = listenerData->connectTimeout;
     uint32_t acceptTimeout = g_hlcConfig->connectTimeout;
     uint32_t timeout = (acceptTimeout > connectTimeout) ? connectTimeout : acceptTimeout;
     ((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->timeout = timeout;
@@ -217,7 +217,7 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
     }
     UbrTrx *trx = *ubrTrxPtr;
     trx->type = type;
-    if (UNLIKELY((rc = UbrServerTrxInit(trx, &localTrxShm, &remoteTrxShm)) != HLC_OK)) {
+    if (UNLIKELY((rc = UbrServerTrxInit(trx, &localTrxShm, &remoteTrxShm, listenerData)) != HLC_OK)) {
         HLC_LOG_ERROR("Server trx init failed.");
         ShmRemoteFree(&remoteTrxShm);
         UbrTrxFreeShm(trx);

@@ -22,6 +22,7 @@ typedef struct __attribute__((aligned(64))) TagUbrListenerData {
     char name[SHM_MAX_NAME_BUFF_LEN];
     size_t len; // shm长度
     UbrMsgHdrFlag flag;
+    uint32_t connectTimeout; // connect建链超时时间
 } UbrListenerData;
 
 typedef struct TagUbrListener {
