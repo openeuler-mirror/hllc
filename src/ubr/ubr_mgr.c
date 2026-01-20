@@ -73,7 +73,7 @@ RETURN_CODE UbrMgrInit(void)
     size_t listenerMgrStatusSize = g_ubrMgr.listenerCap * sizeof(UbrMgrUnitStatus);
     g_ubrMgr.listenerMgrUnitStatus = (UbrMgrUnitStatus *)malloc(listenerMgrStatusSize);
     if (UNLIKELY(g_ubrMgr.trxMgr == NULL || g_ubrMgr.listenerMgr == NULL ||
-        g_ubrMgr.trxMgrUnitStatus == NULL || g_ubrMgr.trxMgrUnitStatus == NULL)) {
+        g_ubrMgr.trxMgrUnitStatus == NULL || g_ubrMgr.listenerMgrUnitStatus == NULL)) {
         HLC_LOG_ERROR("Ubr manager memory allocation failed.");
         UbrMgrFini();
         return HLC_ERR;
