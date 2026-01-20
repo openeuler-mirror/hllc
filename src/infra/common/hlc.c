@@ -77,9 +77,7 @@ int HlcInit(void)
         }
         return HLC_ERR;
     }
-    HLC_LOG_INFO("This is a info log for test.");
-    HLC_LOG_WARN("This is a warn log for test.");
-    HLC_LOG_ERROR("This is a error log for test.");
+
     g_isHlcInitFailed = false; // 初始化成功
     return HLC_OK;
 }
