@@ -101,11 +101,15 @@ static RETURN_CODE TimerSpinLocksInit(void)
         int ret = pthread_spin_init(&g_timerFdCtxMap[fd].spinLock, PTHREAD_PROCESS_PRIVATE);
         if (ret != EOK) {
             HLC_LOG_ERROR("Failed to initialize spin lock for fd(%d).", fd);
+            for (uint32_t cleanupFd = 0; cleanupFd < fd; cleanupFd++) {
+                pthread_spin_destroy(&g_timerFdCtxMap[cleanupFd].spinLock);
+            }
             return HLC_ERR;
         }
     }
     return HLC_OK;
 }
+
 static RETURN_CODE ExecuteCallback(int32_t timerFd)
 {
     pthread_attr_t attr;
