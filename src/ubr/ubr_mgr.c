@@ -56,6 +56,24 @@ static RETURN_CODE UbrMgrDefault(void)
     return HLC_OK;
 }
 
+static RETURN_CODE UbrListenerMgrInit(void)
+{
+    uint32_t listenerMgrSize = g_ubrMgr.listenerCap * sizeof(UbrListener);
+    errno_t ret = memset_s(g_ubrMgr.listenerMgr, listenerMgrSize, 0, listenerMgrSize);
+    if (UNLIKELY(ret != 0)) {
+        HLC_LOG_ERROR("Ubr listener manager memset failed, ret=%d.", ret);
+        return HLC_ERR;
+    }
+    for (uint32_t i = 0; i < g_ubrMgr.listenerCap; i++) {
+        if (pthread_mutex_init(&g_ubrMgr.listenerMgr[i].listenerLock, NULL) != 0) {
+            HLC_LOG_ERROR("Init listener mutex failed, listener idx=%u", i);
+            return HLC_ERR;
+        }
+        g_ubrMgr.listenerMgr[i].isListenerLockInited = 1;
+    }
+    return HLC_OK;
+}
+
 RETURN_CODE UbrMgrInit(void)
 {
     RETURN_CODE rc = UbrMgrDefault();
@@ -85,9 +103,8 @@ RETURN_CODE UbrMgrInit(void)
         UbrMgrFini();
         return HLC_ERR;
     }
-    ret = memset_s(g_ubrMgr.listenerMgr, listenerMgrSize, 0, listenerMgrSize);
-    if (UNLIKELY(ret != 0)) {
-        HLC_LOG_ERROR("Ubr listener manager memset failed, ret=%d.", ret);
+    if (UNLIKELY(UbrListenerMgrInit() != HLC_OK)) {
+        HLC_LOG_ERROR("Ubr listener manager init failed.");
         UbrMgrFini();
         return HLC_ERR;
     }
@@ -106,7 +123,20 @@ RETURN_CODE UbrMgrInit(void)
     LinkInfoInit();
     return HLC_OK;
 }
-
+static void UbrListenerMgrFree(void)
+{
+    if (g_ubrMgr.listenerMgr == NULL) {
+        return;
+    }
+    for (uint32_t i = 0; i < g_ubrMgr.listenerCap; i++) {
+        UbrListener *listener = &g_ubrMgr.listenerMgr[i];
+        if (listener->isListenerLockInited == 1 && pthread_mutex_destroy(&listener->listenerLock) != 0) {
+            HLC_LOG_ERROR("Failed to destroy listenerLock, listener index=%d.", i);
+        }
+    }
+    FREE_PTR(g_ubrMgr.listenerMgr);
+    return;
+}
 void UbrMgrFini(void)
 {
     {
@@ -116,7 +146,7 @@ void UbrMgrFini(void)
     }
     {
         LOCK_GUARD(g_ubrListenerMgrMtx);
-        FREE_PTR(g_ubrMgr.listenerMgr);
+        UbrListenerMgrFree();
         FREE_PTR(g_ubrMgr.listenerMgrUnitStatus);
     }
     g_ubrMgr.trxNum = 0;
@@ -219,7 +249,7 @@ RETURN_CODE AcquireUbrListenerFromMgr(UbrListener **listener)
 
     for (uint32_t i = 0; i < g_ubrMgr.listenerCap; ++i) {
         if (g_ubrMgr.listenerMgrUnitStatus[i] == UBR_MGR_UNIT_FREE) {
-            errno_t ret = memset_s(&g_ubrMgr.listenerMgr[i], sizeof(UbrListener), 0, sizeof(UbrListener));
+            errno_t ret = memset_s(&g_ubrMgr.listenerMgr[i], LISTENER_LOCK_OFFSET, 0, LISTENER_LOCK_OFFSET);
             if (UNLIKELY(ret != 0)) {
                 HLC_LOG_ERROR("Ubr listenerMgr manager memset failed, ret=%d.", ret);
                 return HLC_ERR;

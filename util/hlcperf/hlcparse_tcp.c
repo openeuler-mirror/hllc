@@ -83,7 +83,7 @@ Command g_tcpCommands[] = {
     {"connect", ExecuteConnect, "connect [client_ip:client_port] [server_ip:server_port]->connectfd"},
     {"listen", ExecuteListen, "listen [server_ip:server_port]->listenfd"},
     {"setmode", ExecuteSetMode, "setmode [none/select/epoll] [lt/et] [timeout]"},
-    {"accept", ExecuteAccept, "accept [listenfd]->acceptfd"},
+    {"accept", ExecuteAccept, "accept [listenfd]->acceptfd [concurrent] [threadNum]"},
     {"close", ExecuteClose, "close [connectfd/acceptfd/listenfd/epfd]"},
     {"send", ExecuteSend, "send [connectfd/acceptfd] [blocksize] [iops] [times] [nonblock/block]"},
     {"recv", ExecuteRecv, "recv [connectfd/acceptfd] [buflen] [iops] [times] [nonblock/block]"},
@@ -713,14 +713,10 @@ void ExecuteSetMode(int argc, char *argv[])
     }
 }
 
-void ExecuteAccept(int argc, char *argv[])
+static void *DoTcpAccept(void *argc)
 {
-    if (argc != ARGS_NUM_2) {
-        printf("Invalid arg num.\n");
-        return;
-    }
-
-    int serverFd = atoi(argv[1]); // 第一个参数为fd, 约束为数字, 暂不做校验
+    int *serverFdPtr = (int *)argc;
+    int serverFd = *serverFdPtr;
     struct sockaddr_in clientAddr;
     socklen_t addrLen = 0;
     errno_t lastErrno = errno;
@@ -731,7 +727,7 @@ void ExecuteAccept(int argc, char *argv[])
     }
     if (fd < 0) {
         printf("Accept serverFd=%d fail, ret=%d, errno=%d.\n", serverFd, fd, errno);
-        return;
+        return NULL;
     }
     InitFdStats(fd); // 确保创建好
     errno = lastErrno;
@@ -739,6 +735,62 @@ void ExecuteAccept(int argc, char *argv[])
     printf("Accept serverFd=%d success, acceptFd=%d, client addr=\"%s\" port=%u.\n",
         serverFd, fd, inet_ntoa(clientAddr.sin_addr), ntohs(clientAddr.sin_port));
     PrintShm(fd);
+    free(argc);
+    argc = NULL;
+    return NULL;
+}
+
+static RETURN_CODE StartAcceptConcurrent(int serverfd, int threadNum)
+{
+    printf("StartAcceptConcurrent, serverfd=%d, threadNum=%d.\n", serverfd, threadNum);
+    if (threadNum <= 0) {
+        return HLC_ERR;
+    }
+    for (int i = 0; i < threadNum; i++) {
+        pthread_t acceptTid;
+        int *fd = (int *)malloc(sizeof(int));
+        if (fd == NULL) {
+            return HLC_ERR;
+        }
+        *fd = serverfd;
+        if (pthread_create(&acceptTid, NULL, DoTcpAccept, fd) != 0) {
+            free(fd);
+            return HLC_ERR;
+        }
+        pthread_detach(acceptTid);
+    }
+    return HLC_OK;
+}
+
+void ExecuteAccept(int argc, char *argv[])
+{
+    if (argc != ARGS_NUM_2 && argc != ARGS_NUM_4) {
+        printf("Invalid arg num.\n");
+        return;
+    }
+
+    int *serverFd = (int *)malloc(sizeof(int));
+    if (serverFd == NULL) {  // 符合: 对返回值进行合法性检查
+        printf("Memory allocation failed\n");
+        return;  // 或者其他适当的错误处理
+    }
+    *serverFd = atoi(argv[1]); // 第一个参数为fd, 约束为数字, 暂不做校验
+    if (argc == ARGS_NUM_4 && !(strcmp(argv[ARGS_NUM_2], "block") == 0 ||
+                strcmp(argv[ARGS_NUM_2], "concurrent") == 0)) {
+        printf("Invalid argument: \"%s\".\n", argv[ARGS_NUM_2]);
+        return;
+    } else if (argc == ARGS_NUM_4 && strcmp(argv[ARGS_NUM_2], "concurrent") == 0) {
+        // 开启多个线程同时accept
+        int threadNum = atoi(argv[ARGS_NUM_3]);
+        RETURN_CODE rc = StartAcceptConcurrent(*serverFd, threadNum);
+        if (rc != 0) {
+            printf("StartAcceptConcurrent failed.\n");
+        }
+        return;
+    }
+
+    DoTcpAccept((void *)serverFd);
+    return;
 }
 
 void ExecuteClose(int argc, char *argv[])
