@@ -321,38 +321,12 @@ ssize_t UdpSocketSendTo(UdpSocket *udpSock, const uint8_t *buf, const size_t siz
         return ret;
     }
 
-    UbrTrx *sockTrx = NULL;
-
     const struct sockaddr *queryKey = (destAddr == NULL ? &udpSock->sock.remoteAddr : destAddr);
     if (IsMulticastAddr(queryKey)) {
         return MulticastSendto(udpSock, buf, size, flags, queryKey, addrLen);
     }
 
-    ret = FindTrx(udpSock, queryKey, &sockTrx);
-    if (UNLIKELY(ret == MPA_UDP_NO_TRX)) {
-        HLC_LOG_WARN("Failed to find exist trx. Request a connection now.");
-        ret = RequestNewConnection(udpSock, queryKey, &sockTrx);
-        if (ret != HLC_OK) {
-            HLC_LOG_WARN("Failed to add connection to udp socket. Package dropped. ret=%d.", ret);
-            return (ssize_t)size;
-        }
-    } else if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Error occured when finding trx");
-        errno = EINVAL;
-        return -1;
-    }
-
-    int sendSize = UbrTrxSend(sockTrx, buf, (uint32_t)size);
-    if (sendSize == HLC_RETRY) {
-        HLC_LOG_WARN_LIMIT("Failed to send the message. Dataq is probably full. Package dropped. ret=%d", sendSize);
-        return (ssize_t) size;
-    }
-    if (UNLIKELY(sendSize < 0)) {
-        HLC_LOG_ERROR("Failed to send the message. ret=%d", sendSize);
-        return -1;
-    }
-
-    return sendSize;
+    return UnicastSendto(udpSock, buf, size, flags, queryKey, addrLen);
 }
 
 ssize_t UdpSocketRecv(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag)
@@ -873,6 +847,12 @@ static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
 
     int64_t ipRangeIndex = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr,
     ((const struct sockaddr_in *)multicastAddr)->sin_addr.s_addr);
+    if (ipRangeIndex < 0 || ipRangeIndex >= g_hlcConfig->udpMulticastIpRangeSize) {
+        errno = EINVAL;
+        HLC_LOG_ERROR("Multicast ip need to be in range of min_remote_multicast_ip '%s' "
+            "and max_remote_multicast_ip '%s'.", g_hlcConfig->minMulticastIp.ip, g_hlcConfig->maxMulticastIp.ip);
+        return HLC_ERR;
+    }
 
     int successFlag = 0;
 
@@ -962,6 +942,49 @@ static ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const 
     }
 
     return successFlag == 0 ? -1 : successSendSize;
+}
+
+static ssize_t UnicastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t size, int flags,
+    const struct sockaddr *destAddr, socklen_t addrLen)
+{
+    UNREFERENCE_PARAM(flags);
+    UNREFERENCE_PARAM(addrLen);
+    UbrTrx *sockTrx = NULL;
+
+    int64_t ipRangeIndex = IPV4Offset(g_hlcConfig->minRemoteUdpIp.addr.s_addr,
+        ((const struct sockaddr_in *)destAddr)->sin_addr.s_addr);
+    if (ipRangeIndex < 0 || ipRangeIndex >= g_hlcConfig->udpRemoteIpRangeSize) {
+        errno = EINVAL;
+        HLC_LOG_ERROR("Remote ip need to be in range of min_remote_udp_ip '%s' and max_remote_udp_ip '%s'.",
+            g_hlcConfig->minRemoteUdpIp.ip, g_hlcConfig->maxRemoteUdpIp.ip);
+        return -1;
+    }
+
+    RETURN_CODE ret = FindTrx(sock, destAddr, &sockTrx);
+    if (UNLIKELY(ret == MPA_UDP_NO_TRX)) {
+        HLC_LOG_WARN("Failed to find exist trx. Request a connection now.");
+        ret = RequestNewConnection(sock, destAddr, &sockTrx);
+        if (ret != HLC_OK) {
+            HLC_LOG_WARN("Failed to add connection to udp socket. Package dropped. ret=%d.", ret);
+            return (ssize_t)size;
+        }
+    } else if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Error occured when finding trx");
+        errno = EINVAL;
+        return -1;
+    }
+
+    int sendSize = UbrTrxSend(sockTrx, buf, (uint32_t)size);
+    if (sendSize == HLC_RETRY) {
+        HLC_LOG_WARN_LIMIT("Failed to send the message. Dataq is probably full. Package dropped. ret=%d", sendSize);
+        return (ssize_t) size;
+    }
+    if (UNLIKELY(sendSize < 0)) {
+        HLC_LOG_ERROR("Failed to send the message. ret=%d", sendSize);
+        return -1;
+    }
+
+    return sendSize;
 }
 
 static RETURN_CODE JoinMulticastGroup(UdpSocket * const sock, const struct ip_mreq * mreq)

@@ -23,6 +23,8 @@ void *AcceptNewConnection(void *args);
 STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
     struct sockaddr *srcAddr, socklen_t *addrLen);
 static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sockaddr *multicastAddr);
+static ssize_t UnicastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t size, int flags,
+    const struct sockaddr *destAddr, socklen_t addrLen);
 static ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t size, int flags,
     const struct sockaddr *destAddr, socklen_t addrLen);
 static RETURN_CODE JoinMulticastGroup(UdpSocket * const sock, const struct ip_mreq *mreq);

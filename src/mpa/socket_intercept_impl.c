@@ -339,7 +339,7 @@ HLC_INTERCEPT(ssize_t, sendto,
 
     // check param
     if (UNLIKELY(buf == NULL)) {
-        HLC_LOG_ERROR("Tcp send failed, input buf is invalid.");
+        HLC_LOG_ERROR("Sendto failed, input buf is invalid. fd = %d", fd);
         errno = EFAULT;
         return HLC_ERR;
     }
@@ -406,7 +406,7 @@ HLC_INTERCEPT(ssize_t, recvfrom,
 
     Socket *sock = g_socketMgr.table[fd];
     if (UNLIKELY(buf == NULL)) {
-        HLC_LOG_ERROR("Input buf is invalid.");
+        HLC_LOG_ERROR("Recvfrom failed, input buf is invalid. fd = %d", fd);
         errno = EFAULT;
         return HLC_ERR;
     }
