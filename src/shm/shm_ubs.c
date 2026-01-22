@@ -303,7 +303,7 @@ RETURN_CODE UbsShmRemoteMalloc(SHM *shm)
 {
     int ret = ubsmem_shmem_map(NULL, shm->len, PROT_READ | PROT_WRITE, MAP_SHARED, shm->name, 0, (void**)&(shm->addr));
     if (ret == UBSM_ERR_NOT_FOUND) {
-        HLC_LOG_WARN_LIMIT("Ubs map Shm=\"%s\" failed, ret=%d. retry later.", shm->name);
+        HLC_LOG_WARN_LIMIT("Ubs map Shm=\"%s\" failed, ret=%d. retry later.", shm->name, ret);
         return SHM_RETRY;
     }
     if (ret != UBSM_OK) {

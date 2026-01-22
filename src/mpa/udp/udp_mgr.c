@@ -470,7 +470,7 @@ static ssize_t MulticastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr
             .trxlist[nodeIndex];
         ssize_t sendSize = UbrTrxSendmsg(trx, iov, iovcnt);
         if (sendSize < 0) {
-            HLC_LOG_ERROR("Failed to send. ubrId=%d ret=%d.", trx->ubrId, sendSize);
+            HLC_LOG_ERROR("Failed to send. ubrId=%lu ret=%ld.", trx->ubrId, sendSize);
             continue;
         }
         successFlag = 1;
@@ -492,14 +492,14 @@ ssize_t UdpSocketSendmsg(UdpSocket *udpSock, const struct msghdr *msg, int flags
     struct iovec iov[MAX_SUPPORTED_IOVEC_LEN] = {0};
     size_t totalSize = 0;
     uint32_t iovIndex = 0;
+    /* 目前该接口只适配了单一特殊场景，暂未考虑控制信息的存在 
+     * 后续需考虑iov[iovIndex].iov_base = msg->msg_control 的传输方式
+     */
     for (; iovIndex < msg->msg_iovlen; iovIndex++) {
         iov[iovIndex].iov_base = msg->msg_iov[iovIndex].iov_base;
         iov[iovIndex].iov_len = msg->msg_iov[iovIndex].iov_len;
         totalSize += msg->msg_iov[iovIndex].iov_len;
     }
-    // iov[iovIndex].iov_base = msg->msg_control;
-    // iov[iovIndex].iov_len = msg->msg_controllen;
-    // totalSize += msg->msg_controllen;
 
     if (udpSock == NULL) {
         errno = EBADF;
@@ -535,11 +535,11 @@ ssize_t UdpSocketSendmsg(UdpSocket *udpSock, const struct msghdr *msg, int flags
 
     ssize_t sendSize = UbrTrxSendmsg(sockTrx, (const struct iovec *)&iov, (int)msg->msg_iovlen);
     if (sendSize == HLC_RETRY) {
-        HLC_LOG_WARN_LIMIT("Failed to send the message. Dataq is probably full. Package dropped. ret=%d", sendSize);
+        HLC_LOG_WARN_LIMIT("Failed to send the message. Dataq is probably full. Package dropped. ret=%ld", sendSize);
         return (ssize_t) totalSize;
     }
     if (UNLIKELY(sendSize < 0)) {
-        HLC_LOG_ERROR("Failed to send the message. ret=%d", sendSize);
+        HLC_LOG_ERROR("Failed to send the message. ret=%ld", sendSize);
         return -1;
     }
     return sendSize;
@@ -1064,7 +1064,7 @@ STATIC ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov,
         recvSize = UbrTrxRecvmsg(trx, iov, iovcnt);
 
         if (UNLIKELY(recvSize < 0 && recvSize != HLC_RETRY)) {
-            HLC_LOG_ERROR("Failed to recv from trx ret:%d", recvSize);
+            HLC_LOG_ERROR("Failed to recv from trx ret:%ld", recvSize);
             return -1;
         }
         if (recvSize > 0 && srcAddr != NULL) {
