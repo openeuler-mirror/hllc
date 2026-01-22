@@ -273,6 +273,17 @@ RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag)
 
 RETURN_CODE UdpSocketConnect(UdpSocket *udpSock, const struct sockaddr *addr, socklen_t addrLen)
 {
+    int64_t offset = IPV4Offset(g_hlcConfig->minRemoteUdpIp.addr.s_addr,
+        ((const struct sockaddr_in *)addr)->sin_addr.s_addr);
+    int64_t offsetM = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr,
+        ((const struct sockaddr_in *)addr)->sin_addr.s_addr);
+    if ((offset < 0 || offset >= g_hlcConfig->udpRemoteIpRangeSize) &&
+        (offsetM < 0 || offsetM >= g_hlcConfig->udpMulticastIpRangeSize)) {
+        errno = EINVAL;
+        HLC_LOG_ERROR("Remote ip is out of range.");
+        return HLC_ERR;
+    }
+
     errno_t err = memcpy_s(&udpSock->sock.remoteAddr, sizeof(udpSock->sock.remoteAddr), addr, addrLen);
     if (UNLIKELY(err != EOK)) {
         HLC_LOG_ERROR("Failed to store addr to remote addr. errno=%d.", err);
