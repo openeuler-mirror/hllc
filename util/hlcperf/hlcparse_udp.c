@@ -939,6 +939,11 @@ void ExecuteUdpSendTo(int argc, char *argv[])
 
 void ExecuteUdpRecv(int argc, char *argv[])
 {
+    if (argc != ARGS_NUM_5) {
+        printf("Invalid arg num.\n");
+        return;
+    }
+    
     UdpDataExParam *arg = (UdpDataExParam*)malloc(sizeof(UdpDataExParam));
     if (arg == NULL) {
         printf("malloc arg fail.\n");
