@@ -24,6 +24,7 @@
 
 #define BUF_LEN 16
 #define NODE_IN_MULTICAST_GROUP 2
+#define UDP_UNICAST_SERVER_PORT 50050
 RETURN_CODE UT_UbrTrxConnect(const char *listenerName, const char *localName, const uint32_t fd, UbrTrx **ubrTrxPtr,
     const UbrTrxType type)
 {
@@ -33,7 +34,20 @@ RETURN_CODE UT_UbrTrxConnect(const char *listenerName, const char *localName, co
     UNREFERENCE_PARAM(type);
 
     *ubrTrxPtr = (UbrTrx *)malloc(sizeof(UbrTrx));
-    strcpy((*ubrTrxPtr)->localShm.name, "HLC_7F000001:C380_1_E1000001:C382_2_C");
+    strcpy((*ubrTrxPtr)->localShm.name, "HLC_7F000001:C380_1_7F000001:C382_2_C");
+    return HLC_OK;
+}
+
+RETURN_CODE UT_UbrTrxMultiConnect(const char *listenerName, const char *localName,
+    const uint32_t fd, UbrTrx **ubrTrxPtr, const UbrTrxType type)
+{
+    UNREFERENCE_PARAM(listenerName);
+    UNREFERENCE_PARAM(localName);
+    UNREFERENCE_PARAM(fd);
+    UNREFERENCE_PARAM(type);
+
+    *ubrTrxPtr = (UbrTrx *)malloc(sizeof(UbrTrx));
+    strcpy((*ubrTrxPtr)->localShm.name, "HLC_7F000001:C380_1_E1000001:C38C_2_C");
     return HLC_OK;
 }
 RETURN_CODE UT_CheckJoinedStatus(uint32_t nodeNum, uint32_t rangeIndex, uint32_t realPort)
@@ -53,6 +67,16 @@ int UT_UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
     return bufLen;
 }
 
+ssize_t UT_UbrTrxSendmsg(UbrTrx *trx, const struct iovec *iov, int iovcnt)
+{
+    UNREFERENCE_PARAM(trx);
+    ssize_t retSize = 0;
+    for (int i = 0; i < iovcnt; i++) {
+        retSize += iov->iov_len;
+    }
+    return retSize;
+}
+
 RETURN_CODE UT_UbrListernerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr, const UbrTrxType type)
 {
     UNREFERENCE_PARAM(listener);
@@ -68,7 +92,7 @@ RETURN_CODE UT_UbrListernerMulticastAccept(UbrListener *listener, uint32_t fd, U
     UNREFERENCE_PARAM(listener);
     UNREFERENCE_PARAM(fd);
     *ubrTrxPtr = (UbrTrx *)malloc(sizeof(UbrTrx));
-    strcpy((*ubrTrxPtr)->remoteShm.name, "HLC_7F000001:C380_1_E1000001:C382_2_C");
+    strcpy((*ubrTrxPtr)->remoteShm.name, "HLC_7F000001:C380_1_E1000001:C38C_2_C");
     return HLC_OK;
 }
 
@@ -407,7 +431,7 @@ TEST_F(UdpTest, UDP_MOCK_MULTICAST_SEND_TEST) {
     EXPECT_EQ(sock->sock.status, SOCKET_STATUS_CREATED);
 
     Stub stub;
-    stub.set(UbrTrxConnect, UT_UbrTrxConnect);
+    stub.set(UbrTrxConnect, UT_UbrTrxMultiConnect);
     stub.set(UbrTrxSend, UT_UbrTrxSend);
     stub.set(UbrTrxClose, UT_UbrTrxClose);
     stub.set(UbrListenerCreate, UT_UbrListenerCreate);
@@ -442,6 +466,72 @@ TEST_F(UdpTest, UDP_CREATE_SOCKET_FAILED) {
     stub.set(CreateMulticastStatusTable, UT_CreateMulticastStatusTable);
     fd = socket(AF_INET, SOCK_DGRAM, 0);
     EXPECT_EQ(fd, -1);
+}
+
+TEST_F(UdpTest, UDP_SENDMSG_TEST) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_GT(fd, 0);
+
+    Stub stub;
+    stub.set(UbrTrxSendmsg, UT_UbrTrxSendmsg);
+    stub.set(UbrTrxConnect, UT_UbrTrxConnect);
+    stub.set(UbrTrxClose, UT_UbrTrxClose);
+
+    struct sockaddr_in destAddr;
+    char ip[IP_MAX_SIZE] = "127.0.0.1";
+    uint16_t serverPort = UDP_UNICAST_SERVER_PORT;
+    ConstructSockAddr(&destAddr, ip, serverPort);
+
+    struct iovec iov[1];
+    char message[] = "Hello UDP!";
+    iov[0].iov_base = message;
+    iov[0].iov_len = strlen(message);
+
+    struct msghdr msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.msg_name = &destAddr;          // 目标地址
+    msg.msg_namelen = sizeof(destAddr);
+    msg.msg_iov = iov;                  // 数据缓冲区数组
+    msg.msg_iovlen = 1;   
+
+    ssize_t ret = sendmsg(fd, &msg, 0);
+
+    EXPECT_GT(ret, 0);
+
+    close(fd);
+}
+
+TEST_F(UdpTest, UDP_SENDMSG_MULTICAST_TEST) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_GT(fd, 0);
+
+    Stub stub;
+    stub.set(UbrTrxSendmsg, UT_UbrTrxSendmsg);
+    stub.set(UbrTrxConnect, UT_UbrTrxMultiConnect);
+    stub.set(UbrTrxClose, UT_UbrTrxClose);
+
+    struct sockaddr_in destAddr;
+    char ip[IP_MAX_SIZE] = "225.0.0.1";
+    uint16_t serverPort = UDP_UNICAST_SERVER_PORT;
+    ConstructSockAddr(&destAddr, ip, serverPort);
+
+    struct iovec iov[1];
+    char message[] = "Hello UDP!";
+    iov[0].iov_base = message;
+    iov[0].iov_len = strlen(message);
+
+    struct msghdr msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.msg_name = &destAddr;          // 目标地址
+    msg.msg_namelen = sizeof(destAddr);
+    msg.msg_iov = iov;                  // 数据缓冲区数组
+    msg.msg_iovlen = 1;   
+
+    ssize_t ret = sendmsg(fd, &msg, 0);
+
+    EXPECT_GT(ret, 0);
+
+    close(fd);
 }
 
 static int ConstructSockAddr(struct sockaddr_in * const addr, char *ip, uint16_t port)
