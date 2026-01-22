@@ -36,7 +36,7 @@ RETURN_CODE Ipv4AddrStrComparator(const char *addr1, const char *addr2, int *res
 ssize_t Ipv4AddrStrRangeSize(const char *addr1, const char *addr2);
 static inline int64_t IPV4Offset(in_addr_t baseAddr, in_addr_t endAddr)
 {
-    return (int64_t)(ntohl(endAddr) - ntohl(baseAddr));
+    return (int64_t)ntohl(endAddr) - (int64_t)ntohl(baseAddr);
 }
 
 #ifdef __cplusplus
