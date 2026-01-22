@@ -24,6 +24,7 @@ typedef enum {
 
 typedef struct {
     void *(*cb)(void*);
+    void (*freeFn)(void*);
     void *args;
     uint32_t fd;
     TimerFdCtxStatus status;
@@ -35,7 +36,7 @@ RETURN_CODE TimerInit(void);
 void TimerModuleDestroy(void);
 void *UnifiedCallback(void *args);
 void *TimerEpoll(void *args);
-int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args);
+int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args, void (*freeFn)(void *));
 uint32_t GetActiveTimerNum(void);
 void CloseTimerFd(uint32_t fd);
 

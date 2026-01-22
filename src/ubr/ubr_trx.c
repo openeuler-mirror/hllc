@@ -636,7 +636,73 @@ ssize_t UbrTrxWritev(UbrTrx *trx, const struct iovec *iov, int iovcnt)
     }
     return totalSendLen;
 }
+ssize_t UbrTrxSendmsg(UbrTrx *trx, const struct iovec *iov, int iovcnt)
+{
+    if (UNLIKELY(CheckTrxSendPreCheck(trx) != HLC_OK)) {
+        return HLC_ERR;
+    }
 
+    size_t bufLen = 0;
+    for (int i = 0; i < iovcnt; i++) {
+        bufLen += iov[i].iov_len;
+    }
+    RETURN_CODE rc = WritevHasEnoughSpace(trx, bufLen);
+    if (rc != HLC_OK) {
+        return rc;
+    }
+
+    UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrTx.remoteDataQ.addr;
+    UbrMsgFormat *msg = &(trx->ubrTx.localMsgSpace);
+    int curIov = 0;
+    size_t curIovPos = 0;
+    ssize_t totalSendLen = 0;
+    size_t pktRemainN = 0;
+    size_t iovRemain = 0;
+    size_t fulled = 0;
+    uint8_t isLastPkt = 0;
+    uint8_t curPktLen = 0;
+    while (bufLen > 0) {
+        isLastPkt = (uint8_t)(bufLen <= UBR_MSG_PAYLOAD_LEN);
+        curPktLen = isLastPkt ? (uint8_t)bufLen : UBR_MSG_PAYLOAD_LEN;
+        msg->header[UBR_MSG_FLAG_INDEX] = isLastPkt ? UBR_MSG_CHUNK_EOF : UBR_MSG_CHUNK_EXIST;
+        msg->header[UBR_MSG_LEN_INDEX] = curPktLen;
+        // msg->header[UBR_MSG_SEND_TYPE_INDEX] = UBR_MSG_SENDMSG;
+        msg->header[UBR_MSG_CUR_INDEX] = 0;
+        pktRemainN = curPktLen;
+        while (curIov < iovcnt && pktRemainN > 0) {
+            iovRemain = (iov[curIov].iov_len - curIovPos);
+            fulled = iovRemain > pktRemainN ? pktRemainN : iovRemain;
+            memcpy((msg->payload.inner + (curPktLen - (uint8_t)pktRemainN)),
+                (uint8_t*)(iov[curIov].iov_base) + curIovPos, fulled);
+            pktRemainN -= fulled;
+            curIovPos += fulled;
+            if (curIovPos == iov[curIov].iov_len) {
+                curIov++;
+                curIovPos = 0;
+            }
+        }
+
+        Copy64Byte((int8_t *)&dataMsg[trx->ubrTx.writePos], (int8_t *)msg); // copy msg to shm
+        trx->ubrTx.writePos = (trx->ubrTx.writePos + 1) % trx->ubrTx.capacity;
+        totalSendLen += (ssize_t)curPktLen;
+        bufLen -= (int)curPktLen;
+    }
+    return totalSendLen;
+}
+ssize_t UbrTrxRecvmsg(UbrTrx *trx, const struct iovec *iov, int iovcnt)
+{
+    RETURN_CODE rc = HLC_OK;
+    if (UNLIKELY((rc = CheckTrxRecvParam(trx, iov, (uint32_t)iovcnt)) != HLC_OK)) {
+        return (rc == UBR_NOT_CONNECTED) ? 0 : rc;
+    }
+    UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localDataQ.addr;
+    uint32_t readPosEnd = trx->ubrRx.readPos;
+    uint8_t flag = dataMsg[readPosEnd].header[UBR_MSG_FLAG_INDEX];
+    if (flag == UBR_MSG_CHUNK_NONE) {
+        return HLC_RETRY;
+    }
+    return UbrTrxReadvBlockMode(trx, iov, iovcnt);
+}
 ssize_t UbrTrxReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt)
 {
     RETURN_CODE rc = HLC_OK;
@@ -808,7 +874,7 @@ RETURN_CODE UbrAddAsynClearTimer(UbrTrx *trx)
         .it_value = {.tv_sec = g_hlcConfig->flyingIoTimeOut, .tv_nsec = 0}
     };
 
-    int timerFd = TimerStart(&timeSpec, UbrAsynClearCallback, (void*)trx);
+    int timerFd = TimerStart(&timeSpec, UbrAsynClearCallback, (void*)trx, NULL);
     if (UNLIKELY(timerFd == -1)) {
         HLC_LOG_ERROR("Start ubr close timer failed, trx name=%s.", trx->localShm.name);
         return HLC_ERR;
@@ -912,7 +978,7 @@ RETURN_CODE UbrAddCloseTimer(UbrTrx *trx)
         .it_interval = {.tv_sec = 0, .tv_nsec = eventQTimerInterval},
         .it_value = {.tv_sec = 0, .tv_nsec = 1}
     };
-    int timerFd = TimerStart(&timeSpec, UbrTrxCloseCallback, (void*)trx);
+    int timerFd = TimerStart(&timeSpec, UbrTrxCloseCallback, (void*)trx, NULL);
     if (UNLIKELY(timerFd == -1)) {
         HLC_LOG_ERROR("Start ubr close timer failed, trx local name=%s", trx->localShm.name);
         return HLC_ERR;
@@ -1009,7 +1075,7 @@ RETURN_CODE UbrAddHBTimer(UbrTrx *trx)
         .it_interval = {.tv_sec = g_hlcConfig->hbTimerIntervalSec, .tv_nsec = 0},
         .it_value = {.tv_sec = 0, .tv_nsec = 1}
     };
-    int timerFd = TimerStart(&timeSpec, UbrTrxHBCallback, (void*)trx);
+    int timerFd = TimerStart(&timeSpec, UbrTrxHBCallback, (void*)trx, NULL);
     if (UNLIKELY(timerFd == -1)) {
         HLC_LOG_ERROR("Start ubr heartbeat timer failed.");
         return HLC_ERR;
@@ -1108,7 +1174,6 @@ RETURN_CODE IsUbrTrxReadable(UbrTrx *trx, uint32_t epEvent)
         HLC_LOG_ERROR("The trx is not connected state.");
         return HLC_ERR;
     }
-
     uint64_t ioId = ((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->ioId;
     if ((epEvent & EPOLLET) && ioId == trx->ubrRx.inIoId) {
         return MPA_MUXER_NOT_READY;

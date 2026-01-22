@@ -232,6 +232,7 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *buf, uint32_t bufLen);
 
 ssize_t UbrTrxWritev(UbrTrx *trx, const struct iovec *iov, int iovcnt);
 ssize_t UbrTrxReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt);
+ssize_t UbrTrxRecvmsgBlockMode(UbrTrx *trx, struct iovec *iov, int iovcnt);
 ssize_t UbrTrxReadvBlockMode(UbrTrx *trx, const struct iovec *iov, int iovcnt);
 
 /**
@@ -269,6 +270,8 @@ static inline void UbrSetSleepTask(UbrTaskStep taskType)
  */
 RETURN_CODE UbrTrxFreeShm(UbrTrx *trx);
 
+ssize_t UbrTrxSendmsg(UbrTrx *trx, const struct iovec *iov, int iovcnt);
+ssize_t UbrTrxRecvmsg(UbrTrx *trx, const struct iovec *iov, int iovcnt);
 void PrewriteUbrTx(UbrTx *tx);
 void PrewriteUbrRx(UbrRx *rx);
 #ifdef __cplusplus

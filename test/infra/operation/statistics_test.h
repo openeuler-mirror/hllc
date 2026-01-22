@@ -41,9 +41,9 @@ void StatTimerCreate()
         .it_interval = {.tv_sec = g_hlcConfig->statPrintfCycle, .tv_nsec = 0},
         .it_value = {.tv_sec = g_hlcConfig->statPrintfCycle, .tv_nsec = 0}
     };
-    g_delayFd = TimerStart(&timeSpec, HlcPrintfDelayStatInfoCallBack, NULL);
-    g_linkFd = TimerStart(&timeSpec, HlcPrintfLinkInfoCallBack, NULL);
-    g_ubeventFd = TimerStart(&timeSpec, HLCPrintfUbEventCallBack, NULL);
+    g_delayFd = TimerStart(&timeSpec, HlcPrintfDelayStatInfoCallBack, NULL, NULL);
+    g_linkFd = TimerStart(&timeSpec, HlcPrintfLinkInfoCallBack, NULL, NULL);
+    g_ubeventFd = TimerStart(&timeSpec, HLCPrintfUbEventCallBack, NULL, NULL);
 }
 
 #endif // STATISTICS_TEST_H

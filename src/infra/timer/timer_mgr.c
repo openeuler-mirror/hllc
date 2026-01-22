@@ -294,6 +294,7 @@ void DeleteTimerSafe(uint32_t fd)
 
     pthread_spin_unlock(&g_timerFdCtxMap[fd].spinLock);
 }
+
 void DeleteTimer(uint32_t fd)
 {
     if (g_timerFdCtxMap == NULL) {
@@ -304,7 +305,7 @@ void DeleteTimer(uint32_t fd)
     g_timerFdCtxMap[fd].periodical = 0;
 }
 
-int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args)
+int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args, void (*freeFn)(void *))
 {
     if (g_epollFd == -1) {
         HLC_LOG_ERROR("Timer epoll encountered internal error.");
@@ -321,6 +322,7 @@ int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *arg
     g_timerFdCtxMap[timerFd].cb = cb;
     g_timerFdCtxMap[timerFd].args = args;
     g_timerFdCtxMap[timerFd].fd = (uint32_t)timerFd;
+    g_timerFdCtxMap[timerFd].freeFn = freeFn;
     
     if (LIKELY(time->it_interval.tv_sec > 0 || time->it_interval.tv_nsec > 0)) {
         g_timerFdCtxMap[timerFd].periodical = 1;
@@ -361,6 +363,9 @@ uint32_t GetActiveTimerNum(void)
 
 void CloseTimerFd(uint32_t fd)
 {
+    if(g_timerFdCtxMap[fd].freeFn != NULL) {
+        g_timerFdCtxMap[fd].freeFn(g_timerFdCtxMap[fd].args);
+    }
     g_timerFdCtxMap[fd].cb = NULL;
     g_timerFdCtxMap[fd].args = NULL;
     g_timerFdCtxMap[fd].status = TIMER_CONTEXT_NOT_USING;

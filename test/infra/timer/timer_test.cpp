@@ -102,7 +102,7 @@ TEST_F(TimerTest, TEST_TIMER_CALLBACK_TEST_EPOLL_CTL_FAIL) {
     std::string args = "This is a callback args";
     Stub stub;
     stub.set(sys_epoll_ctl, EpollCtlErrMock);
-    TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str());
+    TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str(), NULL);
     stub.reset(sys_epoll_ctl);
     EXPECT_EQ(GetActiveTimerNum(), timerNum);
 }
@@ -117,7 +117,7 @@ TEST_F(TimerTest, TEST_TIMER_CALLBACK_TEST_SET_TIME_FAIL) {
     std::string args = "This is a callback args";
     Stub stub;
     stub.set(timerfd_settime, SetTimeMock);
-    TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str());
+    TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str(), NULL);
     stub.reset(timerfd_settime);
     EXPECT_EQ(GetActiveTimerNum(), timerNum);
 }
@@ -131,7 +131,7 @@ TEST_F(TimerTest, TEST_TIMER_FD_CREATE_FAIL) {
         .it_value = {.tv_sec = TIMER_SEC_VALUE, .tv_nsec = 0}
     };
     uint32_t timerNum = GetActiveTimerNum();
-    TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str());
+    TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str(), NULL);
     stub.reset(timerfd_settime);
     EXPECT_EQ(GetActiveTimerNum(), timerNum);
 }
@@ -142,7 +142,7 @@ TEST_F(TimerTest, TEST_TIMER_SINGLE_CALLBACK_TEST) {
     };
     uint32_t timerNum = GetActiveTimerNum();
     std::string args = "This is a single callback args";
-    int32_t fd = TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str());
+    int32_t fd = TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str(), NULL);
     EXPECT_EQ(GetActiveTimerNum(), timerNum + 1);
     sleep(TIMER_SEC_VALUE + 1);
     EXPECT_EQ(GetActiveTimerNum(), timerNum);
@@ -157,7 +157,7 @@ TEST_F(TimerTest, TEST_TIMER_PERIODICAL_CALLBACK_TEST) {
     };
     uint32_t timerNum = GetActiveTimerNum();
     std::string args = "This is a periodical callback args";
-    int32_t fd = TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str());
+    int32_t fd = TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str(), NULL);
     EXPECT_EQ(GetActiveTimerNum(), timerNum + 1);
     sleep(TIMER_SEC_VALUE + 1);
     EXPECT_EQ(GetActiveTimerNum(), timerNum + 1);
@@ -171,7 +171,7 @@ TEST_F(TimerTest, TEST_TIMER_DELETE_IN_CALLBACK_TEST) {
         .it_value = {.tv_sec = TIMER_SEC_VALUE, .tv_nsec = 0}
     };
 
-    g_timerFd = TimerStart(&timeSpec, DeleteTimerCallBack, NULL);
+    g_timerFd = TimerStart(&timeSpec, DeleteTimerCallBack, NULL, NULL);
     printf("g_timerFd = %d\n", g_timerFd);
     sleep(TIMER_SEC_VALUE + 1);
     uint32_t timerNum = GetActiveTimerNum();

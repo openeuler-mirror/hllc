@@ -119,6 +119,7 @@ typedef enum {
     SHM_ERR_RESOURCE_ATTACHED = -103,
     SHM_ERR_NOT_FOUND = -104,
     SHM_ERR_UBSM_NET_ERR = -105,
+    SHM_RETRY = -106,
 
     // MPA模块
     MPA_UDP_ERR = -200,
