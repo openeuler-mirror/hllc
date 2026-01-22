@@ -816,7 +816,7 @@ void EnterCli(char *title)
             }
         } else if (atomic_load(&g_readlineType) == MUXER_READ) {
             if (strlen(input) == 0) {
-                printf("Please enter the recv command.\n");
+                printf("Please enter the command: tcp use recv, udp use recvfrom\n");
                 continue;
             }
             if (strcmp(title, "tcp>") == 0) {
