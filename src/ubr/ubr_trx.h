@@ -127,7 +127,6 @@ typedef struct TagUbrRx {
     uint32_t dealMsgMaxCnt;
     uint32_t epEofPos;  // epoll ET模式下指向当前未读数据, 最后一个eof位置的后一个位置
     volatile EventQState trxState;   // 异常断链场景下不能访问共享内存（会触发新的故障），使用私有内存作为状态标志
-    uint8_t epEtAvailable; // 当已经触发过一次ep，但没有进行recv或recv没有完全收包或对端没有send时，就不再进行ep判断
 } UbrRx;
 
 typedef struct TagUbrTrx {
@@ -136,7 +135,6 @@ typedef struct TagUbrTrx {
     uint64_t ubrId;
     uint32_t trxMgrIndex;
     UbrTrxType type;
-    UbrCloseType closeType;
     SHM localShm;
     SHM remoteShm;
     int timerFd;

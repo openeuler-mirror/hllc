@@ -465,6 +465,7 @@ RETURN_CODE BeforeTcpSocketClose(int fd)
         return HLC_ERR;
     }
     g_socketMgr.table[fd]->status = SOCKET_STATUS_CLOSING;
+    g_socketMgr.table[fd]->closeType = UBR_CALL_BACK_CLOSE;
     return HLC_OK;
 }
 
@@ -508,6 +509,7 @@ static RETURN_CODE TcpComSocketClose(TcpComSocket *tcpComSock)
         return HLC_OK;
     }
     tcpComSock->sock.sock.status = SOCKET_STATUS_CLOSING;
+    tcpComSock->sock.sock.closeType = UBR_SEND_CLOSE;
     if (tcpComSock->trx != NULL) {
         if (UbrTrxClose(tcpComSock->trx) != HLC_OK) {
             HLC_LOG_ERROR("Failed to close UbrTrx (fd=%d)", tcpComSock->sock.sock.fd);
