@@ -73,6 +73,7 @@ void ExecuteUdpNormalRttc(int argc, char *argv[]);
 void ExecuteUdpNormalRtts(int argc, char *argv[]);
 void ExecuteMultiRttc(int argc, char *argv[]);
 void ExecuteMultiRtts(int argc, char *argv[]);
+void ExecutePrintShm(int argc, char *argv[]);
 
 static uint8_t *ConstructSendBuf(size_t size);
 
@@ -90,6 +91,7 @@ Command g_udpCommands[] = {
     {"rtts", ExecuteUdpNormalRtts, "rtts [buflen] [iops] [times]"},
     {"mrttc", ExecuteMultiRttc, "mrttc [remote_ip:remote_port] [blocksize] [iops] [times] [nodeInGroup]"},
     {"mrtts", ExecuteMultiRtts, "mrtts [blocksize] [iops] [times]"},
+    {"printshm", ExecutePrintShm, "printshm"},
     {NULL, NULL, NULL} // 结束标记
 };
 
@@ -664,7 +666,7 @@ void UdpDoRecvFrom(UdpDataExParam *p)
         } else if (rc > 0) {
             LatencyEnd(g_sockfd, RECV_LATENCY, startT);
             char ipstr[MAX_IP_PORT_STR_LEN];
-            printf("index:%u, Recv from addr:%s:%d\n", i, inet_ntop(AF_INET,
+            printf("rtxSize:%u, Recv from addr:%s:%d\n", i, inet_ntop(AF_INET,
                 &((const struct sockaddr_in *)&clientAddr)->sin_addr, ipstr, MAX_IP_PORT_STR_LEN),
                 ntohs(((const struct sockaddr_in *)&clientAddr)->sin_port));
             rcvBytes += rc;
@@ -1030,4 +1032,49 @@ void ExecuteMultiRttc(int argc, char *argv[])
 void ExecuteMultiRtts(int argc, char *argv[])
 {
     ExecuteUdpNormalRtts(argc, argv);
+}
+
+static void PrintfComponentInfo(UdpTrxComponent *component, uint32_t rtxSize, struct in_addr addr)
+{
+    if (component->trxlist == NULL) {
+        return;
+    }
+    for (uint32_t i = 0; i < rtxSize; i++) {
+        if (component->trxlist[i] == NULL) {
+            continue;
+        }
+        printf("%s:\n", inet_ntoa(addr));
+        printf("Export name: %s, addr: %p.\n", component->trxlist[i]->localShm.name,
+            component->trxlist[i]->localShm.addr);
+        printf("Import name: %s, addr: %p.\n", component->trxlist[i]->remoteShm.name,
+            component->trxlist[i]->remoteShm.addr);
+    }
+    return;
+}
+
+void ExecutePrintShm(int argc, char *argv[])
+{
+    UNREFERENCE_PARAM(argc);
+    UNREFERENCE_PARAM(argv);
+    UdpSocket *udpSocket =  GET_UDP_SOCKET(g_socketMgr.table[g_sockfd]);
+    if (udpSocket == NULL) {
+        printf("Get udp socket failed.\n");
+        return;
+    }
+    printf("Unicast:\n");
+    uint32_t rtxSize = 1;
+    uint32_t offset = 0;
+    uint32_t ipBase = g_hlcConfig->minRemoteUdpIp.addr.s_addr;
+    for (uint32_t ipOffset = 0; ipOffset < udpSocket->trxTable.ipAddrRangeSize; ipOffset++, offset++) {
+        if (ipOffset == g_hlcConfig->udpRemoteIpRangeSize) {
+                rtxSize = 8; // 组播size为 8
+                offset -= g_hlcConfig->udpRemoteIpRangeSize;
+                ipBase = g_hlcConfig->minMulticastIp.addr.s_addr;
+                printf("Multicast:\n");
+        }
+        for (uint32_t portOffset = 0; portOffset < udpSocket->trxTable.portRangeSize; portOffset++) {
+            UdpTrxComponent *component = &udpSocket->trxTable.components[portOffset][ipOffset];
+            PrintfComponentInfo(component, rtxSize, (struct in_addr){offset + ipBase});
+        }
+    }
 }
