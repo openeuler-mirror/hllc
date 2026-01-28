@@ -98,6 +98,7 @@ Command g_tcpCommands[] = {
     {"timeout", ExecuteTimeout, "timeout [0:connect front map/1:connect after map/2:accept front map"
         "/3:connect after map/4:close] [time]"},
     {"setstandby", ExecuteSetStandby, "setstandby [activefd] [standbyfd]"},
+    {"getshmaddr", ExcuteGetShmAddr, "getshmaddr [shmname]"},
     {NULL, NULL, NULL} // 结束标记
 };
 
