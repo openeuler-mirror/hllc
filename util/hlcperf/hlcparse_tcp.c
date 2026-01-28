@@ -125,6 +125,20 @@ static int CheckDataExchangeParam(int argc, char *argv[], DataExParam *out)
     return HLC_ERR;
 }
 
+static inline void PrintShm(int fd)
+{
+    TcpComSocket *tcpComSocket = GET_TCP_COM_SOCKET(g_socketMgr.table[fd]);
+    if (tcpComSocket == NULL) {
+        printf("Socket is null.\n");
+        return;
+    }
+    printf("Export name: %s, addr: %p.\n",
+        tcpComSocket->trx->localShm.name, tcpComSocket->trx->localShm.addr);
+    printf("Import name: %s, addr: %p.\n",
+        tcpComSocket->trx->remoteShm.name, tcpComSocket->trx->remoteShm.addr);
+    return;
+}
+
 static inline uint64_t GetCurrentNsTime(struct timespec *t)
 {
     if (UNLIKELY(t == NULL)) {
@@ -282,9 +296,7 @@ void ExecuteConnect(int argc, char *argv[])
     }
     errno = lastErrno;
     printf("Connect to server success, fd=%d.\n", fd);
-    TcpComSocket *tcpComSocket = GET_TCP_COM_SOCKET(g_socketMgr.table[fd]);
-    printf("name: %s, addr: %p.\n",
-        tcpComSocket->trx->localShm.name, tcpComSocket->trx->localShm.addr);
+    PrintShm(fd);
     PrintfConnectDelay(fd, TCP_CONNECT_LATENCY);
 }
 
@@ -365,6 +377,7 @@ static int EpollListenFdProcess(int listenFd)
         return HLC_ERR;
     }
     printf("[Server] commFd=%d, accept success.\n", cfd);
+    PrintShm(cfd);
     InitFdStats(cfd);
     struct epoll_event ev;
     if (g_muxerTrgMode == MUXER_TGR_ET) {
@@ -486,6 +499,7 @@ static int SelectListenFdProcess(int listenFd)
         return HLC_ERR;
     }
     printf("[Server] commFd=%d, accept success.\n", cfd);
+    PrintShm(cfd);
     InitFdStats(cfd);
     g_commFds[cfd] = 1;
     return HLC_OK;
@@ -724,9 +738,7 @@ void ExecuteAccept(int argc, char *argv[])
 
     printf("Accept serverFd=%d success, acceptFd=%d, client addr=\"%s\" port=%u.\n",
         serverFd, fd, inet_ntoa(clientAddr.sin_addr), ntohs(clientAddr.sin_port));
-    TcpComSocket *tcpComSocket = GET_TCP_COM_SOCKET(g_socketMgr.table[fd]);
-    printf("name: %s, addr: %p.\n",
-        tcpComSocket->trx->localShm.name, tcpComSocket->trx->localShm.addr);
+    PrintShm(fd);
 }
 
 void ExecuteClose(int argc, char *argv[])
