@@ -1179,12 +1179,9 @@ RETURN_CODE UbrSetTimeout(UbrTaskStep taskType, int timeout)
         return HLC_ERR;
     }
 
-    if (timeout >= 0) {
-        g_sleepTime[taskType] = (uint32_t)timeout;
-        HLC_LOG_INFO("Set timeout success, taskType=%d, timeout=%d.", taskType, timeout);
-        return HLC_OK;
-    }
-    return HLC_ERR;
+    g_sleepTime[taskType] = (uint32_t)timeout;
+    HLC_LOG_INFO("Set timeout success, taskType=%d, timeout=%d.", taskType, timeout);
+    return HLC_OK;
 }
 
 RETURN_CODE UbrTrxFreeShm(UbrTrx *trx)

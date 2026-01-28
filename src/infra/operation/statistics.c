@@ -54,21 +54,21 @@ STATIC char* HlcGetTimeStr(char *timeStr, size_t size, const char* format)
 
 STATIC RETURN_CODE UnlockAndCloseFile(FILE **filePtr, uint32_t isLock)
 {
+    RETURN_CODE ret = HLC_OK;
     if (filePtr != NULL) {
         if (isLock == LOCK) {
             if (pthread_mutex_unlock(&g_fileWriteMutex) != 0) {
                 HLC_LOG_ERROR("Failed to unlock mutex");
-                return HLC_ERR;
+                ret = HLC_ERR;
             }
         }
-        int ret = fclose(*filePtr);
-        if (ret != 0) {
+        if (fclose(*filePtr) != 0) {
             HLC_LOG_ERROR("HLC file close failed, errno=%d", errno);
-            return HLC_ERR;
+            ret = HLC_ERR;
         }
         *filePtr = NULL;
     }
-    return HLC_OK;
+    return ret;
 }
 
 STATIC RETURN_CODE BackupStatFile(const char* fileBaseName, const char* fileExtension)
