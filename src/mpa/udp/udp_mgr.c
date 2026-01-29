@@ -877,7 +877,7 @@ static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
         char memName[SHM_MAX_NAME_LEN];
         retCode = ConstructNamesForConnect(multicastAddr, &sock->sock.localAddr, remoteName, memName, nodeIndex + 1);
         if (retCode != HLC_OK) {
-            HLC_LOG_ERROR("Failed to construct mem names for connection, ret=%d.");
+            HLC_LOG_ERROR("Failed to construct mem names for connection, ret=%d.", retCode);
             return HLC_ERR;
         }
 
