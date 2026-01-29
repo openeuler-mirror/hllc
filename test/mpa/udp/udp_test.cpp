@@ -5,6 +5,7 @@
 */
 #include <sys/socket.h>
 #include <arpa/inet.h>
+#include <semaphore.h>
 #include <string>
 #include <pthread.h>
 #include "gtest/gtest.h"
@@ -14,6 +15,9 @@
 #include "socket_def.h"
 #include "latency_mgr.h"
 #include "ubs_mem_def.h"
+#include "shm_ubs.h"
+#include "shm_mgr.h"
+#include "securec.h"
 #include "socket_mgr.h"
 #include "ip_utils.h"
 #include "stub.h"
@@ -37,7 +41,27 @@ RETURN_CODE UT_UbrTrxConnect(const char *listenerName, const char *localName, co
     strcpy((*ubrTrxPtr)->localShm.name, "HLC_7F000001:C380_1_7F000001:C382_2_C");
     return HLC_OK;
 }
+RETURN_CODE ReturnHlcError()
+{
+    return HLC_ERR;
+}
+RETURN_CODE ReturnShmExist()
+{
+    return SHM_ERR_EXIST;
+}
+int ReturnOsFail()
+{
+    return -1;
+}
 
+void * ReturnNull()
+{
+    return NULL;
+}
+sem_t *UT_sem_open_fail()
+{
+    return SEM_FAILED;
+}
 RETURN_CODE UT_UbrTrxMultiConnect(const char *listenerName, const char *localName,
     const uint32_t fd, UbrTrx **ubrTrxPtr, const UbrTrxType type)
 {
@@ -83,7 +107,7 @@ RETURN_CODE UT_UbrListernerAccept(UbrListener *listener, uint32_t fd, UbrTrx **u
     UNREFERENCE_PARAM(fd);
     UNREFERENCE_PARAM(type);
     *ubrTrxPtr = (UbrTrx *)malloc(sizeof(UbrTrx));
-    strcpy((*ubrTrxPtr)->remoteShm.name, "HLC_7F000001:C380_7F000001:C382_C");
+    strcpy((*ubrTrxPtr)->remoteShm.name, "HLC_7F000001:C380_7F000001:C382_S");
     return HLC_OK;
 }
 RETURN_CODE UT_UbrListernerMulticastAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr,
@@ -93,7 +117,8 @@ RETURN_CODE UT_UbrListernerMulticastAccept(UbrListener *listener, uint32_t fd, U
     UNREFERENCE_PARAM(listener);
     UNREFERENCE_PARAM(fd);
     *ubrTrxPtr = (UbrTrx *)malloc(sizeof(UbrTrx));
-    strcpy((*ubrTrxPtr)->remoteShm.name, "HLC_7F000001:C380_1_E1000001:C38C_2_C");
+    strcpy((*ubrTrxPtr)->remoteShm.name, "HLC_7F000001:C380_1_E1000001:C38C_2_S");
+    strcpy((*ubrTrxPtr)->localShm.name, "HLC_7F000001:C380_1_E1000001:C38C_2_C");
     return HLC_OK;
 }
 
@@ -170,6 +195,81 @@ TEST_F(UdpTest, UDP_CREATE_TEST) {
     EXPECT_EQ(sock->fd, fd);
     EXPECT_EQ(sock->status, SOCKET_STATUS_CREATED);
     close(fd);
+}
+
+TEST_F(UdpTest, UDP_SOCKET_CREATE_FAILED) {
+    Stub stub;
+    stub.set(InitUdpSocketRdList, ReturnHlcError);
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    EXPECT_EQ(fd, -1);
+    stub.reset(InitUdpSocketRdList);
+
+    stub.set(InitUdpSocketTrxTable, ReturnHlcError);
+    fd = socket(AF_INET, SOCK_DGRAM, 0);
+    EXPECT_EQ(fd, -1);
+    stub.reset(InitUdpSocketTrxTable);
+
+    stub.set(InitUdpSocketConnectStatusTable, ReturnHlcError);
+    fd = socket(AF_INET, SOCK_DGRAM, 0);
+    EXPECT_EQ(fd, -1);
+    stub.reset(InitUdpSocketConnectStatusTable);
+
+    stub.set(CreateMulticastStatusTable, ReturnHlcError);
+    fd = socket(AF_INET, SOCK_DGRAM, 0);
+    EXPECT_EQ(fd, -1);
+    stub.reset(CreateMulticastStatusTable);
+
+    stub.set(sem_open, UT_sem_open_fail);
+    fd = socket(AF_INET, SOCK_DGRAM, 0);
+    EXPECT_EQ(fd, -1);
+    stub.reset(sem_open);
+
+    stub.set(sprintf_s, ReturnOsFail);
+    fd = socket(AF_INET, SOCK_DGRAM, 0);
+    EXPECT_EQ(fd, -1);
+    stub.reset(sprintf_s);
+
+    stub.set(ShmLocalCalloc, ReturnShmExist);
+    fd = socket(AF_INET, SOCK_DGRAM, 0);
+    EXPECT_EQ(fd, -1);
+    stub.reset(ShmLocalCalloc);
+
+    stub.set(ShmLocalCalloc, ReturnHlcError);
+    fd = socket(AF_INET, SOCK_DGRAM, 0);
+    EXPECT_EQ(fd, -1);
+    stub.reset(ShmLocalCalloc);
+
+    fd = socket(AF_INET, SOCK_DGRAM, 0);
+    EXPECT_GT(fd, 0);
+    stub.set(ShmLocalFree, ReturnHlcError);
+    close(fd);
+    stub.reset(ShmLocalFree);
+}
+
+TEST_F(UdpTest, RDLIST_INIT_FAILED) {
+    RETURN_CODE ret = InitUdpSocketRdList(NULL);
+    EXPECT_EQ(ret, HLC_ERR);
+
+    UdpTrxRdlist list = {0};
+    Stub stub;
+    stub.set(calloc, ReturnNull);
+    ret = InitUdpSocketRdList(&list);
+    EXPECT_EQ(ret, HLC_ERR);
+}
+
+TEST_F(UdpTest, DESTROY_FAILED) {
+    DestroyUdpSocketRdlist(NULL);
+}
+
+TEST_F(UdpTest, TRX_TABLE_INIT_FAILED) {
+    RETURN_CODE ret = InitUdpSocketTrxTable(NULL);
+    EXPECT_EQ(ret, HLC_ERR);
+
+    UdpTrxTable list = {0};
+    Stub stub;
+    stub.set(calloc, ReturnNull);
+    ret = InitUdpSocketTrxTable(&list);
+    EXPECT_EQ(ret, HLC_ERR);
 }
 
 TEST_F(UdpTest, UDP_CONNECT_TEST) {
@@ -504,11 +604,44 @@ TEST_F(UdpTest, UDP_SENDMSG_TEST) {
     msg.msg_name = &destAddr;          // 目标地址
     msg.msg_namelen = sizeof(destAddr);
     msg.msg_iov = iov;                  // 数据缓冲区数组
-    msg.msg_iovlen = 1;   
+    msg.msg_iovlen = 1;
 
     ssize_t ret = sendmsg(fd, &msg, 0);
 
     EXPECT_GT(ret, 0);
+
+    close(fd);
+}
+
+TEST_F(UdpTest, UDP_SENDMMSG_TEST) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_GT(fd, 0);
+
+    Stub stub;
+    stub.set(UbrTrxSendmsg, UT_UbrTrxSendmsg);
+    stub.set(UbrTrxConnect, UT_UbrTrxConnect);
+    stub.set(UbrTrxClose, UT_UbrTrxClose);
+
+    struct sockaddr_in destAddr;
+    char ip[IP_MAX_SIZE] = "127.0.0.1";
+    uint16_t serverPort = UDP_UNICAST_SERVER_PORT;
+    ConstructSockAddr(&destAddr, ip, serverPort);
+
+    struct mmsghdr mhdr[1] = {0};
+
+    struct iovec iov[1];
+    char message[] = "Hello UDP!";
+    iov[0].iov_base = message;
+    iov[0].iov_len = strlen(message);
+
+    mhdr[0].msg_hdr.msg_name = &destAddr;          // 目标地址
+    mhdr[0].msg_hdr.msg_namelen = sizeof(destAddr);
+    mhdr[0].msg_hdr.msg_iov = iov;                  // 数据缓冲区数组
+    mhdr[0].msg_hdr.msg_iovlen = 1;
+
+    int sucCnt = sendmmsg(fd, mhdr, 1, 0);
+    EXPECT_EQ(sucCnt, 1);
+    EXPECT_GT(mhdr[0].msg_len, 0);
 
     close(fd);
 }
@@ -579,16 +712,11 @@ TEST_F(UdpTest, UDP_RECVMSG_TEST) {
     ASSERT_EQ(ret, 0);
     ASSERT_EQ(bind(fd, (const struct sockaddr *)&localAddr, sizeof(localAddr)), 0);
 
-    struct sockaddr_in destAddr;
-    char destIpStr[IP_MAX_SIZE] = "127.0.0.1";
-    uint16_t port = 50050;
-    ret = ConstructSockAddr(&destAddr, destIpStr, port);
-    ASSERT_EQ(ret, 0);
-
     char buffer[BUF_LEN] = {0};
     struct msghdr hdr = {0};
-    hdr.msg_name = &destAddr;
-    hdr.msg_namelen = sizeof(destAddr);
+    struct sockaddr_in originAddr;
+    hdr.msg_name = &originAddr;
+    hdr.msg_namelen = sizeof(originAddr);
 
     struct iovec iovs[1] = {0};
     iovs[0].iov_len = BUF_LEN;
@@ -602,6 +730,44 @@ TEST_F(UdpTest, UDP_RECVMSG_TEST) {
     close(fd);
 }
 
+TEST_F(UdpTest, UDP_RECVMMSG_TEST) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_GT(fd, 0);
+
+    Stub stub;
+    stub.set(UbrTrxRecvmsg, UT_UbrTrxRecvmsg);
+    stub.set(UbrListenerAccept, UT_UbrListernerAccept);
+    stub.set(UbrListenerCreate, UT_UbrListenerCreate);
+    stub.set(UbrTrxClose, UT_UbrTrxClose);
+    stub.set(UbrListenerDestroy, UT_UbrListenerDestroy);
+
+    struct sockaddr_in localAddr;
+    char localIpStr[IP_MAX_SIZE] = "127.0.0.1";
+    uint16_t localPort = 50048;
+    int ret = ConstructSockAddr(&localAddr, localIpStr, localPort);
+    ASSERT_EQ(ret, 0);
+    ASSERT_EQ(bind(fd, (const struct sockaddr *)&localAddr, sizeof(localAddr)), 0);
+
+    char buffer[BUF_LEN] = {0};
+    struct mmsghdr mhdr[1] = {0};
+    struct sockaddr_in originAddr;
+    mhdr[0].msg_hdr.msg_name = &originAddr;
+    mhdr[0].msg_hdr.msg_namelen = sizeof(originAddr);
+
+    struct iovec iovs[1] = {0};
+    iovs[0].iov_len = BUF_LEN;
+    iovs[0].iov_base = buffer;
+
+
+    mhdr[0].msg_hdr.msg_iov = iovs;
+    mhdr[0].msg_hdr.msg_iovlen = 1;
+
+    int retSize = recvmmsg(fd, mhdr, 1, 0, NULL);
+    EXPECT_EQ(retSize, 1);
+    EXPECT_GT(mhdr[0].msg_len, 0);
+
+    close(fd);
+}
 
 static int ConstructSockAddr(struct sockaddr_in * const addr, char *ip, uint16_t port)
 {

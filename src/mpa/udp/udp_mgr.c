@@ -34,7 +34,7 @@
 
 MulticastStatusTable *g_statusTable = NULL;
 static pthread_mutex_t g_mapLock = PTHREAD_MUTEX_INITIALIZER;
-static RETURN_CODE InitUdpSocketRdList(UdpTrxRdlist *rdlist)
+STATIC RETURN_CODE InitUdpSocketRdList(UdpTrxRdlist *rdlist)
 {
     if (rdlist == NULL) {
         HLC_LOG_ERROR("Input socket ptr is NULL.");
@@ -52,7 +52,7 @@ static RETURN_CODE InitUdpSocketRdList(UdpTrxRdlist *rdlist)
     return HLC_OK;
 }
 
-static void DestroyUdpSocketRdlist(UdpTrxRdlist *rdlist)
+STATIC void DestroyUdpSocketRdlist(UdpTrxRdlist *rdlist)
 {
     if (rdlist == NULL) {
         return; // 不需要清理
@@ -69,7 +69,7 @@ static void DestroyUdpSocketRdlist(UdpTrxRdlist *rdlist)
     FREE_PTR(components); // 直接清理，不需要关心trx*的释放
 }
 
-static RETURN_CODE InitUdpSocketTrxTable(UdpTrxTable *trxTable)
+STATIC RETURN_CODE InitUdpSocketTrxTable(UdpTrxTable *trxTable)
 {
     if (trxTable == NULL) {
         HLC_LOG_ERROR("Input udp trx table ptr is NULL.");
@@ -238,7 +238,7 @@ static RETURN_CODE InitUdpSocket(UdpSocket *sock, int fd, int domain, int sflag)
 
     return HLC_OK;
 }
-static RETURN_CODE InitUdpSocketConnectStatusTable(uint8_t **multicastConnectStatusTable)
+STATIC RETURN_CODE InitUdpSocketConnectStatusTable(uint8_t **multicastConnectStatusTable)
 {
     size_t size = (size_t)g_hlcConfig->udpMulticastIpRangeSize *
         (size_t)(g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1) * MAX_NODE_NUM;
@@ -607,15 +607,14 @@ scann:
 int UdpSocketSendmmsg(UdpSocket *udpSock, struct mmsghdr *msgvec, unsigned int vlen, int flags)
 {
     int cnt = 0;
-    static size_t totalSendMsgLen = 0;
     for (uint32_t i = 0; i < vlen; ++i) {
         ssize_t sendMsgLen = UdpSocketSendmsg(udpSock, (const struct msghdr *)&(msgvec[i].msg_hdr), flags);
+        msgvec[i].msg_len = (uint32_t) sendMsgLen;
         if (sendMsgLen < 0) {
             HLC_LOG_ERROR_LIMIT("UdpSocketSendmmsg failed, ret=%ld, socket fd=%d, msg idx=%u",
                 sendMsgLen, udpSock->sock.fd, i);
             continue;
         }
-        totalSendMsgLen += (size_t)sendMsgLen;
         ++cnt;
     }
     return cnt > 0 ? cnt : HLC_ERR;
@@ -625,7 +624,6 @@ int UdpSocketRecvmmsg(UdpSocket *udpSock, struct mmsghdr *msgvec, unsigned int v
     int flags, struct timespec *timeout)
 {
     uint64_t endTime = 0;
-    static size_t totalSizeRecved = 0;
     if (timeout != NULL) {
     }
 
@@ -639,6 +637,7 @@ int UdpSocketRecvmmsg(UdpSocket *udpSock, struct mmsghdr *msgvec, unsigned int v
             break;
         }
         ssize_t recvMsgLen = UdpSocketRecvmsg(udpSock, &(msgvec[i].msg_hdr), flags);
+        msgvec[i].msg_len = (uint32_t)recvMsgLen;
         if (recvMsgLen < 0) {
             HLC_LOG_ERROR_LIMIT("UdpSocketRecvmmsg failed, ret=%ld, socket fd=%d, msg idx=%u, errno=%d",
                 recvMsgLen, udpSock->sock.fd, i, errno);
@@ -647,10 +646,6 @@ int UdpSocketRecvmmsg(UdpSocket *udpSock, struct mmsghdr *msgvec, unsigned int v
         msgvec[i].msg_len = (unsigned int)recvMsgLen;
         if (msgvec[i].msg_len == 0) {
         }
-        totalSizeRecved += (size_t)recvMsgLen;
-        char ipstr[MAX_IP_PORT_STR_LEN];
-        SockAddr2IpStr(msgvec[i].msg_hdr.msg_name, ipstr, MAX_IP_PORT_STR_LEN);
-
         ++cnt;
     }
     return cnt > 0 ? cnt : -1;
@@ -887,6 +882,7 @@ STATIC RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
             retNum = sscanf_s(trx->localShm.name, "%*[^_]_%*[^_]_%hu", &remoteNodeLocation);
         }
         if (retNum != 1) {
+            printf("error name:%s\n", trx->localShm.name);
             HLC_LOG_ERROR("Failed to extract remote node num. errno=%d.", errno);
             return HLC_ERR;
         }
@@ -1665,7 +1661,6 @@ void DestroyMulticastStatusTable(void)
 
 static RETURN_CODE MulticastNotifyNode(uint32_t nodeLocation, uint32_t mulRangeIndex, uint32_t portIndex)
 {
-    static uint32_t flg = 0;
     SHM shm = {NULL, GetMulticastStatusTableShmSize(), 0, "", 0};
     int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%u", SHM_NAME_PREFIX,
         MULTICAST_STATUS_TABLE_NAME, nodeLocation);

@@ -47,15 +47,15 @@ static RETURN_CODE CreateListener(UdpSocket *sock);
 static RETURN_CODE StartAcceptTimer(UdpSocket * const sock);
 static RETURN_CODE UdpAutoBind(UdpSocket *sock);
 
-static RETURN_CODE InitUdpSocketRdList(UdpTrxRdlist *rdlist);
-static void DestroyUdpSocketRdlist(UdpTrxRdlist *rdlist);
-static RETURN_CODE InitUdpSocketTrxTable(UdpTrxTable *trxTable);
+STATIC RETURN_CODE InitUdpSocketRdList(UdpTrxRdlist *rdlist);
+STATIC void DestroyUdpSocketRdlist(UdpTrxRdlist *rdlist);
+STATIC RETURN_CODE InitUdpSocketTrxTable(UdpTrxTable *trxTable);
 static void CloseUdpTrxTableList(UbrTrx **trxList, size_t size);
 static void DestroyUdpTrxComponentsInner(UdpTrxComponent **components, size_t portRangeSize, size_t ipAddrRangeSize);
 static void DestroyUdpSocketTrxTable(UdpTrxTable *trxTable);
 static RETURN_CODE InitUdpSocket(UdpSocket *sock, int fd, int domain, int sflag);
 static void DestroyUdpSocket(UdpSocket *sock);
-static RETURN_CODE InitUdpSocketConnectStatusTable(uint8_t **multicastConnectStatusTable);
+STATIC RETURN_CODE InitUdpSocketConnectStatusTable(uint8_t **multicastConnectStatusTable);
 static size_t GetMulticastStatusTableShmSize(void);
 /**
  * 从trx共享内存名字中解析出对端的ip addr。
