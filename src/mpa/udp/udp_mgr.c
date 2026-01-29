@@ -475,6 +475,36 @@ static ssize_t MulticastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr
     return successFlag == 0 ? -1 : successSendSize;
 }
 
+static ssize_t UnicastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr,
+    const struct iovec *iov, int iovcnt, ssize_t totalSize)
+{
+    UbrTrx *sockTrx = NULL;
+    RETURN_CODE ret = FindTrx(sock, destAddr, &sockTrx);
+    if (UNLIKELY(ret == MPA_UDP_NO_TRX)) {
+        HLC_LOG_WARN("Failed to find exist trx. Request a connection now.");
+        ret = RequestNewConnection(sock, destAddr, &sockTrx);
+        if (ret != HLC_OK) {
+            HLC_LOG_WARN("Failed to add connection to udp socket. Package dropped. ret=%d.", ret);
+            return totalSize;  // 需要判断size 没有在 ssize_t中越界。
+        }
+    } else if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Error occured when finding trx");
+        errno = EINVAL;
+        return -1;
+    }
+
+    ssize_t sendSize = UbrTrxSendmsg(sockTrx, iov, iovcnt);
+    if (sendSize == HLC_RETRY) {
+        HLC_LOG_WARN_LIMIT("Failed to send the message. Dataq is probably full. Package dropped. ret=%ld", sendSize);
+        return totalSize;
+    }
+    if (UNLIKELY(sendSize < 0)) {
+        HLC_LOG_ERROR("Failed to send the message. ret=%ld", sendSize);
+        return -1;
+    }
+    return sendSize;
+}
+
 ssize_t UdpSocketSendmsg(UdpSocket *udpSock, const struct msghdr *msg, int flags)
 {
     UNREFERENCE_PARAM(flags);
@@ -509,36 +539,13 @@ ssize_t UdpSocketSendmsg(UdpSocket *udpSock, const struct msghdr *msg, int flags
         HLC_LOG_ERROR("Destination required.");
         return -1;
     }
-    UbrTrx *sockTrx = NULL;
+
     const struct sockaddr *queryKey = (destAddr == NULL ? &udpSock->sock.remoteAddr : destAddr);
     if (IsMulticastAddr(queryKey)) {
         return MulticastSendmsg(udpSock, queryKey, iov, (int)msg->msg_iovlen);
     }
 
-    RETURN_CODE ret = FindTrx(udpSock, queryKey, &sockTrx);
-    if (UNLIKELY(ret == MPA_UDP_NO_TRX)) {
-        HLC_LOG_WARN("Failed to find exist trx. Request a connection now.");
-        ret = RequestNewConnection(udpSock, queryKey, &sockTrx);
-        if (ret != HLC_OK) {
-            HLC_LOG_WARN("Failed to add connection to udp socket. Package dropped. ret=%d.", ret);
-            return (ssize_t)totalSize;  // 需要判断size 没有在 ssize_t中越界。
-        }
-    } else if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Error occured when finding trx");
-        errno = EINVAL;
-        return -1;
-    }
-
-    ssize_t sendSize = UbrTrxSendmsg(sockTrx, (const struct iovec *)&iov, (int)msg->msg_iovlen);
-    if (sendSize == HLC_RETRY) {
-        HLC_LOG_WARN_LIMIT("Failed to send the message. Dataq is probably full. Package dropped. ret=%ld", sendSize);
-        return (ssize_t) totalSize;
-    }
-    if (UNLIKELY(sendSize < 0)) {
-        HLC_LOG_ERROR("Failed to send the message. ret=%ld", sendSize);
-        return -1;
-    }
-    return sendSize;
+    return UnicastSendmsg(udpSock, queryKey, iov, (int)msg->msg_iovlen, (ssize_t)totalSize);
 }
 
 ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
@@ -563,45 +570,45 @@ ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
         }
     }
     uint64_t curVersion = 0;
-
-scann:
-    while ((curVersion = ATOMIC_LOAD(udpSock->trxTable.version)) == 0) {
-        /*  还未进行第一次建链，无法接收消息, 默认阻塞 */
-        HLC_LOG_WARN_LIMIT("There is no connection is sockect fd=%d.", udpSock->sock.fd);
-        if (udpSock->sock.sflag & O_NONBLOCK) {
-            /* 非阻塞模式 */
-            errno = EAGAIN;
-            return -1;
-        }
-    }
-
-    if (curVersion != udpSock->trxTable.lastVersion) {
-        ret = ConstructRdList(udpSock, RD_NORMAL);
-        if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Failed to re-scan rd list. ret=%d", ret);
-            return HLC_ERR;
-        }
-        udpSock->trxTable.lastVersion = curVersion;
-    }
-    /*
-        遗留考虑
-        1. 考虑connect后pre-specified addr 如何使用后
-        2. 考虑control msg 如何传递 （msg_controllen， msg_control）
-    */
-
     struct iovec iov[MAX_SUPPORTED_IOVEC_LEN] = {0};
-    uint32_t iovIndex = 0;
-    for (; iovIndex < message->msg_iovlen; iovIndex++) {
+    for (uint32_t iovIndex = 0; iovIndex < message->msg_iovlen; iovIndex++) {
         iov[iovIndex].iov_len = message->msg_iov[iovIndex].iov_len;
         iov[iovIndex].iov_base = message->msg_iov[iovIndex].iov_base;
     }
 
-    ssize_t recvSize = FairRecvmsg(udpSock, iov, (int)message->msg_iovlen,
-        message->msg_name, &message->msg_namelen);
-    if (recvSize == MPA_UDP_OLD_RDLIST) {
-        goto scann;
+    while (1) {
+        curVersion = ATOMIC_LOAD(udpSock->trxTable.version);
+        if (curVersion == 0) {
+            /*  还未进行第一次建链，无法接收消息, 默认阻塞 */
+            HLC_LOG_WARN_LIMIT("There is no connection in socket fd=%d.", udpSock->sock.fd);
+            if (udpSock->sock.sflag & O_NONBLOCK) {
+                errno = EAGAIN;
+                /* 非阻塞模式 */
+                return -1;
+            }
+            continue;
+        }
+        if (curVersion != udpSock->trxTable.lastVersion) {
+            ret = ConstructRdList(udpSock, RD_NORMAL);
+            if (ret != HLC_OK) {
+                HLC_LOG_ERROR("Failed to re-scan rd list. ret=%d", ret);
+                return HLC_ERR;
+            }
+            udpSock->trxTable.lastVersion = curVersion;
+        }
+        /*
+            遗留考虑
+            1. 考虑connect后pre-specified addr 如何使用后
+            2. 考虑control msg 如何传递 （msg_controllen， msg_control）
+        */
+        ssize_t recvSize = FairRecvmsg(udpSock, iov, (int)message->msg_iovlen, 
+            message->msg_name, &message->msg_namelen);
+        if (recvSize == MPA_UDP_OLD_RDLIST) {
+            continue;
+        }
+        return recvSize;
     }
-    return recvSize;
+    return -1;
 }
 
 int UdpSocketSendmmsg(UdpSocket *udpSock, struct mmsghdr *msgvec, unsigned int vlen, int flags)
@@ -882,7 +889,6 @@ STATIC RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
             retNum = sscanf_s(trx->localShm.name, "%*[^_]_%*[^_]_%hu", &remoteNodeLocation);
         }
         if (retNum != 1) {
-            printf("error name:%s\n", trx->localShm.name);
             HLC_LOG_ERROR("Failed to extract remote node num. errno=%d.", errno);
             return HLC_ERR;
         }
