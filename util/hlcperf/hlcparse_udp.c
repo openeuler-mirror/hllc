@@ -92,6 +92,7 @@ Command g_udpCommands[] = {
     {"mrttc", ExecuteMultiRttc, "mrttc [remote_ip:remote_port] [blocksize] [iops] [times] [nodeInGroup]"},
     {"mrtts", ExecuteMultiRtts, "mrtts [blocksize] [iops] [times]"},
     {"printshm", ExecutePrintShm, "printshm"},
+    {"getshmaddr", ExcuteGetShmAddr, "getshmaddr [shmname]"},
     {NULL, NULL, NULL} // 结束标记
 };
 
@@ -161,6 +162,10 @@ void ExecuteBind(int argc, char *argv[])
             printf("Failed to Bind addr failed, errno=%d.\n", errno);
             return;
         }
+        UdpSocket *udpSocket =  GET_UDP_SOCKET(g_socketMgr.table[g_sockfd]);
+        printf("Listener shmname: %s, addr: %p.\n", udpSocket->listener->listenerShm.name,
+            udpSocket->listener->listenerShm.addr);
+        
         printf("Bind addr success.\n");
         g_sockStatus = SOCKET_STATUS_BIND;
     }
@@ -204,6 +209,10 @@ void ExecuteUdpSetSockOpt(int argc, char *argv[])
             printf("Failed to set sockopt as multicast.\n");
             return;
         }
+
+        UdpSocket *udpSocket =  GET_UDP_SOCKET(g_socketMgr.table[g_sockfd]);
+        printf("Multicast listener shmname: %s, addr: %p.\n", udpSocket->multicastListener->listenerShm.name,
+            udpSocket->multicastListener->listenerShm.addr);
     } else {
         printf("Invalid sock mode, \"multi\" or \"normal\" are needed.\n");
         return;
@@ -666,7 +675,7 @@ void UdpDoRecvFrom(UdpDataExParam *p)
         } else if (rc > 0) {
             LatencyEnd(g_sockfd, RECV_LATENCY, startT);
             char ipstr[MAX_IP_PORT_STR_LEN];
-            printf("rtxSize:%u, Recv from addr:%s:%d\n", i, inet_ntop(AF_INET,
+            printf("Index:%u, Recv from addr:%s:%d\n", i, inet_ntop(AF_INET,
                 &((const struct sockaddr_in *)&clientAddr)->sin_addr, ipstr, MAX_IP_PORT_STR_LEN),
                 ntohs(((const struct sockaddr_in *)&clientAddr)->sin_port));
             rcvBytes += rc;

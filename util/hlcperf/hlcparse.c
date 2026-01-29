@@ -20,6 +20,7 @@
 #include "statistics.h"
 #include "tcp_socket_def.h"
 #include "socket_mgr.h"
+#include "shm_mgr.h"
 
 typedef struct {
     int valid;
@@ -63,6 +64,7 @@ Command g_ubrCommands[] = {
     {"recv", ExcuteRecv, "recv [connectfd/acceptfd] [buflen] [iops] [times]"},
     {"rttc", ExcuteRttc, "rttc [connectfd/acceptfd] [blocksize] [iops] [times]"},
     {"rtts", ExcuteRtts, "rtts [connectfd/acceptfd] [buflen] [iops] [times]"},
+    {"getshmaddr", ExcuteGetShmAddr, "getshmaddr [shmname]"},
     {"timeout", ExcuteTimeout, "timeout [1:connect front map/2:connect after map/3:accept front map"
         "/4:connect after map/5:close] [time]"},
     {NULL, NULL, NULL} // 结束标记
@@ -879,4 +881,25 @@ RETURN_CODE DataCheckWithFd(int fd, uint8_t *sntf, ssize_t sntlen, uint8_t *rcvf
         }
     }
     return HLC_OK;
+}
+
+void ExcuteGetShmAddr(int argc, char *argv[])
+{
+    if (argc != ARGS_NUM_2) {
+        printf("Invalid arg num.\n");
+        return;
+    }
+    RETURN_CODE ret = HLC_OK ;
+    SHM shm = {0};
+    if (strcpy_s(shm.name, SHM_MAX_NAME_BUFF_LEN, argv[1])) {
+        printf("Copy shm name failed.\n");
+        return;
+    }
+    shm.len = SHM_ALLOC_SIZE;
+    ret = ShmRemoteMalloc(&shm);
+    if (ret != HLC_OK) {
+        printf("Get shm addr failed. ret = %u\n", ret);
+        return;
+    }
+    printf("Import name: %s, addr: %p.\n", shm.name, shm.addr);
 }
