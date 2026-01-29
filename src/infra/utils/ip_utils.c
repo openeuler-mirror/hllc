@@ -190,7 +190,6 @@ RETURN_CODE Ipv4AddrStrComparator(const char *addr1, const char *addr2, int *res
     struct sockaddr_in ipv4Addr2 = {0};
     if (inet_pton(AF_INET, addr1, &ipv4Addr1.sin_addr) !=  1 ||
         inet_pton(AF_INET, addr2, &ipv4Addr2.sin_addr) !=  1) {
-        HLC_LOG_ERROR("Ipv4 address %s or %s is invalid.");
         return HLC_ERR;
     }
 
@@ -204,7 +203,6 @@ ssize_t Ipv4AddrStrRangeSize(const char *addr1, const char *addr2)
     struct in_addr ipv4Addr2 = {0};
     if (inet_pton(AF_INET, addr1, &ipv4Addr1.s_addr) !=  1 ||
         inet_pton(AF_INET, addr2, &ipv4Addr2.s_addr) !=  1) {
-        HLC_LOG_ERROR("Ipv4 address %s or %s is invalid.");
         return -1; // 小于0表示失败
     }
 

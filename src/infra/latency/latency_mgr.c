@@ -248,7 +248,7 @@ uint64_t LatencyPeekByType(const uint32_t type, const uint32_t fd)
 
     LOCK_GUARD(g_latencyStats[fd].fdLock);
     if (g_latencyStats[fd].tasks == NULL) {
-        HLC_LOG_ERROR("The fd=%u's latency stat is not initialized.");
+        HLC_LOG_ERROR("The fd=%u's latency stat is not initialized.", fd);
         return 0;
     }
 

@@ -384,7 +384,7 @@ static void DeleteShmToList(ShmList* shmList)
     } else {
         shmList->tail = NULL;
     }
-    HLC_LOG_INFO("Delete shm to list, name=%s, size=%d.", curNode->shm.name, shmList->size);
+    HLC_LOG_INFO("Delete shm to list, name=%s, size=%lu.", curNode->shm.name, shmList->size);
     FREE_PTR(curNode);
     shmList->size--;
 }

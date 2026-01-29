@@ -364,7 +364,7 @@ static RETURN_CODE TcpSocketPthreadCreate(TcpSocket *tcpSock, const struct socka
     params = (ConnectThreadArg*)calloc(1, sizeof(ConnectThreadArg));
     if (params == NULL) {
         tcpSock->sock.bgErrno = EAGAIN;
-        HLC_LOG_ERROR("Failed to allocate memory for ConnectThreadArg (fd=%d)",
+        HLC_LOG_ERROR("Failed to allocate memory for ConnectThreadArg (fd=%d), errno=%d, errmsg=%s",
             tcpSock->sock.fd, errno, strerror(errno));
         return HLC_ERR;
     }

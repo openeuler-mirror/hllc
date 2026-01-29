@@ -583,7 +583,7 @@ RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskTy
     }
 
     if (LATENCY_TYPE_ATTR[type].runtimeSlotSize != 1) {
-        HLC_LOG_ERROR("Printf type error=", type);
+        HLC_LOG_ERROR("Printf type error=%d", type);
         return HLC_ERR;
     }
 
@@ -636,7 +636,7 @@ static RETURN_CODE ClearFreeDelay(uint32_t fd, LatencyTaskType type)
     }
 
     if (LATENCY_TYPE_ATTR[type].runtimeSlotSize != 1) {
-        HLC_LOG_ERROR("Printf type error=", type);
+        HLC_LOG_ERROR("Printf type error=%d", type);
         return HLC_ERR;
     }
     uint32_t size = 0;

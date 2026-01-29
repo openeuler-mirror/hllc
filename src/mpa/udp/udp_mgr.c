@@ -322,7 +322,7 @@ ssize_t UdpSocketSendTo(UdpSocket *udpSock, const uint8_t *buf, const size_t siz
 
     if (UNLIKELY(size > UDP_MAX_PACK_SIZE)) {
         errno = EMSGSIZE;
-        HLC_LOG_ERROR("The package size is too large, size=%lu, limit=%lu.", size, UDP_MAX_PACK_SIZE);
+        HLC_LOG_ERROR("The package size is too large, size=%lu, limit=%u.", size, UDP_MAX_PACK_SIZE);
         return -1;
     }
 
@@ -945,7 +945,7 @@ static ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const 
         }
 
         if (sendSize < 0) {
-            HLC_LOG_ERROR("Failed to send. ubrId=%d ret=%d.", trx->ubrId, sendSize);
+            HLC_LOG_ERROR("Failed to send. ubrId=%lu ret=%d.", trx->ubrId, sendSize);
             continue;
         }
         successFlag = 1;
