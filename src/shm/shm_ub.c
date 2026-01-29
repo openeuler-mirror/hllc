@@ -74,7 +74,7 @@ do {
             return SHM_ERR;
         }
     } else if (ret == E_CODE_INVALID_PAR) {
-        HLC_LOG_ERROR("Failed to create shm. name=%s, shm len=%d, baseNid=%s.", shm->name, shm->len, baseNid);
+        HLC_LOG_ERROR("Failed to create shm. name=%s, shm len=%lu, baseNid=%s.", shm->name, shm->len, baseNid);
         return SHM_ERR_INPUT_INVALID;
     } else if (ret != HOK) {
         HLC_LOG_ERROR("Create Shm name=\"%s\" failed, ret=%d.", shm->name, ret);

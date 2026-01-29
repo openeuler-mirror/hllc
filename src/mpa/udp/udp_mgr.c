@@ -322,7 +322,7 @@ ssize_t UdpSocketSendTo(UdpSocket *udpSock, const uint8_t *buf, const size_t siz
 
     if (UNLIKELY(size > UDP_MAX_PACK_SIZE)) {
         errno = EMSGSIZE;
-        HLC_LOG_ERROR("The package size is too large, size=%lu, limit=%lu.", size, UDP_MAX_PACK_SIZE);
+        HLC_LOG_ERROR("The package size is too large, size=%lu, limit=%u.", size, UDP_MAX_PACK_SIZE);
         return -1;
     }
 
@@ -877,7 +877,7 @@ static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
         char memName[SHM_MAX_NAME_LEN];
         retCode = ConstructNamesForConnect(multicastAddr, &sock->sock.localAddr, remoteName, memName, nodeIndex + 1);
         if (retCode != HLC_OK) {
-            HLC_LOG_ERROR("Failed to construct mem names for connection, ret=%d.");
+            HLC_LOG_ERROR("Failed to construct mem names for connection, ret=%d.", retCode);
             return HLC_ERR;
         }
 
@@ -945,7 +945,7 @@ static ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const 
         }
 
         if (sendSize < 0) {
-            HLC_LOG_ERROR("Failed to send. ubrId=%d ret=%d.", trx->ubrId, sendSize);
+            HLC_LOG_ERROR("Failed to send. ubrId=%lu ret=%d.", trx->ubrId, sendSize);
             continue;
         }
         successFlag = 1;
