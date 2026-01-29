@@ -715,6 +715,7 @@ HLC_INTERCEPT(int, setsockopt, (int socket, int level, int option_name,
         return sys_setsockopt(socket, level, option_name, option_value, option_len);
     }
 
+    printf("setsockopt\n");
     Socket *sock = g_socketMgr.table[socket];
     if (sock->type == SOCKET_TYPE_UDP) {
         RETURN_CODE ret = UdpSetSockOpt(GET_UDP_SOCKET(sock), level, option_name, option_value, option_len);

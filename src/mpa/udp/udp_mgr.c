@@ -418,6 +418,7 @@ static RETURN_CODE FillRdList(uint32_t ipIndex, uint32_t portIndex, const UdpSoc
             HLC_LOG_ERROR("Failed to constuct sockaddr from indexes. ret=%d.", ret);
             return HLC_ERR;
         }
+        printf("added, pos:%lu, portindex:%u, ipindex:%u\n", rdList->size, portIndex, ipIndex);
         rdList->components[rdList->size++].trx = component->trxlist[0];
     } else if (component->type == UDP_TRX_TYPE_MULTICAST) {
         /* 如果已加入该组播域，需要把所有node对应port trx加入 rdlist中 */
@@ -587,15 +588,18 @@ scann:
         }
         udpSock->trxTable.lastVersion = curVersion;
     }
-    // TODO 考虑connect后pre-specified addr
+    /*
+        遗留考虑
+        1. 考虑connect后pre-specified addr 如何使用后
+        2. 考虑control msg 如何传递 （msg_controllen， msg_control）
+    */
+
     struct iovec iov[MAX_SUPPORTED_IOVEC_LEN] = {0};
     uint32_t iovIndex = 0;
     for (; iovIndex < message->msg_iovlen; iovIndex++) {
         iov[iovIndex].iov_len = message->msg_iov[iovIndex].iov_len;
         iov[iovIndex].iov_base = message->msg_iov[iovIndex].iov_base;
     }
-    // iov[iovIndex].iov_len = message->msg_controllen;
-    // iov[iovIndex].iov_base = message->msg_control;
 
     ssize_t recvSize = FairRecvmsg(udpSock, iov, (int)message->msg_iovlen,
         message->msg_name, &message->msg_namelen);
@@ -781,6 +785,7 @@ RETURN_CODE UdpSetSockOpt(UdpSocket *udpSocket, int level, int optionName,
             return ret;
         }
     } else if (optionName == IP_ADD_MEMBERSHIP) {
+        printf("join group\n");
         ret = JoinMulticastGroup(udpSocket, (const struct ip_mreq  *)optionValue);
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Failed to join multicast group.");
@@ -856,16 +861,19 @@ STATIC RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
     UdpTrxComponent *component = NULL;
     GetTrxComponent(sock, addr, &component);
     if (multicastFlag == MP_IS_NOT_MULTICAST_TRX) {
-        if (UNLIKELY(component->trxlist == NULL)) {
-            /* 首次创建 trx 列表 */
-            component->trxlist = (UbrTrx **)calloc(1, sizeof(UbrTrx *));
-            if (component->trxlist == NULL) {
-                HLC_LOG_ERROR("Failed to allocate space for normal trx list. errno=%d.", errno);
-                return HLC_ERR;
-            }
+        if (component->trxlist != NULL) {
+            HLC_LOG_WARN("Ip conflict. Cannot accept a trx with same ip addr.");
+            return HLC_OK;
+        }
+        /* 首次创建 trx 列表 */
+        component->trxlist = (UbrTrx **)calloc(1, sizeof(UbrTrx *));
+        if (component->trxlist == NULL) {
+            HLC_LOG_ERROR("Failed to allocate space for normal trx list. errno=%d.", errno);
+            return HLC_ERR;
         }
         component->type = UDP_TRX_TYPE_NORMAL;
         component->isMulticastJoined = 0;
+        printf("added\n");
         component->trxlist[0] = trx;
     } else {
         if (UNLIKELY(component->trxlist == NULL)) {
@@ -890,6 +898,10 @@ STATIC RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
         }
         component->type = UDP_TRX_TYPE_MULTICAST;
         component->isMulticastJoined = multicastFlag == MP_NOT_JOINED ? 0 : 1;
+        if (component->trxlist[remoteNodeLocation - 1] != NULL) {
+            HLC_LOG_WARN("Node conflict. Cannot accept a trx from same node and having same ip addr.");
+            return HLC_OK;
+        }
         component->trxlist[remoteNodeLocation - 1] = trx;
     }
 
@@ -1057,7 +1069,7 @@ STATIC ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov,
         }
         UdpRdListComponent *curComponent = udpSocket->rdlist.components + curIndex;
         UbrTrx *trx = curComponent->trx;
-        if (trx == NULL || trx->ubrRx.localRxEventQ.addr == NULL) {
+        if (trx == NULL) {
             /* 规避 */
             continue;
         }
@@ -1661,6 +1673,7 @@ void DestroyMulticastStatusTable(void)
 
 static RETURN_CODE MulticastNotifyNode(uint32_t nodeLocation, uint32_t mulRangeIndex, uint32_t portIndex)
 {
+    static uint32_t flg = 0;
     SHM shm = {NULL, GetMulticastStatusTableShmSize(), 0, "", 0};
     int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%u", SHM_NAME_PREFIX,
         MULTICAST_STATUS_TABLE_NAME, nodeLocation);
@@ -1676,15 +1689,19 @@ static RETURN_CODE MulticastNotifyNode(uint32_t nodeLocation, uint32_t mulRangeI
     }
     if (retCode != HLC_OK) {
         HLC_LOG_ERROR("Failed to map remote status table. ret=%d", retCode);
+        if (nodeLocation == 1) {
+            printf("Failed to map remote status table. ret=%d", retCode);
+        }
         return HLC_ERR;
     }
 
     MulticastStatus *mem = (MulticastStatus *)shm.addr;
     uint64_t offset = (mulRangeIndex * (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1) * MAX_NODE_NUM) +
         portIndex * MAX_NODE_NUM + g_hlcConfig->nodeLocation - 1;
-
+    if (flg++ == 0) {
+        printf("nodelocation :%d, set offset = %lu\n", nodeLocation, offset);
+    }
     mem[offset].joinedStatus = 1;
-    printf("notify offset:%lu\n", offset);
     retCode = ShmRemoteFree(&shm);
     if (retCode != HLC_OK) {
         HLC_LOG_ERROR("Failed to free remote status table. ret = %d.", retCode);
