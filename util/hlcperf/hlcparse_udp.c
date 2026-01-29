@@ -260,7 +260,7 @@ static int CheckDataExchangeParam(int argc, char *argv[], UdpDataExParam *out)
         if ((CheckIpport(argv[1], out->remoteIp, (uint16_t*)&out->remotePort, 0) != HLC_OK)) { // argv[1]为远端iip和端口
             return HLC_ERR;
         }
-    } 
+    }
 
     out->buflen = atoi(argv[idx]);
     if (out->buflen == 0) {

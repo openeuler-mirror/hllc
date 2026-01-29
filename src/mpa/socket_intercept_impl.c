@@ -10,7 +10,6 @@
 #include <unistd.h>
 #include <stdint.h>
 #include <string.h>
-#include <linux/sockios.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/ioctl.h>
@@ -18,6 +17,7 @@
 #include <sys/epoll.h>
 #include <stdbool.h>
 #include <stdarg.h>
+#include <linux/sockios.h>
 #include "common.h"
 #include "log.h"
 #include "hlc_startup.h"
@@ -45,40 +45,40 @@
 
 #define WAIT_UNLOCK_TIME_US 10
 
-const int g_supportedSocketDomain = AF_INET; // 当前仅考虑ipv4, 且不考虑AF_LOCAL
-const int g_supportedSocketType[] = {SOCK_STREAM, SOCK_DGRAM, SOCK_NONBLOCK, SOCK_CLOEXEC}; // SOCK_NONBLOCK
-const int g_supportedSocketProtocol[] = {IPPROTO_IP, IPPROTO_TCP, IPPROTO_UDP};
+const int SUPPORTED_SOCKET_DOMAIN = AF_INET; // 当前仅考虑ipv4, 且不考虑AF_LOCAL
+const int SUPPORTED_SOCKET_TYPE[] = {SOCK_STREAM, SOCK_DGRAM, SOCK_NONBLOCK, SOCK_CLOEXEC}; // SOCK_NONBLOCK
+const int SUPPORTED_SOCKET_PROTOCOL[] = {IPPROTO_IP, IPPROTO_TCP, IPPROTO_UDP};
 
 static int IsSupportedSocketFields(int field, const int *supportedFieldList, size_t n)
 {
     if (supportedFieldList == NULL || n == 0) {
         return 0;
     }
-
+    int tempField = field;
     for (size_t i = 0; i < n; i++) {
-        field &= ~supportedFieldList[i];
-        if (field == 0) {
+        tempField &= ~supportedFieldList[i];
+        if (tempField == 0) {
             break;
         }
     }
 
-    return field == 0;
+    return tempField == 0;
 }
 
 static int IsSupportedSocketDomain(int domain)
 {
-    return domain == g_supportedSocketDomain;
+    return domain == SUPPORTED_SOCKET_DOMAIN;
 }
 
 static int IsSupportedSocketType(int type)
 {
-    return IsSupportedSocketFields(type, g_supportedSocketType, sizeof(g_supportedSocketType) / sizeof(int));
+    return IsSupportedSocketFields(type, SUPPORTED_SOCKET_TYPE, sizeof(SUPPORTED_SOCKET_TYPE) / sizeof(int));
 }
 
 static int IsSupportedSocketProtocol(int protocol)
 {
-    return IsSupportedSocketFields(protocol, g_supportedSocketProtocol,
-        sizeof(g_supportedSocketProtocol) / sizeof(int));
+    return IsSupportedSocketFields(protocol, SUPPORTED_SOCKET_PROTOCOL,
+        sizeof(SUPPORTED_SOCKET_PROTOCOL) / sizeof(int));
 }
 
 static int IsIpv4Socket(int domain)
@@ -715,7 +715,6 @@ HLC_INTERCEPT(int, setsockopt, (int socket, int level, int option_name,
         return sys_setsockopt(socket, level, option_name, option_value, option_len);
     }
 
-    printf("setsockopt\n");
     Socket *sock = g_socketMgr.table[socket];
     if (sock->type == SOCKET_TYPE_UDP) {
         RETURN_CODE ret = UdpSetSockOpt(GET_UDP_SOCKET(sock), level, option_name, option_value, option_len);
@@ -798,20 +797,20 @@ HLC_INTERCEPT(int, fcntl, (int fd, int cmd, ...))
     return ret;
 }
 
-HLC_INTERCEPT(int, getsockname, (int fd, struct sockaddr * addr, socklen_t *addrLen))
+HLC_INTERCEPT(int, getsockname, (int fd, struct sockaddr * addr, socklen_t *__restrict len))
 {
-    ENSURE_HLC_INIT(getsockname, fd, addr, addrLen);
+    ENSURE_HLC_INIT(getsockname, fd, addr, len);
 
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
-        return sys_getsockname(fd, addr, addrLen);
+        return sys_getsockname(fd, addr, len);
     }
 
-    if (CheckGetsocknameArgsWithoutFd(addr, addrLen) != HLC_OK) {
+    if (CheckGetsocknameArgsWithoutFd(addr, len) != HLC_OK) {
         HLC_LOG_ERROR("Getsockname args is error.");
         return HLC_ERR;
     }
 
-    GetHlcSocketname(g_socketMgr.table[fd], addr, addrLen);
+    GetHlcSocketname(g_socketMgr.table[fd], addr, len);
     return HLC_OK;
 }
 
@@ -863,7 +862,6 @@ HLC_INTERCEPT(ssize_t, sendmsg, (int socket, const struct msghdr *message, int f
     }
     HLC_LOG_ERROR("Protocal not supported yet.");
     return HLC_ERR;
-
 }
 
 HLC_INTERCEPT(ssize_t, recvmsg, (int socket, struct msghdr *message, int flags))
@@ -920,7 +918,8 @@ HLC_INTERCEPT(int, sendmmsg, (int socket, struct mmsghdr *msgvec, unsigned int v
     return HLC_ERR;
 }
 
-HLC_INTERCEPT(int, recvmmsg, (int socket, struct mmsghdr *msgvec, unsigned int vlen, int flags, struct timespec *timeout))
+HLC_INTERCEPT(int, recvmmsg,
+    (int socket, struct mmsghdr *msgvec, unsigned int vlen, int flags, struct timespec *timeout))
 {
     ENSURE_HLC_INIT(recvmmsg, socket, msgvec, vlen, flags, timeout);
     if (UNLIKELY(IsFdOutOfCapacity(socket) || g_socketMgr.table[socket] == NULL)) {

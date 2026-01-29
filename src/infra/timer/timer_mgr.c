@@ -363,7 +363,7 @@ uint32_t GetActiveTimerNum(void)
 
 void CloseTimerFd(uint32_t fd)
 {
-    if(g_timerFdCtxMap[fd].freeFn != NULL) {
+    if (g_timerFdCtxMap[fd].freeFn != NULL) {
         g_timerFdCtxMap[fd].freeFn(g_timerFdCtxMap[fd].args);
     }
     g_timerFdCtxMap[fd].cb = NULL;

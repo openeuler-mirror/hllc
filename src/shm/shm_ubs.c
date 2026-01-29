@@ -170,7 +170,7 @@ RETURN_CODE UbsShmLocalMalloc(SHM *shm)
     int ret = ubsmem_shmem_allocate(g_regionName, shm->name, shm->len, SHM_RIGHT_MODE,
         AquireFlagIfWrDelayComp(UBSM_FLAG_ONLY_IMPORT_NONCACHE | UBSM_FLAG_MEM_ANONYMOUS));
     if (ret == UBSM_ERR_ALREADY_EXIST) {
-        if ((ret=ubsmem_shmem_deallocate(shm->name)) != UBSM_OK) {
+        if ((ret = ubsmem_shmem_deallocate(shm->name)) != UBSM_OK) {
             HLC_LOG_ERROR("Ubs create shm name=\"%s\" failed, shm exists, and failed to delete ret=%d fd=%d.",
                 shm->name, ret, shm->fd);
             return SHM_ERR_EXIST;
@@ -214,7 +214,8 @@ RETURN_CODE UbsShmLocalMalloc(SHM *shm)
 
     // 通过MXE获取memid
     shm->memid = 1; // 暂时打桩
-    HLC_LOG_INFO("Ubs malloc local shm=\"%s\" length=%ld memid=%lu , fd=%d success.", shm->name, shm->len, shm->memid, shm->fd);
+    HLC_LOG_INFO("Ubs malloc local shm=\"%s\" length=%ld memid=%lu , fd=%d success.",
+        shm->name, shm->len, shm->memid, shm->fd);
     return HLC_OK;
 }
 

@@ -31,7 +31,7 @@ extern "C" {
 RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag);
 RETURN_CODE UdpSocketConnect(UdpSocket *udpSock, const struct sockaddr *addr, socklen_t addrLen);
 ssize_t UdpSocketSend(UdpSocket * const udpSock, const uint8_t *buf, const size_t size, int flags);
-ssize_t UdpSocketSendTo(UdpSocket *udpSock, const uint8_t *buf, const size_t size, int flags,
+ssize_t UdpSocketSendTo(UdpSocket * const udpSock, const uint8_t *buf, const size_t size, int flags,
     const struct sockaddr *destAddr, socklen_t addrLen);
 ssize_t UdpSocketRecv(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag);
 ssize_t UdpSocketRecvfrom(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag,
@@ -39,7 +39,8 @@ ssize_t UdpSocketRecvfrom(UdpSocket *udpSocket, uint8_t *buf, size_t size, int f
 ssize_t UdpSocketSendmsg(UdpSocket *udpSock, const struct msghdr *msg, int flags);
 ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags);
 int UdpSocketSendmmsg(UdpSocket *udpSock, struct mmsghdr *msgvec, unsigned int vlen, int flags);
-int UdpSocketRecvmmsg(UdpSocket *udpSock, struct mmsghdr *msgvec, unsigned int vlen, int flags, struct timespec *timeout);
+int UdpSocketRecvmmsg(UdpSocket *udpSock, struct mmsghdr *msgvec, unsigned int vlen,
+    int flags, struct timespec *timeout);
 
 RETURN_CODE UdpSetSockOpt(UdpSocket * const udpSocket, int level, int optionName,
     const void *optionValue, socklen_t optionLen);

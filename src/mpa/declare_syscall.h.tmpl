@@ -34,8 +34,8 @@ HLC_MK_DECL(int, fcntl, (int fd, int cmd, ...));
 HLC_MK_DECL(int, getsockname, (int fd, struct sockaddr *__restrict addr, socklen_t *__restrict addrLen));
 HLC_MK_DECL(ssize_t, sendmsg, (int socket, const struct msghdr *message, int flags));
 HLC_MK_DECL(ssize_t, recvmsg, (int socket, struct msghdr *message, int flags));
-HLC_MK_DECL(int, sendmmsg, (int socket, struct mmsghdr *msgvec, unsigned int n, int flags));
-HLC_MK_DECL(int, recvmmsg, (int socket, struct mmsghdr *msgvec, unsigned int n, int flags, struct timespec *timeout));
+HLC_MK_DECL(int, sendmmsg, (int socket, struct mmsghdr *msgvec, unsigned int vlen, int flags));
+HLC_MK_DECL(int, recvmmsg, (int socket, struct mmsghdr *msgvec, unsigned int vlen, int flags, struct timespec *timeout));
 HLC_MK_DECL(int, ioctl, (int fd, unsigned long int op, ...));
 
 #undef HLC_MK_DECL
