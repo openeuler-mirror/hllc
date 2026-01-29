@@ -30,7 +30,11 @@ typedef struct TagUbrListener {
     uint32_t listenerMgrIndex;
     uint32_t readListenCurPos;
     uint32_t epListenerBits;
+    pthread_mutex_t listenerLock;
+    uint32_t isListenerLockInited;
 } UbrListener;
+
+#define LISTENER_LOCK_OFFSET __builtin_offsetof(UbrListener, listenerLock)
 
 /**
  * @description: 申请Listener的共享内存并完成映射, 并将创建的Listener添加到ubrMgr中

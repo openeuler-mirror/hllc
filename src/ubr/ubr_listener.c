@@ -18,7 +18,6 @@
 #include "common.h"
 #include "ubr_listener.h"
 
-pthread_mutex_t g_destroyListenerLock = PTHREAD_MUTEX_INITIALIZER;
 UbrListener *UbrListenerCreate(const char *listenerName, const uint32_t fd)
 {
     UbrListener *listener = NULL;
@@ -53,7 +52,7 @@ RETURN_CODE UbrListenerDestroy(UbrListener *listener)
         HLC_LOG_ERROR("The listener is null.");
         return HLC_ERR;
     }
-    LOCK_GUARD(g_destroyListenerLock);
+    LOCK_GUARD(listener->listenerLock);
     RETURN_CODE rc = ShmLocalFree(&listener->listenerShm);
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Free listener shared memory failed, ret=%d.", rc);
@@ -62,33 +61,42 @@ RETURN_CODE UbrListenerDestroy(UbrListener *listener)
     return rc;
 }
 
-static RETURN_CODE CheckListenerAcceptParam(UbrListener *listener, UbrListenerData **listenerData)
+static RETURN_CODE CheckListenerAcceptParam(UbrListener *listener, UbrListenerData *curlistenerData)
 {
+    LOCK_GUARD(listener->listenerLock);
     if (UNLIKELY(listener == NULL || listener->listenerShm.addr == NULL)) {
         HLC_LOG_ERROR("The listener is null.");
         return HLC_ERR;
     }
-    if (UNLIKELY(listenerData == NULL)) {
-        HLC_LOG_ERROR("The listenerData pointer is null.");
+    if (UNLIKELY(curlistenerData == NULL)) {
+        HLC_LOG_ERROR("The curlistenerData pointer is null.");
         return HLC_ERR;
     }
     uint32_t readListenCurPos = listener->readListenCurPos;
     for (uint32_t i = 0; i< ALL_NODE_NUM; i++) {
         uint8_t idx = (readListenCurPos + i) % ALL_NODE_NUM;
-        *listenerData = (UbrListenerData *)listener->listenerShm.addr + idx;
-        if ((*listenerData)->flag == UBR_MSG_CHUNK_NONE) {
+        UbrListenerData *listenerData = (UbrListenerData *)listener->listenerShm.addr + idx;
+        if (listenerData->flag == UBR_MSG_CHUNK_NONE) {
             continue;
         }
 
-        if (UNLIKELY((*listenerData)->name == NULL)) {
+        if (UNLIKELY(listenerData->name == NULL)) {
             HLC_LOG_ERROR("The request has no ubr name.");
             return HLC_RETRY;
         }
-        if (UNLIKELY((*listenerData)->len == 0)) {
+        if (UNLIKELY(listenerData->len == 0)) {
             HLC_LOG_ERROR("The request trx shared memory length is 0.");
             return HLC_RETRY;
         }
-        (*listenerData)->flag = UBR_MSG_CHUNK_NONE;
+        listenerData->flag = UBR_MSG_CHUNK_NONE;
+
+        int rc = strncpy_s(curlistenerData->name, SHM_MAX_NAME_BUFF_LEN, listenerData->name, SHM_MAX_NAME_BUFF_LEN - 1);
+        if (rc != 0) {
+            HLC_LOG_ERROR("Copy local shared memory name failed, rc=%d.", rc);
+            return HLC_ERR;
+        }
+        curlistenerData->len = listenerData->len;
+        curlistenerData->connectTimeout = listenerData->connectTimeout;
         listener->epListenerBits &= ~(1U << idx);
         listener->readListenCurPos = (readListenCurPos + 1) % ALL_NODE_NUM;
         return HLC_OK;
@@ -181,15 +189,18 @@ static RETURN_CODE ApplyAcceptLocalShm(UbrListenerData *listenerData, SHM *local
 
 RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr, const UbrTrxType type)
 {
-    UbrListenerData *listenerData = NULL;
-    LOCK_GUARD(g_destroyListenerLock);
+    if (UNLIKELY(listener == NULL || listener->listenerShm.addr == NULL)) {
+        HLC_LOG_ERROR("The listener is null, listener fd=%u.", fd);
+        return HLC_ERR;
+    }
+    UbrListenerData listenerData = {{0}, 0, 0, 0};
     RETURN_CODE rc = CheckListenerAcceptParam(listener, &listenerData);
     if (UNLIKELY(rc != HLC_OK)) {
         return rc;
     }
 
-    SHM remoteTrxShm = {NULL, listenerData->len, 0, {0}, fd};
-    int ret = strncpy_s(remoteTrxShm.name, SHM_MAX_NAME_BUFF_LEN, listenerData->name, SHM_MAX_NAME_BUFF_LEN - 1);
+    SHM remoteTrxShm = {NULL, listenerData.len, 0, {0}, fd};
+    int ret = strncpy_s(remoteTrxShm.name, SHM_MAX_NAME_BUFF_LEN, listenerData.name, SHM_MAX_NAME_BUFF_LEN - 1);
     if (ret != 0) {
         HLC_LOG_ERROR("Copy local shared memory name failed, ret=%d.", ret);
         return HLC_ERR;
@@ -202,7 +213,7 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
 
     size_t localServerShmLen = (size_t)(g_hlcConfig->dataQueueSize) * MB_TO_BYTE;
     SHM localTrxShm = {NULL, localServerShmLen, 0, {0}, fd}; // server端共享内存名称
-    rc = ApplyAcceptLocalShm(listenerData, &localTrxShm);
+    rc = ApplyAcceptLocalShm(&listenerData, &localTrxShm);
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Apply accept local shm failed, local shm name=%s.", localTrxShm.name);
         ShmRemoteFree(&remoteTrxShm);
@@ -217,7 +228,7 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
     }
     UbrTrx *trx = *ubrTrxPtr;
     trx->type = type;
-    if (UNLIKELY((rc = UbrServerTrxInit(trx, &localTrxShm, &remoteTrxShm, listenerData)) != HLC_OK)) {
+    if (UNLIKELY((rc = UbrServerTrxInit(trx, &localTrxShm, &remoteTrxShm, &listenerData)) != HLC_OK)) {
         HLC_LOG_ERROR("Server trx init failed.");
         ShmRemoteFree(&remoteTrxShm);
         UbrTrxFreeShm(trx);
