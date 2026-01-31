@@ -55,18 +55,19 @@ STATIC char* HlcGetTimeStr(char *timeStr, size_t size, const char* format)
 STATIC RETURN_CODE UnlockAndCloseFile(FILE **filePtr, uint32_t isLock)
 {
     RETURN_CODE ret = HLC_OK;
-    if (filePtr != NULL) {
-        if (isLock == LOCK) {
-            if (pthread_mutex_unlock(&g_fileWriteMutex) != 0) {
-                HLC_LOG_ERROR("Failed to unlock mutex");
-                ret = HLC_ERR;
-            }
-        }
+    if (filePtr != NULL && *filePtr != NULL) {
         if (fclose(*filePtr) != 0) {
             HLC_LOG_ERROR("HLC file close failed, errno=%d", errno);
             ret = HLC_ERR;
         }
         *filePtr = NULL;
+
+        if (isLock == LOCK) {
+            if (pthread_mutex_unlock(&g_fileWriteMutex) != 0) {
+                HLC_LOG_ERROR("Failed to unlock mutex, errno=%d", errno);
+                ret = HLC_ERR;
+            }
+        }
     }
     return ret;
 }
@@ -119,19 +120,24 @@ STATIC RETURN_CODE OpenAndLockFile(const char *fileBaseName, FILE **filePtr, uin
         return HLC_ERR;
     }
 
-    *filePtr = fopen(statFilePath, "a");
-    if (*filePtr == NULL) {
-        HLC_LOG_ERROR("Failed to open %s=", fileBaseName);
-        return HLC_ERR;
-    }
-
+    uint32_t isLocked = 0;
     if (isLock == LOCK) {
         if (pthread_mutex_lock(&g_fileWriteMutex) != 0) {
             HLC_LOG_ERROR("Failed to lock mutex");
-            fclose(*filePtr);
-            *filePtr = NULL;
             return HLC_ERR;
         }
+        isLocked = 1;
+    }
+
+    *filePtr = fopen(statFilePath, "a");
+    if (*filePtr == NULL) {
+        if (isLocked == 1) {
+            if (pthread_mutex_unlock(&g_fileWriteMutex) != 0) {
+                HLC_LOG_ERROR("Failed to unlock mutex");
+            }
+        }
+        HLC_LOG_ERROR("Failed to open %s", fileBaseName);
+        return HLC_ERR;
     }
     return HLC_OK;
 }
