@@ -58,7 +58,7 @@ static RETURN_CODE UbrMgrDefault(void)
 
 static RETURN_CODE UbrListenerMgrInit(void)
 {
-    uint32_t listenerMgrSize = g_ubrMgr.listenerCap * sizeof(UbrListener);
+    size_t listenerMgrSize = g_ubrMgr.listenerCap * sizeof(UbrListener);
     errno_t ret = memset_s(g_ubrMgr.listenerMgr, listenerMgrSize, 0, listenerMgrSize);
     if (UNLIKELY(ret != 0)) {
         HLC_LOG_ERROR("Ubr listener manager memset failed, ret=%d.", ret);

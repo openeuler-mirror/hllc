@@ -756,6 +756,7 @@ static RETURN_CODE StartAcceptConcurrent(int serverfd, int threadNum)
         *fd = serverfd;
         if (pthread_create(&acceptTid, NULL, DoTcpAccept, fd) != 0) {
             free(fd);
+            fd = NULL;
             return HLC_ERR;
         }
         pthread_detach(acceptTid);
@@ -778,6 +779,8 @@ void ExecuteAccept(int argc, char *argv[])
     *serverFd = atoi(argv[1]); // 第一个参数为fd, 约束为数字, 暂不做校验
     if (argc == ARGS_NUM_4 && !(strcmp(argv[ARGS_NUM_2], "block") == 0 ||
                 strcmp(argv[ARGS_NUM_2], "concurrent") == 0)) {
+        free(serverFd);
+        serverFd = NULL;
         printf("Invalid argument: \"%s\".\n", argv[ARGS_NUM_2]);
         return;
     } else if (argc == ARGS_NUM_4 && strcmp(argv[ARGS_NUM_2], "concurrent") == 0) {
