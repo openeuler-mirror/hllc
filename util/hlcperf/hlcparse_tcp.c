@@ -790,6 +790,7 @@ void ExecuteAccept(int argc, char *argv[])
         if (rc != 0) {
             printf("StartAcceptConcurrent failed.\n");
         }
+        FREE_PTR(serverFd);
         return;
     }
 
