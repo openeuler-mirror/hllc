@@ -8,7 +8,7 @@
         "timer_cpu_cores": [1,2,3]
     },
     "mpa": {
-        "hlc_min_port": 20000,
+        "hlc_min_port": 50000,
         "hlc_max_port": 51023,
         "ip": "127.0.0.1",
         "min_remote_ip": "127.0.0.1",

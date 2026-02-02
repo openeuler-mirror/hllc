@@ -10,11 +10,13 @@
 #include <sys/timerfd.h>
 #include <errno.h>
 #include "gtest/gtest.h"
+#include "timer_utils.h"
 #include "timer_mgr.h"
 #include "hlc_config.h"
 #include "common.h"
 #include "hlc.h"
 #include "stub.h"
+#include "common_stub.h"
 #include "sock_unix.h"
 #include "timer_test.h"
 
@@ -178,4 +180,35 @@ TEST_F(TimerTest, TEST_TIMER_DELETE_IN_CALLBACK_TEST) {
     DeleteTimerSafe(g_timerFd);
     EXPECT_EQ(GetActiveTimerNum(), timerNum);
     g_timerFd = 0;
+}
+
+TEST_F(TimerTest, TEST_TIMER_START_EPOLL_FAILED) {
+    Stub stub;
+    stub.set(epoll_create1, ReturnOsFail);
+    RETURN_CODE ret = StartTimeEpoll();
+    EXPECT_EQ(ret, HLC_ERR);
+    stub.reset(epoll_create1);
+
+    stub.set(pthread_attr_setaffinity_np, ReturnOsFail);
+    ret = StartTimeEpoll();
+    EXPECT_EQ(ret, HLC_ERR);
+    stub.reset(pthread_attr_setaffinity_np);
+
+    stub.set(pthread_create, ReturnOsFail);
+    ret = StartTimeEpoll();
+    EXPECT_EQ(ret, HLC_ERR);
+    stub.reset(pthread_create);
+}
+
+TEST_F(TimerTest, TEST_TIMER_EXE_CB_TEST) {
+    Stub stub;
+    stub.set(pthread_attr_setaffinity_np, ReturnOsFail);
+    stub.set(pthread_attr_setdetachstate, ReturnOsFail);
+    stub.set(pthread_create, ReturnOsFail);
+    RETURN_CODE ret = ExecuteCallback(0);
+    stub.reset(pthread_attr_setaffinity_np);
+    stub.reset(pthread_attr_setdetachstate);
+    stub.reset(pthread_create);
+
+    EXPECT_EQ(ret, HLC_ERR);
 }

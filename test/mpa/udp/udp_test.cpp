@@ -21,6 +21,7 @@
 #include "socket_mgr.h"
 #include "ip_utils.h"
 #include "stub.h"
+#include "common_stub.h"
 #include "udp_sock_def.h"
 #include "sock_unix.h"
 #include "udp_utils.h"
@@ -41,23 +42,7 @@ RETURN_CODE UT_UbrTrxConnect(const char *listenerName, const char *localName, co
     strcpy((*ubrTrxPtr)->localShm.name, "HLC_7F000001:C380_1_7F000001:C382_2_C");
     return HLC_OK;
 }
-RETURN_CODE ReturnHlcError()
-{
-    return HLC_ERR;
-}
-RETURN_CODE ReturnShmExist()
-{
-    return SHM_ERR_EXIST;
-}
-int ReturnOsFail()
-{
-    return -1;
-}
 
-void * ReturnNull()
-{
-    return NULL;
-}
 sem_t *UT_sem_open_fail()
 {
     return SEM_FAILED;
@@ -271,7 +256,17 @@ TEST_F(UdpTest, TRX_TABLE_INIT_FAILED) {
     ret = InitUdpSocketTrxTable(&list);
     EXPECT_EQ(ret, HLC_ERR);
 }
+TEST_F(UdpTest, INDEX_TO_IP_TEST) {
+    struct sockaddr localAddr;
 
+    RETURN_CODE retCode = Index2Ip(105, 0, &localAddr);
+    EXPECT_EQ(retCode, HLC_OK);
+
+    Stub stub;
+    stub.set(inet_pton, ReturnOsFail);
+    retCode = Index2Ip(105, 0, &localAddr);
+    EXPECT_EQ(retCode, HLC_ERR);
+}
 TEST_F(UdpTest, UDP_CONNECT_TEST) {
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     UdpSocket *sock = (UdpSocket *)g_socketMgr.table[fd];

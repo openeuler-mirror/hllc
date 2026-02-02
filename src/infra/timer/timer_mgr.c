@@ -14,6 +14,7 @@
 #include "hlc_config.h"
 #include "log.h"
 #include "sock_unix.h"
+#include "timer_utils.h"
 #include "timer_mgr.h"
 
 int32_t g_epollFd = -1;
@@ -43,7 +44,7 @@ static RETURN_CODE DeleteTimerInner(uint32_t fd)
     return HLC_OK;
 }
 
-static RETURN_CODE StartTimeEpoll(void)
+STATIC RETURN_CODE StartTimeEpoll(void)
 {
     g_epollFd = epoll_create1(0);
     if (UNLIKELY(g_epollFd == -1)) {
@@ -109,7 +110,7 @@ static RETURN_CODE TimerSpinLocksInit(void)
     return HLC_OK;
 }
 
-static RETURN_CODE ExecuteCallback(int32_t timerFd)
+STATIC RETURN_CODE ExecuteCallback(int32_t timerFd)
 {
     pthread_attr_t attr;
     pthread_attr_init(&attr);

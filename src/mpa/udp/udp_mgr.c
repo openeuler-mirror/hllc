@@ -369,7 +369,7 @@ ssize_t UdpSocketRecv(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag)
     return UdpSocketRecvfrom(udpSocket, buf, size, flag, NULL, 0);
 }
 
-static RETURN_CODE Index2Ip(uint32_t ipIndex, uint32_t portIndex, struct sockaddr *addr)
+STATIC RETURN_CODE Index2Ip(uint32_t ipIndex, uint32_t portIndex, struct sockaddr *addr)
 {
     int64_t normalRange = IPV4Offset(g_hlcConfig->minRemoteIp.addr.s_addr, g_hlcConfig->maxRemoteIp.addr.s_addr);
     struct sockaddr_in *addrIn = (struct sockaddr_in *)addr;
@@ -845,10 +845,6 @@ static inline void GetTrxComponent(const UdpSocket *sock, const struct sockaddr 
     } else {
         ipOffset = (uint32_t) IPV4Offset(g_hlcConfig->minRemoteIp.addr.s_addr, addrIn->sin_addr.s_addr);
     }
-    if (portOffset == 9999 && ipOffset== 11) {
-        HLC_LOG_ERROR("fd=%d, Added.", sock->sock.fd);
-    }
-    HLC_LOG_ERROR("fd=%d, Added. port:%d, ip:%d", sock->sock.fd, portOffset, ipOffset);
     *component = &sock->trxTable.components[portOffset][ipOffset];
 }
 

@@ -736,7 +736,6 @@ TEST_F(EpollTest, TEST_SYS_EPOLL_UDP) {
         printf("[Server] bind failed. errno=%d\n", errno);
         return;
     }
-
     std::thread serverTh1(HlcServerUdp, serverFd, 0, 0, SYS_IO_NUM);   // 非阻塞模式
     std::thread clientTh1(HlcClientUdp, cfd, SYS_IO_NUM, serverPort);
     clientTh1.join();

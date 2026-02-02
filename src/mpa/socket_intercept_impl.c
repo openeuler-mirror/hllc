@@ -266,7 +266,6 @@ HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Create udp socket failed, ret=%d.", ret);
         }
-    } else {
     }
 
     if ((sock == NULL) || (ret != HLC_OK)) {
