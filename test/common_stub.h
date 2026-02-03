@@ -10,4 +10,5 @@ int ReturnHlcError();
 int ReturnShmExist();
 int ReturnOsFail();
 void * ReturnNull();
+int ReturnHlcOk();
 #endif // COMMON_STUB_H_

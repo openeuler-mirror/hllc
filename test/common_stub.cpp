@@ -23,3 +23,7 @@ void * ReturnNull()
 {
     return nullptr;
 }
+int ReturnHlcOk()
+{
+    return 0;
+}

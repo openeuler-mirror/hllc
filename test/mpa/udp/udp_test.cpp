@@ -608,6 +608,72 @@ TEST_F(UdpTest, UDP_SENDMSG_TEST) {
     close(fd);
 }
 
+TEST_F(UdpTest, UDP_SENDTO_UBR_CONNECT_FAIL_TEST) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_GT(fd, 0);
+
+    Stub stub;
+    stub.set(UbrTrxSend, UT_UbrTrxSend);
+    stub.set(UbrTrxConnect, ReturnHlcError);
+    stub.set(UbrTrxClose, UT_UbrTrxClose);
+
+    struct sockaddr_in destAddr;
+    char ip[IP_MAX_SIZE] = "127.0.0.1";
+    uint16_t serverPort = UDP_UNICAST_SERVER_PORT;
+    ConstructSockAddr(&destAddr, ip, serverPort);
+
+    struct iovec iov[1];
+    char message[11] = "Hello UDP!";
+    ssize_t sendSize = sendto(fd, message, 11, 0, (const struct sockaddr *)&destAddr, sizeof(destAddr));
+    EXPECT_GT(sendSize, 0);
+
+    stub.reset(UbrTrxConnect);
+    stub.set(UbrTrxConnect, ReturnHlcOk);
+    stub.set(AddTrx, ReturnHlcError);
+    sendSize = sendto(fd, message, 11, 0, (const struct sockaddr *)&destAddr, sizeof(destAddr));
+    EXPECT_EQ(sendSize, -1);
+    close(fd);
+}
+
+TEST_F(UdpTest, UDP_SENDMSG_UBR_CONNECT_FAIL_TEST) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_GT(fd, 0);
+
+    Stub stub;
+    stub.set(UbrTrxSendmsg, UT_UbrTrxSendmsg);
+    stub.set(UbrTrxConnect, ReturnHlcError);
+    stub.set(UbrTrxClose, UT_UbrTrxClose);
+
+    struct sockaddr_in destAddr;
+    char ip[IP_MAX_SIZE] = "127.0.0.1";
+    uint16_t serverPort = UDP_UNICAST_SERVER_PORT;
+    ConstructSockAddr(&destAddr, ip, serverPort);
+
+    struct iovec iov[1];
+    char message[] = "Hello UDP!";
+    iov[0].iov_base = message;
+    iov[0].iov_len = strlen(message);
+
+    struct msghdr msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.msg_name = &destAddr;          // 目标地址
+    msg.msg_namelen = sizeof(destAddr);
+    msg.msg_iov = iov;                  // 数据缓冲区数组
+    msg.msg_iovlen = 1;
+
+    ssize_t ret = sendmsg(fd, &msg, 0);
+
+    EXPECT_GT(ret, 0);
+
+    stub.reset(UbrTrxConnect);
+    stub.set(UbrTrxConnect, ReturnHlcOk);
+    stub.set(AddTrx, ReturnHlcError);
+    ret = sendmsg(fd, &msg, 0);
+    EXPECT_EQ(ret, -1);
+    close(fd);
+}
+
+
 TEST_F(UdpTest, UDP_SENDMMSG_TEST) {
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     ASSERT_GT(fd, 0);
