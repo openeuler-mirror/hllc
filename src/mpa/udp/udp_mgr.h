@@ -16,7 +16,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-#define CONNECT_RETRY 10
 #define ACCEPT_RETRY 5
 #define LISTENER_DESTROY_RETRY_INTERVAL 10 // us
 #define MULTICAST_STATUS_TABLE_MAX_SIZE_BYTE 4194304

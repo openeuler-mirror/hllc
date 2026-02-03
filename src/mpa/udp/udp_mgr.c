@@ -483,9 +483,13 @@ static ssize_t UnicastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr,
     if (UNLIKELY(ret == MPA_UDP_NO_TRX)) {
         HLC_LOG_WARN("Failed to find exist trx. Request a connection now.");
         ret = RequestNewConnection(sock, destAddr, &sockTrx);
-        if (ret != HLC_OK) {
+        if (ret == MPA_UDP_UBR_CONNECT_FAIL) {
             HLC_LOG_WARN("Failed to add connection to udp socket. Package dropped. ret=%d.", ret);
-            return totalSize;  // 需要判断size 没有在 ssize_t中越界。
+            return totalSize;
+        } else if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Failed to request new connection due internal error. ret=%d.", ret);
+            errno = EINVAL;
+            return -1;
         }
     } else if (ret != HLC_OK) {
         HLC_LOG_ERROR("Error occured when finding trx");
@@ -564,8 +568,7 @@ ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
     }
 
     if (udpSock->listenerTimerFd == 0) {
-        ret = StartAcceptTimer(udpSock);
-        if (ret == HLC_ERR) {
+        if ((ret = StartAcceptTimer(udpSock)) == HLC_ERR) {
             return -1;
         }
     }
@@ -589,10 +592,9 @@ ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
             continue;
         }
         if (curVersion != udpSock->trxTable.lastVersion) {
-            ret = ConstructRdList(udpSock, RD_NORMAL);
-            if (ret != HLC_OK) {
+            if ((ret = ConstructRdList(udpSock, RD_NORMAL)) != HLC_OK) {
                 HLC_LOG_ERROR("Failed to re-scan rd list. ret=%d", ret);
-                return HLC_ERR;
+                return -1;
             }
             udpSock->trxTable.lastVersion = curVersion;
         }
@@ -601,7 +603,7 @@ ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
             1. 考虑connect后pre-specified addr 如何使用后
             2. 考虑control msg 如何传递 （msg_controllen， msg_control）
         */
-        ssize_t recvSize = FairRecvmsg(udpSock, iov, (int)message->msg_iovlen, 
+        ssize_t recvSize = FairRecvmsg(udpSock, iov, (int)message->msg_iovlen,
             message->msg_name, &message->msg_namelen);
         if (recvSize == MPA_UDP_OLD_RDLIST) {
             continue;
@@ -906,10 +908,6 @@ STATIC RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
 
 STATIC RETURN_CODE RequestNewConnection(UdpSocket * const udpSock, const struct sockaddr *addr, UbrTrx **sockTrx)
 {
-    char remoteIp[MAX_IP_PORT_STR_LEN];
-    /* 将sockaddr 转变为 ip:port结构的string */
-    SockAddr2IpStr(addr, remoteIp, MAX_IP_PORT_STR_LEN);
-
     char remoteIpHex[MAX_IP_PORT_STR_LEN];
     SockAddr2IpHexStr(addr, remoteIpHex, MAX_IP_PORT_STR_LEN);
 
@@ -934,28 +932,20 @@ STATIC RETURN_CODE RequestNewConnection(UdpSocket * const udpSock, const struct 
             sprintf_s(memName, SHM_MAX_NAME_LEN, "%s_%s", remoteIpHex, localIp);
     }
     if (err <= 0) {
-        HLC_LOG_ERROR("Failed concate localname. remoteIp = %s.", remoteIp);
+        HLC_LOG_ERROR("Failed concate localname. remoteIp = %s.", remoteIpHex);
         return HLC_ERR;
     }
 
-    int retry = 0;
-    while (retry++ < CONNECT_RETRY) {
-        /* 当尝试connect 不存在的listener时，预期会返错而不是coredump */
-        RETURN_CODE ret = UbrTrxConnect(remoteIpHex, memName, (uint32_t)udpSock->sock.fd, sockTrx, UDP_TRX);
-        if (UNLIKELY(ret != HLC_OK)) {
-            HLC_LOG_WARN("Failed to connect server. retry=%d, ret=%d.", retry, ret);
-            continue;
-        }
-        ret = AddTrx(udpSock, addr, *sockTrx, MP_IS_NOT_MULTICAST_TRX);
-        if (UNLIKELY(ret != HLC_OK)) {
-            HLC_LOG_ERROR("Failed to add the connection. fd=%d, ip=%s.", udpSock->sock.fd, remoteIp);
-            return HLC_ERR;
-        }
-        break;
+    /* 当尝试connect 不存在的listener时，预期会返错而不是coredump */
+    RETURN_CODE ret = UbrTrxConnect(remoteIpHex, memName, (uint32_t)udpSock->sock.fd, sockTrx, UDP_TRX);
+    if (UNLIKELY(ret != HLC_OK)) {
+        HLC_LOG_WARN("Failed to connect server. ret=%d.", ret);
+        return MPA_UDP_UBR_CONNECT_FAIL;
     }
 
-    if (retry > CONNECT_RETRY) {
-        HLC_LOG_WARN_LIMIT("Exceed max connect retry. retry=%d.", retry);
+    ret = AddTrx(udpSock, addr, *sockTrx, MP_IS_NOT_MULTICAST_TRX);
+    if (UNLIKELY(ret != HLC_OK)) {
+        HLC_LOG_ERROR("Failed to add the connection. fd=%d, ip=%s.", udpSock->sock.fd, remoteIpHex);
         return HLC_ERR;
     }
 
@@ -1193,20 +1183,7 @@ static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
         }
 
         UbrTrx *ubrTrx = NULL;
-        int retry = 0;
-        retCode = HLC_ERR;
-        do {
-            retCode = UbrTrxConnect(remoteName, memName, (uint32_t)sock->sock.fd, &ubrTrx, UDP_TRX);
-            if (retCode != HLC_OK && retCode != HLC_RETRY) {
-                HLC_LOG_WARN_LIMIT("Failed to connect listener:%s, ret=%d.", remoteName, retCode);
-                break;
-            }
-            if (retCode == HLC_OK) {
-                HLC_LOG_INFO("fd:%d successfully connect, mem name=%s.", sock->sock.fd, memName);
-                break;
-            }
-        } while (retry++ < CONNECT_RETRY && retCode == HLC_RETRY);
-
+        retCode = UbrTrxConnect(remoteName, memName, (uint32_t)sock->sock.fd, &ubrTrx, UDP_TRX);
         if (retCode != HLC_OK) {
             HLC_LOG_ERROR("Failed to connect with node %d, retcode=%d", nodeIndex + 1, retCode);
             continue;
@@ -1313,9 +1290,13 @@ static ssize_t UnicastSendto(UdpSocket *const sock, const uint8_t *buf, const si
     if (UNLIKELY(ret == MPA_UDP_NO_TRX)) {
         HLC_LOG_WARN("Failed to find exist trx. Request a connection now.");
         ret = RequestNewConnection(sock, destAddr, &sockTrx);
-        if (ret != HLC_OK) {
+        if (ret == MPA_UDP_UBR_CONNECT_FAIL) {
             HLC_LOG_WARN("Failed to add connection to udp socket. Package dropped. ret=%d.", ret);
             return (ssize_t)size;
+        } else if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Failed to request new connection due internal error. ret=%d.", ret);
+            errno = EINVAL;
+            return -1;
         }
     } else if (ret != HLC_OK) {
         HLC_LOG_ERROR("Error occured when finding trx");
