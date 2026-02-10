@@ -56,6 +56,17 @@ int ubsmem_create_region(const char *region_name, size_t size, const ubsmem_regi
     return UBSM_OK;
 }
 
+int ubsmem_lookup_region(const char *region_name, ubsmem_region_desc_t *region_desc)
+{
+    strcpy(region_desc->region_name, region_name);
+    region_desc->size = strlen(region_desc->region_name) + 1;
+    region_desc->region_attr.host_num = 1;
+    region_desc->region_attr.hosts[0].affinity = true;
+    region_desc->region_attr.hosts[0].host_name[0] = 'h';
+    region_desc->region_attr.hosts[0].host_name[1] = '1';
+    region_desc->region_attr.hosts[0].host_name[2] = '\0';
+    return UBSM_OK;
+}
 
 int ubsmem_destroy_region(const char *region_name)
 {
