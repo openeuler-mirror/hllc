@@ -687,7 +687,7 @@ STATIC RETURN_CODE RequestNewConnection(UdpSocket * const udpSock, const struct 
     int retry = 0;
     while (retry++ < CONNECT_RETRY) {
         /* 当尝试connect 不存在的listener时，预期会返错而不是coredump */
-        RETURN_CODE ret = UbrTrxConnect(remoteIp, memName, (uint32_t)udpSock->sock.fd, sockTrx, UDP_TRX);
+        RETURN_CODE ret = UbrTrxConnect(remoteIpHex, memName, (uint32_t)udpSock->sock.fd, sockTrx, UDP_TRX);
         if (UNLIKELY(ret != HLC_OK)) {
             HLC_LOG_WARN("Failed to connect server. retry=%d, ret=%d.", retry, ret);
             continue;
@@ -712,7 +712,7 @@ static RETURN_CODE CreateListener(UdpSocket * const sock)
 {
     char ipStr[SHM_MAX_NAME_BUFF_LEN];
     /* 将bind的地址转换为ip:port的字符串 */
-    SockAddr2IpStr(&sock->sock.localAddr, ipStr, SHM_MAX_NAME_BUFF_LEN);
+    SockAddr2IpHexStr(&sock->sock.localAddr, ipStr, SHM_MAX_NAME_BUFF_LEN);
     UbrListener *listener = UbrListenerCreate(ipStr, (const uint32_t)sock->sock.fd);
     if (listener == NULL) {
         HLC_LOG_ERROR("Failed to create listener for socket fd=%d.", sock->sock.fd);
