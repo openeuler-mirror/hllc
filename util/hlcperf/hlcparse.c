@@ -208,8 +208,10 @@ void ExcuteConnect(int argc, char *argv[])
         PrintfConnectDelay(0, UBR_CONNECT_LATENCY);
         int connectFd = AddUbrTrxFdToMap(clientTrx, NULL, g_connectInitFd, 0);
         printf("Connect to server [%s:%u] success, fd=%d.\n", serverIp, serverPort, connectFd);
-        printf("Export name: %s, addr: %p.\n", clientTrx->localShm.name, clientTrx->localShm.addr);
-        printf("Import name: %s, addr: %p.\n", clientTrx->remoteShm.name, clientTrx->remoteShm.addr);
+        if (clientTrx != NULL) {
+            printf("Export name: %s, addr: %p.\n", clientTrx->localShm.name, clientTrx->localShm.addr);
+            printf("Import name: %s, addr: %p.\n", clientTrx->remoteShm.name, clientTrx->remoteShm.addr);
+        }
     } else if (rc == HLC_ERR_TIMEOUT) {
         printf("Connect time out.\n");
     } else if (rc == SHM_ERR) {
@@ -251,7 +253,9 @@ void ExcuteListen(int argc, char *argv[])
     if (listener != NULL) {
         int listenFd = AddUbrTrxFdToMap(NULL, listener, g_listenInitFd, 1);
         printf("Listen fd: %d.\n", listenFd);
-        printf("name: %s, addr: %p.\n", listener->listenerShm.name, listener->listenerShm.addr);
+        if (listener != NULL) {
+            printf("name: %s, addr: %p.\n", listener->listenerShm.name, listener->listenerShm.addr);
+        }
     } else {
         printf("Create listener failed.\n");
     }
@@ -283,8 +287,10 @@ void ExcuteAccept(int argc, char *argv[])
         PrintfConnectDelay(0, UBR_CONNECT_LATENCY);
         int acceptFd = AddUbrTrxFdToMap(serverTrx, NULL, g_acceptInitFd, 0);
         printf("Accept serverFd=%d success, acceptFd=%d.\n", listenFd, acceptFd);
-        printf("Export name: %s, addr: %p.\n", serverTrx->localShm.name, serverTrx->localShm.addr);
-        printf("Import name: %s, addr: %p.\n", serverTrx->remoteShm.name, serverTrx->remoteShm.addr);
+        if (serverTrx != NULL) {
+            printf("Export name: %s, addr: %p.\n", serverTrx->localShm.name, serverTrx->localShm.addr);
+            printf("Import name: %s, addr: %p.\n", serverTrx->remoteShm.name, serverTrx->remoteShm.addr);
+        }
     } else if (rc == HLC_ERR_TIMEOUT) {
         printf("Accept time out.\n");
     } else if (rc == SHM_ERR_EXIST) {

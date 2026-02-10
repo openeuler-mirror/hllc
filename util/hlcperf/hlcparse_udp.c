@@ -138,6 +138,20 @@ static bool UdpBindParaCheck(const char *inputStr)
     return true;
 }
 
+static inline void PrintUdpListenShm(int fd)
+{
+    UdpSocket *udpSocket =  GET_UDP_SOCKET(g_socketMgr.table[fd]);
+    
+    if (udpSocket == NULL || udpSocket->listener == NULL) {
+        printf("updListenerSocket is null.\n");
+        return;
+    }
+
+    printf("Listener shmname: %s, addr: %p.\n", udpSocket->listener->listenerShm.name,
+        udpSocket->listener->listenerShm.addr);
+    return;
+}
+
 void ExecuteBind(int argc, char *argv[])
 {
     if (argc != ARGS_NUM_2) {
@@ -162,10 +176,7 @@ void ExecuteBind(int argc, char *argv[])
             printf("Failed to Bind addr failed, errno=%d.\n", errno);
             return;
         }
-        UdpSocket *udpSocket =  GET_UDP_SOCKET(g_socketMgr.table[g_sockfd]);
-        printf("Listener shmname: %s, addr: %p.\n", udpSocket->listener->listenerShm.name,
-            udpSocket->listener->listenerShm.addr);
-        
+
         printf("Bind addr success.\n");
         g_sockStatus = SOCKET_STATUS_BIND;
     }
@@ -210,9 +221,7 @@ void ExecuteUdpSetSockOpt(int argc, char *argv[])
             return;
         }
 
-        UdpSocket *udpSocket =  GET_UDP_SOCKET(g_socketMgr.table[g_sockfd]);
-        printf("Multicast listener shmname: %s, addr: %p.\n", udpSocket->multicastListener->listenerShm.name,
-            udpSocket->multicastListener->listenerShm.addr);
+        PrintUdpListenShm(g_sockfd);
     } else {
         printf("Invalid sock mode, \"multi\" or \"normal\" are needed.\n");
         return;

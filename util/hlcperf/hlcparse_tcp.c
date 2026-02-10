@@ -301,6 +301,20 @@ void ExecuteConnect(int argc, char *argv[])
     PrintfConnectDelay(fd, TCP_CONNECT_LATENCY);
 }
 
+static inline void PrintListenShm(int fd)
+{
+    TcpListenSocket *tcpListenSocket = GET_TCP_LISTEN_SOCKET(g_socketMgr.table[fd]);
+    if (tcpListenSocket == NULL || tcpListenSocket->listener == NULL) {
+        printf("tcpListenSocket is NULL.\n");
+        return;
+    }
+
+    printf("name: %s, addr: %p.\n",
+        tcpListenSocket->listener->listenerShm.name, tcpListenSocket->listener->listenerShm.addr);
+
+    return;
+}
+
 void ExecuteListen(int argc, char *argv[])
 {
     if (argc != ARGS_NUM_2) {
@@ -338,9 +352,8 @@ void ExecuteListen(int argc, char *argv[])
         return;
     }
     printf("Listen fd: %d.\n", fd);
-    TcpListenSocket *tcpListenSocket = GET_TCP_LISTEN_SOCKET(g_socketMgr.table[fd]);
-    printf("name: %s, addr: %p.\n",
-        tcpListenSocket->listener->listenerShm.name, tcpListenSocket->listener->listenerShm.addr);
+    PrintListenShm(fd);
+
     if (g_muxerMode == MUXER_EPOLL) {   // 在此之前去创建listenFd，并完成系统调用中的bind、listen操作，确保listenFd为可用的fd
         struct epoll_event ev;
         ev.events = EPOLLIN;
