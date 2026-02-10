@@ -70,7 +70,8 @@ RETURN_CODE UbsShmInterfacesLoad(void)
     return HLC_OK;
 }
 
-static RETURN_CODE CompareUbsShmRegionAttr(ubsmem_region_attributes_t *oldAttr, ubsmem_region_attributes_t *newAttr)
+static RETURN_CODE CompareUbsShmRegionAttr(const ubsmem_region_attributes_t *oldAttr,
+    const ubsmem_region_attributes_t *newAttr)
 {
     if (oldAttr->host_num != newAttr->host_num) {
         HLC_LOG_ERROR("Ubs region attr host_num changed, old=%d, new=%d.", oldAttr->host_num, newAttr->host_num);
@@ -169,7 +170,6 @@ RETURN_CODE UbsShmLocalMalloc(SHM *shm)
 {
     int ret = ubsmem_shmem_allocate(g_regionName, shm->name, shm->len, SHM_RIGHT_MODE,
         AquireFlagIfWrDelayComp(UBSM_FLAG_ONLY_IMPORT_NONCACHE | UBSM_FLAG_MEM_ANONYMOUS));
-do {
     if (ret == UBSM_ERR_ALREADY_EXIST) {
         if (ubsmem_shmem_deallocate(shm->name) != UBSM_OK) {
             HLC_LOG_ERROR("Ubs create shm name=\"%s\" failed, shm exists, ret=%d.", shm->name, ret);
@@ -201,7 +201,6 @@ do {
             return SHM_ERR;
         }
     }
-} while (0);
 
     ret = ubsmem_shmem_map(NULL, shm->len, PROT_READ | PROT_WRITE, MAP_SHARED, shm->name, 0, (void**)&(shm->addr));
     if (ret != UBSM_OK) {
