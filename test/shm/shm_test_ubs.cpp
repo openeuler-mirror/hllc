@@ -77,6 +77,22 @@ int ubsmem_lookup_regions_success(ubsmem_regions_t* regions)
     return UBSM_OK;
 }
 
+int ubsmem_lookup_region_stub(const char *region_name, ubsmem_region_desc_t *region_desc)
+{
+    strcpy(region_desc->region_name, region_name);
+    region_desc->size = strlen(region_desc->region_name) + 1;
+    region_desc->region_attr.host_num = 2;
+    region_desc->region_attr.hosts[0].affinity = false;
+    region_desc->region_attr.hosts[0].host_name[0] = 'h';
+    region_desc->region_attr.hosts[0].host_name[1] = '1';
+    region_desc->region_attr.hosts[0].host_name[2] = '\0';
+    region_desc->region_attr.hosts[1].affinity = false;
+    region_desc->region_attr.hosts[1].host_name[0] = 'h';
+    region_desc->region_attr.hosts[1].host_name[1] = '1';
+    region_desc->region_attr.hosts[1].host_name[2] = '\0';
+    return UBSM_OK;
+}
+
 int ubsmem_create_region_fail(const char *region_name, size_t size, const ubsmem_region_attributes_t *reg_attr)
 {
     return -1;
@@ -288,7 +304,9 @@ TEST_F(ShmTestUbs, SHM_TEST_UBS_INIT) {
     EXPECT_EQ(ShmMgrInit(), HLC_ERR);
     stub.reset(ubsmem_create_region);
     stub.set(ubsmem_create_region, ubsmem_create_region_exist);
+    stub.set(ubsmem_lookup_region, ubsmem_lookup_region_stub);
     EXPECT_EQ(ShmMgrInit(), HLC_OK); // region存在返回成功
+    stub.reset(ubsmem_lookup_region);
     stub.reset(ubsmem_create_region);
     stub.set(ubsmem_create_region, ubsmem_create_region_success);
     EXPECT_EQ(ShmMgrInit(), HLC_OK);

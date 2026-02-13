@@ -20,6 +20,8 @@ HLC_MK_UBSM(int, ubsmem_lookup_regions, (ubsmem_regions_t* regions));
 
 HLC_MK_UBSM(int, ubsmem_create_region, (const char *region_name, size_t size, const ubsmem_region_attributes_t *reg_attr));
 
+HLC_MK_UBSM(int, ubsmem_lookup_region, (const char *region_name, ubsmem_region_desc_t *region_desc));
+
 HLC_MK_UBSM(int, ubsmem_destroy_region, (const char *region_name));
 
 HLC_MK_UBSM(int, ubsmem_shmem_allocate,(const char *region_name, const char *name, size_t size, mode_t mode,
