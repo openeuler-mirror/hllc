@@ -248,6 +248,7 @@ static RETURN_CODE FillSockAddrByShmName(struct sockaddr *addr, socklen_t *addrL
 
     realAddr->sin_family = AF_INET;
     realAddr->sin_port = htons(port);
+    *addrLen = sizeof(struct sockaddr_in);
     return HLC_OK;
 }
 

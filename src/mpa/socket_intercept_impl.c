@@ -163,7 +163,6 @@ static void GetHlcSocketname(Socket *sock, struct sockaddr *addr, socklen_t *add
     }
 
     struct sockaddr_in *addrIn = (struct sockaddr_in*)addr;
-    *addrLen = sizeof(struct sockaddr_in);
     if (sock->status < SOCKET_STATUS_BIND) {
         // 返回0.0.0.0
         addrIn->sin_family = AF_INET;
@@ -212,7 +211,6 @@ HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
         return HLC_ERR;
     }
 
-    InitFdStats(fd);
     g_socketMgr.table[fd] = sock;
     return fd;
 }
