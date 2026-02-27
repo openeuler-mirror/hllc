@@ -1040,7 +1040,7 @@ STATIC ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov,
     /* 如果socket没有被connected则尝试用公平轮转去接收消息 */
     size_t curIndex = udpSocket->rdlist.statIdx;
     ssize_t recvSize = 0;
-    for (; recvSize <= 0; curIndex = (curIndex + 1) % udpSocket->rdlist.size) {
+    for (; recvSize <= 0; curIndex = udpSocket->rdlist.size == 0 ? 0 : (curIndex + 1) % udpSocket->rdlist.size) {
         if (UNLIKELY(udpSocket->trxTable.version != udpSocket->trxTable.lastVersion)) {
             return MPA_UDP_OLD_RDLIST;
         }
@@ -1089,7 +1089,7 @@ STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
     /* 如果socket没有被connected则尝试用公平轮转去接收消息 */
     size_t curIndex = udpSocket->rdlist.statIdx;
     int recvSize = 0;
-    for (; recvSize <= 0; curIndex = (curIndex + 1) % udpSocket->rdlist.size) {
+    for (; recvSize <= 0; curIndex = udpSocket->rdlist.size == 0 ? 0 : (curIndex + 1) % udpSocket->rdlist.size) {
         if (UNLIKELY(udpSocket->trxTable.version != udpSocket->trxTable.lastVersion)) {
             return MPA_UDP_OLD_RDLIST;
         }
