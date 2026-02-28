@@ -12,6 +12,7 @@
 #include <netinet/ip.h>
 #include <stdbool.h>
 #include "common.h"
+#include "hlc_config.h"
 
 #ifdef __cplusplus
 extern "C"
@@ -34,6 +35,7 @@ bool IsMulticastAddrStr(const char *addrStr);
 int Ipv4AddrComparator(const struct sockaddr_in *ipv4Addr1, const struct sockaddr_in *ipv4Addr2);
 RETURN_CODE Ipv4AddrStrComparator(const char *addr1, const char *addr2, int *res);
 ssize_t Ipv4AddrStrRangeSize(const char *addr1, const char *addr2);
+bool IsValidUdpRemoteMulticastSAddr(const in_addr_t multiSAddr);
 static inline int64_t IPV4Offset(in_addr_t baseAddr, in_addr_t endAddr)
 {
     return (int64_t)ntohl(endAddr) - (int64_t)ntohl(baseAddr);

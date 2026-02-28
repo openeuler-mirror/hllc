@@ -1000,6 +1000,10 @@ static ssize_t UnicastSendto(UdpSocket *const sock, const uint8_t *buf, const si
 
 static RETURN_CODE JoinMulticastGroup(UdpSocket * const sock, const struct ip_mreq * mreq)
 {
+    if (UNLIKELY(!IsValidUdpRemoteMulticastSAddr(mreq->imr_multiaddr.s_addr))) {
+        return HLC_ERR;
+    }
+    
     if (UNLIKELY(sock->multicastListener != NULL)) {
         HLC_LOG_WARN("Already joined a multicast group.");
         return HLC_OK;

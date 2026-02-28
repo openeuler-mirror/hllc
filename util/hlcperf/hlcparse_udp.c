@@ -215,6 +215,17 @@ void ExecuteUdpSetSockOpt(int argc, char *argv[])
         }
 
         mreq.imr_multiaddr.s_addr = ((struct sockaddr_in *)&addr)->sin_addr.s_addr;
+        if (UNLIKELY(!IsValidUdpRemoteMulticastSAddr(mreq.imr_multiaddr.s_addr))) {
+            printf("Invalid remote multicast ip.\n");
+            return;
+        }
+
+        UdpSocket *udpSocket =  GET_UDP_SOCKET(g_socketMgr.table[g_sockfd]);
+        if (UNLIKELY(udpSocket != NULL && udpSocket->multicastListener != NULL)) {
+            printf("Already joined a multicast group.\n");
+            return;
+        }
+
         ret = setsockopt(g_sockfd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq));
         if (ret != 0) {
             printf("Failed to set sockopt as multicast.\n");
