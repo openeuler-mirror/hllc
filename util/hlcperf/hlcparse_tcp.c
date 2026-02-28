@@ -305,7 +305,6 @@ static inline void PrintListenShm(int fd)
 {
     TcpListenSocket *tcpListenSocket = GET_TCP_LISTEN_SOCKET(g_socketMgr.table[fd]);
     if (tcpListenSocket == NULL || tcpListenSocket->listener == NULL) {
-        printf("tcpListenSocket is NULL.\n");
         return;
     }
 
