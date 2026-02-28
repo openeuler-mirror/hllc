@@ -441,6 +441,10 @@ void *HlcPrintfLinkInfoCallBack(void *args)
 
 RETURN_CODE HlcPrintfUbEventInfo(FILE *ubeventFile)
 {
+    if (ubeventFile == NULL) {
+        return HLC_ERR;
+    }
+
     char timeStr[MAX_TIME_STRING_SIZE] = {0};
     if (HlcGetTimeStr(timeStr, sizeof(timeStr), "%Y-%m-%d %H:%M:%S") == NULL) {
         HLC_LOG_ERROR("Failed to get time string");

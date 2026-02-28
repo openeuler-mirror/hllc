@@ -73,7 +73,7 @@ static int IsSupportedSocket(int domain, int type, int protocol)
     return 1;
 }
 
-static RETURN_CODE DoBind(uint32_t fd, __CONST_SOCKADDR_ARG addr, socklen_t len)
+static RETURN_CODE DoBind(uint32_t fd, const struct sockaddr *addr, socklen_t len)
 {
     Socket *sock = g_socketMgr.table[fd];
     if (SockAddrCmp(&sock->localAddr, addr) == 1 &&
@@ -215,7 +215,7 @@ HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
     return fd;
 }
 
-HLC_INTERCEPT(int, bind, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
+HLC_INTERCEPT(int, bind, (int fd, const struct sockaddr *addr, socklen_t len))
 {
     ENSURE_HLC_INIT(sys_bind, fd, addr, len);
 
@@ -256,7 +256,7 @@ HLC_INTERCEPT(int, bind, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
     return HLC_OK;
 }
 
-HLC_INTERCEPT(int, connect, (int fd, __CONST_SOCKADDR_ARG addr, socklen_t len))
+HLC_INTERCEPT(int, connect, (int fd, const struct sockaddr *addr, socklen_t len))
 {
     ENSURE_HLC_INIT(sys_connect, fd, addr, len);
 
@@ -307,7 +307,7 @@ HLC_INTERCEPT(int, listen, (int fd, int n))
     return TcpListenSocketCreate(GET_TCP_SOCKET(g_socketMgr.table[fd]));
 }
 
-HLC_INTERCEPT(int, accept, (int fd, __SOCKADDR_ARG addr, socklen_t * addrLen))
+HLC_INTERCEPT(int, accept, (int fd, struct sockaddr *addr, socklen_t * addrLen))
 {
     ENSURE_HLC_INIT(sys_accept, fd, addr, addrLen);
 
@@ -326,7 +326,7 @@ HLC_INTERCEPT(int, accept, (int fd, __SOCKADDR_ARG addr, socklen_t * addrLen))
 }
 
 HLC_INTERCEPT(ssize_t, sendto,
-    (int fd, const void *buf, size_t n, int flags, __CONST_SOCKADDR_ARG addr, socklen_t addrLen))
+    (int fd, const void *buf, size_t n, int flags, const struct sockaddr *addr, socklen_t addrLen))
 {
     ENSURE_HLC_INIT(sys_sendto, fd, buf, n, flags, addr, addrLen);
 
@@ -393,7 +393,7 @@ HLC_INTERCEPT(ssize_t, send, (int fd, const void *buf, size_t n, int flags))
 }
 
 HLC_INTERCEPT(ssize_t, recvfrom,
-    (int fd, void *buf, size_t n, int flags, __SOCKADDR_ARG addr, socklen_t *addrLen))
+    (int fd, void *buf, size_t n, int flags, struct sockaddr *addr, socklen_t *addrLen))
 {
     ENSURE_HLC_INIT(sys_recvfrom, fd, buf, n, flags, addr, addrLen);
 
@@ -734,7 +734,7 @@ HLC_INTERCEPT(int, fcntl, (int fd, int cmd, ...))
     return ret;
 }
 
-HLC_INTERCEPT(int, getsockname, (int fd, __SOCKADDR_ARG addr, socklen_t *len))
+HLC_INTERCEPT(int, getsockname, (int fd, struct sockaddr *addr, socklen_t *len))
 {
     ENSURE_HLC_INIT(getsockname, fd, addr, len);
 

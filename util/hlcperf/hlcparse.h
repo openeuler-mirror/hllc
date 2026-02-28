@@ -9,6 +9,7 @@
 
 #include <stdint.h>
 #include <stdatomic.h>
+#include <stdbool.h>
 #include "common.h"
 
 #ifdef __cplusplus
@@ -90,6 +91,40 @@ extern MUXER_MODE g_muxerMode;
 extern int g_muxerTimeout;
 extern MUXER_TGR_MODE g_muxerTrgMode;
 extern int g_epfd;
+
+typedef struct {
+    AtomicInt tokens;
+    int capacity;
+    pthread_attr_t attr;
+    pthread_t tid;
+    uint64_t fillInterval;
+    int intervalAddN;
+    volatile bool isRunning;
+} TokenBucket;
+#define TOKEN_BUCKET_FILL_INTERVAL_THRESHOLD 10000UL // 10ms
+
+/**
+ * @brief 令牌桶初始化
+ *
+ * @param tb 令牌桶数据结构
+ * @param capacity 表示令牌上限，即IOPS(capacity>=0), capacity为0时生产、消费令牌动作均停止
+ * @param cores 线程绑定的核心，为空时不设置
+ * @param coreNum 线程绑定的核心数，为0时不设置
+ * @return RETURN_CODE 返回值HLC_OK成功，HLC_ERROR失败
+ */
+RETURN_CODE TokenBucketInit(TokenBucket *tb, int capacity, uint32_t *cores, uint32_t coreNum);
+/**
+ * @brief 销毁令牌桶内部资源，仅用于TokenBucketInit初始化成功后的tb指针
+ *
+ * @param tb 令牌桶数据结构指针
+ */
+void TokenBucketDestroy(TokenBucket *tb);
+/**
+ * @brief 令牌桶获取令牌
+ *
+ * @param tb 令牌桶数据结构指针
+ */
+void TokenBucketGetToken(TokenBucket *tb);
 
 #ifdef __cplusplus
 }

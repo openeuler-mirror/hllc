@@ -726,29 +726,55 @@ static uint8_t *ConstructSendBuf(size_t size)
     return sendBuf;
 }
 
-static void UdpDoNormalRttc(const UdpDataExParam *p)
+// 需要确保sntf、rcvf指针非空，buflen > 0
+static RETURN_CODE ConstructRttcData(uint8_t **sntf, uint8_t **rcvf, int buflen)
 {
     // 构造&初始化数据：
-    uint8_t *sntf = ConstructSendBuf(p->buflen);
+    *sntf = ConstructSendBuf(buflen);
     if (sntf == NULL) {
-        return;
+        return HLC_ERR;
     }
 
-    uint8_t *rcvf = (uint8_t*)calloc(1, p->buflen);
+    *rcvf = (uint8_t*)calloc(1, buflen);
     if (rcvf == NULL) {
         FREE_PTR(sntf);
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
+
+static void FreeRttcData(uint8_t *sntf, uint8_t *rcvf)
+{
+    FREE_PTR(sntf);
+    FREE_PTR(rcvf);
+}
+
+static void UdpDoNormalRttc(const UdpDataExParam *p)
+{
+    uint8_t *sntf = NULL;
+    uint8_t *rcvf = NULL;
+    if (ConstructRttcData(&sntf, &rcvf, p->buflen)) {
         return;
     }
 
     struct sockaddr_in serverAddr;
     ConstructAddr(&serverAddr, p->remoteIp, p->remotePort);
 
-    uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
-    struct timespec t;
     int isFail = 0;
     ssize_t receiveByte = 0;
     ssize_t sendByte = 0;
+    TokenBucket tb = {0};
+    if (TokenBucketInit(&tb, p->iops, g_hlcConfig->timerCpuCores, g_hlcConfig->coreArraySize) != HLC_OK) {
+        FreeRttcData(sntf, rcvf);
+        return;
+    }
+
     for (uint32_t i = 0; i < p->times; i++) {
+        if (p->iops > 0) {
+            TokenBucketGetToken(&tb);
+        }
+
         uint64_t startT = LatencyStart(); // 计时起始
         sendByte = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
             (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
@@ -767,19 +793,12 @@ static void UdpDoNormalRttc(const UdpDataExParam *p)
 
         LatencyEnd(g_sockfd, UDP_RTT_LATENCY, startT); // 结束起始&时延记录
         printf("Finish %d round\n", i);
-        if (i + 1 < p->times) {
-            SpinSleep(timeInterval, &t);
-        }
     }
 
     PrintfConnectDelay(g_sockfd, UBR_CONNECT_LATENCY);
-    FREE_PTR(sntf);
-    FREE_PTR(rcvf);
-    if (isFail) {
-        printf("Rttc failed.\n");
-    } else {
-        printf("Rttc success.\n");
-    }
+    FreeRttcData(sntf, rcvf);
+    TokenBucketDestroy(&tb);
+    printf("Rttc %s.\n", isFail ? "failed" : "success");
 }
 
 static void UdpDoNormalRtts(const UdpDataExParam *p)
@@ -840,27 +859,29 @@ static void UdpDoMultRttc(UdpDataExParam *p)
         printf("Please explicitly bind the socket first.\n");
         return;
     }
-    // 构造&初始化数据：
-    uint8_t *sntf = ConstructSendBuf(p->buflen);
-    if (sntf == NULL) {
-        return;
-    }
-
-    uint8_t *rcvf = (uint8_t*)calloc(1, p->buflen);
-    if (rcvf == NULL) {
-        FREE_PTR(sntf);
+    uint8_t *sntf = NULL;
+    uint8_t *rcvf = NULL;
+    if (ConstructRttcData(&sntf, &rcvf, p->buflen)) {
         return;
     }
 
     struct sockaddr_in serverAddr;
     ConstructAddr(&serverAddr, p->remoteIp, p->remotePort);
 
-    uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
-    struct timespec t;
     int memberNum = p->nodeInGroup;
     ssize_t recvSize = 0;
     ssize_t sendSize = 0;
+    TokenBucket tb = {0};
+    if (TokenBucketInit(&tb, p->iops, g_hlcConfig->timerCpuCores, g_hlcConfig->coreArraySize) != HLC_OK) {
+        FreeRttcData(sntf, rcvf);
+        return;
+    }
+
     for (uint32_t i = 0, recvCount = 0; i < p->times; i++, recvCount = 0) {
+        if (p->iops > 0) {
+            TokenBucketGetToken(&tb);
+        }
+
         uint64_t startT = LatencyStart(); // 计时起始
         sendSize = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
             (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
@@ -880,14 +901,11 @@ static void UdpDoMultRttc(UdpDataExParam *p)
         LatencyEnd(g_sockfd, UDP_MULTI_RTT_LATENCY, startT); // 结束起始&时延记录
 
         printf("Finish %d round\n", i);
-        if (i + 1 < p->times) {
-            SpinSleep(timeInterval, &t);
-        }
     }
     PrintfConnectDelay(g_sockfd, UBR_CONNECT_LATENCY);
     exit:
-    FREE_PTR(sntf);
-    FREE_PTR(rcvf);
+    FreeRttcData(sntf, rcvf);
+    TokenBucketDestroy(&tb);
 }
 
 void *UdpExecuteDataExchange(void *args)

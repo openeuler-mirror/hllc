@@ -3,7 +3,6 @@
 * Description: Timer Manager实现
 * Created: 2025/07/10
  */
-#define _GNU_SOURCE
 #include <pthread.h>
 #include <sched.h>
 #include <errno.h>
