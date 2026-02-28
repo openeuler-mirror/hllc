@@ -107,8 +107,8 @@ typedef struct TagHlcConfig {
     uint32_t hbRetryCnt;
     char ip[IP_MAX_SIZE];
     char hostname[MAX_HOST_NAME_DESC_LENGTH];
-    IpAddr minRemoteUdpIp;
-    IpAddr maxRemoteUdpIp;
+    IpAddr minRemoteIp;
+    IpAddr maxRemoteIp;
     IpAddr minMulticastIp;
     IpAddr maxMulticastIp;
     ssize_t udpRemoteIpRangeSize;

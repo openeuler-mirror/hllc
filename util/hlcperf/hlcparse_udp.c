@@ -857,11 +857,10 @@ static void UdpDoMultRttc(UdpDataExParam *p)
 
     uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
     struct timespec t;
-    int recvCount = 0;
     int memberNum = p->nodeInGroup;
     ssize_t recvSize = 0;
     ssize_t sendSize = 0;
-    for (uint32_t i = 0; i < p->times; i++) {
+    for (uint32_t i = 0, recvCount = 0; i < p->times; i++, recvCount = 0) {
         uint64_t startT = LatencyStart(); // 计时起始
         sendSize = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
             (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
@@ -1093,7 +1092,7 @@ void ExecutePrintShm(int argc, char *argv[])
     printf("Unicast:\n");
     uint32_t rtxSize = 1;
     uint32_t offset = 0;
-    uint32_t ipBase = g_hlcConfig->minRemoteUdpIp.addr.s_addr;
+    uint32_t ipBase = g_hlcConfig->minRemoteIp.addr.s_addr;
     for (uint32_t ipOffset = 0; ipOffset < udpSocket->trxTable.ipAddrRangeSize; ipOffset++, offset++) {
         if (ipOffset == g_hlcConfig->udpRemoteIpRangeSize) {
                 rtxSize = 8; // 组播size为 8

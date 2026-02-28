@@ -273,7 +273,7 @@ RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag)
 
 RETURN_CODE UdpSocketConnect(UdpSocket *udpSock, const struct sockaddr *addr, socklen_t addrLen)
 {
-    int64_t offset = IPV4Offset(g_hlcConfig->minRemoteUdpIp.addr.s_addr,
+    int64_t offset = IPV4Offset(g_hlcConfig->minRemoteIp.addr.s_addr,
         ((const struct sockaddr_in *)addr)->sin_addr.s_addr);
     int64_t offsetM = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr,
         ((const struct sockaddr_in *)addr)->sin_addr.s_addr);
@@ -349,7 +349,7 @@ ssize_t UdpSocketRecv(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag)
 
 static RETURN_CODE Index2Ip(uint32_t ipIndex, uint32_t portIndex, struct sockaddr *addr)
 {
-    int64_t normalRange = IPV4Offset(g_hlcConfig->minRemoteUdpIp.addr.s_addr, g_hlcConfig->maxRemoteUdpIp.addr.s_addr);
+    int64_t normalRange = IPV4Offset(g_hlcConfig->minRemoteIp.addr.s_addr, g_hlcConfig->maxRemoteIp.addr.s_addr);
     struct sockaddr_in *addrIn = (struct sockaddr_in *)addr;
     if (ipIndex > normalRange) {
         /* index 在组播的范围 */
@@ -362,7 +362,7 @@ static RETURN_CODE Index2Ip(uint32_t ipIndex, uint32_t portIndex, struct sockadd
         addrIn->sin_port = htons((uint16_t)g_hlcConfig->hlcMinPort + (uint16_t)portIndex);
         return HLC_OK;
     }
-    if (inet_pton(AF_INET, g_hlcConfig->minRemoteUdpIp.ip, &addrIn->sin_addr) != 1) {
+    if (inet_pton(AF_INET, g_hlcConfig->minRemoteIp.ip, &addrIn->sin_addr) != 1) {
         HLC_LOG_ERROR("Failed to convert ip str to sockaddr. ip str:%s", g_hlcConfig->minMulticastIp.ip);
         return HLC_ERR;
     }
@@ -595,7 +595,7 @@ static inline void GetTrxComponent(const UdpSocket *sock, const struct sockaddr 
         ipOffset = (uint32_t) g_hlcConfig->udpRemoteIpRangeSize +
             (uint32_t) IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, addrIn->sin_addr.s_addr);
     } else {
-        ipOffset = (uint32_t) IPV4Offset(g_hlcConfig->minRemoteUdpIp.addr.s_addr, addrIn->sin_addr.s_addr);
+        ipOffset = (uint32_t) IPV4Offset(g_hlcConfig->minRemoteIp.addr.s_addr, addrIn->sin_addr.s_addr);
     }
     *component = &sock->trxTable.components[portOffset][ipOffset];
 }
@@ -962,12 +962,12 @@ static ssize_t UnicastSendto(UdpSocket *const sock, const uint8_t *buf, const si
     UNREFERENCE_PARAM(addrLen);
     UbrTrx *sockTrx = NULL;
 
-    int64_t ipRangeIndex = IPV4Offset(g_hlcConfig->minRemoteUdpIp.addr.s_addr,
+    int64_t ipRangeIndex = IPV4Offset(g_hlcConfig->minRemoteIp.addr.s_addr,
         ((const struct sockaddr_in *)destAddr)->sin_addr.s_addr);
     if (ipRangeIndex < 0 || ipRangeIndex >= g_hlcConfig->udpRemoteIpRangeSize) {
         errno = EINVAL;
-        HLC_LOG_ERROR("Remote ip need to be in range of min_remote_udp_ip '%s' and max_remote_udp_ip '%s'.",
-            g_hlcConfig->minRemoteUdpIp.ip, g_hlcConfig->maxRemoteUdpIp.ip);
+        HLC_LOG_ERROR("Remote ip need to be in range of min_remote_ip '%s' and max_remote_ip '%s'.",
+            g_hlcConfig->minRemoteIp.ip, g_hlcConfig->maxRemoteIp.ip);
         return -1;
     }
 
