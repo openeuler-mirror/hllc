@@ -176,7 +176,7 @@ void ExecuteBind(int argc, char *argv[])
             printf("Failed to Bind addr failed, errno=%d.\n", errno);
             return;
         }
-
+        PrintUdpListenShm(g_sockfd);
         printf("Bind addr success.\n");
         g_sockStatus = SOCKET_STATUS_BIND;
     }
