@@ -27,11 +27,11 @@
         "disconnect_timeout": 1,
         "ubr_max_managed_num": 1024,
         "ubr_max_listener_num": 16,
-        "heartbeat_timer_interval_sec": 100,
-        "heartbeat_timer_retry": 10
+        "heartbeat_timer_interval_sec": 1,
+        "heartbeat_timer_retry": 3
     },
     "shm": {
         "shm_type": 1,
-        "shm_wr_delay_comp_switch": 0
+        "shm_wr_delay_comp_switch": 1
     }
 }

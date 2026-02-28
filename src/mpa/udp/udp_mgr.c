@@ -3,9 +3,6 @@
 * Description: udp mgr实现类
 * Created: 2025/08/16
 */
-#ifndef _GNU_SOURCE
-#define _GNU_SOURCE
-#endif
 #include <stdint.h>
 #include <stdatomic.h>
 #include <errno.h>

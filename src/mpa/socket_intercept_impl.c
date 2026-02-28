@@ -1,9 +1,6 @@
 /*
 * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
 */
-#ifndef _GNU_SOURCE
-#define _GNU_SOURCE
-#endif
 #include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -796,20 +793,20 @@ HLC_INTERCEPT(int, fcntl, (int fd, int cmd, ...))
     return ret;
 }
 
-HLC_INTERCEPT(int, getsockname, (int fd, struct sockaddr * addr, socklen_t *__restrict len))
+HLC_INTERCEPT(int, getsockname, (int fd, struct sockaddr *addr, socklen_t *__restrict addrLen))
 {
-    ENSURE_HLC_INIT(getsockname, fd, addr, len);
+    ENSURE_HLC_INIT(getsockname, fd, addr, addrLen);
 
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
-        return sys_getsockname(fd, addr, len);
+        return sys_getsockname(fd, addr, addrLen);
     }
 
-    if (CheckGetsocknameArgsWithoutFd(addr, len) != HLC_OK) {
+    if (CheckGetsocknameArgsWithoutFd(addr, addrLen) != HLC_OK) {
         HLC_LOG_ERROR("Getsockname args is error.");
         return HLC_ERR;
     }
 
-    GetHlcSocketname(g_socketMgr.table[fd], addr, len);
+    GetHlcSocketname(g_socketMgr.table[fd], addr, addrLen);
     return HLC_OK;
 }
 

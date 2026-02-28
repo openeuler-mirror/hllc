@@ -35,7 +35,6 @@ typedef struct __attribute__((aligned(64))) TagUbrMsgFormat {
     0: flag 表示该消息块的状态 UbrMsgHdrFlag
     1: len 当前消息块中写入的有效数据长度
     2: cur 当前消息块已读的字节数
-    3: type 发送端接口类型
     */
     uint8_t header[UBR_MSG_HEADER_LEN];
 } UbrMsgFormat;
