@@ -119,6 +119,7 @@ typedef enum {
     SHM_ERR_RESOURCE_ATTACHED = -103,
     SHM_ERR_NOT_FOUND = -104,
     SHM_ERR_UBSM_NET_ERR = -105,
+    SHM_RETRY = -106,
 
     // MPA模块
     MPA_UDP_ERR = -200,
@@ -132,6 +133,7 @@ typedef enum {
     MPA_UDP_STATUS_ALREADY_CONNECTED = -208,
     MPA_UDP_OLD_RDLIST = -209,
     MPA_UDP_RDLIST_FULL = -210,
+    MPA_UDP_UBR_CONNECT_FAIL = -211,
     // ubr模块
     UBR_NOT_CONNECTED = -300,
     UBR_ERR_ADDR_IN_USE = -301,

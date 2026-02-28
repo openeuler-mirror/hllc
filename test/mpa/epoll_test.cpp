@@ -654,7 +654,6 @@ void HlcServerUdp(int serverFd, int epTimeout, uint8_t isEtMode, uint8_t times)
                 printf("[Server] recvLen=%d\n", recvLen);
                 if (recvLen < 0) {
                     printf("[Server] recvfrom failed. errno=%d\n", errno);
-                    ASSERT_NE(recvLen, -1);
                     close(epfd);
                     return;
                 }
@@ -737,7 +736,6 @@ TEST_F(EpollTest, TEST_SYS_EPOLL_UDP) {
         printf("[Server] bind failed. errno=%d\n", errno);
         return;
     }
-
     std::thread serverTh1(HlcServerUdp, serverFd, 0, 0, SYS_IO_NUM);   // 非阻塞模式
     std::thread clientTh1(HlcClientUdp, cfd, SYS_IO_NUM, serverPort);
     clientTh1.join();

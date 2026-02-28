@@ -170,8 +170,9 @@ RETURN_CODE UbsShmLocalMalloc(SHM *shm)
     int ret = ubsmem_shmem_allocate(g_regionName, shm->name, shm->len, SHM_RIGHT_MODE,
         AquireFlagIfWrDelayComp(UBSM_FLAG_ONLY_IMPORT_NONCACHE | UBSM_FLAG_MEM_ANONYMOUS));
     if (ret == UBSM_ERR_ALREADY_EXIST) {
-        if (ubsmem_shmem_deallocate(shm->name) != UBSM_OK) {
-            HLC_LOG_ERROR("Ubs create shm name=\"%s\" failed, shm exists, ret=%d.", shm->name, ret);
+        if ((ret = ubsmem_shmem_deallocate(shm->name)) != UBSM_OK) {
+            HLC_LOG_ERROR("Ubs create shm name=\"%s\" failed, shm exists, and failed to delete ret=%d fd=%d.",
+                shm->name, ret, shm->fd);
             return SHM_ERR_EXIST;
         }
         HLC_LOG_INFO("Ubs delete shm name=\"%s\" success, try to recreate.", shm->name);
@@ -213,7 +214,8 @@ RETURN_CODE UbsShmLocalMalloc(SHM *shm)
 
     // 通过MXE获取memid
     shm->memid = 1; // 暂时打桩
-    HLC_LOG_INFO("Ubs malloc local shm=\"%s\" length=%ld memid=%lu success.", shm->name, shm->len, shm->memid);
+    HLC_LOG_INFO("Ubs malloc local shm=\"%s\" length=%ld memid=%lu , fd=%d success.",
+        shm->name, shm->len, shm->memid, shm->fd);
     return HLC_OK;
 }
 
@@ -301,12 +303,16 @@ RETURN_CODE UbsShmLocalFree(SHM *shm)
 RETURN_CODE UbsShmRemoteMalloc(SHM *shm)
 {
     int ret = ubsmem_shmem_map(NULL, shm->len, PROT_READ | PROT_WRITE, MAP_SHARED, shm->name, 0, (void**)&(shm->addr));
+    if (ret == UBSM_ERR_NOT_FOUND) {
+        HLC_LOG_WARN_LIMIT("Ubs map Shm=\"%s\" failed, ret=%d. retry later.", shm->name, ret);
+        return SHM_RETRY;
+    }
     if (ret != UBSM_OK) {
         HLC_LOG_ERROR("Ubs map Shm=\"%s\" failed, ret=%d.", shm->name, ret);
         return SHM_ERR;
     }
 
-    HLC_LOG_INFO("Ubs malloc remote shm=\"%s\" length=%ld success.", shm->name, shm->len);
+    HLC_LOG_INFO_LIMIT("Ubs malloc remote shm=\"%s\" length=%ld success.", shm->name, shm->len);
     return HLC_OK;
 }
 
@@ -341,7 +347,7 @@ RETURN_CODE UbsShmRemoteFree(SHM *shm)
         return SHM_ERR;
     }
 
-    HLC_LOG_INFO("Ubs free Remote shm=\"%s\" length=%ld success.", shm->name, shm->len);
+    HLC_LOG_INFO_LIMIT("Ubs free Remote shm=\"%s\" length=%ld success.", shm->name, shm->len);
     return HLC_OK;
 }
 
@@ -372,7 +378,7 @@ RETURN_CODE UbsShmInit(void)
         return HLC_ERR;
     }
 
-    ret = ubsmem_set_logger_level(UBSM_LOG_INFO_LEVEL);
+    ret = ubsmem_set_logger_level(UBSM_LOG_CLOSED_LEVEL);
     if (ret != UBSM_OK) {
         HLC_LOG_ERROR("Ubs set logger level failed, ret=%d.", ret);
         return HLC_ERR;
@@ -501,7 +507,7 @@ RETURN_CODE UbsShmAddTimer(ShmList *shmList)
         .it_interval = {.tv_sec = timerInterval, .tv_nsec = 0},
         .it_value = {.tv_sec = 0, .tv_nsec = 1}
     };
-    int timerFd = TimerStart(&timeSpec, UbsShmCallback, (void*)shmList);
+    int timerFd = TimerStart(&timeSpec, UbsShmCallback, (void*)shmList, NULL);
     if (UNLIKELY(timerFd == -1)) {
         HLC_LOG_ERROR("Start shm timer failed.");
         return HLC_ERR;

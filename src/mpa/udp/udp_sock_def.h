@@ -11,7 +11,6 @@
 #include "ubr_trx.h"
 #include "ubr_listener.h"
 #include "common.h"
-
 typedef struct UbrTrxLinkNode {
     struct sockaddr remoteAddr;
     uint32_t multicastFlag;
@@ -81,6 +80,8 @@ typedef struct {
     Socket sock;
     UbrListener *listener;
     UbrListener *multicastListener;
+    uint32_t notifierFd;
+    uint8_t *multicastConnectedStatus;
     uint32_t listenerTimerFd;
     UdpTrxRdlist rdlist;
     UdpTrxRdlist epollRdList;

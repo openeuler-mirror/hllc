@@ -10,11 +10,13 @@
 #include <sys/timerfd.h>
 #include <errno.h>
 #include "gtest/gtest.h"
+#include "timer_utils.h"
 #include "timer_mgr.h"
 #include "hlc_config.h"
 #include "common.h"
 #include "hlc.h"
 #include "stub.h"
+#include "common_stub.h"
 #include "sock_unix.h"
 #include "timer_test.h"
 
@@ -102,7 +104,7 @@ TEST_F(TimerTest, TEST_TIMER_CALLBACK_TEST_EPOLL_CTL_FAIL) {
     std::string args = "This is a callback args";
     Stub stub;
     stub.set(sys_epoll_ctl, EpollCtlErrMock);
-    TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str());
+    TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str(), NULL);
     stub.reset(sys_epoll_ctl);
     EXPECT_EQ(GetActiveTimerNum(), timerNum);
 }
@@ -117,7 +119,7 @@ TEST_F(TimerTest, TEST_TIMER_CALLBACK_TEST_SET_TIME_FAIL) {
     std::string args = "This is a callback args";
     Stub stub;
     stub.set(timerfd_settime, SetTimeMock);
-    TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str());
+    TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str(), NULL);
     stub.reset(timerfd_settime);
     EXPECT_EQ(GetActiveTimerNum(), timerNum);
 }
@@ -131,7 +133,7 @@ TEST_F(TimerTest, TEST_TIMER_FD_CREATE_FAIL) {
         .it_value = {.tv_sec = TIMER_SEC_VALUE, .tv_nsec = 0}
     };
     uint32_t timerNum = GetActiveTimerNum();
-    TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str());
+    TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str(), NULL);
     stub.reset(timerfd_settime);
     EXPECT_EQ(GetActiveTimerNum(), timerNum);
 }
@@ -142,7 +144,7 @@ TEST_F(TimerTest, TEST_TIMER_SINGLE_CALLBACK_TEST) {
     };
     uint32_t timerNum = GetActiveTimerNum();
     std::string args = "This is a single callback args";
-    int32_t fd = TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str());
+    int32_t fd = TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str(), NULL);
     EXPECT_EQ(GetActiveTimerNum(), timerNum + 1);
     sleep(TIMER_SEC_VALUE + 1);
     EXPECT_EQ(GetActiveTimerNum(), timerNum);
@@ -157,7 +159,7 @@ TEST_F(TimerTest, TEST_TIMER_PERIODICAL_CALLBACK_TEST) {
     };
     uint32_t timerNum = GetActiveTimerNum();
     std::string args = "This is a periodical callback args";
-    int32_t fd = TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str());
+    int32_t fd = TimerStart(&timeSpec, TimerCallBack, (void *)args.c_str(), NULL);
     EXPECT_EQ(GetActiveTimerNum(), timerNum + 1);
     sleep(TIMER_SEC_VALUE + 1);
     EXPECT_EQ(GetActiveTimerNum(), timerNum + 1);
@@ -171,11 +173,42 @@ TEST_F(TimerTest, TEST_TIMER_DELETE_IN_CALLBACK_TEST) {
         .it_value = {.tv_sec = TIMER_SEC_VALUE, .tv_nsec = 0}
     };
 
-    g_timerFd = TimerStart(&timeSpec, DeleteTimerCallBack, NULL);
+    g_timerFd = TimerStart(&timeSpec, DeleteTimerCallBack, NULL, NULL);
     printf("g_timerFd = %d\n", g_timerFd);
     sleep(TIMER_SEC_VALUE + 1);
     uint32_t timerNum = GetActiveTimerNum();
     DeleteTimerSafe(g_timerFd);
     EXPECT_EQ(GetActiveTimerNum(), timerNum);
     g_timerFd = 0;
+}
+
+TEST_F(TimerTest, TEST_TIMER_START_EPOLL_FAILED) {
+    Stub stub;
+    stub.set(epoll_create1, ReturnOsFail);
+    RETURN_CODE ret = StartTimeEpoll();
+    EXPECT_EQ(ret, HLC_ERR);
+    stub.reset(epoll_create1);
+
+    stub.set(pthread_attr_setaffinity_np, ReturnOsFail);
+    ret = StartTimeEpoll();
+    EXPECT_EQ(ret, HLC_ERR);
+    stub.reset(pthread_attr_setaffinity_np);
+
+    stub.set(pthread_create, ReturnOsFail);
+    ret = StartTimeEpoll();
+    EXPECT_EQ(ret, HLC_ERR);
+    stub.reset(pthread_create);
+}
+
+TEST_F(TimerTest, TEST_TIMER_EXE_CB_TEST) {
+    Stub stub;
+    stub.set(pthread_attr_setaffinity_np, ReturnOsFail);
+    stub.set(pthread_attr_setdetachstate, ReturnOsFail);
+    stub.set(pthread_create, ReturnOsFail);
+    RETURN_CODE ret = ExecuteCallback(0);
+    stub.reset(pthread_attr_setaffinity_np);
+    stub.reset(pthread_attr_setdetachstate);
+    stub.reset(pthread_create);
+
+    EXPECT_EQ(ret, HLC_ERR);
 }

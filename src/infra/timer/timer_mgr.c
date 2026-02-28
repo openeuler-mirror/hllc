@@ -14,6 +14,7 @@
 #include "hlc_config.h"
 #include "log.h"
 #include "sock_unix.h"
+#include "timer_utils.h"
 #include "timer_mgr.h"
 
 int32_t g_epollFd = -1;
@@ -43,7 +44,7 @@ static RETURN_CODE DeleteTimerInner(uint32_t fd)
     return HLC_OK;
 }
 
-static RETURN_CODE StartTimeEpoll(void)
+STATIC RETURN_CODE StartTimeEpoll(void)
 {
     g_epollFd = epoll_create1(0);
     if (UNLIKELY(g_epollFd == -1)) {
@@ -109,7 +110,7 @@ static RETURN_CODE TimerSpinLocksInit(void)
     return HLC_OK;
 }
 
-static RETURN_CODE ExecuteCallback(int32_t timerFd)
+STATIC RETURN_CODE ExecuteCallback(int32_t timerFd)
 {
     pthread_attr_t attr;
     pthread_attr_init(&attr);
@@ -294,6 +295,7 @@ void DeleteTimerSafe(uint32_t fd)
 
     pthread_spin_unlock(&g_timerFdCtxMap[fd].spinLock);
 }
+
 void DeleteTimer(uint32_t fd)
 {
     if (g_timerFdCtxMap == NULL) {
@@ -304,7 +306,7 @@ void DeleteTimer(uint32_t fd)
     g_timerFdCtxMap[fd].periodical = 0;
 }
 
-int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args)
+int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args, void (*freeFn)(void *))
 {
     if (g_epollFd == -1) {
         HLC_LOG_ERROR("Timer epoll encountered internal error.");
@@ -321,6 +323,7 @@ int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *arg
     g_timerFdCtxMap[timerFd].cb = cb;
     g_timerFdCtxMap[timerFd].args = args;
     g_timerFdCtxMap[timerFd].fd = (uint32_t)timerFd;
+    g_timerFdCtxMap[timerFd].freeFn = freeFn;
     
     if (LIKELY(time->it_interval.tv_sec > 0 || time->it_interval.tv_nsec > 0)) {
         g_timerFdCtxMap[timerFd].periodical = 1;
@@ -361,6 +364,9 @@ uint32_t GetActiveTimerNum(void)
 
 void CloseTimerFd(uint32_t fd)
 {
+    if (g_timerFdCtxMap[fd].freeFn != NULL) {
+        g_timerFdCtxMap[fd].freeFn(g_timerFdCtxMap[fd].args);
+    }
     g_timerFdCtxMap[fd].cb = NULL;
     g_timerFdCtxMap[fd].args = NULL;
     g_timerFdCtxMap[fd].status = TIMER_CONTEXT_NOT_USING;

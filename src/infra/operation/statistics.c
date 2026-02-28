@@ -508,19 +508,19 @@ RETURN_CODE HlcStatTimerCreate(const char *fileBaseName, const char* fileExtensi
         .it_value = {.tv_sec = g_hlcConfig->statPrintfCycle, .tv_nsec = 0}
     };
     if (strcmp(fileBaseName, HLC_DELAY_FILE_BASE_NAME) == 0) {
-        g_delayFd = TimerStart(&timeSpec, HlcPrintfDelayStatInfoCallBack, NULL);
+        g_delayFd = TimerStart(&timeSpec, HlcPrintfDelayStatInfoCallBack, NULL, NULL);
         if (g_delayFd < 0) {
             HLC_LOG_ERROR("Failed to start delay timer");
             return HLC_ERR;
         }
     } else if (strcmp(fileBaseName, HLC_LINK_FILE_BASE_NAME) == 0) {
-        g_linkFd = TimerStart(&timeSpec, HlcPrintfLinkInfoCallBack, NULL);
+        g_linkFd = TimerStart(&timeSpec, HlcPrintfLinkInfoCallBack, NULL, NULL);
         if (g_linkFd < 0) {
             HLC_LOG_ERROR("Failed to start link timer");
             return HLC_ERR;
         }
     } else if (strcmp(fileBaseName, HLC_UB_EVENT_FILE_BASE_NAME) == 0) {
-        g_ubeventFd = TimerStart(&timeSpec, HLCPrintfUbEventCallBack, NULL);
+        g_ubeventFd = TimerStart(&timeSpec, HLCPrintfUbEventCallBack, NULL, NULL);
         if (g_ubeventFd < 0) {
             HLC_LOG_ERROR("Failed to start ubevent statistic timer");
             return HLC_ERR;

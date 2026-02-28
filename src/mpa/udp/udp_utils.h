@@ -8,6 +8,8 @@
 #ifndef UDP_UTILS_H_
 #define UDP_UTILS_H_
 #include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include "udp_sock_def.h"
 #include "common.h"
 
@@ -22,6 +24,8 @@ STATIC RETURN_CODE RequestNewConnection(UdpSocket * const udpSock, const struct 
 void *AcceptNewConnection(void *args);
 STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
     struct sockaddr *srcAddr, socklen_t *addrLen);
+STATIC ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov, int iovcnt,
+    struct sockaddr *srcAddr, socklen_t *addrLen);
 static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sockaddr *multicastAddr);
 static ssize_t UnicastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t size, int flags,
     const struct sockaddr *destAddr, socklen_t addrLen);
@@ -33,22 +37,25 @@ static RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
     uint32_t maxTry, uint32_t multicastFlag);
 static RETURN_CODE CloseUdpSocketListener(UdpSocket * const udpSocket);
 static RETURN_CODE MulticastNotifyNode(uint32_t nodeLocation, uint32_t mulRangeIndex, uint32_t portIndex);
-STATIC INLINE RETURN_CODE CheckJoinedStatus(uint32_t nodeIndex, uint32_t rangeIndex, uint32_t realPort);
-STATIC INLINE RETURN_CODE CheckConnectedStatus(uint32_t nodeIndex, uint32_t rangeIndex, uint32_t realPort);
+STATIC INLINE RETURN_CODE CheckJoinedStatus(const UdpSocket *sock, uint32_t nodeIndex,
+    uint32_t rangeIndex, uint32_t portIndex);
+STATIC INLINE RETURN_CODE CheckConnectedStatus(const UdpSocket *sock, uint32_t nodeIndex,
+    uint32_t rangeIndex, uint32_t portIndex);
 static int RecvFromConnectAddr(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
     struct sockaddr *srcAddr, socklen_t *addrLen);
 static RETURN_CODE CreateListener(UdpSocket *sock);
 static RETURN_CODE StartAcceptTimer(UdpSocket * const sock);
 static RETURN_CODE UdpAutoBind(UdpSocket *sock);
 
-static RETURN_CODE InitUdpSocketRdList(UdpTrxRdlist *rdlist);
-static void DestroyUdpSocketRdlist(UdpTrxRdlist *rdlist);
-static RETURN_CODE InitUdpSocketTrxTable(UdpTrxTable *trxTable);
+STATIC RETURN_CODE InitUdpSocketRdList(UdpTrxRdlist *rdlist);
+STATIC void DestroyUdpSocketRdlist(UdpTrxRdlist *rdlist);
+STATIC RETURN_CODE InitUdpSocketTrxTable(UdpTrxTable *trxTable);
 static void CloseUdpTrxTableList(UbrTrx **trxList, size_t size);
 static void DestroyUdpTrxComponentsInner(UdpTrxComponent **components, size_t portRangeSize, size_t ipAddrRangeSize);
 static void DestroyUdpSocketTrxTable(UdpTrxTable *trxTable);
 static RETURN_CODE InitUdpSocket(UdpSocket *sock, int fd, int domain, int sflag);
 static void DestroyUdpSocket(UdpSocket *sock);
+STATIC RETURN_CODE InitUdpSocketConnectStatusTable(uint8_t **multicastConnectStatusTable);
 static size_t GetMulticastStatusTableShmSize(void);
 /**
  * 从trx共享内存名字中解析出对端的ip addr。
@@ -61,12 +68,16 @@ static size_t GetMulticastStatusTableShmSize(void);
 static RETURN_CODE GetRemoteAddrFromMemName(const char *name, const struct sockaddr *localAddr, struct sockaddr *addr,
     UDP_TRX_TYPE type);
 static RETURN_CODE ConstructRdList(UdpSocket *sock, RdListType type);
-static RETURN_CODE Index2Ip(uint32_t ipIndex, uint32_t portIndex, struct sockaddr *addr);
+STATIC RETURN_CODE Index2Ip(uint32_t ipIndex, uint32_t portIndex, struct sockaddr *addr);
 static RETURN_CODE GetMulticastIpFromMemName(const char *name, struct sockaddr *addr);
 static inline void GetTrxComponent(const UdpSocket *sock, const struct sockaddr *addr, UdpTrxComponent **component);
 static RETURN_CODE ConstructNamesForConnect(const struct sockaddr *remoteAddr, const struct sockaddr *localAddr,
     char *remoteName, char *memName, uint32_t node);
 static RETURN_CODE FillRdList(uint32_t ipIndex, uint32_t portIndex, const UdpSocket *sock, UdpTrxRdlist *rdList);
+static ssize_t MulticastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr,
+    const struct iovec *iov, int iovcnt);
+void *MulticastNotifyProc(void *args);
+void MulticastNotifyFreeProc(void *args);
 #ifdef __cplusplus
 }
 #endif

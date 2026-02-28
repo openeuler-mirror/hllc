@@ -636,6 +636,15 @@ ssize_t UbrTrxWritev(UbrTrx *trx, const struct iovec *iov, int iovcnt)
     }
     return totalSendLen;
 }
+ssize_t UbrTrxSendmsg(UbrTrx *trx, const struct iovec *iov, int iovcnt)
+{
+    return UbrTrxWritev(trx, iov, iovcnt);
+}
+
+ssize_t UbrTrxRecvmsg(UbrTrx *trx, const struct iovec *iov, int iovcnt)
+{
+    return UbrTrxReadv(trx, iov, iovcnt);
+}
 
 ssize_t UbrTrxReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt)
 {
@@ -808,7 +817,7 @@ RETURN_CODE UbrAddAsynClearTimer(UbrTrx *trx)
         .it_value = {.tv_sec = g_hlcConfig->flyingIoTimeOut, .tv_nsec = 0}
     };
 
-    int timerFd = TimerStart(&timeSpec, UbrAsynClearCallback, (void*)trx);
+    int timerFd = TimerStart(&timeSpec, UbrAsynClearCallback, (void*)trx, NULL);
     if (UNLIKELY(timerFd == -1)) {
         HLC_LOG_ERROR("Start ubr close timer failed, trx name=%s.", trx->localShm.name);
         return HLC_ERR;
@@ -912,7 +921,7 @@ RETURN_CODE UbrAddCloseTimer(UbrTrx *trx)
         .it_interval = {.tv_sec = 0, .tv_nsec = eventQTimerInterval},
         .it_value = {.tv_sec = 0, .tv_nsec = 1}
     };
-    int timerFd = TimerStart(&timeSpec, UbrTrxCloseCallback, (void*)trx);
+    int timerFd = TimerStart(&timeSpec, UbrTrxCloseCallback, (void*)trx, NULL);
     if (UNLIKELY(timerFd == -1)) {
         HLC_LOG_ERROR("Start ubr close timer failed, trx local name=%s", trx->localShm.name);
         return HLC_ERR;
@@ -1009,7 +1018,7 @@ RETURN_CODE UbrAddHBTimer(UbrTrx *trx)
         .it_interval = {.tv_sec = g_hlcConfig->hbTimerIntervalSec, .tv_nsec = 0},
         .it_value = {.tv_sec = 0, .tv_nsec = 1}
     };
-    int timerFd = TimerStart(&timeSpec, UbrTrxHBCallback, (void*)trx);
+    int timerFd = TimerStart(&timeSpec, UbrTrxHBCallback, (void*)trx, NULL);
     if (UNLIKELY(timerFd == -1)) {
         HLC_LOG_ERROR("Start ubr heartbeat timer failed.");
         return HLC_ERR;
@@ -1108,7 +1117,6 @@ RETURN_CODE IsUbrTrxReadable(UbrTrx *trx, uint32_t epEvent)
         HLC_LOG_ERROR("The trx is not connected state.");
         return HLC_ERR;
     }
-
     uint64_t ioId = ((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->ioId;
     if ((epEvent & EPOLLET) && ioId == trx->ubrRx.inIoId) {
         return MPA_MUXER_NOT_READY;

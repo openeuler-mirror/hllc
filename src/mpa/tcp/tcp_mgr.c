@@ -624,6 +624,9 @@ RETURN_CODE TcpSocketCreate(Socket **out, int fd, int domain, int sflag)
     sock->sock.fd = fd;
     sock->sock.domain = domain;
     sock->sock.closeFlag = 0;
+    ((struct sockaddr_in *)&sock->sock.localAddr)->sin_family = AF_INET;
+    (void)inet_pton(AF_INET, g_hlcConfig->ip, &((struct sockaddr_in *)&sock->sock.localAddr)->sin_addr);
+    ((struct sockaddr_in *)&sock->sock.localAddr)->sin_port = 0;
     *out = &(sock->sock);
     return HLC_OK;
 }
