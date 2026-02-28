@@ -909,3 +909,113 @@ void ExcuteGetShmAddr(int argc, char *argv[])
     }
     printf("Import name: %s, addr: %p.\n", shm.name, shm.addr);
 }
+
+static void *TokenBucketWorker(void *args);
+// 初始化令牌桶，需要tb指针等有效且失败后内部会清理资源
+RETURN_CODE TokenBucketInit(TokenBucket *tb, int capacity, uint32_t *cores, uint32_t coreNum)
+{
+    if (tb == NULL) {
+        return HLC_ERR;
+    }
+
+    tb->capacity = capacity;
+    tb->isRunning = true;
+    ATOMIC_INIT(tb->tokens, capacity); // 初始是填满的
+    if (capacity <= 0) {
+        // 不创建线程
+        return HLC_OK;
+    }
+
+    tb->fillInterval = TOKEN_BUCKET_FILL_INTERVAL_THRESHOLD;
+    tb->intervalAddN = (capacity * tb->fillInterval) / SEC_TO_MICROSEC;
+    if (tb->intervalAddN == 0) {
+        tb->intervalAddN = 1;
+        tb->fillInterval = (SEC_TO_MICROSEC * tb->intervalAddN) / capacity;
+    }
+
+    int ret = pthread_attr_init(&tb->attr); // 初始化默认线程属性
+    if (ret != 0) {
+        return HLC_ERR;
+    }
+
+    if (cores != NULL && coreNum != 0) { // 按需设置CPU亲和性
+        cpu_set_t cpuset;
+        CPU_ZERO(&cpuset);
+
+        for (uint32_t i = 0; cores != NULL && i < coreNum; i++) {
+            CPU_SET(cores[i], &cpuset);
+        }
+
+        ret = pthread_attr_setaffinity_np(&tb->attr, sizeof(cpu_set_t), &cpuset);
+        if (ret != 0) {
+            pthread_attr_destroy(&tb->attr);
+            return HLC_ERR;
+        }
+    }
+
+    ret = pthread_create(&tb->tid, &tb->attr, TokenBucketWorker, (void *)tb);
+    if (ret != 0) {
+        pthread_attr_destroy(&tb->attr);
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
+
+// 需要确保tb指针有效、令牌桶合法！！！
+void TokenBucketDestroy(TokenBucket *tb)
+{
+    if (tb == NULL) {
+        return;
+    }
+
+    tb->isRunning = false; // 停止令牌桶
+    if (tb->capacity == 0) {
+        return; // 线程不需要清理
+    }
+
+    pthread_join(tb->tid, NULL);
+    pthread_attr_destroy(&tb->attr);
+}
+
+// 生产令牌，仅capacity大于0时生效
+static void *TokenBucketWorker(void *args)
+{
+    TokenBucket *tb = (TokenBucket *)args;
+    int capacity = tb->capacity;
+    struct timespec req, rem;
+    uint64_t fillInterval = tb->fillInterval;
+    int intervalAddN = tb->intervalAddN;
+
+    while (tb->isRunning == true) {
+        int current = ATOMIC_LOAD(tb->tokens);
+        if (current < capacity) {
+            int toAdd = intervalAddN;
+            int available = capacity - current;
+            if (toAdd > available) {
+                toAdd = available;
+            }
+
+            if (toAdd > 0) {
+                ATOMIC_ADD(tb->tokens, toAdd);
+            }
+        }
+        if (fillInterval > 0) {
+            usleep(fillInterval);
+        }
+    }
+
+    return NULL;
+}
+
+// 消费令牌
+void TokenBucketGetToken(TokenBucket *tb)
+{
+    if (tb == NULL || tb->capacity == 0) {
+        return;
+    }
+
+    while (ATOMIC_LOAD(tb->tokens) <= 0) {
+    }
+    ATOMIC_SUB(tb->tokens, 1);
+}

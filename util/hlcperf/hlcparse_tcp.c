@@ -949,6 +949,11 @@ static RETURN_CODE ConstructRttcData(uint8_t **sntf, uint8_t **rcvf, int buflen)
     for (int i = 0; i < buflen; i++) {
         (*sntf)[i] = (uint8_t)(i & MAX_BYTE_NUM);
     }
+
+    // 预热recv buffer
+    for (size_t i = 0; i < buflen; i++) {
+        (*rcvf)[i] = 0;
+    }
     return HLC_OK;
 }
 
@@ -963,79 +968,88 @@ void DoRttc(DataExParam *p)
 
     ssize_t rcs = 0;
     ssize_t rcc = 0;
-    ssize_t sntBytes = 0;
-    uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
     uint64_t startT = 0;
     int isFail = 0;
-    struct timespec t;
-    for (uint32_t i = 0; i < p->times; i++) {
+    int fd = p->fd;
+    int iops = p->iops >= 0 ? p->iops : 0;
+    uint32_t buflen = p->buflen;
+    uint32_t iters = p->times;
+    int flag = p->flag;
+    TokenBucket tb = {0};
+    if (TokenBucketInit(&tb, iops, g_hlcConfig->timerCpuCores, g_hlcConfig->coreArraySize) != HLC_OK) {
+        printf("Initialize token bucket failed.\n");
+        FREE_PTR(sntf);
+        FREE_PTR(rcvf);
+        return;
+    }
+
+    for (uint32_t i = 0; i < iters; i++) {
+        if (iops > 0) {
+            TokenBucketGetToken(&tb);
+        }
         // 打点1
         startT = LatencyStart();
-        rcs = send(p->fd, sntf, p->buflen, p->flag);
+        rcs = send(fd, sntf, buflen, flag);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rttc fd=%d send fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
+            printf("Rttc fd=%d send fail, idx=%u, ret=%zd, errno=%d.\n", fd, i, rcs, errno);
             isFail = 1;
             break;
         }
-        rcc = recv(p->fd, rcvf, p->buflen, p->flag);
+        rcc = recv(fd, rcvf, buflen, flag);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rttc fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
+            printf("Rttc fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", fd, i, rcc, errno);
             isFail = 1;
             break;
         }
-        LatencyEnd(p->fd, TCP_RTT_LATENCY, startT);
-        if (g_dataCheckSwitch == DATA_CHECK_ON && DataCheckWithFd(p->fd, sntf, rcs, rcvf, rcc) != HLC_OK) {
+        LatencyEnd(fd, TCP_RTT_LATENCY, startT);
+        if (g_dataCheckSwitch == DATA_CHECK_ON && DataCheckWithFd(fd, sntf, rcs, rcvf, rcc) != HLC_OK) {
             isFail = 1;
             break;
-        }
-        if (i + 1 < p->times) {
-            SpinSleep(timeInterval, &t);
         }
     }
 
     FREE_PTR(sntf);
     FREE_PTR(rcvf);
-    if (isFail) {
-        printf("Rttc failed.\n");
-    } else {
-        printf("Rttc success.\n");
-    }
+    TokenBucketDestroy(&tb);
+    printf("Rttc %s.\n", isFail ? "failed" : "success");
 }
 
 void DoRtts(DataExParam *p)
 {
-    uint8_t *rcvf = (uint8_t*)malloc(p->buflen);
-    if (rcvf == NULL) {
+    ssize_t rcs = 0;
+    ssize_t rcc = 0;
+    int isFail = 0;
+    int fd = p->fd;
+    uint32_t buflen = p->buflen;
+    uint32_t iters = p->times;
+    int flag = p->flag;
+
+    uint8_t *buffer = (uint8_t*)malloc(buflen);
+    if (buffer == NULL) {
         printf("Malloc recv buffer failed.\n");
         return;
     }
+    for (uint32_t i = 0; i < buflen; i++) {
+        buffer[i] = 0;
+    }
 
-    ssize_t rcs = 0;
-    ssize_t rcc = 0;
-    ssize_t sntBytes = 0;
-    uint64_t startT = 0;
-    int isFail = 0;
-    for (uint32_t i = 0; i < p->times; i++) {
-        rcc = recv(p->fd, rcvf, p->buflen, p->flag);
+    for (uint32_t i = 0; i < iters; i++) {
+        rcc = recv(fd, buffer, buflen, flag);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rtts fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
+            printf("Rtts fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", fd, i, rcc, errno);
             isFail = 1;
             break;
         }
-        rcs = send(p->fd, rcvf, (rcc <= p->buflen ? rcc : p->buflen), p->flag);
+        rcs = send(fd, buffer, (rcc <= buflen ? rcc : buflen), flag);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rtts fd=%d send fail, idx=%u, ret=%zd, errno=%d\n", p->fd, i, rcs, errno);
+            printf("Rtts fd=%d send fail, idx=%u, ret=%zd, errno=%d\n", fd, i, rcs, errno);
             isFail = 1;
             break;
         }
     }
 
-    FREE_PTR(rcvf);
-    if (isFail) {
-        printf("Rtts failed.\n");
-    } else {
-        printf("Rtts success.\n");
-    }
+    FREE_PTR(buffer);
+    printf("Rtts %s.\n", isFail ? "failed" : "success");
 }
 
 void DoWritev(DataExParam *p)
@@ -1134,9 +1148,14 @@ void DoReadv(DataExParam *p)
     }
 }
 
+static void FillIovec(struct iovec *iov, uint8_t *buffer, int buflen)
+{
+    iov->iov_base = buffer;
+    iov->iov_len = buflen;
+}
+
 void DoRttcV(DataExParam *p)
 {
-    // 构造数据：
     uint8_t *sntf = NULL;
     uint8_t *rcvf = NULL;
     if (ConstructRttcData(&sntf, &rcvf, p->buflen) != HLC_OK) {
@@ -1145,20 +1164,24 @@ void DoRttcV(DataExParam *p)
 
     size_t nvec = 1;
     struct iovec writevec[1];
-    writevec[0].iov_base = sntf;
-    writevec[0].iov_len = p->buflen;
+    FillIovec(writevec, sntf, p->buflen);
     struct iovec readvec[1];
-    readvec[0].iov_base = rcvf;
-    readvec[0].iov_len = p->buflen;
-
+    FillIovec(readvec, rcvf, p->buflen);
     ssize_t rcs = 0;
     ssize_t rcc = 0;
-    uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
     uint64_t startT = 0;
     int isFail = 0;
-    struct timespec t;
+    TokenBucket tb = {0};
+    if (TokenBucketInit(&tb, p->iops, g_hlcConfig->timerCpuCores, g_hlcConfig->coreArraySize) != HLC_OK) {
+        printf("Initialize token bucket failed.\n");
+        FREE_PTR(sntf);
+        FREE_PTR(rcvf);
+        return;
+    }
     for (uint32_t i = 0; i < p->times; i++) {
-        // 打点1
+        if (p->iops > 0) {
+            TokenBucketGetToken(&tb);
+        }
         startT = LatencyStart();
         rcs = writev(p->fd, writevec, nvec);
         if (UNLIKELY(rcs < 0)) {
@@ -1177,18 +1200,12 @@ void DoRttcV(DataExParam *p)
             isFail = 1;
             break;
         }
-        if (i + 1 < p->times) {
-            SpinSleep(timeInterval, &t);
-        }
     }
 
     FREE_PTR(sntf);
     FREE_PTR(rcvf);
-    if (isFail) {
-        printf("Rttcv failed.\n");
-    } else {
-        printf("Rttcv success.\n");
-    }
+    TokenBucketDestroy(&tb);
+    printf("Rttcv %s.\n", isFail ? "failed" : "success");
 }
 
 void DoRttsV(DataExParam *p)
@@ -1198,17 +1215,18 @@ void DoRttsV(DataExParam *p)
         printf("Malloc recv buffer failed.\n");
         return;
     }
+    for (uint32_t i = 0; i < p->buflen; i++) {
+        rcvf[i] = 0;
+    }
 
+    ssize_t rcs = 0;
+    ssize_t rcc = 0;
+    int isFail = 0;
     size_t nvec = 1;
     struct iovec readvec[1];
     readvec[0].iov_base = rcvf;
     readvec[0].iov_len = p->buflen;
 
-    ssize_t rcs = 0;
-    ssize_t rcc = 0;
-    ssize_t sntBytes = 0;
-    uint64_t startT = 0;
-    int isFail = 0;
     for (uint32_t i = 0; i < p->times; i++) {
         rcc = readv(p->fd, readvec, nvec);
         if (UNLIKELY(rcc <= 0)) {
@@ -1226,11 +1244,7 @@ void DoRttsV(DataExParam *p)
     }
 
     FREE_PTR(rcvf);
-    if (isFail) {
-        printf("Rttsv failed.\n");
-    } else {
-        printf("Rttsv success.\n");
-    }
+    printf("Rttsv %s.\n", isFail ? "failed" : "success");
 }
 
 static int CheckFd(int fd)
@@ -1303,13 +1317,20 @@ void DoRttcS(DataExParam *p)
 
     ssize_t rcs = 0;
     ssize_t rcc = 0;
-    ssize_t sntBytes = 0;
     uint64_t startT = 0;
-    uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
     int isFail = 0;
-    struct timespec t;
     uint32_t i;
+    TokenBucket tb = {0};
+    if (TokenBucketInit(&tb, p->iops, g_hlcConfig->timerCpuCores, g_hlcConfig->coreArraySize) != HLC_OK) {
+        printf("Initialize token bucket failed.\n");
+        FREE_PTR(sntf);
+        FREE_PTR(rcvf);
+        return;
+    }
     for (i = 0; i < p->times; i++) {
+        if (p->iops > 0) {
+            TokenBucketGetToken(&tb);
+        }
         // 打点1
         startT = LatencyStart();
         rcs = send(p->fd, sntf, p->buflen, p->flag);
@@ -1329,9 +1350,6 @@ void DoRttcS(DataExParam *p)
             isFail = 1;
             break;
         }
-        if (i + 1 < p->times) {
-            SpinSleep(timeInterval, &t);
-        }
     }
 
     if (isFail == 1 && i < p->times) {
@@ -1340,11 +1358,8 @@ void DoRttcS(DataExParam *p)
     }
     FREE_PTR(sntf);
     FREE_PTR(rcvf);
-    if (isFail) {
-        printf("Rttcs failed.\n");
-    } else {
-        printf("Rttcs success.\n");
-    }
+    TokenBucketDestroy(&tb);
+    printf("Rttcs %s.\n", isFail ? "failed" : "success");
 }
 
 void DoRttsS(DataExParam *p)
@@ -1354,9 +1369,10 @@ void DoRttsS(DataExParam *p)
         printf("Malloc recv buffer failed.\n");
         return;
     }
+    for (uint32_t i = 0; i < p->buflen; i++) {
+        rcvf[i] = 0;
+    }
 
-    ssize_t sntBytes = 0;
-    uint64_t startT = 0;
     ssize_t rcs = 0;
     ssize_t rcc = 0;
     int isFail = 0;
@@ -1381,11 +1397,7 @@ void DoRttsS(DataExParam *p)
     }
 
     FREE_PTR(rcvf);
-    if (isFail) {
-        printf("Rttss failed.\n");
-    } else {
-        printf("Rttss success.\n");
-    }
+    printf("Rttss %s.\n", isFail ? "failed" : "success");
 }
 
 void *ExecuteDataExchange(void *args)

@@ -1,7 +1,6 @@
 /*
 * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
 */
-#define _GNU_SOURCE
 #include <stdlib.h>
 #include <assert.h>
 #include <errno.h>

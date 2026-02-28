@@ -46,7 +46,7 @@ if(UT)
         -DROOT_PATH="${CMAKE_SOURCE_DIR}"
     )
 endif()
-
+add_definitions(-D_GNU_SOURCE)
 add_subdirectory(third_party/rack_mem) # 编译libmemfabric_client.so与libubsm_sdk.so
 
 add_subdirectory(src)
