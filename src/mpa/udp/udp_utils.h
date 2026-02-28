@@ -77,7 +77,7 @@ static RETURN_CODE FillRdList(uint32_t ipIndex, uint32_t portIndex, const UdpSoc
 static ssize_t MulticastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr,
     const struct iovec *iov, int iovcnt);
 void *MulticastNotifyProc(void *args);
-void MultcastNotifyFreeProc(void *args);
+void MulticastNotifyFreeProc(void *args);
 #ifdef __cplusplus
 }
 #endif

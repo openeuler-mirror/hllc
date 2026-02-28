@@ -1276,7 +1276,7 @@ void *MulticastNotifyProc(void *args)
     return NULL;
 }
 
-void MultcastNotifyFreeProc(void *args)
+void MulticastNotifyFreeProc(void *args)
 {
     FREE_PTR(args);
 }
@@ -1371,7 +1371,7 @@ static RETURN_CODE JoinMulticastGroup(UdpSocket * const sock, const struct ip_mr
         .it_interval = {.tv_sec = 0, .tv_nsec = MULTICAST_NOTIFY_FREQ},
         .it_value = {.tv_sec = 0, .tv_nsec = MULTICAST_NOTIFY_FREQ}
     };
-    int32_t notifierFd = TimerStart(&time, MulticastNotifyProc, addrIn, MultcastNotifyFreeProc);
+    int32_t notifierFd = TimerStart(&time, MulticastNotifyProc, addrIn, MulticastNotifyFreeProc);
     if (notifierFd < 0) {
         HLC_LOG_ERROR("Failed to create notifier timer. ret=%d, errno=%d.", notifierFd, errno);
         return HLC_ERR;
