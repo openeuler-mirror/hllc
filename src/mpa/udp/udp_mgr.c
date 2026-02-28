@@ -1046,9 +1046,15 @@ STATIC ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov,
         }
 
         if (udpSocket->rdlist.size == 0) {
+            if (udpSocket->sock.sflag & O_NONBLOCK) {
+                errno = EAGAIN;
+                /* 如果非阻塞则返回负1 */
+                return -1;
+            }
             /* 阻塞直到有值 */
             continue;
         }
+
         UdpRdListComponent *curComponent = udpSocket->rdlist.components + curIndex;
         UbrTrx *trx = curComponent->trx;
         if (trx == NULL) {
@@ -1074,7 +1080,7 @@ STATIC ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov,
             }
         }
         if (UNLIKELY(recvSize < 0 && curIndex + 1 >= udpSocket->rdlist.size && udpSocket->sock.sflag & O_NONBLOCK)) {
-            /* 非阻塞模式返回 */
+            /* 存在trx，但是所有trx都没数据，非阻塞模式返回 */
             errno = EAGAIN;
             return -1;
         }
@@ -1094,12 +1100,17 @@ STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
             return MPA_UDP_OLD_RDLIST;
         }
         if (udpSocket->rdlist.size == 0) {
+            if (udpSocket->sock.sflag & O_NONBLOCK) {
+                errno = EAGAIN;
+                /* 如果非阻塞则返回负1 */
+                return -1;
+            }
             /* 阻塞直到有值 */
             continue;
         }
 
         if (UNLIKELY((curIndex + 1 == udpSocket->rdlist.size) && (udpSocket->sock.sflag & O_NONBLOCK))) {
-            /* 非阻塞模式返回 */
+            /* 存在trx，但是所有trx都没数据，非阻塞模式返回 */
             errno = EAGAIN;
             return -1;
         }

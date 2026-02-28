@@ -832,7 +832,6 @@ HLC_INTERCEPT(int, ioctl, (int fd, unsigned long int op, ...))
             g_socketMgr.table[fd]->sflag |= O_NONBLOCK;
         }
     }
-    va_end(args);
     return ret;
 }
 
