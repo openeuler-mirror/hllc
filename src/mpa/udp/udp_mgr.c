@@ -1002,20 +1002,50 @@ void *AcceptNewConnection(void *args)
     }
     return NULL;
 }
+/* 此方法非线程安全，不能与constructRdlist并发调用 */
+static RETURN_CODE FindTrxFromRdList(const UdpSocket *udpSocket, const struct sockaddr *addr, UbrTrx **trxPtr)
+{
+    for (uint32_t i = 0; i < udpSocket->rdlist.size; i++) {
+        int compResult = SockAddrCmp(addr, &udpSocket->rdlist.components[i].remoteAddr);
+        if (compResult == 1) {
+            *trxPtr = udpSocket->rdlist.components[i].trx;
+            return HLC_OK;
+        }
+    }
+    return MPA_UDP_NO_TRX;
+}
 
 static int RecvFromConnectAddr(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
     struct sockaddr *srcAddr, socklen_t *addrLen)
 {
     UbrTrx *trx = NULL;
-    RETURN_CODE ret = FindTrx(udpSocket, &udpSocket->sock.remoteAddr, &trx);
-    if (ret != HLC_OK) {
-        HLC_LOG_WARN_LIMIT("Failed to find trx with connected addr.");
-        return 0;
+    RETURN_CODE ret = FindTrxFromRdList(udpSocket, &udpSocket->sock.remoteAddr, &trx);
+    if (ret == HLC_ERR) {
+        HLC_LOG_ERROR("Internal error during finding udp trx");
+        return -1;
     }
-    int recvSize = UbrTrxRecvBlockMode(trx, buf, (uint32_t)size);
+
+    if (ret == MPA_UDP_NO_TRX) {
+        if (udpSocket->sock.sflag & O_NONBLOCK) {
+            /* 当前没有connect（过滤的）trx  并且为非阻塞模式 */
+            errno = EAGAIN;
+            return -1;
+        }
+
+        while (udpSocket->trxTable.lastVersion == udpSocket->trxTable.version) {
+            /* 此处为阻塞模式获取trx逻辑---轮询等待有trx被写入trx容器 */
+            if (udpSocket->trxTable.lastVersion != udpSocket->trxTable.version) {
+                /* 如果有trx加入导致版本号变更，返回对应返回值交由外部重新构建rdlist */
+                return MPA_UDP_OLD_RDLIST;
+            }
+        }
+    }
+    /* 成功获取到trx */
+    int recvSize = udpSocket->sock.sflag & O_NONBLOCK ? UbrTrxRecv(trx, buf, (uint32_t)size) :
+        UbrTrxRecvBlockMode(trx, buf, (uint32_t)size);
     if (recvSize < 0) {
         HLC_LOG_ERROR("Failed to recv from trx. ret=%d", recvSize);
-        return 0;
+        return -1;
     }
     if (srcAddr != NULL) {
         errno_t err = memcpy_s(srcAddr, sizeof(*srcAddr),
