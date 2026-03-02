@@ -147,8 +147,8 @@ static inline void PrintUdpListenShm(int fd)
         return;
     }
 
-    printf("Listener shmname: %s, addr: %p.\n", udpSocket->listener->listenerShm.name,
-        udpSocket->listener->listenerShm.addr);
+    printf("Listener addr: %p, shmname: %s.\n", udpSocket->listener->listenerShm.addr,
+        udpSocket->listener->listenerShm.name);
     return;
 }
 
@@ -819,8 +819,6 @@ static void UdpDoNormalRtts(const UdpDataExParam *p)
 
     struct sockaddr_in clientAddr = {0};
     socklen_t len = sizeof(struct sockaddr_in);
-    uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
-    struct timespec t;
     ssize_t rcc = 0;
     int isFail = 0;
     for (uint32_t i = 0; i < p->times; i++) {
@@ -839,9 +837,6 @@ static void UdpDoNormalRtts(const UdpDataExParam *p)
             break;
         }
 
-        if (i + 1 < p->times) {
-            SpinSleep(timeInterval, &t);
-        }
     }
 
     FREE_PTR(rcvf);
@@ -1093,10 +1088,10 @@ static void PrintfComponentInfo(UdpTrxComponent *component, uint32_t rtxSize, st
             continue;
         }
         printf("%s:\n", inet_ntoa(addr));
-        printf("Export name: %s, addr: %p.\n", component->trxlist[i]->localShm.name,
-            component->trxlist[i]->localShm.addr);
-        printf("Import name: %s, addr: %p.\n", component->trxlist[i]->remoteShm.name,
-            component->trxlist[i]->remoteShm.addr);
+        printf("Export addr: %p, name: %s.\n", component->trxlist[i]->localShm.addr,
+            component->trxlist[i]->localShm.name);
+        printf("Import addr: %p, name: %s.\n", component->trxlist[i]->remoteShm.addr,
+            component->trxlist[i]->remoteShm.name);
     }
     return;
 }

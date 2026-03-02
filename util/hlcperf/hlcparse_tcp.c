@@ -133,10 +133,8 @@ static inline void PrintShm(int fd)
         printf("Socket is null.\n");
         return;
     }
-    printf("Export name: %s, addr: %p.\n",
-        tcpComSocket->trx->localShm.name, tcpComSocket->trx->localShm.addr);
-    printf("Import name: %s, addr: %p.\n",
-        tcpComSocket->trx->remoteShm.name, tcpComSocket->trx->remoteShm.addr);
+    printf("Export addr: %p, name: %s.\n", tcpComSocket->trx->localShm.addr, tcpComSocket->trx->localShm.name);
+    printf("Import addr: %p, name: %s.\n", tcpComSocket->trx->remoteShm.addr, tcpComSocket->trx->remoteShm.name);
     return;
 }
 
@@ -308,8 +306,8 @@ static inline void PrintListenShm(int fd)
         return;
     }
 
-    printf("name: %s, addr: %p.\n",
-        tcpListenSocket->listener->listenerShm.name, tcpListenSocket->listener->listenerShm.addr);
+    printf("addr: %p, name: %s.\n", tcpListenSocket->listener->listenerShm.addr,
+        tcpListenSocket->listener->listenerShm.name);
 
     return;
 }
