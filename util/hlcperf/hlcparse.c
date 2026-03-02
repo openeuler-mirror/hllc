@@ -209,8 +209,8 @@ void ExcuteConnect(int argc, char *argv[])
         int connectFd = AddUbrTrxFdToMap(clientTrx, NULL, g_connectInitFd, 0);
         printf("Connect to server [%s:%u] success, fd=%d.\n", serverIp, serverPort, connectFd);
         if (clientTrx != NULL) {
-            printf("Export name: %s, addr: %p.\n", clientTrx->localShm.name, clientTrx->localShm.addr);
-            printf("Import name: %s, addr: %p.\n", clientTrx->remoteShm.name, clientTrx->remoteShm.addr);
+            printf("Export addr: %p, name: %s.\n", clientTrx->localShm.addr, clientTrx->localShm.name);
+            printf("Import addr: %p, name: %s. \n", clientTrx->remoteShm.addr, clientTrx->remoteShm.name);
         }
     } else if (rc == HLC_ERR_TIMEOUT) {
         printf("Connect time out.\n");
@@ -254,7 +254,7 @@ void ExcuteListen(int argc, char *argv[])
         int listenFd = AddUbrTrxFdToMap(NULL, listener, g_listenInitFd, 1);
         printf("Listen fd: %d.\n", listenFd);
         if (listener != NULL) {
-            printf("name: %s, addr: %p.\n", listener->listenerShm.name, listener->listenerShm.addr);
+            printf("addr: %p, name: %s.\n", listener->listenerShm.addr, listener->listenerShm.name);
         }
     } else {
         printf("Create listener failed.\n");
@@ -288,8 +288,8 @@ void ExcuteAccept(int argc, char *argv[])
         int acceptFd = AddUbrTrxFdToMap(serverTrx, NULL, g_acceptInitFd, 0);
         printf("Accept serverFd=%d success, acceptFd=%d.\n", listenFd, acceptFd);
         if (serverTrx != NULL) {
-            printf("Export name: %s, addr: %p.\n", serverTrx->localShm.name, serverTrx->localShm.addr);
-            printf("Import name: %s, addr: %p.\n", serverTrx->remoteShm.name, serverTrx->remoteShm.addr);
+            printf("Export addr: %p, name: %s.\n", serverTrx->localShm.addr, serverTrx->localShm.name);
+            printf("Import addr: %p, name: %s.\n", serverTrx->remoteShm.addr, serverTrx->remoteShm.name);
         }
     } else if (rc == HLC_ERR_TIMEOUT) {
         printf("Accept time out.\n");
@@ -907,7 +907,7 @@ void ExcuteGetShmAddr(int argc, char *argv[])
         printf("Get shm addr failed. ret = %u\n", ret);
         return;
     }
-    printf("Import name: %s, addr: %p.\n", shm.name, shm.addr);
+    printf("Import addr: %p, name: %s.\n", shm.addr, shm.name);
 }
 
 static void *TokenBucketWorker(void *args);
