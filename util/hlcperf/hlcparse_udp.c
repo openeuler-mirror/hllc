@@ -729,15 +729,18 @@ static uint8_t *ConstructSendBuf(size_t size)
 // 需要确保sntf、rcvf指针非空，buflen > 0
 static RETURN_CODE ConstructRttcData(uint8_t **sntf, uint8_t **rcvf, int buflen)
 {
+    if (sntf == NULL || rcvf == NULL || buflen <= 0) {
+        return HLC_ERR;
+    }
     // 构造&初始化数据：
     *sntf = ConstructSendBuf(buflen);
-    if (sntf == NULL) {
+    if (*sntf == NULL) {
         return HLC_ERR;
     }
 
     *rcvf = (uint8_t*)calloc(1, buflen);
-    if (rcvf == NULL) {
-        FREE_PTR(sntf);
+    if (*rcvf == NULL) {
+        FREE_PTR(*sntf);
         return HLC_ERR;
     }
 
