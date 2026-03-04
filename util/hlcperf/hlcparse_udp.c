@@ -773,12 +773,12 @@ static void UdpDoNormalRttc(const UdpDataExParam *p)
         return;
     }
 
-    for (uint32_t i = 0; i < p->times; i++) {
+    for (uint32_t i = 0; i < p->times + 1; i++) {
         if (p->iops > 0) {
             TokenBucketGetToken(&tb);
         }
 
-        uint64_t startT = LatencyStart(); // 计时起始
+        uint64_t startT = i > 0 ? LatencyStart() : 0; // 计时起始
         sendByte = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
             (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
         if (UNLIKELY(sendByte < 0)) {
@@ -794,7 +794,9 @@ static void UdpDoNormalRttc(const UdpDataExParam *p)
             break;
         }
 
-        LatencyEnd(g_sockfd, UDP_RTT_LATENCY, startT); // 结束起始&时延记录
+        if (LIKELY(i > 0)) {
+            LatencyEnd(g_sockfd, UDP_RTT_LATENCY, startT); // 结束起始&时延记录
+        }
         printf("Finish %d round\n", i);
     }
 
@@ -821,7 +823,7 @@ static void UdpDoNormalRtts(const UdpDataExParam *p)
     socklen_t len = sizeof(struct sockaddr_in);
     ssize_t rcc = 0;
     int isFail = 0;
-    for (uint32_t i = 0; i < p->times; i++) {
+    for (uint32_t i = 0; i < p->times + 1; i++) {
         rcc = recvfrom(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT, (struct sockaddr *)&clientAddr, &len);
         if (UNLIKELY(rcc < 0)) {
             printf("Rtts fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", g_sockfd, i, rcc, errno);
@@ -875,12 +877,12 @@ static void UdpDoMultRttc(UdpDataExParam *p)
         return;
     }
 
-    for (uint32_t i = 0, recvCount = 0; i < p->times; i++, recvCount = 0) {
+    for (uint32_t i = 0, recvCount = 0; i < p->times + 1; i++, recvCount = 0) {
         if (p->iops > 0) {
             TokenBucketGetToken(&tb);
         }
 
-        uint64_t startT = LatencyStart(); // 计时起始
+        uint64_t startT = i > 0 ? LatencyStart() : 0; // 计时起始
         sendSize = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
             (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
         if (UNLIKELY(sendSize < 0)) {
@@ -896,7 +898,9 @@ static void UdpDoMultRttc(UdpDataExParam *p)
                 goto exit;
             }
         } while (recvCount < memberNum);
-        LatencyEnd(g_sockfd, UDP_MULTI_RTT_LATENCY, startT); // 结束起始&时延记录
+        if (LIKELY(i > 0)) {
+            LatencyEnd(g_sockfd, UDP_MULTI_RTT_LATENCY, startT); // 结束起始&时延记录
+        }
 
         printf("Finish %d round\n", i);
     }
