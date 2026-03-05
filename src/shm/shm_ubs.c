@@ -89,12 +89,15 @@ static RETURN_CODE CompareUbsShmRegionAttr(const ubsmem_region_attributes_t *old
 
 static RETURN_CODE UpdateUbsShmRegionAttr(void)
 {
-    if (ubsmem_destroy_region(g_regionName) != UBSM_OK) {
-        HLC_LOG_ERROR("Ubs destroy region failed, region_name=\"%s\".", g_regionName);
+    int ret = HLC_OK;
+    ret = ubsmem_destroy_region(g_regionName);
+    if (ret != UBSM_OK) {
+        HLC_LOG_ERROR("Ubs destroy region failed, region_name=\"%s\", ret=%d.", g_regionName, ret);
         return HLC_ERR;
     }
-    if (ubsmem_create_region(g_regionName, 0, &g_regionAttr) != UBSM_OK) {
-        HLC_LOG_ERROR("Ubs update region failed, region_name=\"%s\".", g_regionName);
+    ret = ubsmem_create_region(g_regionName, 0, &g_regionAttr);
+    if (ret != UBSM_OK) {
+        HLC_LOG_ERROR("Ubs update region failed, region_name=\"%s\",ret=%d.", g_regionName, ret);
         return HLC_ERR;
     }
     return HLC_OK;
@@ -384,11 +387,6 @@ RETURN_CODE UbsShmInit(void)
         return HLC_ERR;
     }
 
-    if (UNLIKELY(ubsmem_local_nid_query(&g_hlcConfig->nodeLocation) != UBSM_OK)) {
-        HLC_LOG_ERROR("Get local nid failed.");
-        return HLC_ERR;
-    }
-
     if (UNLIKELY(ubsmem_shmem_faults_register(UbEventCallback) != UBSM_OK)) {
         HLC_LOG_ERROR("Failed to register the ub event callback function.");
         return HLC_ERR;
@@ -404,6 +402,11 @@ RETURN_CODE UbsShmInit(void)
     ret = ubsmem_initialize(&options);
     if (ret != UBSM_OK) {
         HLC_LOG_ERROR("Ubs shm initialize failed, ret=%d.", ret);
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY(ubsmem_local_nid_query(&g_hlcConfig->nodeLocation) != UBSM_OK)) {
+        HLC_LOG_ERROR("Get local nid failed.");
         return HLC_ERR;
     }
 
