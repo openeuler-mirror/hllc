@@ -13,6 +13,7 @@ set(COMMON_LIBS
     -lsecurec
     -lpthread # pthead
     -lrt # ipc shm
+    -lnuma
 )
 if (UT)
     set(COMMON_LIBS

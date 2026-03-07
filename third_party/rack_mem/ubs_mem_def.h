@@ -1,7 +1,13 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2024-2025. All rights reserved.
- * @Description:
- * @Date: 2025-06-11 11:46:54
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+
+ * ubs-mem is licensed under the Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *      http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
 
 #ifndef __UBSM_SHMEM_DEF_H__
@@ -41,6 +47,10 @@ extern "C" {
 #define UBSM_FLAG_WR_DELAY_COMP 0x4UL // obmm import with wr_delay_comp
 #define UBSM_FLAG_ONLY_IMPORT_NONCACHE 0x8UL // only import open O_SYNC
 #define UBSM_FLAG_MEM_ANONYMOUS 0x10UL // auto cleanup when all references in domain drop to zero
+// mapping OBMM memory with a 2M granularity
+#define UBSM_FLAG_MMAP_HUGETLB_PMD 0x20UL
+#define UBSM_FLAG_MALLOC_WITH_NUMA 0x40UL // create a remote numa when malloc
+#define FOUR_KB 4096
 
 typedef enum {
     UBSM_OK = 0,
@@ -52,7 +62,7 @@ typedef enum {
     UBSM_CHECK_RESOURCE_ERROR = 6014, // resource check failed.
     UBSM_ERR_MEMLIB = 6015,  // mem lib failed
     UBSM_ERR_NO_NEEDED = 6016, // default region no need to create
-
+    UBSM_ERR_BUSY = 6017,
     // resource error
     UBSM_ERR_NOT_FOUND = 6020,
     UBSM_ERR_ALREADY_EXIST = 6021,
@@ -168,6 +178,20 @@ typedef enum {
 } ubsmem_fault_type_t;
 
 typedef int32_t (*shmem_faults_func)(const char *shm_name, ubsmem_fault_type_t fault_type);
+
+typedef struct {
+    uint32_t slot_id;     // 节点唯一标识, 采用slotid, 与lcne保持一致
+    uint32_t socket_id;   // socket id
+    uint32_t numa_id;     // 节点中的numa id
+    uint32_t port_id;     // 指定链路借用
+} ubs_mem_location_t;
+
+typedef struct {
+    char host_name[MAX_HOST_NAME_DESC_LENGTH];
+    uint32_t socket_id;
+    uint32_t numa_id;
+    uint32_t port_id;
+} ubs_mem_provider_t;
 
 #ifdef __cplusplus
 }

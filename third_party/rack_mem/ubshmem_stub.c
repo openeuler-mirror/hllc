@@ -77,6 +77,12 @@ int ubsmem_shmem_allocate(const char *region_name, const char *name, size_t size
     return UBSM_OK;
 }
 
+int ubsmem_shmem_allocate_with_provider(const ubs_mem_provider_t *src_loc, const char *name, size_t size,
+    mode_t mode, uint64_t flags)
+{
+    return UBSM_OK;
+}
+
 int ubsmem_shmem_deallocate(const char *name)
 {
     return UBSM_OK;

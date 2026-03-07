@@ -128,6 +128,18 @@ int ubsmem_shmem_allocate_fail(const char *region_name, const char *name, size_t
     return -1;
 }
 
+int ubsmem_shmem_allocate_with_provider_exist(const char *region_name, const char *name,
+    size_t size, mode_t mode, uint64_t flags)
+{
+    return UBSM_ERR_ALREADY_EXIST;
+}
+
+int ubsmem_shmem_allocate_with_provider_fail(const char *region_name, const char *name,
+    size_t size, mode_t mode, uint64_t flags)
+{
+    return -1;
+}
+
 int ubsmem_shmem_allocate_success(const char *region_name, const char *name, size_t size, mode_t mode, uint64_t flags)
 {
     return UBSM_OK;
@@ -203,11 +215,20 @@ TEST_F(ShmTestUbs, SHM_TEST_UBS_SHM_LOCAL_MALLOC) {
     shm.len = SHM_ALLOC_UNIT_SIZE;
     shm.fd = 0;
     Stub stub;
+    stub.set(ubsmem_shmem_allocate_with_provider, ubsmem_shmem_allocate_with_provider_fail);
+    stub.set(ubsmem_shmem_allocate, ubsmem_shmem_allocate_success);
+    EXPECT_EQ(ShmLocalMalloc(&shm), HLC_OK);
+    stub.reset(ubsmem_shmem_allocate);
+    stub.reset(ubsmem_shmem_allocate_with_provider);
     stub.set(ubsmem_shmem_allocate, ubsmem_shmem_allocate_exist);
+    stub.set(ubsmem_shmem_allocate_with_provider, ubsmem_shmem_allocate_with_provider_exist);
     EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR);
+    stub.reset(ubsmem_shmem_allocate_with_provider);
     stub.reset(ubsmem_shmem_allocate);
     stub.set(ubsmem_shmem_allocate, ubsmem_shmem_allocate_fail);
+    stub.set(ubsmem_shmem_allocate_with_provider, ubsmem_shmem_allocate_with_provider_fail);
     EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR);
+    stub.reset(ubsmem_shmem_allocate_with_provider);
     stub.reset(ubsmem_shmem_allocate);
     stub.set(ubsmem_shmem_allocate, ubsmem_shmem_allocate_success);
     stub.set(ubsmem_shmem_map, ubsmem_shmem_map_fail);
