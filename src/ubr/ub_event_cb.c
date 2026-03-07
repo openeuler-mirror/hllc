@@ -24,7 +24,44 @@ static RETURN_CODE UbEventClearListenerResource(UbrListener *listener)
     return TcpListenSocketClose(tcpListenSock);
 }
 
-int32_t UbEventCallback(const char *shmName)
+typedef struct {
+    ubsmem_fault_type_t code;
+    const char *desc;
+} faultInfoMap;
+
+static const faultInfoMap faultDescMap[] = {
+    {UBMEM_ATOMIC_DATA_ERR, "UBMEM_ATOMIC_DATA_ERR"},
+    {UBMEM_READ_DATA_ERR, "UBMEM_READ_DATA_ERR"},
+    {UBMEM_FLOW_POISON, "UBMEM_FLOW_POISON"},
+    {UBMEM_FLOW_READ_AUTH_POISON, "UBMEM_FLOW_READ_AUTH_POISON"},
+    {UBMEM_FLOW_READ_AUTH_RESPERR, "UBMEM_FLOW_READ_AUTH_RESPERR"},
+    {UBMEM_TIMEOUT_POISON, "UBMEM_TIMEOUT_POISON"},
+    {UBMEM_TIMEOUT_RESPERR, "UBMEM_TIMEOUT_RESPERR"},
+    {UBMEM_READ_DATA_POISON, "UBMEM_READ_DATA_POISON"},
+    {UBMEM_READ_DATA_RESPERR, "UBMEM_READ_DATA_RESPERR"},
+    {UBMEM_MAR_NOPORT_VLD_INT_ERR, "UBMEM_MAR_NOPORT_VLD_INT_ERR"},
+    {UBMEM_MAR_FLUX_INT_ERR, "UBMEM_MAR_FLUX_INT_ERR"},
+    {UBMEM_MAR_WITHOUT_CXT_ERR, "UBMEM_MAR_WITHOUT_CXT_ERR"},
+    {UBMEM_RSP_BKPRE_OVER_TIMEOUT_ERR, "UBMEM_RSP_BKPRE_OVER_TIMEOUT_ERR"},
+    {UBMEM_MAR_NEAR_AUTH_FAIL_ERR, "UBMEM_MAR_NEAR_AUTH_FAIL_ERR"},
+    {UBMEM_MAR_FAR_AUTH_FAIL_ERR, "UBMEM_MAR_FAR_AUTH_FAIL_ERR"},
+    {UBMEM_MAR_TIMEOUT_ERR, "UBMEM_MAR_TIMEOUT_ERR"},
+    {UBMEM_MAR_ILLEGAL_ACCESS_ERR, "UBMEM_MAR_ILLEGAL_ACCESS_ERR"},
+    {UBMEM_REMOTE_READ_DATA_ERR_OR_WRITE_RESPONSE_ERR, "UBMEM_REMOTE_READ_DATA_ERR_OR_WRITE_RESPONSE_ERR"},
+    {UBMEM_HEALTHY, "UBMEM_HEALTHY"},
+};
+
+static const char* GetFaultDescString(ubsmem_fault_type_t faultCode) 
+{
+    for (size_t i = 0; i < sizeof(faultDescMap) / sizeof(faultDescMap[0]); i++) {
+        if (faultDescMap[i].code == faultCode) {
+            return faultDescMap[i].desc;
+        }
+    }
+    return "UNKNOWN_FAULT_CODE";
+}
+
+int32_t UbEventCallback(const char *shmName, ubsmem_fault_type_t faultType)
 {
     if (UNLIKELY(shmName == NULL)) {
         HLC_LOG_ERROR("Ub event callback failed, shm name is null.");
@@ -49,7 +86,8 @@ int32_t UbEventCallback(const char *shmName)
             strcmp(g_ubrMgr.trxMgr[i].remoteShm.name, shmName) == 0) {  // 故障链路为该trx的对端shm
             ++g_ubEventCnt;
             int fd = (int)g_ubrMgr.trxMgr[i].localShm.fd;
-            HLC_LOG_INFO("Ub event callback, the fd of the faulty link is %d.", fd);
+            const char *desc = GetFaultDescString(faultType);
+            HLC_LOG_INFO("Ub event callback, the fd of the faulty link is %d, faultType=%s", fd, desc);
             return UbrPassiveClearTrx(&g_ubrMgr.trxMgr[i], fd, UBR_UB_EVENT);
         }
     }

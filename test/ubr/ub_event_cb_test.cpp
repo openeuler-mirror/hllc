@@ -64,7 +64,7 @@ TEST_F(UbEventCbTest, TEST_LISTEN_CB) {
     rc = listen(listenFd, 10);
     ASSERT_NE(rc, -1);
     const char *listenShmName = "HLC_127.0.0.1:50324_LISTENER";
-    rc = UbEventCallback(listenShmName);
+    rc = UbEventCallback(listenShmName, UBMEM_MAR_NOPORT_VLD_INT_ERR);
     ASSERT_EQ(rc, HLC_OK);
 }
 
@@ -117,9 +117,9 @@ TEST_F(UbEventCbTest, TEST_TRX_CB) {
     serverTh1.join();
 
     const char *clientShmName = "HLC_127.0.0.1:50313_C";
-    rc = UbEventCallback(clientShmName);
+    rc = UbEventCallback(clientShmName, UBMEM_MAR_NOPORT_VLD_INT_ERR);
     ASSERT_EQ(rc, HLC_OK);
-    rc = UbEventCallback(clientShmName);
+    rc = UbEventCallback(clientShmName, UBMEM_MAR_NOPORT_VLD_INT_ERR);
     ASSERT_EQ(rc, HLC_OK);
 
     close(serverFd);
@@ -128,15 +128,15 @@ TEST_F(UbEventCbTest, TEST_TRX_CB) {
 }
 
 TEST_F(UbEventCbTest, TEST_CB_FAILED) {
-    ASSERT_EQ(UbEventCallback(nullptr), HLC_ERR);
+    ASSERT_EQ(UbEventCallback(nullptr, UBMEM_HEALTHY ), HLC_ERR);
     UbrMgr ubrMgr = g_ubrMgr;
     const char *name = "test_name";
     g_ubrMgr.trxMgr = NULL;
-    ASSERT_EQ(UbEventCallback(name), HLC_ERR);
+    ASSERT_EQ(UbEventCallback(name, UBMEM_HEALTHY ), HLC_ERR);
     g_ubrMgr.trxMgr = ubrMgr.trxMgr;
     g_ubrMgr.listenerMgr = NULL;
-    ASSERT_EQ(UbEventCallback(name), HLC_ERR);
+    ASSERT_EQ(UbEventCallback(name), UBMEM_MAR_NOPORT_VLD_INT_ERR);
     g_ubrMgr.listenerMgr = ubrMgr.listenerMgr;
-    ASSERT_EQ(UbEventCallback(name), HLC_ERR);
+    ASSERT_EQ(UbEventCallback(name), UBMEM_MAR_NOPORT_VLD_INT_ERR);
     ASSERT_EQ(UbrPassiveClearTrx(nullptr, 0, UBR_HEARTBEAT), HLC_ERR);
 }

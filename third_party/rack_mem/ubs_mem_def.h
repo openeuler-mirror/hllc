@@ -145,7 +145,29 @@ typedef struct {
     uint64_t mem_id_list[MAX_MEMID_NUM];
 } ubsmem_shmem_info_t;
 
-typedef int32_t (*shmem_faults_func)(const char *shm_name);
+typedef enum {
+    UBMEM_ATOMIC_DATA_ERR = 0,
+    UBMEM_READ_DATA_ERR,
+    UBMEM_FLOW_POISON,
+    UBMEM_FLOW_READ_AUTH_POISON,
+    UBMEM_FLOW_READ_AUTH_RESPERR,
+    UBMEM_TIMEOUT_POISON,
+    UBMEM_TIMEOUT_RESPERR,
+    UBMEM_READ_DATA_POISON,
+    UBMEM_READ_DATA_RESPERR,
+    UBMEM_MAR_NOPORT_VLD_INT_ERR, // 无物理地址
+    UBMEM_MAR_FLUX_INT_ERR,
+    UBMEM_MAR_WITHOUT_CXT_ERR,
+    UBMEM_RSP_BKPRE_OVER_TIMEOUT_ERR, // 无物理地址
+    UBMEM_MAR_NEAR_AUTH_FAIL_ERR,
+    UBMEM_MAR_FAR_AUTH_FAIL_ERR,
+    UBMEM_MAR_TIMEOUT_ERR,
+    UBMEM_MAR_ILLEGAL_ACCESS_ERR,
+    UBMEM_REMOTE_READ_DATA_ERR_OR_WRITE_RESPONSE_ERR,
+    UBMEM_HEALTHY = 1000, // 无故障
+} ubsmem_fault_type_t;
+
+typedef int32_t (*shmem_faults_func)(const char *shm_name, ubsmem_fault_type_t fault_type);
 
 #ifdef __cplusplus
 }
