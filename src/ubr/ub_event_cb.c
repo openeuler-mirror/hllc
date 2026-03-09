@@ -15,21 +15,12 @@
 
 uint64_t g_ubEventCnt = 0;
 
-static RETURN_CODE UbEventClearListenerResource(UbrListener *listener)
-{
-    int fd = (int)listener->listenerShm.fd;
-    HLC_LOG_INFO("Ub event callback, the fd of the faulty link is %d.", fd);
-    TcpSocket *tcpSock = GET_TCP_SOCKET(g_socketMgr.table[fd]);
-    TcpListenSocket *tcpListenSock = GET_TCP_LISTEN_SOCKET(&tcpSock->sock);
-    return TcpListenSocketClose(tcpListenSock);
-}
-
 typedef struct {
     ubsmem_fault_type_t code;
     const char *desc;
-} faultInfoMap;
+} FaultInfoMap;
 
-static const faultInfoMap faultDescMap[] = {
+static const FaultInfoMap FAULT_DESC_MAP[] = {
     {UBMEM_ATOMIC_DATA_ERR, "UBMEM_ATOMIC_DATA_ERR"},
     {UBMEM_READ_DATA_ERR, "UBMEM_READ_DATA_ERR"},
     {UBMEM_FLOW_POISON, "UBMEM_FLOW_POISON"},
@@ -51,14 +42,24 @@ static const faultInfoMap faultDescMap[] = {
     {UBMEM_HEALTHY, "UBMEM_HEALTHY"},
 };
 
-static const char* GetFaultDescString(ubsmem_fault_type_t faultCode) 
+static const char* GetFaultDescString(ubsmem_fault_type_t faultCode)
 {
-    for (size_t i = 0; i < sizeof(faultDescMap) / sizeof(faultDescMap[0]); i++) {
-        if (faultDescMap[i].code == faultCode) {
-            return faultDescMap[i].desc;
+    for (size_t i = 0; i < sizeof(FAULT_DESC_MAP) / sizeof(FAULT_DESC_MAP[0]); i++) {
+        if (FAULT_DESC_MAP[i].code == faultCode) {
+            return FAULT_DESC_MAP[i].desc;
         }
     }
     return "UNKNOWN_FAULT_CODE";
+}
+
+static RETURN_CODE UbEventClearListenerResource(UbrListener *listener, ubsmem_fault_type_t faultType)
+{
+    int fd = (int)listener->listenerShm.fd;
+    const char *desc = GetFaultDescString(faultType);
+    HLC_LOG_INFO("Ub event callback, the fd of the faulty link is %d, faultType=%s", fd, desc);
+    TcpSocket *tcpSock = GET_TCP_SOCKET(g_socketMgr.table[fd]);
+    TcpListenSocket *tcpListenSock = GET_TCP_LISTEN_SOCKET(&tcpSock->sock);
+    return TcpListenSocketClose(tcpListenSock);
 }
 
 int32_t UbEventCallback(const char *shmName, ubsmem_fault_type_t faultType)
@@ -98,7 +99,7 @@ int32_t UbEventCallback(const char *shmName, ubsmem_fault_type_t faultType)
 
         if (strcmp(g_ubrMgr.listenerMgr[i].listenerShm.name, shmName) == 0) {
             ++g_ubEventCnt;
-            return UbEventClearListenerResource(&g_ubrMgr.listenerMgr[i]);
+            return UbEventClearListenerResource(&g_ubrMgr.listenerMgr[i], faultType);
         }
     }
     return HLC_ERR;
