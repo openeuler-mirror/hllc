@@ -1740,3 +1740,66 @@ STATIC INLINE RETURN_CODE CheckConnectedStatus(const UdpSocket *sock, uint32_t n
 
     return *(sock->multicastConnectedStatus + offset) == 0 ? MPA_UDP_STATUS_NOT_CONNECTED : HLC_OK;
 }
+
+static UDP_TRX_TYPE ShmType(const char *name)
+{
+    int count = 0;
+    while (*name != '\0') {
+        if (*name == '_') {
+            count++;
+        }
+        name++;
+    }
+
+    if (count > 3) { // 3: 单播shmname HLC + _ + ip:port + _ + ip:port _ S/C
+        return UDP_TRX_TYPE_MULTICAST;
+    }
+
+    return UDP_TRX_TYPE_NORMAL;
+}
+
+RETURN_CODE AfterUdpSocketClose(const char *shmName, int fd)
+{
+    UdpSocket *udpSocket = NULL;
+    Socket *socket = g_socketMgr.table[fd];
+    udpSocket = GET_UDP_SOCKET(socket);
+
+    struct sockaddr remoteAddr = {0};
+    UDP_TRX_TYPE type = ShmType(shmName);
+    if (type == UDP_TRX_TYPE_MULTICAST) {
+        GetMulticastIpFromMemName(shmName, &remoteAddr);
+    } else {
+        GetRemoteAddrFromMemName(shmName, &udpSocket->sock.localAddr, &remoteAddr, type);
+    }
+
+    UdpTrxComponent *component = NULL;
+    GetTrxComponent(udpSocket, &remoteAddr, &component);
+    size_t size = component->type == UDP_TRX_TYPE_MULTICAST ? MAX_NODE_NUM : 1;
+    UbrTrx **trxList = component->trxlist;
+
+    if (size == 1) {
+        component->trxlist = NULL;
+        FREE_PTR(trxList);
+    } else {
+        for (size_t i = 0; i < size; i++) {
+            if (trxList[i] == NULL) {
+                continue;
+            }
+            struct sockaddr addr = {0};
+            GetMulticastIpFromMemName(trxList[i]->remoteShm.name, &addr);
+            if (memcmp(&addr, &remoteAddr, sizeof(struct sockaddr)) == 0) {
+                uint16_t realPort = ntohs(((const struct sockaddr_in *)&remoteAddr)->sin_port);
+                uint32_t portIndex = realPort - g_hlcConfig->hlcMinPort;
+                int64_t ipRangeIndex = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr,
+                    ((const struct sockaddr_in *)&remoteAddr)->sin_addr.s_addr);
+                uint64_t offset = ((uint32_t)ipRangeIndex *
+                    (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1) * MAX_NODE_NUM) +
+                    portIndex * MAX_NODE_NUM + i;
+                *(udpSocket->multicastConnectedStatus + offset) = 0;
+                trxList[i] = NULL;
+            }
+        }
+    }
+    ATOMIC_ADD(udpSocket->trxTable.version, 1);
+    return HLC_OK;
+}

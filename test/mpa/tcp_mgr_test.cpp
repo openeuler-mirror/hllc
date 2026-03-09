@@ -532,14 +532,14 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST_TCP_CLOSE_CALLBACK) {
     tcpComSock->trx = NULL;
 
     g_socketMgr.table[15] = NULL;
-    EXPECT_EQ(BeforeTcpSocketClose(15), HLC_ERR);
+    EXPECT_EQ(BeforeSocketClose(15), HLC_ERR);
     g_socketMgr.table[15] = sock;
-    EXPECT_EQ(BeforeTcpSocketClose(15), HLC_OK);
+    EXPECT_EQ(BeforeSocketClose(15), HLC_OK);
 
     g_socketMgr.table[15] = NULL;
-    EXPECT_EQ(BeforeTcpSocketClose(15), HLC_ERR);
+    EXPECT_EQ(BeforeSocketClose(15), HLC_ERR);
     g_socketMgr.table[15] = sock;
-    EXPECT_EQ(BeforeTcpSocketClose(15), HLC_OK);
+    EXPECT_EQ(BeforeSocketClose(15), HLC_OK);
 
     g_socketMgr.table[15] = NULL;
     FREE_PTR(sock);

@@ -969,8 +969,8 @@ void *UbrTrxCloseCallback(void *args)
     }
     trx->ubrRx.trxState = UBR_STATE_CLOSED;
     int fd = (int)trx->localShm.fd;
-    if (trx->type == TCP_TRX && g_BeforeTcpClose != NULL) {
-        g_BeforeTcpClose(fd);
+    if (trx->type != UBR_TRX && g_beforeSocketClose != NULL) {
+        g_beforeSocketClose(fd);
     }
     do {
         if (ATOMIC_LOAD(trx->closeCnt) == 0) {
@@ -996,9 +996,14 @@ void *UbrTrxCloseCallback(void *args)
             break;
         }
     } while (0);
-    if (trx->type == TCP_TRX && g_AfterTcpClose != NULL) {
-        g_AfterTcpClose(fd);
+    if (trx->type != UBR_TRX && g_afterSocketClose != NULL) {
+        g_afterSocketClose(fd);
     }
+    
+    if (trx->type == UDP_TRX && g_afterUdpClose != NULL) {
+        g_afterUdpClose(trx->remoteShm.name, fd);
+    }
+
     return NULL;
 }
 
@@ -1032,8 +1037,8 @@ RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
     if (UNLIKELY(UbrTrxCloseCheck(trx) != HLC_OK)) {
         return HLC_ERR;
     }
-    if (trx->type == TCP_TRX && g_BeforeTcpClose != NULL) {
-        g_BeforeTcpClose(fd);
+    if (trx->type != UBR_TRX && g_beforeSocketClose != NULL) {
+        g_beforeSocketClose(fd);
     }
     trx->ubrTx.trxState = UBR_STATE_CLOSED;  // 本端要关闭了，停止send
     trx->ubrRx.trxState = UBR_STATE_CLOSED;  // 本端要关闭了，停止recv
@@ -1059,8 +1064,12 @@ RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
 
     ReleaseLinkInfoFromMgr(trx);
     ReleaseUbrTrxFromMgr(trx);
-    if (trx->type == TCP_TRX && g_AfterTcpClose != NULL) {
-        g_AfterTcpClose(fd);
+    if (trx->type != UBR_TRX && g_afterSocketClose != NULL) {
+        g_afterSocketClose(fd);
+    }
+    
+    if (trx->type == UDP_TRX && g_afterUdpClose != NULL) {
+        g_afterUdpClose(trx->remoteShm.name, fd);
     }
     return HLC_OK;
 }

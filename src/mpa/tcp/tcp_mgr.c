@@ -460,7 +460,7 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
     return TcpSocketPthreadCreate(tcpSock, addr, addrLen);
 }
 
-RETURN_CODE BeforeTcpSocketClose(int fd)
+RETURN_CODE BeforeSocketClose(int fd)
 {
     if (g_socketMgr.table[fd] == NULL) {
         return HLC_ERR;
@@ -470,7 +470,7 @@ RETURN_CODE BeforeTcpSocketClose(int fd)
     return HLC_OK;
 }
 
-RETURN_CODE AfterTcpSocketClose(int fd)
+RETURN_CODE AfterSocketClose(int fd)
 {
     if (g_socketMgr.table[fd] == NULL) {
         HLC_LOG_ERROR("The peer TcpComSocket has been released, fd=%d", fd);
