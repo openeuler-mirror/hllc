@@ -5,12 +5,73 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <pthread.h>
+#include <string.h>
+#include <unistd.h>
+#include <dirent.h>
+#include <sched.h>
 #include "hlcparse.h"
 #include "common.h"
 #include "hlc.h"
+#include "hlc_config.h"
+
+#define PROCESS_PATH 256
+
+static void ReassignThread()
+{
+    int mainCore = sched_getcpu();
+    printf("Current process run in core=%d\n", mainCore);
+    if (mainCore == -1) {
+        return;
+    }
+    pid_t mainTid = getpid();
+    char path[PROCESS_PATH] = {0};
+    (void)snprintf_s(path, sizeof(path), sizeof(path) - 1, "/proc/%d/task", mainTid);
+    DIR *dir = opendir(path);
+    if (dir == NULL) {
+        printf("Failed to open \"/proc/%d/task\", path=%s.\n", mainTid, path);
+        return;
+    }
+
+    if (g_hlcConfig == NULL || g_hlcConfig->timerCpuCores == NULL) {
+        printf("Hlc config Module is not initialized.\n");
+        return;
+    }
+
+    cpu_set_t newMask;
+    CPU_ZERO(&newMask);
+    for (uint32_t i = 0; i < g_hlcConfig->coreArraySize; i++) {
+        CPU_SET(g_hlcConfig->timerCpuCores[i], &newMask);
+    }
+
+    struct dirent *entry;
+    uint32_t pthNum = 0;
+    while ((entry = readdir(dir)) != NULL) {
+        char* endptr;
+        pid_t tid = (pid_t)strtol(entry->d_name, &endptr, 10);  // 10进制
+        if (endptr == entry->d_name || *endptr != '\0' || tid == mainTid) {
+            continue;
+        }
+
+        cpu_set_t curCpuMask;
+        if (sched_getaffinity(tid, sizeof(cpu_set_t), &curCpuMask) != 0) {
+            printf("Failed to get affinity of thread tid=%d\n", tid);
+            continue;
+        }
+
+        if (CPU_ISSET(mainCore, &curCpuMask)) {
+            if (sched_setaffinity(tid, sizeof(cpu_set_t), &newMask) == 0) {
+                ++pthNum;
+            }
+        }
+    }
+    closedir(dir);
+    printf("%u threads are reassigned to the hlc timer cores.\n", pthNum);
+}
 
 int main(int argc, char *argv[])
 {
+    pthread_setname_np(pthread_self(), "hlcperf_main");
     int ret = HlcInit();
     if (ret != HLC_OK) {
         printf("HlcInit failed.\n");
@@ -19,6 +80,7 @@ int main(int argc, char *argv[])
         printf("HlcInit success.\n");
         printf("Current PID=%d\n", getpid());
     }
+    ReassignThread();
     ret = ParseArgument(argc, argv);
     if (ret == HLC_ERR) {
         PrintHelp();
