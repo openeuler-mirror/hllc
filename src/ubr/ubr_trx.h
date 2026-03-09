@@ -49,8 +49,9 @@ extern "C" {
 #define LOCK_FILE_NAME_SUFFIX "link.lock"
 #define LOCK_FILE_PATH_LEN 128
 
-extern RETURN_CODE(*g_BeforeTcpClose)(int);
-extern RETURN_CODE(*g_AfterTcpClose)(int);
+extern RETURN_CODE(*g_beforeSocketClose)(int);
+extern RETURN_CODE(*g_afterSocketClose)(int);
+extern RETURN_CODE(*g_afterUdpClose)(const char *, int);
 
 typedef enum {
     UBR_STATE_NONE,
@@ -200,7 +201,7 @@ void *UbrTrxHBCallback(void *args);
 RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type);
 
 RETURN_CODE UbrAddAsynClearTimer(UbrTrx *trx);
- 
+
 void *UbrAsynClearCallback(void *args);
 
 /**

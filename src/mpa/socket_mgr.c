@@ -12,12 +12,14 @@
 #include "log.h"
 #include "mpa_epoll.h"
 #include "tcp_mgr.h"
+#include "udp_mgr.h"
 #include "ubr_trx.h"
 #include "socket_mgr.h"
 
 SocketMgr g_socketMgr = {NULL, 0};
-RETURN_CODE(*g_BeforeTcpClose)(int) = NULL;
-RETURN_CODE(*g_AfterTcpClose)(int) = NULL;
+RETURN_CODE(*g_beforeSocketClose)(int) = NULL;
+RETURN_CODE(*g_afterSocketClose)(int) = NULL;
+RETURN_CODE(*g_afterUdpClose)(const char *, int) = NULL;
 
 RETURN_CODE SocketMgrInit(void)
 {
@@ -45,8 +47,9 @@ RETURN_CODE SocketMgrInit(void)
 
     HLC_LOG_INFO("SocketMgr: init socketTable success.");
 
-    g_BeforeTcpClose = BeforeTcpSocketClose;
-    g_AfterTcpClose = AfterTcpSocketClose;
+    g_beforeSocketClose = BeforeSocketClose;
+    g_afterSocketClose = AfterSocketClose;
+    g_afterUdpClose = AfterUdpSocketClose;
     HLC_LOG_INFO("SocketMgr: init portMap success.");
 
     return HLC_OK;

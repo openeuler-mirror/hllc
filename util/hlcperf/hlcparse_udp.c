@@ -1110,17 +1110,18 @@ void ExecutePrintShm(int argc, char *argv[])
     printf("Unicast:\n");
     uint32_t rtxSize = 1;
     uint32_t offset = 0;
-    uint32_t ipBase = g_hlcConfig->minRemoteIp.addr.s_addr;
+    uint32_t ipBase = ntohl(g_hlcConfig->minRemoteIp.addr.s_addr);
     for (uint32_t ipOffset = 0; ipOffset < udpSocket->trxTable.ipAddrRangeSize; ipOffset++, offset++) {
         if (ipOffset == g_hlcConfig->udpRemoteIpRangeSize) {
                 rtxSize = 8; // 组播size为 8
                 offset -= g_hlcConfig->udpRemoteIpRangeSize;
-                ipBase = g_hlcConfig->minMulticastIp.addr.s_addr;
+                ipBase = ntohl(g_hlcConfig->minMulticastIp.addr.s_addr);
                 printf("Multicast:\n");
         }
         for (uint32_t portOffset = 0; portOffset < udpSocket->trxTable.portRangeSize; portOffset++) {
             UdpTrxComponent *component = &udpSocket->trxTable.components[portOffset][ipOffset];
-            PrintfComponentInfo(component, rtxSize, (struct in_addr){offset + ipBase});
+            struct in_addr addr = {htonl(offset + ipBase)};
+            PrintfComponentInfo(component, rtxSize, addr);
         }
     }
 }
