@@ -35,6 +35,7 @@ static void ReassignThread()
 
     if (g_hlcConfig == NULL || g_hlcConfig->timerCpuCores == NULL) {
         printf("Hlc config Module is not initialized.\n");
+        closedir(dir);
         return;
     }
 
