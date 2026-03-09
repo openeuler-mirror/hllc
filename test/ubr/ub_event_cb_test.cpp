@@ -135,8 +135,8 @@ TEST_F(UbEventCbTest, TEST_CB_FAILED) {
     ASSERT_EQ(UbEventCallback(name, UBMEM_HEALTHY ), HLC_ERR);
     g_ubrMgr.trxMgr = ubrMgr.trxMgr;
     g_ubrMgr.listenerMgr = NULL;
-    ASSERT_EQ(UbEventCallback(name), UBMEM_MAR_NOPORT_VLD_INT_ERR);
+    ASSERT_EQ(UbEventCallback(name, UBMEM_MAR_NOPORT_VLD_INT_ERR), HLC_ERR);
     g_ubrMgr.listenerMgr = ubrMgr.listenerMgr;
-    ASSERT_EQ(UbEventCallback(name), UBMEM_MAR_NOPORT_VLD_INT_ERR);
+    ASSERT_EQ(UbEventCallback(name, UBMEM_MAR_NOPORT_VLD_INT_ERR), HLC_ERR);
     ASSERT_EQ(UbrPassiveClearTrx(nullptr, 0, UBR_HEARTBEAT), HLC_ERR);
 }

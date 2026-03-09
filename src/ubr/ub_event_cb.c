@@ -49,6 +49,7 @@ static const char* GetFaultDescString(ubsmem_fault_type_t faultCode)
             return FAULT_DESC_MAP[i].desc;
         }
     }
+    HLC_LOG_ERROR("Invalid ubs_mem fault code=%d", faultCode);
     return "UNKNOWN_FAULT_CODE";
 }
 
