@@ -61,6 +61,13 @@ SOCK_MODE g_udpSockMode = SOCK_MODE_NORMAL;
 SOCKET_STATUS g_sockStatus = SOCKET_STATUS_CREATED;
 struct sockaddr g_connectedAddr = {0};
 
+#define DEFAULT_WARMUP_ITERS 20000
+typedef enum {
+    DO_WARMUP_ON = 0,
+    DO_WARMUP_OFF,
+} WarmupMode;
+WarmupMode g_udpDoWarmupMode = DO_WARMUP_ON;
+
 void ExecuteUdpSetMode(int argc, char *argv[]);
 void ExecuteUdpSetSockOpt(int argc, char *argv[]);
 void ExecuteUdpSend(int argc, char *argv[]);
@@ -74,6 +81,7 @@ void ExecuteUdpNormalRtts(int argc, char *argv[]);
 void ExecuteMultiRttc(int argc, char *argv[]);
 void ExecuteMultiRtts(int argc, char *argv[]);
 void ExecutePrintShm(int argc, char *argv[]);
+void ExecuteUdpSetWarmup(int argc, char *argv[]);
 
 static uint8_t *ConstructSendBuf(size_t size);
 
@@ -93,6 +101,7 @@ Command g_udpCommands[] = {
     {"mrtts", ExecuteMultiRtts, "mrtts [blocksize] [iops] [times]"},
     {"printshm", ExecutePrintShm, "printshm"},
     {"getshmaddr", ExcuteGetShmAddr, "getshmaddr [shmname]"},
+    {"switchwarmup", ExecuteUdpSetWarmup, "switchwarmup [on/off]"},
     {NULL, NULL, NULL} // 结束标记
 };
 
@@ -741,6 +750,50 @@ static void FreeRttcData(uint8_t *sntf, uint8_t *rcvf)
     FREE_PTR(rcvf);
 }
 
+static void DoPrePing(uint32_t buflen, uint8_t *sntf, uint8_t *rcvf, struct sockaddr *serverAddr, int memberNum)
+{
+    if (g_udpDoWarmupMode != DO_WARMUP_ON) {
+        return;
+    }
+
+    ssize_t receiveByte = 0;
+    ssize_t sendByte = 0;
+    for (uint32_t i = 0, recvCount = 0; i < DEFAULT_WARMUP_ITERS; i++, recvCount = 0) {
+        sendByte = sendto(g_sockfd, sntf, buflen, MSG_DONTWAIT, serverAddr, sizeof(struct sockaddr_in));
+        if (UNLIKELY(sendByte < 0)) {
+            break;
+        }
+        do {
+                receiveByte = recvfrom(g_sockfd, rcvf, buflen, MSG_DONTWAIT, NULL, NULL);
+                if (LIKELY(receiveByte > 0)) {
+                    recvCount++;
+                } else if (UNLIKELY(receiveByte < 0)) {
+                    return;
+                }
+        } while (recvCount < memberNum);
+    }
+}
+
+static void DoPrePong(uint32_t buflen, uint8_t *buffer, struct sockaddr *clientAddr)
+{
+    if (g_udpDoWarmupMode != DO_WARMUP_ON) {
+        return;
+    }
+
+    socklen_t len = sizeof(struct sockaddr_in);
+    for (uint32_t i = 0; i < DEFAULT_WARMUP_ITERS; i++) {
+        ssize_t rcc = recvfrom(g_sockfd, buffer, buflen, MSG_DONTWAIT, clientAddr, &len);
+        if (UNLIKELY(rcc < 0)) {
+            break;
+        }
+        ssize_t rcs = sendto(g_sockfd, buffer, (rcc <= buflen ? rcc : buflen),
+            MSG_DONTWAIT, clientAddr, sizeof(struct sockaddr_in));
+        if (UNLIKELY(rcs < 0)) {
+            break;
+        }
+    }
+}
+
 static void UdpDoNormalRttc(const UdpDataExParam *p)
 {
     uint8_t *sntf = NULL;
@@ -761,12 +814,14 @@ static void UdpDoNormalRttc(const UdpDataExParam *p)
         return;
     }
 
-    for (uint32_t i = 0; i < p->times + 1; i++) {
+    DoPrePing(p->buflen, sntf, rcvf, (struct sockaddr *)&serverAddr, 1);
+
+    for (uint32_t i = 0; i < p->times; i++) {
         if (p->iops > 0) {
             TokenBucketGetToken(&tb);
         }
 
-        uint64_t startT = i > 0 ? LatencyStart() : 0; // 计时起始
+        uint64_t startT = LatencyStart(); // 计时起始
         sendByte = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
             (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
         if (UNLIKELY(sendByte < 0)) {
@@ -782,10 +837,7 @@ static void UdpDoNormalRttc(const UdpDataExParam *p)
             break;
         }
 
-        if (LIKELY(i > 0)) {
-            LatencyEnd(g_sockfd, UDP_RTT_LATENCY, startT); // 结束起始&时延记录
-        }
-        printf("Finish %d round\n", i);
+        LatencyEnd(g_sockfd, UDP_RTT_LATENCY, startT); // 结束起始&时延记录
     }
 
     PrintfConnectDelay(g_sockfd, UBR_CONNECT_LATENCY);
@@ -811,7 +863,10 @@ static void UdpDoNormalRtts(const UdpDataExParam *p)
     socklen_t len = sizeof(struct sockaddr_in);
     ssize_t rcc = 0;
     int isFail = 0;
-    for (uint32_t i = 0; i < p->times + 1; i++) {
+
+    DoPrePong(p->buflen, rcvf, (struct sockaddr *)&clientAddr);
+
+    for (uint32_t i = 0; i < p->times; i++) {
         rcc = recvfrom(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT, (struct sockaddr *)&clientAddr, &len);
         if (UNLIKELY(rcc < 0)) {
             printf("Rtts fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", g_sockfd, i, rcc, errno);
@@ -841,6 +896,13 @@ static void inline UdpDoMultRtts(UdpDataExParam *p)
     UdpDoNormalRtts(p);
 }
 
+static void inline MultRttcFinish(uint8_t *sntf, uint8_t *rcvf, TokenBucket *tb, int isFail)
+{
+    FreeRttcData(sntf, rcvf);
+    TokenBucketDestroy(tb);
+    printf("Rttc %s.\n", isFail ? "failed" : "success");
+}
+
 static void UdpDoMultRttc(UdpDataExParam *p)
 {
     if (g_sockStatus < SOCKET_STATUS_BIND) {
@@ -856,25 +918,30 @@ static void UdpDoMultRttc(UdpDataExParam *p)
     struct sockaddr_in serverAddr;
     ConstructAddr(&serverAddr, p->remoteIp, p->remotePort);
 
+    int isFail = 0;
     int memberNum = p->nodeInGroup;
     ssize_t recvSize = 0;
     ssize_t sendSize = 0;
     TokenBucket tb = {0};
+
+    DoPrePing(p->buflen, sntf, rcvf, (struct sockaddr *)&serverAddr, memberNum);
+
     if (TokenBucketInit(&tb, p->iops, g_hlcConfig->timerCpuCores, g_hlcConfig->coreArraySize) != HLC_OK) {
         FreeRttcData(sntf, rcvf);
         return;
     }
 
-    for (uint32_t i = 0, recvCount = 0; i < p->times + 1; i++, recvCount = 0) {
+    for (uint32_t i = 0, recvCount = 0; i < p->times; i++, recvCount = 0) {
         if (p->iops > 0) {
             TokenBucketGetToken(&tb);
         }
 
-        uint64_t startT = i > 0 ? LatencyStart() : 0; // 计时起始
+        uint64_t startT = LatencyStart(); // 计时起始
         sendSize = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
             (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
         if (UNLIKELY(sendSize < 0)) {
             printf("Rttc fd=%d send fail, idx=%u, ret=%zd, errno=%d.\n", g_sockfd, i, sendSize, errno);
+            isFail = 1;
             goto exit;
         }
         do {
@@ -883,19 +950,16 @@ static void UdpDoMultRttc(UdpDataExParam *p)
                 recvCount++;
             } else if (UNLIKELY(recvSize < 0)) {
                 printf("Rtts fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", g_sockfd, i, recvSize, errno);
+                isFail = 1;
                 goto exit;
             }
         } while (recvCount < memberNum);
-        if (LIKELY(i > 0)) {
-            LatencyEnd(g_sockfd, UDP_MULTI_RTT_LATENCY, startT); // 结束起始&时延记录
-        }
 
-        printf("Finish %d round\n", i);
+        LatencyEnd(g_sockfd, UDP_MULTI_RTT_LATENCY, startT); // 结束起始&时延记录
     }
     PrintfConnectDelay(g_sockfd, UBR_CONNECT_LATENCY);
     exit:
-    FreeRttcData(sntf, rcvf);
-    TokenBucketDestroy(&tb);
+    MultRttcFinish(sntf, rcvf, &tb, isFail);
 }
 
 void *UdpExecuteDataExchange(void *args)
@@ -1114,4 +1178,23 @@ void ExecutePrintShm(int argc, char *argv[])
             PrintfComponentInfo(component, rtxSize, addr);
         }
     }
+}
+
+void ExecuteUdpSetWarmup(int argc, char *argv[])
+{
+    if (argc != ARGS_NUM_2) {
+        printf("Invalid arg num.\n");
+        return;
+    }
+
+    if (strcmp(argv[1], "on") == 0) {
+        g_udpDoWarmupMode = DO_WARMUP_ON;
+    } else if (strcmp(argv[1], "off") == 0) {
+        g_udpDoWarmupMode = DO_WARMUP_OFF;
+    } else {
+        printf("Invalid status, \"on\" or \"off\" are needed.\n");
+        return;
+    }
+
+    printf("Warm up switch is \"%s\".\n", argv[1]);
 }
