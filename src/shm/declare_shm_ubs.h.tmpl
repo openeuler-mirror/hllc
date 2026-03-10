@@ -27,6 +27,9 @@ HLC_MK_UBSM(int, ubsmem_destroy_region, (const char *region_name));
 HLC_MK_UBSM(int, ubsmem_shmem_allocate,(const char *region_name, const char *name, size_t size, mode_t mode,
     uint64_t flags));
 
+HLC_MK_UBSM(int, ubsmem_shmem_allocate_with_provider, (const ubs_mem_provider_t *src_loc, const char *name,
+    size_t size, mode_t mode, uint64_t flags));
+
 HLC_MK_UBSM(int, ubsmem_shmem_deallocate, (const char *name));
 
 HLC_MK_UBSM(int, ubsmem_shmem_map, (void *addr, size_t length, int prot, int flags, const char *name, off_t offset,

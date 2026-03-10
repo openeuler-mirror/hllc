@@ -1,9 +1,10 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2024-2025. All rights reserved.
- * UBSM is licensed under the Mulan PSL v2.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+
+ * ubs-mem is licensed under the Mulan PSL v2.
  * You can use this software according to the terms and conditions of the Mulan PSL v2.
  * You may obtain a copy of Mulan PSL v2 at:
-      http://license.coscl.org.cn/MulanPSL2
+ *      http://license.coscl.org.cn/MulanPSL2
  * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR
  * IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
  * See the Mulan PSL v2 for more details.
@@ -43,7 +44,7 @@ SHMEM_API int ubsmem_finalize(void);
 /**
  * @brief Set log level
  * @return - 0 on success and other on failure
- * @param level - level to be set, debug(0), info(1), warning(2), error(3), closed(4)
+ * @param level - level to be set, debug(0), info(1), warning(2), error(3), critical(4)
  */
 SHMEM_API int ubsmem_set_logger_level(int level);
 
@@ -104,9 +105,24 @@ SHMEM_API int ubsmem_destroy_region(const char *region_name);
  * @param flags - Special marking for this object, MXMEM_FLAG_WITH_LOCK etc.
  * @return - 0 on success and other on failure
  */
-SHMEM_API int ubsmem_shmem_allocate(const char *region_name, const char *name, size_t size, mode_t mode,
-    uint64_t flags);
+SHMEM_API int ubsmem_shmem_allocate(
+    const char *region_name, const char *name, size_t size, mode_t mode, uint64_t flags);
 
+/**
+ * Allocate a named shared memory space from a specified node (provider).
+ * @param src_loc - node where space allocated from.
+ *     - host_name: The host_name of the target node.
+ *     - socket_id: The socket ID of the target node (optional, defaults to UINT32_MAX if not provided).
+ *     - numa_id: The NUMA ID of the target node (optional, defaults to UINT32_MAX if not provided).
+ *     - port_id: The port ID of the target node (optional, defaults to UINT32_MAX if not provided).
+ * @param name - name of the share memory object
+ * @param size - size of the space to allocate in bytes.
+ * @param mode - mode associated with this space.
+ * @param flags - Special marking for this object, MXMEM_FLAG_WITH_LOCK etc.
+ * @return - 0 on success and other on failure
+ */
+SHMEM_API int ubsmem_shmem_allocate_with_provider(const ubs_mem_provider_t *src_loc, const char *name, size_t size,
+                                                  mode_t mode, uint64_t flags);
 /**
  * Deallocate allocated space in memory
  * @param name - name of the share memory object
@@ -158,8 +174,6 @@ SHMEM_API int ubsmem_shmem_unlock(const char *name);
 
 SHMEM_API int ubsmem_shmem_list_lookup(const char *prefix, ubsmem_shmem_desc_t *shm_list, uint32_t *shm_cnt);
 SHMEM_API int ubsmem_shmem_lookup(const char *name, ubsmem_shmem_info_t *shm_info);
-SHMEM_API int ubsmem_shmem_attach(const char *name);
-SHMEM_API int ubsmem_shmem_detach(const char *name);
 
 /**
  * Alloc an area from the resource pool and use it only within the scope of the current process.
@@ -168,12 +182,15 @@ SHMEM_API int ubsmem_shmem_detach(const char *name);
  * Note that implementations may round up the size to implementation-dependent sizes.
  * @param mem_distance - Describe the performance distance between memory resources and local nodes.
  * Note that described in perf_desc_distance
- * @param is_numa - is numa or fd malloc, true: numa, false: fd
+ * @param flags - [in] Special marking for this object
  * @param local_ptr - [out] pointer within the process virtual address space that can be used to directly access.
  * @return - 0 on success and other on failure
  */
-SHMEM_API int ubsmem_lease_malloc(const char *region_name, size_t size, ubsmem_distance_t mem_distance, bool is_numa,
+SHMEM_API int ubsmem_lease_malloc(const char *region_name, size_t size, ubsmem_distance_t mem_distance, uint64_t flags,
                                   void **local_ptr);
+
+SHMEM_API int ubsmem_lease_malloc_with_location(const ubs_mem_location_t *src_loc, size_t size, uint64_t flags,
+                                                void **local_ptr);
 
 /**
  * Release the pointer.
@@ -182,7 +199,7 @@ SHMEM_API int ubsmem_lease_malloc(const char *region_name, size_t size, ubsmem_d
  */
 SHMEM_API int ubsmem_lease_free(void *local_ptr);
 
-SHMEM_API int ubsmem_lookup_cluster_statistic(ubsmem_cluster_info_t *info);
+SHMEM_API int ubsmem_lookup_cluster_statistic(ubsmem_cluster_info_t* info);
 
 /**
  * Subscribes to shared memory UB Event.
@@ -196,7 +213,7 @@ SHMEM_API int ubsmem_shmem_faults_register(shmem_faults_func registerFunc);
  * @param nid - The supernode ID of this node within the supernode domain.
  * @return - 0 on success and other on failure
  */
-SHMEM_API int ubsmem_local_nid_query(uint32_t *nid);
+SHMEM_API int ubsmem_local_nid_query(uint32_t* nid);
 
 #ifdef __cplusplus
 }  // end of extern "C"

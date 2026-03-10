@@ -8,6 +8,8 @@
 #include <time.h>
 #include <timer_mgr.h>
 #include <thread_lock.h>
+#include <sched.h>
+#include <numa.h>
 #include "securec.h"
 #include "hlc_config.h"
 #include "log.h"
@@ -168,8 +170,47 @@ static uint64_t AquireFlagIfWrDelayComp(const uint64_t flag)
     return flag | UBSM_FLAG_WR_DELAY_COMP;
 }
 
-RETURN_CODE UbsShmLocalMalloc(SHM *shm)
+static int GetAffinityNumaId(void)
 {
+    int mainCore = sched_getcpu();
+    if (UNLIKELY(mainCore < 0)) {
+        return -1;
+    }
+    int currentNode = numa_node_of_cpu(mainCore);
+    return (currentNode < 0) ? -1 : currentNode;
+}
+
+static RETURN_CODE UbsShmMemAllocateWithProvider(SHM *shm, ubs_mem_provider_t* srcLoc)
+{
+    if (shm == NULL || srcLoc == NULL) {
+        HLC_LOG_ERROR("Ubs create shm failed, numa flag is set, but srcLoc is NULL.");
+        return HLC_ERR;
+    }
+    int ret = ubsmem_shmem_allocate_with_provider(srcLoc, shm->name, shm->len, SHM_RIGHT_MODE,
+        AquireFlagIfWrDelayComp(UBSM_FLAG_ONLY_IMPORT_NONCACHE | UBSM_FLAG_MEM_ANONYMOUS));
+    if (ret == UBSM_ERR_ALREADY_EXIST) {
+        if ((ret = ubsmem_shmem_deallocate(shm->name)) != UBSM_OK) {
+            HLC_LOG_ERROR("Ubs create shm name=\"%s\" failed, shm exists, and failed to delete ret=%d fd=%d.",
+                shm->name, ret, shm->fd);
+            return SHM_ERR_EXIST;
+        }
+        HLC_LOG_INFO("Ubs delete shm name=\"%s\" success, try to recreate.", shm->name);
+        ret = ubsmem_shmem_allocate_with_provider(srcLoc, shm->name, shm->len, SHM_RIGHT_MODE,
+            AquireFlagIfWrDelayComp(UBSM_FLAG_ONLY_IMPORT_NONCACHE | UBSM_FLAG_MEM_ANONYMOUS));
+        if (ret != UBSM_OK) {
+            HLC_LOG_ERROR("Ubs recreate shm name=\"%s\" failed, ret=%d.", shm->name, ret);
+            return SHM_ERR;
+        }
+    }
+    return ret;
+}
+
+static RETURN_CODE UbsShmMemAllocate(SHM *shm)
+{
+    if (shm == NULL) {
+        HLC_LOG_ERROR("Ubs create shm failed, numa flag is set, but srcLoc is NULL.");
+        return HLC_ERR;
+    }
     int ret = ubsmem_shmem_allocate(g_regionName, shm->name, shm->len, SHM_RIGHT_MODE,
         AquireFlagIfWrDelayComp(UBSM_FLAG_ONLY_IMPORT_NONCACHE | UBSM_FLAG_MEM_ANONYMOUS));
     if (ret == UBSM_ERR_ALREADY_EXIST) {
@@ -204,6 +245,33 @@ RETURN_CODE UbsShmLocalMalloc(SHM *shm)
             return SHM_ERR;
         }
     }
+    return HLC_OK;
+}
+
+RETURN_CODE UbsShmLocalMalloc(SHM *shm)
+{
+    ubs_mem_provider_t srcLoc;
+    int rc = strncpy_s(srcLoc.host_name, MAX_HOST_NAME_DESC_LENGTH,
+        g_hlcConfig->hostname, MAX_HOST_NAME_DESC_LENGTH - 1);
+    if (rc != 0) {
+        HLC_LOG_ERROR("Copy region name failed, rc=%d.", rc);
+        return HLC_ERR;
+    }
+
+    uint32_t numaId = (GetAffinityNumaId() < 0) ? UINT32_MAX : (uint32_t)GetAffinityNumaId();
+    srcLoc.numa_id = numaId;
+    srcLoc.port_id = UINT32_MAX;
+    srcLoc.socket_id = UINT32_MAX;
+
+    int ret = UbsShmMemAllocateWithProvider(shm, &srcLoc);
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Ubs malloc shm name=\"%s\" failed, numa id=%u, ret=%d.", shm->name, srcLoc.numa_id, ret);
+        ret = UbsShmMemAllocate(shm);
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Ubs malloc shm name=\"%s\" failed, ret=%d.", shm->name, ret);
+            return ret;
+        }
+    }
 
     ret = ubsmem_shmem_map(NULL, shm->len, PROT_READ | PROT_WRITE, MAP_SHARED, shm->name, 0, (void**)&(shm->addr));
     if (ret != UBSM_OK) {
@@ -217,7 +285,7 @@ RETURN_CODE UbsShmLocalMalloc(SHM *shm)
 
     // 通过MXE获取memid
     shm->memid = 1; // 暂时打桩
-    HLC_LOG_INFO("Ubs malloc local shm=\"%s\" length=%ld memid=%lu , fd=%d success.",
+    HLC_LOG_INFO("Ubs malloc local shm=\"%s\" length=%ld memid=%lu, fd=%d success.",
         shm->name, shm->len, shm->memid, shm->fd);
     return HLC_OK;
 }
