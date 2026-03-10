@@ -56,6 +56,12 @@ uint8_t g_activeStandbyFds[FD_SETSIZE] = {0};
 pthread_mutex_t g_commMutexs[FD_SETSIZE] = {[0 ... FD_SETSIZE - 1] = PTHREAD_MUTEX_INITIALIZER};
 struct timeval g_selectTimeout = {0};
 pthread_mutex_t g_selectMutex = PTHREAD_MUTEX_INITIALIZER;  // 用于防止select和close fd并发执行
+#define DEFAULT_WARMUP_ITERS 20000
+typedef enum {
+    DO_WARMUP_ON = 0,
+    DO_WARMUP_OFF,
+} WarmupMode;
+WarmupMode g_doWarmupMode = DO_WARMUP_ON;
 
 void ExecuteSwitchDataCheck(int argc, char *argv[]);
 void ExecuteSetSockMode(int argc, char *argv[]);
@@ -76,6 +82,7 @@ void ExecuteTimeout(int argc, char *argv[]);
 void ExecuteSetStandby(int argc, char *argv[]);
 void ExecuteRttcStandby(int argc, char *argv[]);
 void ExecuteRttsStandby(int argc, char *argv[]);
+void ExecuteSetWarmup(int argc, char *argv[]);
 
 Command g_tcpCommands[] = {
     {"switchcheck", ExecuteSwitchDataCheck, "switchcheck [on/off]"},
@@ -99,6 +106,7 @@ Command g_tcpCommands[] = {
         "/3:connect after map/4:close] [time]"},
     {"setstandby", ExecuteSetStandby, "setstandby [activefd] [standbyfd]"},
     {"getshmaddr", ExcuteGetShmAddr, "getshmaddr [shmname]"},
+    {"switchwarmup", ExecuteSetWarmup, "switchwarmup [on/off]"},
     {NULL, NULL, NULL} // 结束标记
 };
 
@@ -954,6 +962,85 @@ static RETURN_CODE ConstructRttcData(uint8_t **sntf, uint8_t **rcvf, int buflen)
     return HLC_OK;
 }
 
+static uint32_t DoCalcWarmupIters(int fd, uint32_t buflen)
+{
+    if (fd < 0 || fd >= g_socketMgr.capacity) {
+        return 0;
+    }
+
+    Socket *sock = g_socketMgr.table[fd];
+    if (sock == NULL || buflen == 0 ||
+        (sock->type != SOCKET_TYPE_TCP_CLIENT && sock->type != SOCKET_TYPE_TCP_SERVER)) {
+        return 0;
+    }
+
+    TcpComSocket *tcpSock = GET_TCP_COM_SOCKET(sock);
+    UbrTrx *trx = tcpSock->trx;
+    uint32_t capTx = trx->ubrTx.capacity;
+    uint32_t capRx = trx->ubrRx.capacity;
+    uint32_t capacity = capTx > capRx ? capTx : capRx; // 取最大值
+    uint32_t pkgN = (buflen + UBR_MSG_PAYLOAD_LEN - 1) / UBR_MSG_PAYLOAD_LEN;
+    uint32_t iters = (capacity + pkgN - 1) / pkgN;
+    iters = iters < DEFAULT_WARMUP_ITERS ? iters : DEFAULT_WARMUP_ITERS;
+    return iters;
+}
+
+static RETURN_CODE DoPing(int fd, uint32_t buflen, uint8_t* sntf, uint8_t *rcvf)
+{
+    if (send(fd, sntf, buflen, 0) != buflen) {
+        return HLC_ERR;
+    }
+    if (recv(fd, rcvf, buflen, 0) != buflen) {
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE DoPong(int fd, uint32_t buflen, uint8_t* sntf, uint8_t *rcvf)
+{
+    if (recv(fd, rcvf, buflen, 0) != buflen) {
+        return HLC_ERR;
+    }
+    if (send(fd, sntf, buflen, 0) != buflen) {
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static void DoPrePing(int fd, uint32_t buflen, uint8_t *sntf, uint8_t *rcvf)
+{
+    if (g_doWarmupMode != DO_WARMUP_ON) {
+        return;
+    }
+
+    uint32_t iters = DoCalcWarmupIters(fd, buflen);
+    for (int i = 0; i < iters; i++) {
+        if (DoPing(fd, buflen, sntf, rcvf) != HLC_OK) {
+            return; // 提前结束
+        }
+    }
+}
+
+static void DoPrePong(int fd, uint32_t buflen, uint8_t *buffer)
+{
+    if (g_doWarmupMode != DO_WARMUP_ON) {
+        return;
+    }
+
+    uint32_t iters = DoCalcWarmupIters(fd, buflen);
+    for (int i = 0; i < iters; i++) {
+        if (DoPong(fd, buflen, buffer, buffer) != HLC_OK) {
+            return; // 提前结束
+        }
+    }
+}
+
+static void FreeRttcData(uint8_t *sntf, uint8_t *rcvf)
+{
+    FREE_PTR(sntf);
+    FREE_PTR(rcvf);
+}
+
 void DoRttc(DataExParam *p)
 {
     // 构造数据：
@@ -975,11 +1062,11 @@ void DoRttc(DataExParam *p)
     TokenBucket tb = {0};
     if (TokenBucketInit(&tb, iops, g_hlcConfig->timerCpuCores, g_hlcConfig->coreArraySize) != HLC_OK) {
         printf("Initialize token bucket failed.\n");
-        FREE_PTR(sntf);
-        FREE_PTR(rcvf);
+        FreeRttcData(sntf, rcvf);
         return;
     }
 
+    DoPrePing(fd, buflen, sntf, rcvf);
     for (uint32_t i = 0; i < iters; i++) {
         if (iops > 0) {
             TokenBucketGetToken(&tb);
@@ -1005,8 +1092,7 @@ void DoRttc(DataExParam *p)
         }
     }
 
-    FREE_PTR(sntf);
-    FREE_PTR(rcvf);
+    FreeRttcData(sntf, rcvf);
     TokenBucketDestroy(&tb);
     printf("Rttc %s.\n", isFail ? "failed" : "success");
 }
@@ -1030,6 +1116,7 @@ void DoRtts(DataExParam *p)
         buffer[i] = 0;
     }
 
+    DoPrePong(fd, buflen, buffer);
     for (uint32_t i = 0; i < iters; i++) {
         rcc = recv(fd, buffer, buflen, flag);
         if (UNLIKELY(rcc <= 0)) {
@@ -1671,4 +1758,23 @@ void ExecuteRttsStandby(int argc, char *argv[])
     }
     arg->operation = RTTSS;
     ExecuteDataExchange(arg); // 内部释放了arg
+}
+
+void ExecuteSetWarmup(int argc, char *argv[])
+{
+    if (argc != ARGS_NUM_2) {
+        printf("Invalid arg num.\n");
+        return;
+    }
+
+    if (strcmp(argv[1], "on") == 0) {
+        g_doWarmupMode = DO_WARMUP_ON;
+    } else if (strcmp(argv[1], "off") == 0) {
+        g_doWarmupMode = DO_WARMUP_OFF;
+    } else {
+        printf("Invalid status, \"on\" or \"off\" are needed.\n");
+        return;
+    }
+
+    printf("Warm up switch is \"%s\".\n", argv[1]);
 }
