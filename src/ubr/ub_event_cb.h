@@ -6,6 +6,7 @@
 #define UB_EVENT_CB_H_
 
 #include <stdint.h>
+#include "ubs_mem_def.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -13,7 +14,7 @@ extern "C" {
 
 extern uint64_t g_ubEventCnt;
 
-int32_t UbEventCallback(const char *shmName);
+int32_t UbEventCallback(const char *shmName, ubsmem_fault_type_t faultType);
 
 #ifdef __cplusplus
 }
