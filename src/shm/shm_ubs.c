@@ -273,10 +273,11 @@ RETURN_CODE UbsShmLocalMalloc(SHM *shm)
         }
     }
 
-    ret = ubsmem_shmem_map(NULL, shm->len, PROT_READ | PROT_WRITE, MAP_SHARED, shm->name, 0, (void**)&(shm->addr));
-    if (ret != UBSM_OK) {
-        HLC_LOG_ERROR("Ubs map shm=\"%s\" failed, ret=%d.", shm->name, ret);
-        if (ret == UBSM_ERR_NOT_FOUND) {
+    int ubsmShmemRet = ubsmem_shmem_map(NULL, shm->len, PROT_READ | PROT_WRITE, MAP_SHARED,
+        shm->name, 0, (void**)&(shm->addr));
+    if (ubsmShmemRet != UBSM_OK) {
+        HLC_LOG_ERROR("Ubs map shm=\"%s\" failed, ret=%d.", shm->name, ubsmShmemRet);
+        if (ubsmShmemRet == UBSM_ERR_NOT_FOUND) {
             return SHM_ERR_NOT_FOUND;
         }
         ubsmem_shmem_deallocate(shm->name);

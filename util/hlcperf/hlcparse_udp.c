@@ -163,6 +163,10 @@ void ExecuteBind(int argc, char *argv[])
             return;
         }
         UdpSocket *udpSocket =  GET_UDP_SOCKET(g_socketMgr.table[g_sockfd]);
+        if (udpSocket == NULL || udpSocket->listener == NULL) {
+            printf("udpSocket or udpListener is NULL.\n");
+            return;
+        }
         printf("Listener addr: %p, shmname: %s.\n", udpSocket->listener->listenerShm.addr,
             udpSocket->listener->listenerShm.name);
         printf("Bind addr success.\n");
@@ -215,7 +219,7 @@ void ExecuteUdpSetSockOpt(int argc, char *argv[])
         }
 
         ret = setsockopt(g_sockfd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq));
-        if (ret != 0) {
+        if (ret != 0 || udpSocket == NULL || udpSocket->multicastListener == NULL) {
             printf("Failed to set sockopt as multicast.\n");
             return;
         }
@@ -826,7 +830,6 @@ static void UdpDoNormalRtts(const UdpDataExParam *p)
             isFail = 1;
             break;
         }
-
     }
 
     FREE_PTR(rcvf);
