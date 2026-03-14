@@ -41,8 +41,6 @@ STATIC INLINE RETURN_CODE CheckJoinedStatus(const UdpSocket *sock, uint32_t node
     uint32_t rangeIndex, uint32_t portIndex);
 STATIC INLINE RETURN_CODE CheckConnectedStatus(const UdpSocket *sock, uint32_t nodeIndex,
     uint32_t rangeIndex, uint32_t portIndex);
-static int RecvFromConnectAddr(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
-    struct sockaddr *srcAddr, socklen_t *addrLen);
 static RETURN_CODE CreateListener(UdpSocket *sock);
 static RETURN_CODE StartAcceptTimer(UdpSocket * const sock);
 static RETURN_CODE UdpAutoBind(UdpSocket *sock);
