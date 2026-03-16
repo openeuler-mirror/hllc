@@ -1762,6 +1762,11 @@ RETURN_CODE AfterUdpSocketClose(const char *shmName, int fd)
 {
     UdpSocket *udpSocket = NULL;
     Socket *socket = g_socketMgr.table[fd];
+
+    if (socket == NULL) { // 主动close时后，socket此时已释放
+        return HLC_OK;
+    }
+
     udpSocket = GET_UDP_SOCKET(socket);
 
     struct sockaddr remoteAddr = {0};
