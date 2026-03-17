@@ -107,6 +107,10 @@ Command g_udpCommands[] = {
 
 static int InitUdp(void)
 {
+    if (g_sockfd >= 0) {
+        return HLC_OK;
+    }
+    
     g_sockfd = socket(AF_INET, SOCK_DGRAM, 0);
     if (g_sockfd < 0) {
         printf("Create socket failed, errno=%d.\n", errno);
@@ -114,6 +118,28 @@ static int InitUdp(void)
     }
     printf("Socket created successfully fd:%d.\n", g_sockfd);
     return HLC_OK;
+}
+
+static void UdpClose(void)
+{
+    int ret = close(g_sockfd);
+    if (ret < 0) {
+        printf("Socket close fd=%d fail, ret=%d, errno=%d.\n", g_sockfd, ret, errno);
+    } else {
+        printf("Socket close success.\n");
+    }
+    g_sockfd = -1;
+    return;
+}
+
+static SOCKET_STATUS GetSocketStatus(void)
+{
+    Socket *sock = g_socketMgr.table[g_sockfd];
+    if (sock == NULL) {
+        return SOCKET_STATUS_CLOSED;
+    }
+
+    return sock->status;
 }
 
 void AttachUdpCommand(Command **out)
@@ -154,7 +180,7 @@ void ExecuteBind(int argc, char *argv[])
         return;
     }
 
-    if (!UdpBindParaCheck(argv[1])) {
+    if (!UdpBindParaCheck(argv[1]) || InitUdp() != HLC_OK) {
         return;
     }
 
@@ -165,10 +191,11 @@ void ExecuteBind(int argc, char *argv[])
         return;
     }
 
-    if (g_sockStatus < SOCKET_STATUS_BIND) {
+    if (GetSocketStatus() < SOCKET_STATUS_BIND) {
         int ret = bind(g_sockfd, &bindAddr, sizeof(bindAddr));
         if (ret < 0) {
             printf("Failed to Bind addr failed, errno=%d.\n", errno);
+            UdpClose();
             return;
         }
         UdpSocket *udpSocket =  GET_UDP_SOCKET(g_socketMgr.table[g_sockfd]);
@@ -179,13 +206,12 @@ void ExecuteBind(int argc, char *argv[])
         printf("Listener addr: %p, shmname: %s.\n", udpSocket->listener->listenerShm.addr,
             udpSocket->listener->listenerShm.name);
         printf("Bind addr success.\n");
-        g_sockStatus = SOCKET_STATUS_BIND;
     }
 }
 
 void ExecuteUdpSetSockOpt(int argc, char *argv[])
 {
-    if (g_sockStatus < SOCKET_STATUS_BIND) {
+    if (GetSocketStatus() < SOCKET_STATUS_BIND) {
         printf("Please explicitly bind the socket first.\n");
         return;
     }
@@ -396,7 +422,7 @@ static void StartUdpSelectThread(void)
 
 static RETURN_CODE UdpSetModeCheck(int argc, char *argv[])
 {
-    if (g_sockStatus < SOCKET_STATUS_BIND) {
+    if (GetSocketStatus() < SOCKET_STATUS_BIND) {
         printf("Please bind the socket first.\n");
         return HLC_ERR;
     }
@@ -489,14 +515,18 @@ static RETURN_CODE DoConnect(const struct sockaddr_in *bindAddr, const struct so
             printf("Failed to connect, errno=%d\n", errno);
             return HLC_ERR;
         }
-        g_sockStatus = SOCKET_STATUS_CONNECTED;
         g_connectedAddr = *((struct sockaddr *)connectAddr);
+        g_sockStatus = SOCKET_STATUS_CONNECTED;
         printf("Connect success.\n");
     }
     return HLC_OK;
 }
 void UdpDoSend(UdpDataExParam *p)
 {
+    if (InitUdp() != HLC_OK) {
+        return;
+    }
+    
     uint8_t *buffer = (uint8_t*)calloc(1, p->buflen);    // 构造数据
     if (buffer == NULL) {
         printf("Calloc send buffer failed.\n");
@@ -555,6 +585,10 @@ void UdpDoSend(UdpDataExParam *p)
 
 void UdpDoSendTo(UdpDataExParam *p)
 {
+    if (InitUdp() != HLC_OK) {
+        return;
+    }
+
     // 构造数据
     uint8_t *buffer = (uint8_t*)calloc(1, p->buflen);
     if (buffer == NULL) {
@@ -618,6 +652,10 @@ static inline void ConstructAddr(struct sockaddr_in *addr, const char *ip, uint1
 }
 void UdpDoRecv(UdpDataExParam *p)
 {
+    if (InitUdp() != HLC_OK) {
+        return;
+    }
+    
     // 构造数据：
     uint8_t *buffer = (uint8_t*)calloc(1, p->buflen);
     if (buffer == NULL) {
@@ -667,7 +705,10 @@ void UdpDoRecv(UdpDataExParam *p)
 
 void UdpDoRecvFrom(UdpDataExParam *p)
 {
-     // 构造数据：
+    if (InitUdp() != HLC_OK) {
+        return;
+    }
+    // 构造数据：
     uint8_t *buffer = (uint8_t*)calloc(1, p->buflen);
     if (buffer == NULL) {
         printf("Calloc recv buffer failed.\n");
@@ -852,7 +893,7 @@ static void UdpDoNormalRttc(const UdpDataExParam *p)
 
 static void UdpDoNormalRtts(const UdpDataExParam *p)
 {
-    if (g_sockStatus < SOCKET_STATUS_BIND) {
+    if (GetSocketStatus() < SOCKET_STATUS_BIND) {
         printf("Please explicitly bind the socket first.\n");
         return;
     }
@@ -908,7 +949,7 @@ static void inline MultRttcFinish(uint8_t *sntf, uint8_t *rcvf, TokenBucket *tb,
 
 static void UdpDoMultRttc(UdpDataExParam *p)
 {
-    if (g_sockStatus < SOCKET_STATUS_BIND) {
+    if (GetSocketStatus() < SOCKET_STATUS_BIND) {
         printf("Please explicitly bind the socket first.\n");
         return;
     }
@@ -1087,9 +1128,7 @@ void ExecuteUdpClose(int argc, char *argv[])
 {
     UNREFERENCE_PARAM(argc);
     UNREFERENCE_PARAM(argv);
-    close(g_sockfd);
-    g_sockfd = -1;
-    printf("Socket resource is closed. Please exit the cli\n");
+    UdpClose();
 }
 
 void ExecuteUdpNormalRttc(int argc, char *argv[])
@@ -1159,6 +1198,12 @@ void ExecutePrintShm(int argc, char *argv[])
 {
     UNREFERENCE_PARAM(argc);
     UNREFERENCE_PARAM(argv);
+
+    if (g_sockfd < 0) {
+        printf("Udp socket has been closed.\n");
+        return;
+    }
+
     UdpSocket *udpSocket =  GET_UDP_SOCKET(g_socketMgr.table[g_sockfd]);
     if (udpSocket == NULL) {
         printf("Get udp socket failed.\n");
