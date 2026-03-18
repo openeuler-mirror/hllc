@@ -15,7 +15,7 @@ extern "C"
 {
 #endif
 
-RETURN_CODE MemcpyForAddr(int fd, Socket *sock, struct sockaddr_in *addrIn);
+RETURN_CODE MemcpyForAddr(Socket *sock, struct sockaddr_in *addrIn);
 RETURN_CODE BindAddrToSocket(Socket *sock, struct sockaddr addr);
 
 #ifdef __cplusplus
