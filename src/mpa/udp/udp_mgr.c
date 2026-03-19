@@ -657,6 +657,16 @@ int UdpSocketRecvmmsg(UdpSocket *udpSock, struct mmsghdr *msgvec, unsigned int v
     return cnt > 0 ? cnt : -1;
 }
 
+static RETURN_CODE FillRemoteIpToRdlist(UdpSocket *sock, UdpTrxRdlist *rdlist)
+{
+    // remoteIp 和 port可以确保合法，无需校验
+    uint16_t realPort = ntohs(((const struct sockaddr_in *)&sock->sock.remoteAddr)->sin_port);
+    uint32_t portIndex = realPort - g_hlcConfig->hlcMinPort;
+    uint32_t ipIndex = (uint32_t)IPV4Offset(g_hlcConfig->minRemoteIp.addr.s_addr,
+        ((const struct sockaddr_in *)&sock->sock.remoteAddr)->sin_addr.s_addr);
+    return FillRdList(ipIndex, portIndex, sock, rdlist);
+}
+
 static RETURN_CODE ConstructRdList(UdpSocket *sock, RdListType type)
 {
     UdpTrxRdlist *rdlist = type == RD_NORMAL ? &sock->rdlist : &sock->epollRdList;
@@ -670,14 +680,24 @@ static RETURN_CODE ConstructRdList(UdpSocket *sock, RdListType type)
         return HLC_ERR;
     }
     RETURN_CODE ret = HLC_ERR;
+
+    uint32_t baseIndex = 0;
+    if (sock->connectedAddrSet) { // 若socket已被connected, 则更新rdlist时单播仅尝试加入connect地址，组播不受影响
+        baseIndex = (uint32_t)g_hlcConfig->udpRemoteIpRangeSize;
+        ret = FillRemoteIpToRdlist(sock, rdlist);
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Failed to fill rdList. ret=%d", ret);
+        }
+    }
+
     for (uint32_t portIndex = 0; portIndex < sock->trxTable.portRangeSize; portIndex++) {
-        for (uint32_t ipIndex = 0; ipIndex < sock->trxTable.ipAddrRangeSize; ipIndex++) {
+        for (uint32_t ipIndex = baseIndex; ipIndex < sock->trxTable.ipAddrRangeSize; ipIndex++) {
             ret = FillRdList(ipIndex, portIndex, sock, rdlist);
             if (ret == MPA_UDP_RDLIST_FULL) {
                 break;
             }
             if (ret != HLC_OK) {
-                HLC_LOG_ERROR("Failed to fill rdList.");
+                HLC_LOG_ERROR("Failed to fill rdList. ret=%d", ret);
                 return HLC_ERR;
             }
         }
@@ -743,11 +763,6 @@ scann:
             return HLC_ERR;
         }
         udpSocket->trxTable.lastVersion = curVersion;
-    }
-
-    /* 如果socket已被connected则直接尝试接收connect地址的消息，忽略其他消息。 */
-    if (udpSocket->connectedAddrSet) {
-        return RecvFromConnectAddr(udpSocket, buf, size, srcAddr, addrLen);
     }
 
     int recvSize = FairRecv(udpSocket, buf, size, srcAddr, addrLen);
@@ -1001,64 +1016,6 @@ void *AcceptNewConnection(void *args)
         }
     }
     return NULL;
-}
-/* 此方法非线程安全，不能与constructRdlist并发调用 */
-static RETURN_CODE FindTrxFromRdList(const UdpSocket *udpSocket, const struct sockaddr *addr, UbrTrx **trxPtr)
-{
-    for (uint32_t i = 0; i < udpSocket->rdlist.size; i++) {
-        int compResult = SockAddrCmp(addr, &udpSocket->rdlist.components[i].remoteAddr);
-        if (compResult == 1) {
-            *trxPtr = udpSocket->rdlist.components[i].trx;
-            return HLC_OK;
-        }
-    }
-    return MPA_UDP_NO_TRX;
-}
-
-static int RecvFromConnectAddr(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
-    struct sockaddr *srcAddr, socklen_t *addrLen)
-{
-    UbrTrx *trx = NULL;
-    RETURN_CODE ret = FindTrxFromRdList(udpSocket, &udpSocket->sock.remoteAddr, &trx);
-    if (ret == HLC_ERR) {
-        HLC_LOG_ERROR("Internal error during finding udp trx");
-        return -1;
-    }
-
-    if (ret == MPA_UDP_NO_TRX) {
-        if (udpSocket->sock.sflag & O_NONBLOCK) {
-            /* 当前没有connect（过滤的）trx  并且为非阻塞模式 */
-            errno = EAGAIN;
-            return -1;
-        }
-
-        while (udpSocket->trxTable.lastVersion == udpSocket->trxTable.version) {
-            /* 此处为阻塞模式获取trx逻辑---轮询等待有trx被写入trx容器 */
-            if (udpSocket->trxTable.lastVersion != udpSocket->trxTable.version) {
-                /* 如果有trx加入导致版本号变更，返回对应返回值交由外部重新构建rdlist */
-                return MPA_UDP_OLD_RDLIST;
-            }
-        }
-    }
-    /* 成功获取到trx */
-    int recvSize = udpSocket->sock.sflag & O_NONBLOCK ? UbrTrxRecv(trx, buf, (uint32_t)size) :
-        UbrTrxRecvBlockMode(trx, buf, (uint32_t)size);
-    if (recvSize < 0) {
-        HLC_LOG_ERROR("Failed to recv from trx. ret=%d", recvSize);
-        return -1;
-    }
-    if (srcAddr != NULL) {
-        errno_t err = memcpy_s(srcAddr, sizeof(*srcAddr),
-            &udpSocket->sock.remoteAddr, sizeof(udpSocket->sock.remoteAddr));
-        if (err != EOK) {
-            HLC_LOG_ERROR("Failed to fill src sockaddr. errno=%d.", err);
-            return -1;
-        }
-    }
-    if (addrLen != NULL) {
-        *addrLen = (socklen_t)sizeof(*srcAddr);
-    }
-    return recvSize;
 }
 
 STATIC ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov, int iovcnt,
@@ -1565,18 +1522,6 @@ RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent)
             HLC_LOG_ERROR("Failed to start accept timer for socket fd=%d.", udpSocket->sock.fd);
             return HLC_ERR;
         }
-    }
-
-    if (udpSocket->connectedAddrSet) {
-        UbrTrx *trx = NULL;
-        if (UNLIKELY(FindTrx(udpSocket, &udpSocket->sock.remoteAddr, &trx) != HLC_OK)) {
-            HLC_LOG_WARN_LIMIT("Failed to find trx with connected addr for socket fd=%d.", udpSocket->sock.fd);
-            return MPA_MUXER_NOT_READY;
-        }
-        if (IsUbrTrxReadable(trx, epEvent) == HLC_OK) {
-            return HLC_OK;
-        }
-        return MPA_MUXER_NOT_READY;
     }
 
     /* 先将epoll的rdlist更新到最新 */
