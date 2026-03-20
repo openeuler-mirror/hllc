@@ -122,6 +122,11 @@ static int InitUdp(void)
 
 static void UdpClose(void)
 {
+    if (g_sockfd < 0) {
+        printf("Socket has been closed.\n");
+        return;
+    }
+    
     int ret = close(g_sockfd);
     if (ret < 0) {
         printf("Socket close fd=%d fail, ret=%d, errno=%d.\n", g_sockfd, ret, errno);
@@ -134,9 +139,14 @@ static void UdpClose(void)
 
 static SOCKET_STATUS GetSocketStatus(void)
 {
+    if (g_sockfd < 0) {
+        printf("Socket has been closed.\n");
+        return SOCKET_STATUS_CREATED;
+    }
+    
     Socket *sock = g_socketMgr.table[g_sockfd];
     if (sock == NULL) {
-        return SOCKET_STATUS_CLOSED;
+        return SOCKET_STATUS_CREATED;
     }
 
     return sock->status;
@@ -195,7 +205,6 @@ void ExecuteBind(int argc, char *argv[])
         int ret = bind(g_sockfd, &bindAddr, sizeof(bindAddr));
         if (ret < 0) {
             printf("Failed to Bind addr failed, errno=%d.\n", errno);
-            UdpClose();
             return;
         }
         UdpSocket *udpSocket =  GET_UDP_SOCKET(g_socketMgr.table[g_sockfd]);
@@ -507,6 +516,7 @@ static inline void SpinSleep(uint64_t timeNs, struct timespec *t)
         // isNeedSleep
     }; // spin
 };
+
 static RETURN_CODE DoConnect(const struct sockaddr_in *bindAddr, const struct sockaddr_in *connectAddr)
 {
     // connect
@@ -521,32 +531,77 @@ static RETURN_CODE DoConnect(const struct sockaddr_in *bindAddr, const struct so
     }
     return HLC_OK;
 }
+
+static uint8_t *ConstructSendBuf(size_t size)
+{
+    uint8_t *sendBuf = (uint8_t *)calloc(1, size);
+    if (sendBuf == NULL) {
+        return NULL;
+    }
+    for (int i = 0; i < size; i++) {
+        sendBuf[i] = (uint8_t)(i & MAX_BYTE_NUM);
+    }
+
+    return sendBuf;
+}
+
+static RETURN_CODE ConstructRttcData(uint8_t **sntf, uint8_t **rcvf, int buflen, DATA_OPERATION operation)
+{
+    if (operation < 0 || operation > RTTS || buflen <= 0) {
+        return HLC_ERR;
+    }
+    
+    if (sntf == NULL && (operation == SEND || operation == RTTC)) {
+        return HLC_ERR;
+    }
+
+    if (rcvf == NULL && (operation == RECV || operation == RTTS || operation == RTTC)) {
+        return HLC_ERR;
+    }
+    // 构造&初始化数据：
+    if (sntf != NULL) {
+        *sntf = ConstructSendBuf(buflen);
+        if (*sntf == NULL) {
+            printf("Calloc send buffer failed.\n");
+            return HLC_ERR;
+        }
+    }
+
+    if (rcvf != NULL) {
+        *rcvf = (uint8_t*)calloc(1, buflen);
+        if (*rcvf == NULL) {
+            FREE_PTR(*sntf);
+            printf("Calloc recv buffer failed.\n");
+            return HLC_ERR;
+        }
+    }
+    return HLC_OK;
+}
+
+static void FreeRttcData(uint8_t *sntf, uint8_t *rcvf)
+{
+    FREE_PTR(sntf);
+    FREE_PTR(rcvf);
+}
+
 void UdpDoSend(UdpDataExParam *p)
 {
     if (InitUdp() != HLC_OK) {
         return;
     }
     
-    uint8_t *buffer = (uint8_t*)calloc(1, p->buflen);    // 构造数据
-    if (buffer == NULL) {
-        printf("Calloc send buffer failed.\n");
+    uint8_t *buffer = NULL;    // 构造数据
+    if (ConstructRttcData(&buffer, NULL, p->buflen, SEND) != HLC_OK) {
+        printf("Construct data failed.\n");
         return;
     }
-
-    for (uint32_t i = 0; i < p->buflen; i++) {
-        buffer[i] = (uint8_t)(i & MAX_BYTE_NUM);
-    }
-
+    
     struct sockaddr_in serverAddr, clientAddr;
     ConstructAddr(&serverAddr, p->remoteIp, p->remotePort);
     ConstructAddr(&clientAddr, p->localIp, p->localPort);
 
     RETURN_CODE ret = DoConnect(&clientAddr, &serverAddr);
     if (ret != HLC_OK) {
-        FREE_PTR(buffer);
-        return;
-    } else if (SockAddrCmp((const struct sockaddr *)&serverAddr, &g_connectedAddr) == 0) {
-        printf("Warning: the sockect is already connected. Please use sendto\n");
         FREE_PTR(buffer);
         return;
     }
@@ -590,14 +645,10 @@ void UdpDoSendTo(UdpDataExParam *p)
     }
 
     // 构造数据
-    uint8_t *buffer = (uint8_t*)calloc(1, p->buflen);
-    if (buffer == NULL) {
-        printf("Calloc send buffer failed.\n");
+    uint8_t *buffer = NULL;
+    if (ConstructRttcData(&buffer, NULL, p->buflen, SEND) != HLC_OK) {
+        printf("Construct data failed.\n");
         return;
-    }
-
-    for (uint32_t i = 0; i < p->buflen; i++) {
-        buffer[i] = (uint8_t)(i & MAX_BYTE_NUM);
     }
 
     // serverAddr
@@ -657,9 +708,9 @@ void UdpDoRecv(UdpDataExParam *p)
     }
     
     // 构造数据：
-    uint8_t *buffer = (uint8_t*)calloc(1, p->buflen);
-    if (buffer == NULL) {
-        printf("Calloc recv buffer failed.\n");
+    uint8_t *buffer = NULL;
+    if (ConstructRttcData(NULL, &buffer, p->buflen, RECV) != HLC_OK) {
+        printf("Construct data failed.\n");
         return;
     }
 
@@ -709,9 +760,9 @@ void UdpDoRecvFrom(UdpDataExParam *p)
         return;
     }
     // 构造数据：
-    uint8_t *buffer = (uint8_t*)calloc(1, p->buflen);
-    if (buffer == NULL) {
-        printf("Calloc recv buffer failed.\n");
+    uint8_t *buffer = NULL;
+    if (ConstructRttcData(NULL, &buffer, p->buflen, RECV) != HLC_OK) {
+        printf("Construct data failed.\n");
         return;
     }
     struct sockaddr_in clientAddr = {0};
@@ -753,46 +804,6 @@ void UdpDoRecvFrom(UdpDataExParam *p)
     if (!isFail) {
         printf("Recv from fd=%d, recv cnt=%u, recv bytes=%zd.\n", g_sockfd, p->times, rcvBytes);
     }
-}
-
-static uint8_t *ConstructSendBuf(size_t size)
-{
-    uint8_t *sendBuf = (uint8_t *)calloc(1, size);
-    if (sendBuf == NULL) {
-        return NULL;
-    }
-    for (int i = 0; i < size; i++) {
-        sendBuf[i] = (uint8_t)(i & MAX_BYTE_NUM);
-    }
-
-    return sendBuf;
-}
-
-// 需要确保sntf、rcvf指针非空，buflen > 0
-static RETURN_CODE ConstructRttcData(uint8_t **sntf, uint8_t **rcvf, int buflen)
-{
-    if (sntf == NULL || rcvf == NULL || buflen <= 0) {
-        return HLC_ERR;
-    }
-    // 构造&初始化数据：
-    *sntf = ConstructSendBuf(buflen);
-    if (*sntf == NULL) {
-        return HLC_ERR;
-    }
-
-    *rcvf = (uint8_t*)calloc(1, buflen);
-    if (*rcvf == NULL) {
-        FREE_PTR(*sntf);
-        return HLC_ERR;
-    }
-
-    return HLC_OK;
-}
-
-static void FreeRttcData(uint8_t *sntf, uint8_t *rcvf)
-{
-    FREE_PTR(sntf);
-    FREE_PTR(rcvf);
 }
 
 static void DoPrePing(uint32_t buflen, uint8_t *sntf, uint8_t *rcvf, struct sockaddr *serverAddr, int memberNum)
@@ -841,9 +852,14 @@ static void DoPrePong(uint32_t buflen, uint8_t *buffer, struct sockaddr *clientA
 
 static void UdpDoNormalRttc(const UdpDataExParam *p)
 {
+    if (GetSocketStatus() < SOCKET_STATUS_BIND) {
+        printf("Please explicitly bind the socket first.\n");
+        return;
+    }
+    
     uint8_t *sntf = NULL;
     uint8_t *rcvf = NULL;
-    if (ConstructRttcData(&sntf, &rcvf, p->buflen)) {
+    if (ConstructRttcData(&sntf, &rcvf, p->buflen, RTTC)) {
         return;
     }
 
@@ -898,9 +914,9 @@ static void UdpDoNormalRtts(const UdpDataExParam *p)
         return;
     }
 
-    uint8_t *rcvf = (uint8_t*)calloc(1, p->buflen);
-    if (rcvf == NULL) {
-        printf("calloc recv buffer failed.\n");
+    uint8_t *rcvf = NULL;
+    if (ConstructRttcData(NULL, &rcvf, p->buflen, RTTS) != HLC_OK) {
+        printf("Construct data failed.\n");
         return;
     }
 
@@ -955,7 +971,7 @@ static void UdpDoMultRttc(UdpDataExParam *p)
     }
     uint8_t *sntf = NULL;
     uint8_t *rcvf = NULL;
-    if (ConstructRttcData(&sntf, &rcvf, p->buflen)) {
+    if (ConstructRttcData(&sntf, &rcvf, p->buflen, RTTC)) {
         return;
     }
 
