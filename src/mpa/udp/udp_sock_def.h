@@ -60,6 +60,12 @@ typedef enum {
     MP_JOINED
 } UDP_MULTICAST_PARAM;
 
+typedef enum {
+    UDP_MULTI_NOT_CONNECTED = 0,
+    UDP_MULTI_CONNECTING,
+    UDP_MULTI_CONNECTED
+} UDP_MULTICAST_CONNECT;
+
 typedef struct {
     UDP_TRX_TYPE type;
     uint8_t isMulticastJoined;
@@ -77,17 +83,29 @@ typedef struct {
 } UdpTrxTable;
 
 typedef struct {
+    uint8_t connectedStatus;
+    uint32_t connectFd;
+} MultitConnect;
+
+typedef struct {
     Socket sock;
     UbrListener *listener;
     UbrListener *multicastListener;
     uint32_t notifierFd;
-    uint8_t *multicastConnectedStatus;
+    MultitConnect *multitConnect;
     uint32_t listenerTimerFd;
     UdpTrxRdlist rdlist;
     UdpTrxRdlist epollRdList;
     UdpTrxTable trxTable;
     uint8_t connectedAddrSet;
 } UdpSocket;
+
+typedef struct {
+    UdpSocket *sock;
+    struct sockaddr *multicastAddr;
+    uint32_t offset;
+    uint32_t nodeIndex;
+} UdpConnect;
 
 #define GET_UDP_SOCKET(sockPtr) \
     (UdpSocket *)((uint8_t *)(sockPtr) - __builtin_offsetof(UdpSocket, sock))
