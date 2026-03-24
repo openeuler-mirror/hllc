@@ -51,7 +51,7 @@ typedef struct {
     char remoteIp[MAX_IP_LENGTH];
     int buflen;
     int iops;
-    int times;
+    uint64_t times;
     int nodeInGroup;
     UDP_DATA_OPERATION operation;
 } UdpDataExParam;
@@ -269,7 +269,14 @@ static int CheckDataExchangeParam(int argc, char *argv[], UdpDataExParam *out)
         return HLC_ERR;
     }
     out->iops = atoi(argv[idx + 1]); // argv[idx + 1]为iops
-    out->times = atoi(argv[idx + 2]); // argv[idx + 2]为times
+    char *endptr;
+    errno = 0;
+    unsigned long long val = strtoull(argv[idx + 2], &endptr, DECIMAL_BASE);  // 参数4表示times
+    if (errno == ERANGE || *endptr != '\0' || val > UINT64_MAX) {
+        printf("Invalid argument times.");
+        return HLC_ERR;
+    }
+    out->times = (uint64_t)val;
     if (out->times == 0) {
         printf("Times should be greater than 0\n");
         return HLC_ERR;
@@ -526,7 +533,7 @@ void UdpDoSend(UdpDataExParam *p)
     uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
     int isFail = 0;
     struct timespec t;
-    for (uint32_t i = 0; i < p->times; i++) {
+    for (uint64_t i = 0; i < p->times; i++) {
         uint64_t startT = LatencyStart();        // 打点1
         ssize_t rc = send(g_sockfd, buffer, p->buflen, 0);
         if (UNLIKELY(rc < 0)) {
@@ -549,7 +556,7 @@ void UdpDoSend(UdpDataExParam *p)
     FREE_PTR(buffer);
     if (!isFail) {
         double loss = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
-        printf("Send by fd=%d, loss rate = %.2f, sent bytes=%zd, send cnt=%u.\n", g_sockfd, loss, sntBytes, p->times);
+        printf("Send by fd=%d, loss rate = %.2f, sent bytes=%zd, send cnt=%llu.\n", g_sockfd, loss, sntBytes, p->times);
     }
 }
 
@@ -581,7 +588,7 @@ void UdpDoSendTo(UdpDataExParam *p)
     uint64_t startT = 0;
     int isFail = 0;
     struct timespec t;
-    for (uint32_t i = 0; i < p->times; i++) {
+    for (uint64_t i = 0; i < p->times; i++) {
         // 打点1
         startT = LatencyStart();
         rc = sendto(g_sockfd, buffer, p->buflen, 0, (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
@@ -606,7 +613,7 @@ void UdpDoSendTo(UdpDataExParam *p)
     FREE_PTR(buffer);
     if (!isFail) {
         double lossRate = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
-        printf("Send by fd=%d, loss rate = %.2f, sent bytes=%zd, send cnt=%u.\n", g_sockfd,
+        printf("Send by fd=%d, loss rate = %.2f, sent bytes=%zd, send cnt=%llu.\n", g_sockfd,
             lossRate, sntBytes, p->times);
     }
 }
@@ -641,13 +648,13 @@ void UdpDoRecv(UdpDataExParam *p)
     uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
     int isFail = 0;
     struct timespec t;
-    for (uint32_t i = 0; i < p->times; i++) {
+    for (uint64_t i = 0; i < p->times; i++) {
         // 打点1
         uint64_t startT = LatencyStart();
         ssize_t rc = recv(g_sockfd, buffer, p->buflen, 0);
         // 打点2
         if (UNLIKELY(rc < 0)) {
-            printf("Recv to fd=%d fail, recvIdx=%d, ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
+            printf("Recv to fd=%d fail, recvIdx=%llu, ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -661,7 +668,7 @@ void UdpDoRecv(UdpDataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Recv from fd=%d, recv cnt=%u, recv bytes=%zd.\n", g_sockfd, p->times, rcvBytes);
+        printf("Recv from fd=%d, recv cnt=%llu, recv bytes=%zd.\n", g_sockfd, p->times, rcvBytes);
     }
 }
 
@@ -683,14 +690,14 @@ void UdpDoRecvFrom(UdpDataExParam *p)
     uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
     int isFail = 0;
     struct timespec t;
-    for (uint32_t i = 0; i < p->times; i++) {
+    for (uint64_t i = 0; i < p->times; i++) {
         // 打点1
         socklen_t len = sizeof(struct sockaddr_in);
         uint64_t startT = LatencyStart();
         ssize_t rc = recvfrom(g_sockfd, buffer, p->buflen, 0, (struct sockaddr *)&clientAddr, &len);
         // 打点2
         if (UNLIKELY(rc < 0)) {
-            printf("Recv to fd=%d fail, recvIdx=%d, ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
+            printf("Recv to fd=%d fail, recvIdx=%llu, ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
             isFail = 1;
             break;
         } else if (rc > 0) {
@@ -710,7 +717,7 @@ void UdpDoRecvFrom(UdpDataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Recv from fd=%d, recv cnt=%u, recv bytes=%zd.\n", g_sockfd, p->times, rcvBytes);
+        printf("Recv from fd=%d, recv cnt=%llu, recv bytes=%zd.\n", g_sockfd, p->times, rcvBytes);
     }
 }
 
@@ -820,7 +827,7 @@ static void UdpDoNormalRttc(const UdpDataExParam *p)
 
     DoPrePing(p->buflen, sntf, rcvf, (struct sockaddr *)&serverAddr, 1);
 
-    for (uint32_t i = 0; i < p->times; i++) {
+    for (uint64_t i = 0; i < p->times; i++) {
         if (p->iops > 0) {
             TokenBucketGetToken(&tb);
         }
@@ -829,14 +836,14 @@ static void UdpDoNormalRttc(const UdpDataExParam *p)
         sendByte = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
             (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
         if (UNLIKELY(sendByte < 0)) {
-            printf("Rttc fd=%d send fail, idx=%u, ret=%zd, errno=%d.\n", g_sockfd, i, sendByte, errno);
+            printf("Rttc fd=%d send fail, idx=%llu, ret=%zd, errno=%d.\n", g_sockfd, i, sendByte, errno);
             isFail = 1;
             break;
         }
 
         receiveByte = recvfrom(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT, NULL, NULL);
         if (UNLIKELY(receiveByte < 0)) {
-            printf("Rtts fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", g_sockfd, i, receiveByte, errno);
+            printf("Rtts fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", g_sockfd, i, receiveByte, errno);
             isFail = 1;
             break;
         }
@@ -870,7 +877,7 @@ static void UdpDoNormalRtts(const UdpDataExParam *p)
 
     DoPrePong(p->buflen, rcvf, (struct sockaddr *)&clientAddr);
 
-    for (uint32_t i = 0; i < p->times; i++) {
+    for (uint64_t i = 0; i < p->times; i++) {
         rcc = recvfrom(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT, (struct sockaddr *)&clientAddr, &len);
         if (UNLIKELY(rcc < 0)) {
             printf("Rtts fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", g_sockfd, i, rcc, errno);
@@ -881,7 +888,7 @@ static void UdpDoNormalRtts(const UdpDataExParam *p)
         ssize_t rcs = sendto(g_sockfd, rcvf, (rcc <= p->buflen ? rcc : p->buflen), MSG_DONTWAIT,
             (const struct sockaddr *)&clientAddr, sizeof(struct sockaddr_in));
         if (UNLIKELY(rcs < 0)) {
-            printf("Rtts fd=%d send fail, idx=%u, ret=%zd, errno=%d\n", g_sockfd, i, rcs, errno);
+            printf("Rtts fd=%d send fail, idx=%llu, ret=%zd, errno=%d\n", g_sockfd, i, rcs, errno);
             isFail = 1;
             break;
         }
@@ -934,7 +941,7 @@ static void UdpDoMultRttc(UdpDataExParam *p)
         return;
     }
 
-    for (uint32_t i = 0, recvCount = 0; i < p->times; i++, recvCount = 0) {
+    for (uint64_t i = 0, recvCount = 0; i < p->times; i++, recvCount = 0) {
         if (p->iops > 0) {
             TokenBucketGetToken(&tb);
         }
@@ -943,7 +950,7 @@ static void UdpDoMultRttc(UdpDataExParam *p)
         sendSize = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
             (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
         if (UNLIKELY(sendSize < 0)) {
-            printf("Rttc fd=%d send fail, idx=%u, ret=%zd, errno=%d.\n", g_sockfd, i, sendSize, errno);
+            printf("Rttc fd=%d send fail, idx=%llu, ret=%zd, errno=%d.\n", g_sockfd, i, sendSize, errno);
             isFail = 1;
             goto exit;
         }
@@ -952,7 +959,7 @@ static void UdpDoMultRttc(UdpDataExParam *p)
             if (LIKELY(recvSize > 0)) {
                 recvCount++;
             } else if (UNLIKELY(recvSize < 0)) {
-                printf("Rtts fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", g_sockfd, i, recvSize, errno);
+                printf("Rtts fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", g_sockfd, i, recvSize, errno);
                 isFail = 1;
                 goto exit;
             }
