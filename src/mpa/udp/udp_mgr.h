@@ -49,6 +49,7 @@ RETURN_CODE CreateMulticastStatusTable(void);
 void DestroyMulticastStatusTable(void);
 RETURN_CODE HlcUdpListen(UdpSocket *udpSocket);
 RETURN_CODE AfterUdpSocketClose(const char *shmName, int fd);
+RETURN_CODE CloseUdpSocketListener(UdpSocket * const udpSocket);
 #ifdef __cplusplus
 }
 #endif

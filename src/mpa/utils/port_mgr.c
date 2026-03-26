@@ -11,18 +11,98 @@
 #include "ip_utils.h"
 #include "hlc_config.h"
 #include "socket_mgr.h"
+#include "udp_mgr.h"
 #include "port_mgr.h"
 
-RETURN_CODE MemcpyForAddr(int fd, Socket *sock, struct sockaddr_in *addrIn)
+RETURN_CODE MemcpyForAddr(Socket *sock, struct sockaddr_in *addrIn)
 {
     int ret = memcpy_s(&sock->localAddr, sizeof(sock->localAddr), addrIn, sizeof(*addrIn));
     if (ret != 0) {
-        HLC_LOG_ERROR("memcpy_s in auto-bind failed, ret=%d", ret);
-        sys_close(fd);
+        HLC_LOG_ERROR("memcpy_s in bind failed, ret=%d.", ret);
         return HLC_ERR;
     }
-    HLC_LOG_INFO("Auto bind port %d success\n", ntohs(addrIn->sin_port));
+    HLC_LOG_INFO("Bind port %d success.", ntohs(addrIn->sin_port));
     return HLC_OK;
+}
+
+static RETURN_CODE BindTcpPort(int fd, Socket *sock, struct sockaddr_in *addrIn)
+{
+    // 指定port
+    if (addrIn->sin_port != htons(0)) {
+        int ret = sys_bind(fd, (struct sockaddr *)addrIn, sizeof(*addrIn));
+        if (ret < 0) {
+            HLC_LOG_ERROR("Port:%d has been taken (fd=%d).", ntohs(addrIn->sin_port), fd);
+            return HLC_ERR;
+        }
+        return MemcpyForAddr(sock, addrIn);
+    }
+    // 未指定port，自动分配
+    for (uint16_t port = (uint16_t)g_hlcConfig->hlcMinPort; port <= (uint16_t)g_hlcConfig->hlcMaxPort; port++) {
+        addrIn->sin_port = htons(port);
+        int ret = sys_bind(fd, (struct sockaddr *)addrIn, sizeof(*addrIn));
+        if (ret < 0) {
+            continue;
+        }
+        return MemcpyForAddr(sock, addrIn);
+    }
+    HLC_LOG_ERROR("No available port for binding (fd=%d).", fd);
+    errno = EADDRINUSE;
+    return MPA_PORT_FULL;
+}
+
+static RETURN_CODE PreUdpListen(Socket *sock, struct sockaddr_in *addrIn)
+{
+    int ret = memcpy_s(&sock->localAddr, sizeof(sock->localAddr), addrIn, sizeof(*addrIn));
+    struct sockaddr temp = {0};
+    if (ret != 0) {
+        HLC_LOG_ERROR("memcpy_s in bind failed, ret=%d", ret);
+        return HLC_ERR;
+    }
+    ret = HlcUdpListen(GET_UDP_SOCKET(sock));
+    if (ret < 0) {
+        sock->localAddr = temp;
+        return ret;
+    }
+    return ret;
+}
+
+static RETURN_CODE BindUdpPort(int fd, Socket *sock, struct sockaddr_in *addrIn)
+{
+    int ret = HLC_OK;
+    struct sockaddr temp = {0};
+    // 指定port
+    if (addrIn->sin_port != htons(0)) {
+        if (PreUdpListen(sock, addrIn) != HLC_OK) {
+            return HLC_ERR;
+        }
+        ret = sys_bind(fd, (struct sockaddr *)addrIn, sizeof(*addrIn));
+        if (ret < 0) {
+            HLC_LOG_ERROR("Port:%d has been taken (fd=%d).", ntohs(addrIn->sin_port), fd);
+            CloseUdpSocketListener(GET_UDP_SOCKET(sock));
+            sock->localAddr = temp;
+            return HLC_ERR;
+        }
+        HLC_LOG_INFO("Bind port %d success.", ntohs(addrIn->sin_port));
+        return HLC_OK;
+    }
+    // 未指定port，自动分配
+    for (uint16_t port = (uint16_t)g_hlcConfig->hlcMinPort; port <= (uint16_t)g_hlcConfig->hlcMaxPort; port++) {
+        addrIn->sin_port = htons(port);
+        if (PreUdpListen(sock, addrIn) != HLC_OK) {
+            continue;
+        }
+        ret = sys_bind(fd, (struct sockaddr *)addrIn, sizeof(*addrIn));
+        if (ret < 0) {
+            CloseUdpSocketListener(GET_UDP_SOCKET(sock));
+            sock->localAddr = temp;
+            continue;
+        }
+        HLC_LOG_INFO("Bind port %d success.", ntohs(addrIn->sin_port));
+        return HLC_OK;
+    }
+    HLC_LOG_ERROR("No available port for binding (fd=%d).", fd);
+    errno = EADDRINUSE;
+    return MPA_PORT_FULL;
 }
 
 RETURN_CODE BindAddrToSocket(Socket *sock, struct sockaddr addr)
@@ -35,25 +115,9 @@ RETURN_CODE BindAddrToSocket(Socket *sock, struct sockaddr addr)
     if (addrIn->sin_addr.s_addr == htonl(INADDR_ANY)) {
         inet_pton(AF_INET, configIP, &addrIn->sin_addr); // ip从配置文件中获取
     }
-    // 指定port
-    if (addrIn->sin_port != htons(0)) {
-        int ret = sys_bind(fd, (struct sockaddr *)addrIn, sizeof(*addrIn));
-        if (ret < 0) {
-            HLC_LOG_ERROR("Port:%d has been taken (fd=%d).", ntohs(addrIn->sin_port), fd);
-            return HLC_ERR;
-        }
-        return MemcpyForAddr(fd, sock, addrIn);
+
+    if (sock->type == SOCKET_TYPE_UDP) {
+        return BindUdpPort(fd, sock, addrIn);
     }
-    // 未指定port，自动分配
-    for (uint16_t port = (uint16_t)g_hlcConfig->hlcMinPort; port <= (uint16_t)g_hlcConfig->hlcMaxPort; port++) {
-        addrIn->sin_port = htons(port);
-        int ret = sys_bind(fd, (struct sockaddr *)addrIn, sizeof(*addrIn));
-        if (ret < 0) {
-            continue;
-        }
-        return MemcpyForAddr(fd, sock, addrIn);
-    }
-    HLC_LOG_ERROR("No available port for binding (fd=%d).", fd);
-    errno = EADDRINUSE;
-    return MPA_PORT_FULL;
+    return BindTcpPort(fd, sock, addrIn);
 }

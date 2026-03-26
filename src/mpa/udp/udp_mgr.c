@@ -557,18 +557,12 @@ ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
         HLC_LOG_ERROR("Invalid socket.");
         return -1;
     }
-    RETURN_CODE ret = HLC_ERR;
-    if (UNLIKELY(udpSock->listener == NULL)) {
-        if ((ret = CreateListener(udpSock)) != HLC_OK) {
-            return -1;
-        }
+
+    RETURN_CODE ret = UdpAutoBind(udpSock);
+    if (ret != HLC_OK) {
+        return -1;
     }
 
-    if (udpSock->listenerTimerFd == 0) {
-        if ((ret = StartAcceptTimer(udpSock)) == HLC_ERR) {
-            return -1;
-        }
-    }
     uint64_t curVersion = 0;
     struct iovec iov[MAX_SUPPORTED_IOVEC_LEN] = {0};
     for (uint32_t iovIndex = 0; iovIndex < message->msg_iovlen; iovIndex++) {
@@ -736,19 +730,6 @@ ssize_t UdpSocketRecvfrom(UdpSocket *udpSocket, uint8_t *buf, size_t size, int f
     if (ret != HLC_OK) {
         return -1;
     }
-    ret = HLC_ERR;
-    if (UNLIKELY(udpSocket->listener == NULL)) {
-        if ((ret = CreateListener(udpSocket)) != HLC_OK) {
-            return -1;
-        }
-    }
-
-    if (UNLIKELY(udpSocket->listenerTimerFd == 0)) {
-        ret = StartAcceptTimer(udpSocket);
-        if (ret == HLC_ERR) {
-            return -1;
-        }
-    }
     uint64_t curVersion = 0;
 scann:
     while ((curVersion = udpSocket->trxTable.version) == 0) {
@@ -817,7 +798,6 @@ RETURN_CODE UdpClose(UdpSocket *const udpSocket)
     udpSocket->sock.status = SOCKET_STATUS_CLOSING;
     RETURN_CODE res = HLC_OK;
     // 删除timer
-    DeleteTimerSafe(udpSocket->listenerTimerFd);
     DeleteTimerSafe(udpSocket->notifierFd);
     // 删除UdpSocket内部资源: rdlist, trxTable, MulticastTable
     DestroyUdpSocket(udpSocket);
@@ -1468,8 +1448,9 @@ static RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
     return HLC_OK;
 }
 
-static RETURN_CODE CloseUdpSocketListener(UdpSocket * const udpSocket)
+RETURN_CODE CloseUdpSocketListener(UdpSocket * const udpSocket)
 {
+    DeleteTimerSafe(udpSocket->listenerTimerFd);
     RETURN_CODE ret = HLC_ERR;
     if (udpSocket->listener != NULL) {
         /* 尝试删除socket中的listener */
@@ -1496,7 +1477,7 @@ static RETURN_CODE CloseUdpSocketListener(UdpSocket * const udpSocket)
         }
 
         if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Failed to destroy listener. ret=%d.", ret);
+            HLC_LOG_ERROR("Failed to destroy multicast listener. ret=%d.", ret);
         }
         udpSocket->multicastListener = NULL;
     }
