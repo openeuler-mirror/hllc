@@ -29,29 +29,6 @@ STATIC RETURN_CODE HlcStatPathCreate(const char* filePath)
     return HLC_OK;
 }
 
-STATIC char* HlcGetTimeStr(char *timeStr, size_t size, const char* format)
-{
-    if (timeStr == NULL || size < MAX_TIME_STRING_SIZE) {
-        return NULL;
-    }
-
-    time_t rawtime;
-    struct tm tmStruct;
-
-    if (time(&rawtime) < 0) {
-        return NULL;
-    }
-    if (localtime_r(&rawtime, &tmStruct) == NULL) {
-        return NULL;
-    }
-
-    if (strftime(timeStr, size, format, &tmStruct) == 0) {
-        return NULL;
-    }
-
-    return timeStr;
-}
-
 STATIC RETURN_CODE UnlockAndCloseFile(FILE **filePtr, uint32_t isLock)
 {
     RETURN_CODE ret = HLC_OK;

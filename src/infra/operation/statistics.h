@@ -25,11 +25,10 @@ extern "C" {
 #define HLC_DELAY_FILE_BASE_NAME "delay_info"
 #define HLC_LINK_FILE_BASE_NAME  "link_info"
 #define HLC_UB_EVENT_FILE_BASE_NAME  "ub_event"
+#define HLC_HEARTBEAT_FILE_BASE_NAME  "heartbeat"
 #define HLC_STAT_FILE_EXTENSION ".txt"
 #define HLC_FULL_DATA_FILE_BASE_NAME  "full_delay_info"
 #define HLC_FULL_DATA_FILE_EXTENSION ".csv"
-#define MAX_TIME_STRING_SIZE 32
-#define MAX_FILE_PATH_SIZE 256
 #define NUM_2 2
 #define ONLY_PRINTF_FULL_DATA_NUM 10000
 

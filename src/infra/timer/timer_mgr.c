@@ -110,6 +110,38 @@ static RETURN_CODE TimerSpinLocksInit(void)
     return HLC_OK;
 }
 
+void PrintHeartbeatInfo(const char *fileName, const char *fmt, ...)
+{
+    if (UNLIKELY(fileName == NULL || fmt == NULL)) {
+        HLC_LOG_ERROR("Hlc print heartbeat info failed, fileName=%p, fmt=%p.", fileName, fmt);
+        return;
+    }
+
+    va_list args;
+    va_start(args, fmt);
+    char buf[LOG_MAX_LENGTH] = {0};
+    (void)vsnprintf_s(buf, LOG_MAX_LENGTH, (LOG_MAX_LENGTH - 1), fmt, args);
+    va_end(args);
+
+    // 获取一个时间戳
+    char timeStr[MAX_TIME_STRING_SIZE] = {0};
+    if (HlcGetTimeStr(timeStr, sizeof(timeStr), "%Y-%m-%d %H:%M:%S") == NULL) {
+        HLC_LOG_ERROR("Failed to get time string.");
+        return;
+    }
+
+    FILE* fp = fopen(fileName, "a+");
+    if (fp == NULL) {
+        HLC_LOG_ERROR("Failed to open file %s.", fileName);
+        return;
+    }
+
+    if (fprintf(fp, "[%s]%s\n", timeStr, buf) < 0) {
+        HLC_LOG_ERROR("Failed to write to heartbeat statistic filed.");
+    }
+    fclose(fp);
+}
+
 STATIC RETURN_CODE ExecuteCallback(int32_t timerFd)
 {
     pthread_attr_t attr;
@@ -130,6 +162,11 @@ STATIC RETURN_CODE ExecuteCallback(int32_t timerFd)
         HLC_LOG_ERROR("Failed to set thread detach status when executing callback");
     }
 
+    if (g_timerFdCtxMap[timerFd].type == HLC_HEARTBEAT_TIMER) {
+        PrintHeartbeatInfo(g_timerFdCtxMap[timerFd].statFilePath,
+            "Hlc heartbeat, timer is ready. timerFd=%d", timerFd);
+    }
+
     pthread_t cbThread;
     err = pthread_create(&cbThread, &attr, UnifiedCallback, (void *)(&g_timerFdCtxMap[timerFd]));
     if (err != 0) {
@@ -139,6 +176,10 @@ STATIC RETURN_CODE ExecuteCallback(int32_t timerFd)
             HLC_LOG_ERROR("Wrong Attribute when create thread. Please check CPU affinity setting.");
         }
         return HLC_ERR;
+    }
+    if (g_timerFdCtxMap[timerFd].type == HLC_HEARTBEAT_TIMER) {
+        PrintHeartbeatInfo(g_timerFdCtxMap[timerFd].statFilePath,
+            "[tid=%lu] Hlc heartbeat, create timer pthread sucess, timerFd=%d", cbThread, timerFd);
     }
     pthread_attr_destroy(&attr);
     return HLC_OK;
@@ -306,6 +347,8 @@ void DeleteTimer(uint32_t fd)
     g_timerFdCtxMap[fd].periodical = 0;
 }
 
+void *UbrTrxHBCallback(void *args);
+
 int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args, void (*freeFn)(void *))
 {
     if (g_epollFd == -1) {
@@ -324,6 +367,11 @@ int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *arg
     g_timerFdCtxMap[timerFd].args = args;
     g_timerFdCtxMap[timerFd].fd = (uint32_t)timerFd;
     g_timerFdCtxMap[timerFd].freeFn = freeFn;
+    if (cb == UbrTrxHBCallback) {
+        g_timerFdCtxMap[timerFd].type = HLC_HEARTBEAT_TIMER;
+    } else {
+        g_timerFdCtxMap[timerFd].type = HLC_DEFAULT_TIMER;
+    }
     
     if (LIKELY(time->it_interval.tv_sec > 0 || time->it_interval.tv_nsec > 0)) {
         g_timerFdCtxMap[timerFd].periodical = 1;

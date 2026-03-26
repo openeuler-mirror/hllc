@@ -145,4 +145,15 @@ static inline size_t Aligned64Offset(uint8_t *addr)
 {
     return ((ALIGN_BYTES - (((size_t)(addr)) & CHECKED_ALIGN_BITS)) & CHECKED_ALIGN_BITS);
 }
+
+#ifdef __cplusplus
+extern "C"{
+#endif
+
+#define MAX_TIME_STRING_SIZE 32
+char* HlcGetTimeStr(char *timeStr, size_t size, const char* format);
+
+#ifdef __cplusplus
+}
+#endif
 #endif  // COMMON_H_
