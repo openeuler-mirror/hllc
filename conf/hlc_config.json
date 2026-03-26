@@ -22,7 +22,7 @@
         "data_queue_size": 4,
         "tail_update_after_read": 8,
         "flying_io_timeout": 1,
-        "event_queue_timer_interval": 100,
+        "event_queue_timer_interval": 10,
         "connect_timeout": 1,
         "disconnect_timeout": 1,
         "ubr_max_managed_num": 1024,

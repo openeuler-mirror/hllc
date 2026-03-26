@@ -925,7 +925,7 @@ RETURN_CODE UbrAddCloseTimer(UbrTrx *trx)
         return HLC_ERR;
     }
 
-    uint32_t eventQTimerInterval = g_hlcConfig->eventQTimerInterval * TIME_COVERSION;
+    uint32_t eventQTimerInterval = g_hlcConfig->eventQTimerInterval * MSEC_TO_NSEC;
     struct itimerspec timeSpec = {
         .it_interval = {.tv_sec = 0, .tv_nsec = eventQTimerInterval},
         .it_value = {.tv_sec = 0, .tv_nsec = 1}
