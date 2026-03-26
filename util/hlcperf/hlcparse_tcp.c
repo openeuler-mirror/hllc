@@ -38,7 +38,7 @@ typedef struct {
     int fd;
     int buflen;
     int iops;
-    int times;
+    uint64_t times;
     int flag;
     int isNeedClose;
     DATA_OPERATION operation;
@@ -120,7 +120,14 @@ static int CheckDataExchangeParam(int argc, char *argv[], DataExParam *out)
     out->fd = atoi(argv[1]); // 参数1表示fd
     out->buflen = atoi(argv[2]); // 参数2表示buffer的大小
     out->iops = atoi(argv[3]); // 参数3表示iops
-    out->times = atoi(argv[4]); // 参数4表示times
+    char *endptr;
+    errno = 0;
+    unsigned long long val = strtoull(argv[4], &endptr, DECIMAL_BASE);  // 参数4表示times
+    if (errno == ERANGE || *endptr != '\0' || val > UINT64_MAX) {
+        printf("Invalid argument: \"%s\".\n", argv[ARGS_NUM_4]);
+        return HLC_ERR;
+    }
+    out->times = (uint64_t)val;
 
     if (argc == ARGS_NUM_5 || strcmp(argv[5], "block") == 0) { // 参数5表示阻塞
         out->flag = 0;
@@ -868,13 +875,13 @@ void DoSend(DataExParam *p)
     uint64_t startT = 0;
     int isFail = 0;
     struct timespec t;
-    for (uint32_t i = 0; i < p->times; i++) {
+    for (uint64_t i = 0; i < p->times; i++) {
         // 打点1
         startT = LatencyStart();
         rc = send(p->fd, buffer, p->buflen, p->flag);
         // 打点2
         if (rc < 0) {
-            printf("Send to fd=%d fail, sendIdx=%d, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
+            printf("Send to fd=%d fail, sendIdx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -888,7 +895,7 @@ void DoSend(DataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Send to fd=%d, send cnt=%u, sent bytes=%zd.\n", p->fd, p->times, sntBytes);
+        printf("Send to fd=%d, send cnt=%llu, sent bytes=%zd.\n", p->fd, p->times, sntBytes);
     }
 }
 
@@ -906,13 +913,13 @@ void DoRecv(DataExParam *p)
     uint64_t startT = 0;
     int isFail = 0;
     struct timespec t;
-    for (uint32_t i = 0; i < p->times; i++) {
+    for (uint64_t i = 0; i < p->times; i++) {
         // 打点1
         startT = LatencyStart();
         rc = recv(p->fd, buffer, p->buflen, p->flag);
         // 打点2
         if (rc < 0) {
-            printf("Recv to fd=%d fail, recvIdx=%d, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
+            printf("Recv to fd=%d fail, recvIdx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
             isFail = 1;
             break;
         } else if (rc == 0) {
@@ -930,7 +937,7 @@ void DoRecv(DataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Recv to fd=%d, recv cnt=%u, recv bytes=%zd.\n", p->fd, p->times, rcvBytes);
+        printf("Recv to fd=%d, recv cnt=%llu, recv bytes=%zd.\n", p->fd, p->times, rcvBytes);
     }
 }
 
@@ -1057,7 +1064,7 @@ void DoRttc(DataExParam *p)
     int fd = p->fd;
     int iops = p->iops >= 0 ? p->iops : 0;
     uint32_t buflen = p->buflen;
-    uint32_t iters = p->times;
+    uint64_t iters = p->times;
     int flag = p->flag;
     TokenBucket tb = {0};
     if (TokenBucketInit(&tb, iops, g_hlcConfig->timerCpuCores, g_hlcConfig->coreArraySize) != HLC_OK) {
@@ -1067,7 +1074,7 @@ void DoRttc(DataExParam *p)
     }
 
     DoPrePing(fd, buflen, sntf, rcvf);
-    for (uint32_t i = 0; i < iters; i++) {
+    for (uint64_t i = 0; i < iters; i++) {
         if (iops > 0) {
             TokenBucketGetToken(&tb);
         }
@@ -1075,13 +1082,13 @@ void DoRttc(DataExParam *p)
         startT = LatencyStart();
         rcs = send(fd, sntf, buflen, flag);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rttc fd=%d send fail, idx=%u, ret=%zd, errno=%d.\n", fd, i, rcs, errno);
+            printf("Rttc fd=%d send fail, idx=%llu, ret=%zd, errno=%d.\n", fd, i, rcs, errno);
             isFail = 1;
             break;
         }
         rcc = recv(fd, rcvf, buflen, flag);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rttc fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", fd, i, rcc, errno);
+            printf("Rttc fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", fd, i, rcc, errno);
             isFail = 1;
             break;
         }
@@ -1104,7 +1111,7 @@ void DoRtts(DataExParam *p)
     int isFail = 0;
     int fd = p->fd;
     uint32_t buflen = p->buflen;
-    uint32_t iters = p->times;
+    uint64_t iters = p->times;
     int flag = p->flag;
 
     uint8_t *buffer = (uint8_t*)malloc(buflen);
@@ -1117,16 +1124,16 @@ void DoRtts(DataExParam *p)
     }
 
     DoPrePong(fd, buflen, buffer);
-    for (uint32_t i = 0; i < iters; i++) {
+    for (uint64_t i = 0; i < iters; i++) {
         rcc = recv(fd, buffer, buflen, flag);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rtts fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", fd, i, rcc, errno);
+            printf("Rtts fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", fd, i, rcc, errno);
             isFail = 1;
             break;
         }
         rcs = send(fd, buffer, (rcc <= buflen ? rcc : buflen), flag);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rtts fd=%d send fail, idx=%u, ret=%zd, errno=%d\n", fd, i, rcs, errno);
+            printf("Rtts fd=%d send fail, idx=%llu, ret=%zd, errno=%d\n", fd, i, rcs, errno);
             isFail = 1;
             break;
         }
@@ -1160,13 +1167,13 @@ void DoWritev(DataExParam *p)
     uint64_t startT = 0;
     int isFail = 0;
     struct timespec t;
-    for (uint32_t i = 0; i < p->times; i++) {
+    for (uint64_t i = 0; i < p->times; i++) {
         // 打点1
         startT = LatencyStart();
         rc = writev(p->fd, vec, nvec);
         // 打点2
         if (rc < 0) {
-            printf("Writev to fd=%d fail, sendIdx=%d, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
+            printf("Writev to fd=%d fail, sendIdx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -1180,7 +1187,7 @@ void DoWritev(DataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Writev to fd=%d, send cnt=%u, sent bytes=%zd.\n", p->fd, p->times, sntBytes);
+        printf("Writev to fd=%d, send cnt=%llu, sent bytes=%zd.\n", p->fd, p->times, sntBytes);
     }
 }
 
@@ -1204,13 +1211,13 @@ void DoReadv(DataExParam *p)
     uint64_t startT = 0;
     int isFail = 0;
     struct timespec t;
-    for (uint32_t i = 0; i < p->times; i++) {
+    for (uint64_t i = 0; i < p->times; i++) {
         // 打点1
         startT = LatencyStart();
         rc = readv(p->fd, vec, nvec);
         // 打点2
         if (rc < 0) {
-            printf("Readv to fd=%d fail, recvIdx=%d, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
+            printf("Readv to fd=%d fail, recvIdx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
             isFail = 1;
             break;
         } else if (rc == 0) {
@@ -1228,7 +1235,7 @@ void DoReadv(DataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Readv to fd=%d, recv cnt=%u, recv bytes=%zd.\n", p->fd, p->times, rcvBytes);
+        printf("Readv to fd=%d, recv cnt=%llu, recv bytes=%zd.\n", p->fd, p->times, rcvBytes);
     }
 }
 
@@ -1262,20 +1269,20 @@ void DoRttcV(DataExParam *p)
         FREE_PTR(rcvf);
         return;
     }
-    for (uint32_t i = 0; i < p->times; i++) {
+    for (uint64_t i = 0; i < p->times; i++) {
         if (p->iops > 0) {
             TokenBucketGetToken(&tb);
         }
         startT = LatencyStart();
         rcs = writev(p->fd, writevec, nvec);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rttcv fd=%d send fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
+            printf("Rttcv fd=%d send fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
             isFail = 1;
             break;
         }
         rcc = readv(p->fd, readvec, nvec);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rttcv fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
+            printf("Rttcv fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
             isFail = 1;
             break;
         }
@@ -1311,17 +1318,17 @@ void DoRttsV(DataExParam *p)
     readvec[0].iov_base = rcvf;
     readvec[0].iov_len = p->buflen;
 
-    for (uint32_t i = 0; i < p->times; i++) {
+    for (uint64_t i = 0; i < p->times; i++) {
         rcc = readv(p->fd, readvec, nvec);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rttsv fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
+            printf("Rttsv fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
             isFail = 1;
             break;
         }
         readvec[0].iov_len = rcc <= p->buflen ? rcc : p->buflen;
         rcs = writev(p->fd, readvec, nvec);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rttsv fd=%d send fail, idx=%u, ret=%zd, errno=%d\n", p->fd, i, rcs, errno);
+            printf("Rttsv fd=%d send fail, idx=%llu, ret=%zd, errno=%d\n", p->fd, i, rcs, errno);
             isFail = 1;
             break;
         }
@@ -1354,19 +1361,19 @@ static int ActiveStandbySwitchRttc(DataExParam *p, uint8_t *sntf, uint8_t *rcvf,
         printf("standby fd is invalid, fd=%d, standbyFd=%d.\n", p->fd, standbyFd);
         return 1;
     }
-    uint32_t i = pos;
+    uint64_t i = pos;
     for (i = pos; i < p->times; i++) {
         // 打点1
         startT = LatencyStart();
         rcs = send(standbyFd, sntf, p->buflen, p->flag);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rttcs fd=%d send fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
+            printf("Rttcs fd=%d send fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
             isFail = 1;
             break;
         }
         rcc = recv(standbyFd, rcvf, p->buflen, p->flag);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rttcs fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
+            printf("Rttcs fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
             isFail = 1;
             break;
         }
@@ -1383,7 +1390,7 @@ static int ActiveStandbySwitchRttc(DataExParam *p, uint8_t *sntf, uint8_t *rcvf,
         sntf[0] = 0xFE; // 设置recv结束标志位
         rcs = send(standbyFd, sntf, p->buflen, p->flag);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rttcs fd=%d send fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
+            printf("Rttcs fd=%d send fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
             isFail = 1;
         }
     }
@@ -1403,7 +1410,7 @@ void DoRttcS(DataExParam *p)
     ssize_t rcc = 0;
     uint64_t startT = 0;
     int isFail = 0;
-    uint32_t i;
+    uint64_t i;
     TokenBucket tb = {0};
     if (TokenBucketInit(&tb, p->iops, g_hlcConfig->timerCpuCores, g_hlcConfig->coreArraySize) != HLC_OK) {
         printf("Initialize token bucket failed.\n");
@@ -1419,13 +1426,13 @@ void DoRttcS(DataExParam *p)
         startT = LatencyStart();
         rcs = send(p->fd, sntf, p->buflen, p->flag);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rttcs fd=%d send fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
+            printf("Rttcs fd=%d send fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
             isFail = 1;
             break;
         }
         rcc = recv(p->fd, rcvf, p->buflen, p->flag);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rttcs fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
+            printf("Rttcs fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
             isFail = 1;
             break;
         }
@@ -1460,21 +1467,21 @@ void DoRttsS(DataExParam *p)
     ssize_t rcs = 0;
     ssize_t rcc = 0;
     int isFail = 0;
-    for (uint32_t i = 0; i < p->times; i++) {
+    for (uint64_t i = 0; i < p->times; i++) {
         rcc = recv(p->fd, rcvf, p->buflen, p->flag);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rttss fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
+            printf("Rttss fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
             isFail = 1;
             break;
         }
         if (UNLIKELY(rcvf[0] == 0xFE)) {
-            printf("Rttss fd=%d recv end, idx=%u\n", p->fd, i);
+            printf("Rttss fd=%d recv end, idx=%llu\n", p->fd, i);
             isFail = 0;
             break;
         }
         rcs = send(p->fd, rcvf, (rcc <= p->buflen ? rcc : p->buflen), p->flag);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rttss fd=%d send fail, idx=%u, ret=%zd, errno=%d\n", p->fd, i, rcs, errno);
+            printf("Rttss fd=%d send fail, idx=%llu, ret=%zd, errno=%d\n", p->fd, i, rcs, errno);
             isFail = 1;
             break;
         }
