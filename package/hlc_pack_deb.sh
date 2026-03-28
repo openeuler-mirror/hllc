@@ -78,6 +78,7 @@ initialize_deb()
 
     #so文件
     cp -rf $hlc_dir/build/my_pkg_root/lib/libhlc.so ${HLC_WORK_DIR}${INSTALL_DIR}/lib
+    cp -rf $hlc_dir/third_party/securec/lib/libsecurec.so ${HLC_WORK_DIR}${INSTALL_DIR}/lib
 
     #bin文件
     cp -rf $hlc_dir/build/my_pkg_root/bin/hlctool ${HLC_WORK_DIR}${INSTALL_DIR}/bin
