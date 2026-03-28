@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <mutex>
 #include <condition_variable>
+#include <sys/epoll.h>
 #include "gtest/gtest.h"
 #include "stub.h"
 #include "ubr_mgr.h"
@@ -1148,4 +1149,47 @@ TEST_F(UbrTest, TEST_UBR_SYN_DESTROY_LISTENER_AND_ACCEPT) {
     }
     ASSERT_NE(rc, HLC_OK);
     destoryListerner.join();
+}
+
+static void PrepareUbrRxWithBuffer(UbrTrx *trx, uint8_t *buffer, size_t bufferlen)
+{
+    size_t offset = 64;
+    uint32_t capacity = (bufferlen - offset + sizeof(UbrMsgFormat) - 1) / sizeof(UbrMsgFormat);
+    trx->localShm.addr = buffer;
+    trx->ubrTx.trxState = UBR_STATE_CONNECTED;
+    trx->ubrRx.localDataQ.addr = buffer + offset;
+    trx->ubrRx.capacity = capacity;
+    trx->ubrRx.readPos = 0;
+}
+
+TEST_F(UbrTest, UBR_TEST_IS_UBR_READABLE) {
+    UbrTrx trx = {0};
+    memset(&trx, 0, sizeof(UbrTrx));
+    constexpr size_t BUFFER_SIZE = 4 * 1024 * 1024;
+    uint8_t buffer[BUFFER_SIZE] = {0};
+    memset(buffer, 0, BUFFER_SIZE);
+    EXPECT_EQ(IsUbrTrxReadable(NULL, 0), HLC_ERR);
+    EXPECT_EQ(IsUbrTrxReadable(&trx, 0), HLC_ERR);
+    trx.localShm.addr = buffer;
+    EXPECT_EQ(IsUbrTrxReadable(NULL, 0), HLC_ERR);
+    // case 1: 异常场景
+    PrepareUbrRxWithBuffer(&trx, buffer, BUFFER_SIZE);
+    UbrMsgFormat *data = (UbrMsgFormat*)trx.ubrRx.localDataQ.addr;
+    data->header[UBR_MSG_FLAG_INDEX] = UBR_MSG_CHUNK_EOF;
+    data->header[UBR_MSG_LEN_INDEX] = UBR_MSG_PAYLOAD_LEN;
+    data->header[UBR_MSG_CHUNK_NUM_INDEX] = 0;
+    EXPECT_EQ(IsUbrTrxReadable(&trx, EPOLLET), MPA_MUXER_NOT_READY);
+
+    PrepareUbrRxWithBuffer(&trx, buffer, BUFFER_SIZE);
+    data = (UbrMsgFormat*)trx.ubrRx.localDataQ.addr;
+    uint32_t chunkNum = 3;
+    uint32_t ioNum = 3;
+    for (uint32_t i = 0; i < ioNum; i++) {
+        for (uint32_t j = 0; j < chunkNum; j++) {
+            data->header[UBR_MSG_FLAG_INDEX] = (j == chunkNum - 1) ? UBR_MSG_CHUNK_EOF : UBR_MSG_CHUNK_EXIST;
+            data->header[UBR_MSG_LEN_INDEX] = UBR_MSG_PAYLOAD_LEN;
+            data->header[UBR_MSG_CHUNK_NUM_INDEX] = chunkNum - j;
+        }
+    }
+    EXPECT_EQ(IsUbrTrxReadable(&trx, EPOLLET), HLC_OK);
 }

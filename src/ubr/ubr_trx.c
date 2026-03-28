@@ -8,6 +8,7 @@
 #include <time.h>
 #include <stdbool.h>
 #include <string.h>
+#include <sys/epoll.h>
 #include "securec.h"
 #include "shm_mgr.h"
 #include "ubr_mgr.h"
@@ -399,6 +400,14 @@ static inline RETURN_CODE CheckTrxSendPreCheck(UbrTrx *trx)
     return HLC_OK;
 }
 
+// 仅用于send/writev等操作时写入packet header, 此时cur字段可以忽略
+static inline __attribute__((always_inline)) uint64_t UbrMsgHdrConstor(uint64_t flag, uint64_t len, uint64_t chunkNum)
+{
+    return ((flag) << (UBR_MSG_FLAG_INDEX * UBR_MSG_HDR_SHIFT_BASE)) |
+        ((len) << (UBR_MSG_LEN_INDEX * UBR_MSG_HDR_SHIFT_BASE)) |
+        ((chunkNum) << (UBR_MSG_CHUNK_NUM_INDEX * UBR_MSG_HDR_SHIFT_BASE));
+}
+
 int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
 {
     // 1. 计算并等待空间
@@ -422,31 +431,32 @@ int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
     UbrMsgFormat *msg = &(trx->ubrTx.localMsgSpace); // 使用堆内存，提前申请并预取
     uint32_t totalSendLen = 0;
     uint32_t remainBufLen = bufLen;
-    uint8_t isLastPkt = 0;
-    trx->ubrTx.outIoId++;
-    ((UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr)->ioId = trx->ubrTx.outIoId;
+    uint64_t isLastPkt = 0;
+    uint64_t curFlag, curPktLen, curChunkNum;
     while (remainBufLen > 0) {
         isLastPkt = (uint8_t)(remainBufLen <= UBR_MSG_PAYLOAD_LEN);
         // 2.1 本地组装64字节数据包
 #ifdef UT
-        msg->header[UBR_MSG_FLAG_INDEX] = UBR_MSG_CHUNK_NONE;
+        curFlag = UBR_MSG_CHUNK_NONE;
 #else
-        msg->header[UBR_MSG_FLAG_INDEX] = isLastPkt ? UBR_MSG_CHUNK_EOF : UBR_MSG_CHUNK_EXIST;
+        curFlag = isLastPkt ? UBR_MSG_CHUNK_EOF : UBR_MSG_CHUNK_EXIST;
 #endif
-        msg->header[UBR_MSG_LEN_INDEX] = isLastPkt ? (uint8_t)remainBufLen : UBR_MSG_PAYLOAD_LEN;
-        msg->header[UBR_MSG_CUR_INDEX] = 0;
+        curPktLen = isLastPkt ? (uint64_t)remainBufLen : UBR_MSG_PAYLOAD_LEN;
+        curChunkNum = needMsgChunkNum--;
+        *((uint64_t*)msg->header) = UbrMsgHdrConstor(curFlag, curPktLen, curChunkNum);
         // 组装payload, 此处不使用安全函数，地址保证合法，提高性能（会被优化为ldp/sdp指令）
         memcpy(msg->payload.inner, (const uint8_t *)buf + totalSendLen, msg->header[UBR_MSG_LEN_INDEX]);
         // 2.2 发送数据包
         Copy64Byte((int8_t *)&dataMsg[trx->ubrTx.writePos], (int8_t *)msg);
 #ifdef UT
         DSB();
-        dataMsg[trx->ubrTx.writePos].header[UBR_MSG_FLAG_INDEX] = isLastPkt ? UBR_MSG_CHUNK_EOF : UBR_MSG_CHUNK_EXIST;
+        curFlag = isLastPkt ? UBR_MSG_CHUNK_EOF : UBR_MSG_CHUNK_EXIST;
+        dataMsg[trx->ubrTx.writePos].header[UBR_MSG_FLAG_INDEX] = (uint8_t)curFlag;
 #endif
         // 2.3 更新标志位与发送数据量
         trx->ubrTx.writePos = (trx->ubrTx.writePos + 1) % cap;
-        totalSendLen += msg->header[UBR_MSG_LEN_INDEX];
-        remainBufLen -= msg->header[UBR_MSG_LEN_INDEX];
+        totalSendLen += (uint32_t)curPktLen;
+        remainBufLen -= (uint32_t)curPktLen;
     }
     return (int)totalSendLen;
 }
@@ -510,7 +520,6 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
     UbrRx* ubrRx = &trx->ubrRx;
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)ubrRx->localDataQ.addr;
     bool needUpdateEpollEofPos = ubrRx->readPos == ubrRx->epEofPos;
-
     // 2.主循环：持续读取直到缓冲区满或遇到EOF
     while (notEofEncountered && remainingLen > 0) {
         // 2.1 状态判断
@@ -546,10 +555,11 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
             ubrRx->readPos = (ubrRx->readPos + 1) % ubrRx->capacity;
         }
     }
-    // 更新EOF位置
+
     if (needUpdateEpollEofPos) {
         ubrRx->epEofPos = ubrRx->readPos;
     }
+
     return (int)totalCopied;
 }
 
@@ -599,6 +609,7 @@ ssize_t UbrTrxWritev(UbrTrx *trx, const struct iovec *iov, int iovcnt)
 
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrTx.remoteDataQ.addr;
     UbrMsgFormat *msg = &(trx->ubrTx.localMsgSpace);
+    uint32_t needMsgChunkNum = CalcUbrMsgChunkCnt((uint32_t)bufLen);
     int curIov = 0;
     size_t curIovPos = 0;
     ssize_t totalSendLen = 0;
@@ -606,15 +617,13 @@ ssize_t UbrTrxWritev(UbrTrx *trx, const struct iovec *iov, int iovcnt)
     size_t iovRemain = 0;
     size_t fulled = 0;
     uint8_t isLastPkt = 0;
-    uint8_t curPktLen = 0;
-    trx->ubrTx.outIoId++;
-    ((UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr)->ioId = trx->ubrTx.outIoId;
+    uint64_t curFlag, curPktLen, curChunkNum;
     while (bufLen > 0) {
         isLastPkt = (uint8_t)(bufLen <= UBR_MSG_PAYLOAD_LEN);
         curPktLen = isLastPkt ? (uint8_t)bufLen : UBR_MSG_PAYLOAD_LEN;
-        msg->header[UBR_MSG_FLAG_INDEX] = isLastPkt ? UBR_MSG_CHUNK_EOF : UBR_MSG_CHUNK_EXIST;
-        msg->header[UBR_MSG_LEN_INDEX] = curPktLen;
-        msg->header[UBR_MSG_CUR_INDEX] = 0;
+        curFlag = isLastPkt ? UBR_MSG_CHUNK_EOF : UBR_MSG_CHUNK_EXIST;
+        curChunkNum = needMsgChunkNum--;
+        *((uint64_t*)msg->header) = UbrMsgHdrConstor(curFlag, curPktLen, curChunkNum);
         pktRemainN = curPktLen;
         while (curIov < iovcnt && pktRemainN > 0) {
             iovRemain = (iov[curIov].iov_len - curIovPos);
@@ -632,7 +641,7 @@ ssize_t UbrTrxWritev(UbrTrx *trx, const struct iovec *iov, int iovcnt)
         Copy64Byte((int8_t *)&dataMsg[trx->ubrTx.writePos], (int8_t *)msg); // copy msg to shm
         trx->ubrTx.writePos = (trx->ubrTx.writePos + 1) % trx->ubrTx.capacity;
         totalSendLen += (ssize_t)curPktLen;
-        bufLen -= (int)curPktLen;
+        bufLen -= (size_t)curPktLen;
     }
     return totalSendLen;
 }
@@ -1112,6 +1121,11 @@ void *UbrTrxHBCallback(void *args)
     return NULL;
 }
 
+static inline bool IsUbrMsgExist(UbrMsgFormat *msg)
+{
+    return msg->header[UBR_MSG_FLAG_INDEX] != UBR_MSG_CHUNK_NONE;
+}
+
 RETURN_CODE IsUbrTrxReadable(UbrTrx *trx, uint32_t epEvent)
 {
     if (UNLIKELY(trx == NULL)) {
@@ -1126,25 +1140,33 @@ RETURN_CODE IsUbrTrxReadable(UbrTrx *trx, uint32_t epEvent)
         HLC_LOG_ERROR("The trx is not connected state.");
         return HLC_ERR;
     }
-    uint64_t ioId = ((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->ioId;
-    if ((epEvent & EPOLLET) && ioId == trx->ubrRx.inIoId) {
-        return MPA_MUXER_NOT_READY;
-    }
-
-    uint32_t readPosEnd = trx->ubrRx.readPos;
-    if (epEvent & EPOLLET) {
-        readPosEnd = trx->ubrRx.epEofPos;
-    }
 
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localDataQ.addr;
-    uint8_t flag = dataMsg[readPosEnd].header[UBR_MSG_FLAG_INDEX];
-    if (flag == UBR_MSG_CHUNK_NONE) {
-        return MPA_MUXER_NOT_READY;
-    }
+    // ET模式
     if (epEvent & EPOLLET) {
-        trx->ubrRx.inIoId = ioId;
+        uint32_t epEofPos = trx->ubrRx.epEofPos;
+        bool readable = false;
+        while (IsUbrMsgExist(&dataMsg[epEofPos])) {
+            uint32_t chunkNum = *((uint32_t*)(&dataMsg[epEofPos].header[UBR_MSG_CHUNK_NUM_INDEX]));
+            if (chunkNum == 0) {
+                break;
+            }
+            epEofPos = (epEofPos + chunkNum) % trx->ubrRx.capacity;
+            /**
+             * 由于ringbuffer设计时使用“牺牲单元”方法判断满，即tail指针单独占用一个块，再加上tail指针每1/8长度由recv端更新一次
+             * ringbuffer不可能被写满，因此不存在epEofPos指针与readPos指针相撞的回环现象，故此处不考虑“回环”场景。
+             */
+            readable = true;
+        }
+
+        trx->ubrRx.epEofPos = epEofPos;
+        return readable ? HLC_OK : MPA_MUXER_NOT_READY;
     }
-    return HLC_OK;
+
+    // LT模式
+    uint32_t readPosEnd = trx->ubrRx.readPos;
+    uint8_t flag = dataMsg[readPosEnd].header[UBR_MSG_FLAG_INDEX];
+    return flag == UBR_MSG_CHUNK_NONE ? MPA_MUXER_NOT_READY : HLC_OK;
 }
 
 RETURN_CODE IsUbrTrxWriteable(UbrTrx *trx, uint32_t epEvent)
