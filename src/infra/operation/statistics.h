@@ -31,6 +31,7 @@ extern "C" {
 #define MAX_TIME_STRING_SIZE 32
 #define MAX_FILE_PATH_SIZE 256
 #define NUM_2 2
+#define ONLY_PRINTF_FULL_DATA_NUM 10000
 
 #define LOCK 1
 #define UNLOCK 0
