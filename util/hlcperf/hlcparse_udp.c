@@ -57,6 +57,7 @@ typedef struct {
 } UdpDataExParam;
 
 int g_sockfd = -1;
+uint64_t g_recvFromIndex = 0;
 SOCK_MODE g_udpSockMode = SOCK_MODE_NORMAL;
 SOCKET_STATUS g_sockStatus = SOCKET_STATUS_CREATED;
 struct sockaddr g_connectedAddr = {0};
@@ -82,6 +83,7 @@ void ExecuteMultiRttc(int argc, char *argv[]);
 void ExecuteMultiRtts(int argc, char *argv[]);
 void ExecutePrintShm(int argc, char *argv[]);
 void ExecuteUdpSetWarmup(int argc, char *argv[]);
+void ExecuteGetRecvFromIndex(int argc, char *argv[]);
 
 static uint8_t *ConstructSendBuf(size_t size);
 
@@ -102,6 +104,7 @@ Command g_udpCommands[] = {
     {"printshm", ExecutePrintShm, "printshm"},
     {"getshmaddr", ExcuteGetShmAddr, "getshmaddr [shmname]"},
     {"switchwarmup", ExecuteUdpSetWarmup, "switchwarmup [on/off]"},
+    {"getrecvfromindex", ExecuteGetRecvFromIndex, "getrecvfromindex"},
     {NULL, NULL, NULL} // 结束标记
 };
 
@@ -784,6 +787,7 @@ void UdpDoRecvFrom(UdpDataExParam *p)
     struct timespec t;
     for (uint64_t i = 0; i < p->times; i++) {
         // 打点1
+        g_recvFromIndex = i;
         socklen_t len = sizeof(struct sockaddr_in);
         uint64_t startT = LatencyStart();
         ssize_t rc = recvfrom(g_sockfd, buffer, p->buflen, 0, (struct sockaddr *)&clientAddr, &len);
@@ -794,10 +798,6 @@ void UdpDoRecvFrom(UdpDataExParam *p)
             break;
         } else if (rc > 0) {
             LatencyEnd(g_sockfd, RECV_LATENCY, startT);
-            char ipstr[MAX_IP_PORT_STR_LEN];
-            printf("Index:%u, Recv from addr:%s:%d\n", i, inet_ntop(AF_INET,
-                &((const struct sockaddr_in *)&clientAddr)->sin_addr, ipstr, MAX_IP_PORT_STR_LEN),
-                ntohs(((const struct sockaddr_in *)&clientAddr)->sin_port));
             rcvBytes += rc;
         } else {
             printf("Nothing to recv\n");
@@ -809,6 +809,7 @@ void UdpDoRecvFrom(UdpDataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
+        g_recvFromIndex = p->times;
         printf("Recv from fd=%d, recv cnt=%llu, recv bytes=%zd.\n", g_sockfd, p->times, rcvBytes);
     }
 }
@@ -1046,6 +1047,7 @@ void *UdpExecuteDataExchange(void *args)
             break;
         case RECVFROM:
             UdpDoRecvFrom(p);
+            FREE_PTR(p);
             break;
         case NORMAL_RTTC:
             UdpDoNormalRttc(p);
@@ -1143,8 +1145,9 @@ void ExecuteUdpRecvFrom(int argc, char *argv[])
         return;
     }
     arg->operation = RECVFROM;
-    UdpExecuteDataExchange(arg);
-    FREE_PTR(arg);
+    pthread_t thread;
+    pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
+    pthread_detach(thread);
 }
 
 void ExecuteUdpClose(int argc, char *argv[])
@@ -1268,4 +1271,12 @@ void ExecuteUdpSetWarmup(int argc, char *argv[])
     }
 
     printf("Warm up switch is \"%s\".\n", argv[1]);
+}
+
+void ExecuteGetRecvFromIndex(int argc, char *argv[])
+{
+    UNREFERENCE_PARAM(argc);
+    UNREFERENCE_PARAM(argv);
+    char ipstr[MAX_IP_PORT_STR_LEN];
+    printf("Recv to fd=%d, current recvfrom index:%llu\n", g_sockfd, g_recvFromIndex);
 }
