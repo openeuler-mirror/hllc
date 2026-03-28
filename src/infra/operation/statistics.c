@@ -293,13 +293,15 @@ RETURN_CODE HlcPrintfDelayStatInfo(FILE *delayFile)
             FREE_PTR(g_printfTaskStats);
             return HLC_ERR;
         }
-
-        if (UNLIKELY(HlcPrintfDelayStat(delayFile, fd) != HLC_OK)) {
-            HLC_LOG_ERROR("Failed to printf delay stat");
-            FreeFullDataInfo(&g_printfTaskStats);
-            FREE_PTR(g_printfTaskStats);
-            return HLC_ERR;
+        if (g_hlcConfig->latencyStatNum <= ONLY_PRINTF_FULL_DATA_NUM) {
+            if (UNLIKELY(HlcPrintfDelayStat(delayFile, fd) != HLC_OK)) {
+                HLC_LOG_ERROR("Failed to printf delay stat");
+                FreeFullDataInfo(&g_printfTaskStats);
+                FREE_PTR(g_printfTaskStats);
+                return HLC_ERR;
+            }
         }
+
         FreeFullDataInfo(&g_printfTaskStats);
     }
     FREE_PTR(g_printfTaskStats);
