@@ -261,3 +261,21 @@ TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_TEST_BIND_NORMAL)
     EXPECT_EQ(strcmp(ip, "127.0.0.1"), 0);
     CLOSEFD(fd);
 }
+
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_TEST_BIND_FAILED) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_NE(fd, -1);
+    EXPECT_EQ(bind(fd, NULL, 0), -1);
+    close(fd);
+
+    fd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_NE(fd, -1);
+
+    struct sockaddr_in6 a;
+    a.sin6_family = AF_INET6;
+    a.sin6_port = htons(51212);
+    a.sin6_addr = in6addr_any;
+    EXPECT_EQ(bind(fd, (struct sockaddr*)&a, sizeof(struct sockaddr_in6)), -1);
+    close(fd);
+    fd = -1;
+}
