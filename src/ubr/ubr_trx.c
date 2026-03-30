@@ -1016,7 +1016,6 @@ void *UbrTrxCloseCallback(void *args)
     return NULL;
 }
 
-extern TimerFdCtx *g_timerFdCtxMap;
 RETURN_CODE UbrAddHBTimer(UbrTrx *trx)
 {
     if (UNLIKELY(trx == NULL)) {
@@ -1041,18 +1040,18 @@ RETURN_CODE UbrAddHBTimer(UbrTrx *trx)
     trx->hbTimerFd = timerFd;
 
     pid_t pid = getpid();
-    int result = snprintf_s(g_timerFdCtxMap[timerFd].statFilePath, sizeof(g_timerFdCtxMap[timerFd].statFilePath),
-        sizeof(g_timerFdCtxMap[timerFd].statFilePath) - 1, "%s/%s_%d_%d%s",
-        HLC_STATISTICS_PATH, HLC_HEARTBEAT_FILE_BASE_NAME, pid, timerFd, HLC_STAT_FILE_EXTENSION);
+    char *hbFilePath = GetTimerFdCtxStatFilePath(timerFd);
+    int result = snprintf_s(hbFilePath, MAX_FILE_PATH_SIZE, MAX_FILE_PATH_SIZE - 1, "%s/%s_%d_%d%s",
+        HLC_STATISTICS_PATH, HLC_HEARTBEAT_FILE_BASE_NAME, pid, trx->localShm.fd, HLC_STAT_FILE_EXTENSION);
     if (UNLIKELY(result < 0)) {
         HLC_LOG_ERROR("Failed to format file path. Buffer overflow.");
         DeleteTimerSafe((uint32_t)trx->hbTimerFd);
         return HLC_ERR;
     }
 
-    FILE* fp = fopen(g_timerFdCtxMap[timerFd].statFilePath, "w");
+    FILE* fp = fopen(hbFilePath, "w");
     if (UNLIKELY(fp == NULL)) {
-        HLC_LOG_ERROR("Failed to open file %s.", g_timerFdCtxMap[timerFd].statFilePath);
+        HLC_LOG_ERROR("Failed to open file %s.", hbFilePath);
         DeleteTimerSafe((uint32_t)trx->hbTimerFd);
         return HLC_ERR;
     }
@@ -1124,8 +1123,8 @@ void *UbrTrxHBCallback(void *args)
 
     remoteDataStatus->heartBeat = 1;  // 告知对端，本端存活
     int fd = (int)trx->localShm.fd;
-    PrintHeartbeatInfo(g_timerFdCtxMap[trx->hbTimerFd].statFilePath,
-        "Hlc heartbeat, send heartbeat flag over. fd=%d, hbTimerFd=%d, shmName=%s",
+    char *hbFilePath = GetTimerFdCtxStatFilePath(trx->hbTimerFd);
+    PrintHeartbeatInfo(hbFilePath, "Hlc heartbeat, send heartbeat flag over. fd=%d, hbTimerFd=%d, shmName=%s",
         fd, trx->hbTimerFd, trx->localShm.name);
     if (localDataStatus->heartBeat == 1) {  // 感知对端存活状态
         localDataStatus->heartBeat = 0;  // 重置本端心跳状态

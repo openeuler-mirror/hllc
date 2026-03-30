@@ -43,6 +43,7 @@ typedef struct {
     TimerType type;
 } TimerFdCtx;
 
+char *GetTimerFdCtxStatFilePath(int timerFd);
 void PrintHeartbeatInfo(const char *fileName, const char *fmt, ...);
 RETURN_CODE TimerInit(void);
 void TimerModuleDestroy(void);

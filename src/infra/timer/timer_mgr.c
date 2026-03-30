@@ -23,6 +23,11 @@ TimerFdCtx *g_timerFdCtxMap = NULL;
 static pthread_t g_epollExecuteThread;
 static int32_t g_timerModuleInitialized;
 
+char *GetTimerFdCtxStatFilePath(int timerFd)
+{
+    return g_timerFdCtxMap[timerFd].statFilePath;
+}
+
 static RETURN_CODE DeleteTimerInner(uint32_t fd)
 {
     if (g_timerFdCtxMap == NULL) {
@@ -120,8 +125,12 @@ void PrintHeartbeatInfo(const char *fileName, const char *fmt, ...)
     va_list args;
     va_start(args, fmt);
     char buf[LOG_MAX_LENGTH] = {0};
-    (void)vsnprintf_s(buf, LOG_MAX_LENGTH, (LOG_MAX_LENGTH - 1), fmt, args);
+    int ret = vsnprintf_s(buf, LOG_MAX_LENGTH, (LOG_MAX_LENGTH - 1), fmt, args);
     va_end(args);
+    if (UNLIKELY(ret < 0)) {
+        HLC_LOG_ERROR("Hlc print heartbeat info failed, ret=%d.", ret);
+        return;
+    }
 
     // 获取一个时间戳
     char timeStr[MAX_TIME_STRING_SIZE] = {0};

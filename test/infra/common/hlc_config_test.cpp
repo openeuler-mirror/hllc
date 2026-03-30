@@ -113,7 +113,7 @@ TEST_F(HlcConfigTest, TEST_TIMEOUT_VALIDATE) {
     HlcConfigInit();
     HlcConfigLoad(HLC_CONFIG_PATH, &json);
     cJSON *ubr = cJSON_GetObjectItem(json, "ubr");
-    cJSON_SetNumberValue(cJSON_GetObjectItem(ubr, "event_queue_timer_interval"), g_hlcConfig->disconnectTimeout + 1);
+    cJSON_SetNumberValue(cJSON_GetObjectItem(ubr, "event_queue_timer_interval"), 10000);
     EXPECT_EQ(HlcConfigParse(&json), HLC_ERR);
     cJSON_Delete(json);
 }

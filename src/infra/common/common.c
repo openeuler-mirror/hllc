@@ -17,7 +17,7 @@ char* HlcGetTimeStr(char *timeStr, size_t size, const char* format)
 {
     if (timeStr == NULL || size < MAX_TIME_STRING_SIZE || format == NULL) {
         HLC_LOG_ERROR("Invalid param, timeStr is null or size is invalid or format is null, "\
-            "timerStr addr=%p, size:%zu, format addr=%p", timeStr, size, format);
+            "timeStr addr=%p, size:%zu, format addr=%p", timeStr, size, format);
         return NULL;
     }
 
