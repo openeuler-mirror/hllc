@@ -182,10 +182,10 @@ static void DestroyUdpSocketMultitConnect(MultitConnect *multitConnect)
     size_t size = (size_t)g_hlcConfig->udpMulticastIpRangeSize *
         (size_t)(g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1) * MAX_NODE_NUM;
     for (uint32_t idx = 0;idx < size; idx++) {
-        if (multitConnect->connectFd == 0) {
+        if (multitConnect[idx].connectFd == 0) {
             continue;
         }
-        DeleteTimerSafe(multitConnect->connectFd);
+        DeleteTimerSafe(multitConnect[idx].connectFd);
     }
     FREE_PTR(multitConnect);
 }
@@ -1234,6 +1234,8 @@ static void UdpSocketPthreadConnect(UdpSocket * const sock, const struct sockadd
     if (connectFd < 0) {
         HLC_LOG_ERROR("Failed to create connect timer.(fd=%d, errno=%d %s).", sock->sock.fd, errno, strerror(errno));
         sock->multitConnect[offset].connectedStatus = UDP_MULTI_NOT_CONNECTED;
+        FREE_PTR(connect->multicastAddr);
+        FREE_PTR(connect);
         return;
     }
     sock->multitConnect[offset].connectFd = (uint32_t)connectFd;
@@ -1500,6 +1502,29 @@ static RETURN_CODE GetRemoteAddrFromMemName(const char *name, const struct socka
     return HLC_OK;
 }
 
+static RETURN_CODE GetMulticastNodeFromMemName(const char *name, uint32_t *nodeIndex)
+{
+    RETURN_CODE ret = HLC_ERR;
+    char nodeStr[2] = {0}; // 不会超过2位数
+    if ((ret = sscanf_s(name, "%*[^_]_%*[^_]_%*[^_]_%*[^_]_%[^_]", nodeStr, sizeof(nodeStr))) != 1) {
+        HLC_LOG_ERROR("Failed to extract node. shmname=%s, ret=%d.", name, ret);
+        return HLC_ERR;
+    }
+    errno = 0;
+    uint32_t node = (uint32_t)strtol(nodeStr, NULL, 10); // 10进制
+    if (node == 0 && errno == ERANGE) {
+        HLC_LOG_ERROR("Parse node string fail.");
+        return HLC_ERR;
+    }
+
+    if (node > MAX_NODE_NUM) {
+        return HLC_ERR;
+    }
+
+    *nodeIndex = node - 1;
+    return HLC_OK;
+}
+
 static RETURN_CODE GetMulticastIpFromMemName(const char *name, struct sockaddr *addr)
 {
     char hexIpStr[MAX_HEX_IP_STR_LEN] = {0};
@@ -1515,6 +1540,7 @@ static RETURN_CODE GetMulticastIpFromMemName(const char *name, struct sockaddr *
     }
     return HLC_OK;
 }
+
 static RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
     uint32_t maxTry, uint32_t multicastFlag)
 {
@@ -1812,23 +1838,20 @@ RETURN_CODE AfterUdpSocketClose(const char *shmName, int fd)
         component->trxlist = NULL;
         FREE_PTR(trxList);
     } else {
-        for (size_t i = 0; i < size; i++) {
-            if (trxList[i] == NULL) {
-                continue;
-            }
-            struct sockaddr addr = {0};
-            GetMulticastIpFromMemName(trxList[i]->remoteShm.name, &addr);
-            if (memcmp(&addr, &remoteAddr, sizeof(struct sockaddr)) == 0) {
-                uint16_t realPort = ntohs(((const struct sockaddr_in *)&remoteAddr)->sin_port);
-                uint32_t portIndex = realPort - g_hlcConfig->hlcMinPort;
-                int64_t ipRangeIndex = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr,
-                    ((const struct sockaddr_in *)&remoteAddr)->sin_addr.s_addr);
-                uint64_t offset = ((uint32_t)ipRangeIndex *
-                    (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1) * MAX_NODE_NUM) +
-                    portIndex * MAX_NODE_NUM + i;
-                trxList[i] = NULL;
-                udpSocket->multitConnect[offset].connectedStatus = UDP_MULTI_CONNECTING;
-            }
+        uint32_t node = 0;
+        if (GetMulticastNodeFromMemName(shmName, &node) != HLC_OK) {
+            return HLC_ERR;
+        }
+        if (trxList[node] != NULL) {
+            uint16_t realPort = ntohs(((const struct sockaddr_in *)&remoteAddr)->sin_port);
+            uint32_t portIndex = realPort - g_hlcConfig->hlcMinPort;
+            int64_t ipRangeIndex = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr,
+                ((const struct sockaddr_in *)&remoteAddr)->sin_addr.s_addr);
+            uint64_t offset = ((uint32_t)ipRangeIndex *
+                (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1) * MAX_NODE_NUM) +
+                portIndex * MAX_NODE_NUM + node;
+            trxList[node] = NULL;
+            udpSocket->multitConnect[offset].connectedStatus = UDP_MULTI_CONNECTING;
         }
     }
     ATOMIC_ADD(udpSocket->trxTable.version, 1);
