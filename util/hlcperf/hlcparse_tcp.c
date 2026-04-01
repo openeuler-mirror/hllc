@@ -56,7 +56,7 @@ uint8_t g_activeStandbyFds[FD_SETSIZE] = {0};
 pthread_mutex_t g_commMutexs[FD_SETSIZE] = {[0 ... FD_SETSIZE - 1] = PTHREAD_MUTEX_INITIALIZER};
 struct timeval g_selectTimeout = {0};
 pthread_mutex_t g_selectMutex = PTHREAD_MUTEX_INITIALIZER;  // 用于防止select和close fd并发执行
-#define DEFAULT_WARMUP_ITERS 20000
+#define DEFAULT_WARMUP_ITERS 100000
 typedef enum {
     DO_WARMUP_ON = 0,
     DO_WARMUP_OFF,

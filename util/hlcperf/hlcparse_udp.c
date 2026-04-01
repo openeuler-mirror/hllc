@@ -62,7 +62,7 @@ SOCK_MODE g_udpSockMode = SOCK_MODE_NORMAL;
 SOCKET_STATUS g_sockStatus = SOCKET_STATUS_CREATED;
 struct sockaddr g_connectedAddr = {0};
 
-#define DEFAULT_WARMUP_ITERS 20000
+#define DEFAULT_WARMUP_ITERS 100000
 typedef enum {
     DO_WARMUP_ON = 0,
     DO_WARMUP_OFF,
