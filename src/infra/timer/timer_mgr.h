@@ -15,6 +15,7 @@ extern "C"{
 #endif
 #define MAX_TIMER 1024
 #define TIMER_EPOLL_WAIT_TIMEOUT 1000
+#define MAX_FILE_PATH_SIZE 256
 
 typedef enum {
     TIMER_CONTEXT_NOT_USING,
@@ -22,7 +23,16 @@ typedef enum {
     TIMER_CONTEXT_CALLBACK_ONGOING
 } TimerFdCtxStatus;
 
+typedef enum {
+    HLC_DEFAULT_TIMER = 0,
+    HLC_CLOSE_TIMER,
+    HLC_CLEAR_TIMER,
+    HLC_HEARTBEAT_TIMER,
+    HLC_PRINTINFO_TIMER,
+} TimerType;
+
 typedef struct {
+    char statFilePath[MAX_FILE_PATH_SIZE];
     void *(*cb)(void*);
     void (*freeFn)(void*);
     void *args;
@@ -30,8 +40,11 @@ typedef struct {
     TimerFdCtxStatus status;
     uint32_t periodical;
     pthread_spinlock_t spinLock;    // callback 和删除资源之间的锁
+    TimerType type;
 } TimerFdCtx;
 
+char *GetTimerFdCtxStatFilePath(int timerFd);
+void PrintHeartbeatInfo(const char *fileName, const char *fmt, ...);
 RETURN_CODE TimerInit(void);
 void TimerModuleDestroy(void);
 void *UnifiedCallback(void *args);

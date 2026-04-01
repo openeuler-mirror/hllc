@@ -15,7 +15,6 @@
 #define IP_NUM_MAX 255
 #define IP_MASK_MAX_NUM 32
 #define IP_MAX_SIZE 32
-#define TIME_COVERSION 1000
 
 #ifdef __cplusplus
 extern "C"

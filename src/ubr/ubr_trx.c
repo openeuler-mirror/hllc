@@ -925,7 +925,7 @@ RETURN_CODE UbrAddCloseTimer(UbrTrx *trx)
         return HLC_ERR;
     }
 
-    uint32_t eventQTimerInterval = g_hlcConfig->eventQTimerInterval * TIME_COVERSION;
+    uint32_t eventQTimerInterval = g_hlcConfig->eventQTimerInterval * MSEC_TO_NSEC;
     struct itimerspec timeSpec = {
         .it_interval = {.tv_sec = 0, .tv_nsec = eventQTimerInterval},
         .it_value = {.tv_sec = 0, .tv_nsec = 1}
@@ -1038,6 +1038,25 @@ RETURN_CODE UbrAddHBTimer(UbrTrx *trx)
         return HLC_ERR;
     }
     trx->hbTimerFd = timerFd;
+
+    pid_t pid = getpid();
+    char *hbFilePath = GetTimerFdCtxStatFilePath(timerFd);
+    int result = snprintf_s(hbFilePath, MAX_FILE_PATH_SIZE, MAX_FILE_PATH_SIZE - 1, "%s/%s_%d_%d%s",
+        HLC_STATISTICS_PATH, HLC_HEARTBEAT_FILE_BASE_NAME, pid, trx->localShm.fd, HLC_STAT_FILE_EXTENSION);
+    if (UNLIKELY(result < 0)) {
+        HLC_LOG_ERROR("Failed to format file path. Buffer overflow.");
+        DeleteTimerSafe((uint32_t)trx->hbTimerFd);
+        return HLC_ERR;
+    }
+
+    FILE* fp = fopen(hbFilePath, "w");
+    if (UNLIKELY(fp == NULL)) {
+        HLC_LOG_ERROR("Failed to open file %s.", hbFilePath);
+        DeleteTimerSafe((uint32_t)trx->hbTimerFd);
+        return HLC_ERR;
+    }
+    fclose(fp);
+    HLC_LOG_INFO("HLC create heartbeat timer, timerFd=%d, shmName=%s", timerFd, trx->localShm.name);
     return HLC_OK;
 }
 
@@ -1103,6 +1122,10 @@ void *UbrTrxHBCallback(void *args)
     }
 
     remoteDataStatus->heartBeat = 1;  // 告知对端，本端存活
+    int fd = (int)trx->localShm.fd;
+    char *hbFilePath = GetTimerFdCtxStatFilePath(trx->hbTimerFd);
+    PrintHeartbeatInfo(hbFilePath, "Hlc heartbeat, send heartbeat flag over. fd=%d, hbTimerFd=%d, shmName=%s",
+        fd, trx->hbTimerFd, trx->localShm.name);
     if (localDataStatus->heartBeat == 1) {  // 感知对端存活状态
         localDataStatus->heartBeat = 0;  // 重置本端心跳状态
         trx->ubrTx.hbRetryCnt = 0;  // 重置本端重试次数
@@ -1114,8 +1137,8 @@ void *UbrTrxHBCallback(void *args)
         return NULL;
     }
 
-    int fd = (int)trx->localShm.fd;
-    HLC_LOG_INFO("Hlc heartbeat, start to clear trx resource. hbTimerFd=%d, shmName=%s", fd, trx->localShm.name);
+    HLC_LOG_INFO("Hlc heartbeat, start to clear trx resource. fd=%d, hbTimerFd=%d, shmName=%s",
+        fd, trx->hbTimerFd, trx->localShm.name);
     UbrPassiveClearTrx(trx, fd, UBR_HEARTBEAT);
     HLC_LOG_INFO("Hlc heartbeat clear trx resource finish.");
     return NULL;
