@@ -26,6 +26,7 @@ HLC interface functions hlc rpm
 
 %install
 mkdir -p %buildroot%{hlcinstalldir}/hlc
+mkdir -p %buildroot%{hlcinstalldir}/hlc/run
 cp -rf %{hlcbuilddir}/hlc_rpm/lib %buildroot%{hlcinstalldir}/hlc
 cp -rf %{hlcbuilddir}/hlc_rpm/bin %buildroot%{hlcinstalldir}/hlc
 cp -rf %{hlcbuilddir}/hlc_rpm/conf %buildroot%{hlcinstalldir}/hlc
