@@ -1124,9 +1124,11 @@ void *UbrTrxHBCallback(void *args)
     remoteDataStatus->heartBeat = 1;  // 告知对端，本端存活
     int fd = (int)trx->localShm.fd;
     char *hbFilePath = GetTimerFdCtxStatFilePath(trx->hbTimerFd);
-    PrintHeartbeatInfo(hbFilePath, "Hlc heartbeat, send heartbeat flag over. fd=%d, hbTimerFd=%d, shmName=%s",
-        fd, trx->hbTimerFd, trx->localShm.name);
-    if (localDataStatus->heartBeat == 1) {  // 感知对端存活状态
+    uint8_t localHbFlag = localDataStatus->heartBeat;
+    PrintHeartbeatInfo(hbFilePath, "Hlc heartbeat, send heartbeat flag over. "\
+        "localHbFlag=%u, fd=%d, hbTimerFd=%d, shmName=%s",
+        localHbFlag, fd, trx->hbTimerFd, trx->localShm.name);
+    if (localHbFlag == 1) {  // 感知对端存活状态
         localDataStatus->heartBeat = 0;  // 重置本端心跳状态
         trx->ubrTx.hbRetryCnt = 0;  // 重置本端重试次数
         return NULL;
