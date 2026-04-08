@@ -17,8 +17,8 @@ STATIC RETURN_CODE UbrTrxMapLocalShm(UbrTrx *trx, SHM *localShm);
 STATIC RETURN_CODE UbrTrxMapRemoteShm(UbrTrx *trx, SHM *remoteShm);
 STATIC RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm, const char *localName);
 STATIC RETURN_CODE ApplyAndMapRemoteShm(UbrTrx *trx, SHM *remoteTrxShm);
-STATIC RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t mode);
-STATIC void ReleaseFileLock(int lockFd);
+STATIC RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx *trx, const char *localName);
+STATIC RETURN_CODE UbrMapRemoteShmAddTimer(SHM *localTrxShm, UbrTrx *trx, const char *localName);
 
 #ifdef __cplusplus
 }

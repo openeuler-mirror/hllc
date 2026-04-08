@@ -158,7 +158,7 @@ static RETURN_CODE CheckTrxConnectParam(const char *listenerName, const char *lo
     return HLC_OK;
 }
 
-STATIC RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t mode)
+RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t mode)
 {
     struct stat st;
     if (stat(LOCK_FILE_DIR_PATH, &st) != 0 || !S_ISDIR(st.st_mode)) {
@@ -169,7 +169,7 @@ STATIC RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t
     }
 
     char lockFilePath[LOCK_FILE_PATH_LEN] = {0};
-    int result = snprintf_s(lockFilePath, LOCK_FILE_PATH_LEN, LOCK_FILE_PATH_LEN - 1, "%s/%s_%s",
+    int result = snprintf_s(lockFilePath, LOCK_FILE_PATH_LEN, LOCK_FILE_PATH_LEN - 1, "%s/%s%s",
         LOCK_FILE_DIR_PATH, listenerName, LOCK_FILE_NAME_SUFFIX);
     if (UNLIKELY(result < 0)) {
         HLC_LOG_ERROR("Failed to generate lock file path. Path: %s, Ret: %d", lockFilePath, result);
@@ -211,7 +211,7 @@ STATIC RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t
     return HLC_OK;
 }
 
-STATIC void ReleaseFileLock(int lockFd)
+void ReleaseFileLock(int lockFd)
 {
     if (lockFd == -1) {
         HLC_LOG_WARN("Invalid file descriptor.");
@@ -243,7 +243,7 @@ RETURN_CODE UbrAddTimer(UbrTrx *trx)
     return HLC_OK;
 }
 
-static RETURN_CODE UbrMapRemoteShmAddTimer(SHM *localTrxShm, UbrTrx *trx, const char *localName)
+RETURN_CODE UbrMapRemoteShmAddTimer(SHM *localTrxShm, UbrTrx *trx, const char *localName)
 {
     uint64_t startTime = GetCurNanoSeconds();
 
@@ -283,7 +283,7 @@ static RETURN_CODE UbrMapRemoteShmAddTimer(SHM *localTrxShm, UbrTrx *trx, const 
     return HLC_OK;
 }
 
-static RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx *trx, const char *localName)
+STATIC RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx *trx, const char *localName)
 {
     LOCK_GUARD(g_listenerLock);
     UbrListenerData *writePosListenQ = (UbrListenerData *)listenerQShm->addr + g_hlcConfig->nodeLocation;
