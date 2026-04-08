@@ -1534,20 +1534,22 @@ static inline size_t GetMulticastStatusTableShmSize(void)
 
 RETURN_CODE CreateMulticastStatusTable(void)
 {
-    sem_t *sem = sem_open(UDP_SOCKET_CREATE_SEM, O_CREAT, UDP_SOCKET_CREATE_SEM_PER, 1);
-    if (sem == SEM_FAILED) {
-        HLC_LOG_ERROR("Failed to open a semaphore with name: %s, errno=%d.", UDP_SOCKET_CREATE_SEM, errno);
+    int lockFd = -1;
+    if (UNLIKELY(AcquireFileLock(UDP_SOCKET_LOCK_NAME, &lockFd, LOCK_FILE_MODE) != HLC_OK)) {
+        HLC_LOG_ERROR("Create multicast status table acquire file lock failed");
         return HLC_ERR;
     }
-    SEMAPHORE_WAIT_GUARD_WITH_CLOSE(sem);
+
     if (g_statusTable != NULL) {
         HLC_LOG_INFO("The multicast status table should only be inited once.");
+        ReleaseFileLock(lockFd);
         return HLC_OK;
     }
 
     g_statusTable = (MulticastStatusTable *)calloc(1, sizeof(MulticastStatusTable));
     if (g_statusTable == NULL) {
         HLC_LOG_ERROR("Failed to alloc status table's local mem. errno=%d", errno);
+        ReleaseFileLock(lockFd);
         return HLC_ERR;
     }
 
@@ -1558,6 +1560,7 @@ RETURN_CODE CreateMulticastStatusTable(void)
     if (ret < 0) {
         HLC_LOG_ERROR("Failed to construct status table's shm name. ret = %d", ret);
         FREE_PTR(g_statusTable);
+        ReleaseFileLock(lockFd);
         return HLC_ERR;
     }
 
@@ -1567,6 +1570,7 @@ RETURN_CODE CreateMulticastStatusTable(void)
         retCode = ShmLocalMmap(&shm, PROT_READ | PROT_WRITE);
         if (retCode != HLC_OK) {
             HLC_LOG_ERROR("Failed to mmap local shm");
+            ReleaseFileLock(lockFd);
             return retCode;
         }
     }
@@ -1574,12 +1578,13 @@ RETURN_CODE CreateMulticastStatusTable(void)
     if (retCode != HLC_OK) {
         HLC_LOG_ERROR("Failed to calloc local shm. ret=%d", retCode);
         FREE_PTR(g_statusTable);
+        ReleaseFileLock(lockFd);
         return HLC_ERR;
     }
 
     g_statusTable->statusTableAddr = (MulticastStatus *)shm.addr;
     g_statusTable->len = shm.len;
-
+    ReleaseFileLock(lockFd);
     return HLC_OK;
 }
 

@@ -204,10 +204,10 @@ TEST_F(UdpTest, UDP_SOCKET_CREATE_FAILED) {
     EXPECT_EQ(fd, -1);
     stub.reset(CreateMulticastStatusTable);
 
-    stub.set(sem_open, UT_sem_open_fail);
+    stub.set(AcquireFileLock, ReturnHlcError);
     fd = socket(AF_INET, SOCK_DGRAM, 0);
     EXPECT_EQ(fd, -1);
-    stub.reset(sem_open);
+    stub.reset(AcquireFileLock);
 
     stub.set(sprintf_s, ReturnOsFail);
     fd = socket(AF_INET, SOCK_DGRAM, 0);

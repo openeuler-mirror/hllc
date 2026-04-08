@@ -172,11 +172,37 @@ int FlockMockErr(int __fd, int __operation)
     return -1;
 }
 
+RETURN_CODE UbrTrxConnectReqMockErr(SHM *listenerQShm, SHM *localTrxShm, UbrTrx *trx, const char *localName)
+{
+    UNREFERENCE_PARAM(localTrxShm);
+    UNREFERENCE_PARAM(trx);
+    UNREFERENCE_PARAM(listenerQShm);
+    UNREFERENCE_PARAM(localName);
+    return HLC_ERR;
+}
+
+errno_t memsetMockErr(void *dest, size_t destMax, int c, size_t count)
+{
+    UNREFERENCE_PARAM(dest);
+    UNREFERENCE_PARAM(destMax);
+    UNREFERENCE_PARAM(c);
+    UNREFERENCE_PARAM(count);
+    errno = ENOENT;
+    return -1;
+}
+RETURN_CODE UbrMapRemoteShmAddTimerMockErr(SHM *localTrxShm, UbrTrx *trx, const char *localName)
+{
+    UNREFERENCE_PARAM(localTrxShm);
+    UNREFERENCE_PARAM(trx);
+    UNREFERENCE_PARAM(localName);
+    return HLC_ERR;
+}
+
 RETURN_CODE HasTimedOutMock(const uint64_t startTime, const uint32_t timeout)
 {
     UNREFERENCE_PARAM(startTime);
     UNREFERENCE_PARAM(timeout);
-    return HLC_ERR;
+    return HLC_ERR_TIMEOUT;
 }
 
 void Client(UbrTrx *trx, const char *buf) {
@@ -1097,6 +1123,38 @@ TEST_F(UbrTest, TEST_RELEASE_FILE_LOCK_FAIL) {
     ReleaseFileLock(1);
     stub.reset(flock);
     stub.reset(close);
+}
+
+TEST_F(UbrTest, TEST_UBR_CONNECT_REQ_FAIL) {
+    UbrListener *listener = UbrListenerCreate(g_listenName, 0);
+    if (listener == NULL) {
+        printf("UbrListenerCreate failed\n");
+        return;
+    }
+    SHM localTrxShm = {NULL, SHM_ALLOC_SIZE, 0, {0}, 0};
+    char localName[SHM_MAX_NAME_BUFF_LEN] = {0};
+    pid_t pid = getpid();
+    snprintf_s(localName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%d_%s", pid, "127.0.0.1:23");
+    UbrTrx *trx;
+    AcquireUbrTrxFromMgr(&trx);
+    ApplyAndMapLocalShm(trx, &localTrxShm, localName);
+    Stub stub;
+    stub.set(HasTimedOut, HasTimedOutMock);
+    stub.set(memset_s, memsetMockErr);
+    ASSERT_EQ(UbrTrxConnectReq(&listener->listenerShm, &localTrxShm, trx, localName), HLC_ERR_TIMEOUT);
+    stub.reset(memset_s);
+    stub.reset(HasTimedOut);
+    stub.set(memset_s, memsetMockErr);
+    ((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag = UBR_STATE_CONNECTED;
+    ASSERT_EQ(UbrTrxConnectReq(&listener->listenerShm, &localTrxShm, trx, localName), HLC_ERR);
+    stub.reset(memset_s);
+ 
+    stub.set(UbrMapRemoteShmAddTimer, UbrMapRemoteShmAddTimerMockErr);
+    ASSERT_EQ(UbrTrxConnectReq(&listener->listenerShm, &localTrxShm, trx, localName), HLC_ERR);
+    stub.reset(UbrMapRemoteShmAddTimer);
+ 
+    UbrListenerDestroy(listener);
+    ShmLocalFree(&localTrxShm);
 }
 
 TEST_F(UbrTest, TEST_UBR_CONNECT_FAIL) {

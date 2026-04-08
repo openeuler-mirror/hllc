@@ -46,7 +46,7 @@ extern "C" {
 #endif
 #define LOCK_FILE_DIR_MODE 0755
 #define LOCK_FILE_MODE 0644
-#define LOCK_FILE_NAME_SUFFIX "link.lock"
+#define LOCK_FILE_NAME_SUFFIX ".lock"
 #define LOCK_FILE_PATH_LEN 128
 
 extern RETURN_CODE(*g_beforeSocketClose)(int);
@@ -177,6 +177,10 @@ RETURN_CODE UbrTrxMapShm(UbrTrx *trx, SHM *localShm, SHM *remoteShm);
  */
 RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const uint32_t fd, UbrTrx **ubrTrxPtr,
     const UbrTrxType type);
+
+RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t mode);
+
+void ReleaseFileLock(int lockFd);
 
 /**
  * @description: 发起ubr断链，回收trx的资源
