@@ -182,10 +182,10 @@ static void DestroyUdpSocketMultitConnect(MultitConnect *multitConnect)
     size_t size = (size_t)g_hlcConfig->udpMulticastIpRangeSize *
         (size_t)(g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1) * MAX_NODE_NUM;
     for (uint32_t idx = 0;idx < size; idx++) {
-        if (multitConnect[idx].connectFd == 0) {
+        if (multitConnect[idx].timerFd == 0) {
             continue;
         }
-        DeleteTimerSafe(multitConnect[idx].connectFd);
+        DeleteTimerSafe(multitConnect[idx].timerFd);
     }
     FREE_PTR(multitConnect);
 }
@@ -1145,14 +1145,14 @@ static RETURN_CODE ConstructNamesForConnect(const struct sockaddr *remoteAddr, c
     return HLC_OK;
 }
 
-void PthreadConnectFree(void *args)
+void MulticastConnectFree(void *args)
 {
     UdpConnect *connect = (UdpConnect *)args;
     FREE_PTR(connect->multicastAddr);
     FREE_PTR(connect);
 }
 
-void *PthreadConnect(void *args)
+void *MulticastConnect(void *args)
 {
     UdpConnect *connect = (UdpConnect *)args;
     UdpSocket *sock = connect->sock;
@@ -1190,10 +1190,10 @@ void *PthreadConnect(void *args)
     return NULL;
 }
 
-static void UdpSocketPthreadConnect(UdpSocket * const sock, const struct sockaddr *multicastAddr,
+static void UdpSocketConnectTimer(UdpSocket * const sock, const struct sockaddr *multicastAddr,
     uint32_t nodeIndex, uint32_t offset)
 {
-    if (UNLIKELY(sock->multitConnect[offset].connectFd != 0)) {
+    if (UNLIKELY(sock->multitConnect[offset].timerFd != 0)) {
         HLC_LOG_ERROR("Connect timer has exists.(fd = %d)", sock->sock.fd);
         return;
     }
@@ -1230,15 +1230,15 @@ static void UdpSocketPthreadConnect(UdpSocket * const sock, const struct sockadd
         .it_interval = {.tv_sec = 1, .tv_nsec = 0},
         .it_value = {.tv_sec = 1, .tv_nsec = 0}
     };
-    int32_t connectFd = TimerStart(&time, PthreadConnect, (void*)connect, PthreadConnectFree);
-    if (connectFd < 0) {
+    int32_t timerFd = TimerStart(&time, MulticastConnect, (void*)connect, MulticastConnectFree);
+    if (timerFd < 0) {
         HLC_LOG_ERROR("Failed to create connect timer.(fd=%d, errno=%d %s).", sock->sock.fd, errno, strerror(errno));
         sock->multitConnect[offset].connectedStatus = UDP_MULTI_NOT_CONNECTED;
         FREE_PTR(connect->multicastAddr);
         FREE_PTR(connect);
         return;
     }
-    sock->multitConnect[offset].connectFd = (uint32_t)connectFd;
+    sock->multitConnect[offset].timerFd = (uint32_t)timerFd;
 }
 
 static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sockaddr *multicastAddr,
@@ -1268,7 +1268,7 @@ static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
         HLC_LOG_ERROR("Failed to connect with node %d, retcode=%d", nodeIndex + 1, retCode);
         if (retCode == HLC_ERR_TIMEOUT) { // 超时返回时，为不影响其他正常节点通信，在后台持续尝试建链
             sock->multitConnect[offset].connectedStatus = UDP_MULTI_CONNECTING;
-            UdpSocketPthreadConnect(sock, multicastAddr, nodeIndex, offset);
+            UdpSocketConnectTimer(sock, multicastAddr, nodeIndex, offset);
         }
         return retCode;
     }
@@ -1278,11 +1278,11 @@ static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
         HLC_LOG_ERROR("Failed to add trx to container. rc=%d.", retCode);
         UbrTrxClose(ubrTrx);
         sock->multitConnect[offset].connectedStatus = UDP_MULTI_CONNECTING;
-        UdpSocketPthreadConnect(sock, multicastAddr, nodeIndex, offset);
+        UdpSocketConnectTimer(sock, multicastAddr, nodeIndex, offset);
         return retCode;
     }
     sock->multitConnect[offset].connectedStatus = UDP_MULTI_CONNECTED;
-    UdpSocketPthreadConnect(sock, multicastAddr, nodeIndex, offset);
+    UdpSocketConnectTimer(sock, multicastAddr, nodeIndex, offset); // 首次建链成功仍需创建定时器，在断链时尝试重连
     return HLC_OK;
 }
 

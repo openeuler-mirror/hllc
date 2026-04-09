@@ -74,8 +74,8 @@ static ssize_t MulticastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr
     const struct iovec *iov, int iovcnt);
 void *MulticastNotifyProc(void *args);
 void MulticastNotifyFreeProc(void *args);
-void *PthreadConnect(void *args);
-void PthreadConnectFree(void *args);
+void *MulticastConnect(void *args);
+void MulticastConnectFree(void *args);
 #ifdef __cplusplus
 }
 #endif

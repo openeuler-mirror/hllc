@@ -84,7 +84,7 @@ typedef struct {
 
 typedef struct {
     uint8_t connectedStatus;
-    uint32_t connectFd;
+    uint32_t timerFd;
 } MultitConnect;
 
 typedef struct {
