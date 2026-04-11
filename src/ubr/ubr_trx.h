@@ -73,6 +73,7 @@ typedef enum {
 
 typedef enum {
     UDP_TRX,
+    UDP_QUICK_TRX,
     TCP_TRX,
     UBR_TRX
 } UbrTrxType;

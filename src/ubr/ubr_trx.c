@@ -286,8 +286,14 @@ RETURN_CODE UbrMapRemoteShmAddTimer(SHM *localTrxShm, UbrTrx *trx, const char *l
 STATIC RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx *trx, const char *localName)
 {
     LOCK_GUARD(g_listenerLock);
+    uint32_t connectTimeout = g_hlcConfig->connectTimeout;
+    if (trx->type == UDP_QUICK_TRX) {
+        connectTimeout = 1;
+        trx->type = UDP_TRX; // UDP_QUICK_TRX仅用于修改timeout值
+    }
+
     UbrListenerData *writePosListenQ = (UbrListenerData *)listenerQShm->addr + g_hlcConfig->nodeLocation;
-    UbrListenerData writePosMsg = {{0}, localTrxShm->len, UBR_MSG_CHUNK_EXIST, g_hlcConfig->connectTimeout};
+    UbrListenerData writePosMsg = {{0}, localTrxShm->len, UBR_MSG_CHUNK_EXIST, connectTimeout};
     int ret = strncpy_s(writePosMsg.name, SHM_MAX_NAME_BUFF_LEN, localTrxShm->name, SHM_MAX_NAME_BUFF_LEN - 1);
     if (ret != 0) {
         HLC_LOG_ERROR("Copy local shared memory name failed, ret=%d.", ret);
@@ -295,7 +301,6 @@ STATIC RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
     }
     Copy64Byte((int8_t *)writePosListenQ, (int8_t *)&writePosMsg);
 
-    uint32_t connectTimeout = g_hlcConfig->connectTimeout;
     uint64_t startTime = GetCurNanoSeconds();
     while (((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED) {
         if (HasTimedOut(startTime, connectTimeout) != HLC_OK) {
