@@ -179,9 +179,10 @@ static void DestroyUdpSocketMultitConnect(MultitConnect *multitConnect)
     if (multitConnect == NULL) {
         return;
     }
+    // 当前配置规格可确保size不溢出
     size_t size = (size_t)g_hlcConfig->udpMulticastIpRangeSize *
         (size_t)(g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1) * MAX_NODE_NUM;
-    for (uint32_t idx = 0;idx < size; idx++) {
+    for (size_t idx = 0;idx < size; idx++) {
         if (multitConnect[idx].timerFd == 0) {
             continue;
         }
