@@ -89,6 +89,7 @@ void ExecuteSetWarmup(int argc, char *argv[]);
 void ExecuteWrite(int argc, char *argv[]);
 void ExecuteRead(int argc, char *argv[]);
 void ExecuteDupTest(int argc, char *argv[]);
+
 Command g_tcpCommands[] = {
     {"switchcheck", ExecuteSwitchDataCheck, "switchcheck [on/off]"},
     {"setsockmode", ExecuteSetSockMode, "setsockmode [nonblock/block]"},
@@ -2157,6 +2158,26 @@ void ExecuteWrite(int argc, char *argv[])
     pthread_detach(tid);
 }
 
+void ExecuteWrite(int argc, char *argv[])
+{
+    DataExParam *arg = (DataExParam*)malloc(sizeof(DataExParam));
+    if (arg == NULL) {
+        printf("malloc arg fail.\n");
+        return;
+    }
+
+    if (CheckDataExchangeParam(argc, argv, arg) != HLC_OK) {
+        // 内部已经添加了打印
+        FREE_PTR(arg);
+        return;
+    }
+    arg->operation = WRITE;
+
+    pthread_t tid;
+    pthread_create(&tid, NULL, ExecuteDataExchange, arg);
+    pthread_detach(tid);
+}
+
 void ExecuteRecv(int argc, char *argv[])
 {
     DataExParam *arg = (DataExParam*)malloc(sizeof(DataExParam));
@@ -2178,6 +2199,26 @@ void ExecuteRecv(int argc, char *argv[])
         FREE_PTR(arg);
         return;
     }
+    pthread_detach(tid);
+}
+
+void ExecuteRead(int argc, char *argv[])
+{
+    DataExParam *arg = (DataExParam*)malloc(sizeof(DataExParam));
+    if (arg == NULL) {
+        printf("malloc arg fail.\n");
+        return;
+    }
+
+    if (CheckDataExchangeParam(argc, argv, arg) != HLC_OK) {
+        // 内部已经添加了打印
+        FREE_PTR(arg);
+        return;
+    }
+    arg->operation = READ;
+
+    pthread_t tid;
+    pthread_create(&tid, NULL, ExecuteDataExchange, arg);
     pthread_detach(tid);
 }
 
