@@ -314,7 +314,7 @@ STATIC void HlcEpollProcess(EventPoll *eventPoll)
     }
 }
 
-STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt)
+STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt, const sigset_t *sigmask)
 {
     HlcEpollProcess(eventPoll);
     uint32_t readyNum = eventPoll->rdllist->length;
@@ -331,7 +331,12 @@ STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, 
         return;
     }
     if (ATOMIC_LOAD(eventPoll->sysFdCnt) > 0) {
-        int rc = sys_epoll_wait(eventPoll->epfd, events + *rdCnt, maxevents - *rdCnt, 0);
+        int rc = -1;
+        if (sigmask == NULL) {
+            rc = sys_epoll_wait(eventPoll->epfd, events + *rdCnt, maxevents - *rdCnt, 0);
+        } else {
+            rc = sys_epoll_pwait(eventPoll->epfd, events + *rdCnt, maxevents - *rdCnt, 0, sigmask);
+        }
         if (UNLIKELY(rc == HLC_ERR)) {
             HLC_LOG_ERROR("Epoll wait system call failed. errno=%d", errno);
             *rdCnt = HLC_ERR;
@@ -341,7 +346,7 @@ STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, 
     }
 }
 
-int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout)
+int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout, const sigset_t *sigmask)
 {
     EpollSocket *epSocket = GET_EPOLL_SOCKET(g_socketMgr.table[epfd]);
     EventPoll *eventPoll = &epSocket->ep;
@@ -358,10 +363,10 @@ int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout)
             }
             switch (state) {
                 case MUXER_POLLING:
-                    EpollEventProcess(eventPoll, events, maxevents, &rdCnt);
+                    EpollEventProcess(eventPoll, events, maxevents, &rdCnt, sigmask);
                     break;
                 case MUXER_SPINNING:
-                    EpollEventProcess(eventPoll, events, maxevents, &rdCnt);
+                    EpollEventProcess(eventPoll, events, maxevents, &rdCnt, sigmask);
                     state = spinEndTime < GetCurNanoSeconds() ? MUXER_SLEEPING : state;
                     break;
                 case MUXER_SLEEPING:
@@ -386,7 +391,7 @@ int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout)
                 errno = EBADF;
                 return HLC_ERR;
             }
-            EpollEventProcess(eventPoll, events, maxevents, &rdCnt);
+            EpollEventProcess(eventPoll, events, maxevents, &rdCnt, sigmask);
         } while (rdCnt == 0 && timeoutStamp > GetCurNanoSeconds());
     }
     return rdCnt;
