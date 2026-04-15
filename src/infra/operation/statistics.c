@@ -558,6 +558,11 @@ void HlcStatDeInit(void)
         DeleteTimerSafe((uint32_t)g_delayFd);
         g_delayFd = -1;
     }
+
+    if (g_ubeventFd >= 0) {
+        DeleteTimerSafe((uint32_t)g_ubeventFd);
+        g_ubeventFd = -1;
+    }
 }
 
 RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskType type, uint32_t fd)

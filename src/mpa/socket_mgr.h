@@ -31,6 +31,7 @@ extern SocketMgr g_socketMgr;
 
 RETURN_CODE SocketMgrInit(void);
 void SocketMgrDeInit(void);
+int MpaCloseFd(int fd);
 
 #ifdef __cplusplus
 }

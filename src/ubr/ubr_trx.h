@@ -53,6 +53,8 @@ extern RETURN_CODE(*g_beforeSocketClose)(int);
 extern RETURN_CODE(*g_afterSocketClose)(int);
 extern RETURN_CODE(*g_afterUdpClose)(const char *, int);
 
+extern AtomicInt g_ubrAsyncClearNum;    // 用于进程退出时，等待所有socket资源清理定时器执行完成
+
 typedef enum {
     UBR_STATE_NONE,
     UBR_STATE_CONNECTED,

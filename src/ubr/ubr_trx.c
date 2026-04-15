@@ -21,6 +21,7 @@
 
 pthread_mutex_t g_listenerLock = PTHREAD_MUTEX_INITIALIZER;
 uint32_t g_sleepTime[UBR_TASK_STEP_NUM] = {0};
+AtomicInt g_ubrAsyncClearNum = ATOMIC_VAR_INIT(0);
 
 STATIC RETURN_CODE UbrTrxMapLocalShm(UbrTrx *trx, SHM *localShm)
 {
@@ -807,6 +808,7 @@ void *UbrAsynClearCallback(void *args)
         HLC_LOG_ERROR("Trx close, release shm %s trx failed.", trx->localShm.name);
     }
     ReleaseLinkInfoFromMgr(trx);
+    ATOMIC_SUB(g_ubrAsyncClearNum, 1);
     return NULL;
 }
 
@@ -837,6 +839,7 @@ RETURN_CODE UbrAddAsynClearTimer(UbrTrx *trx)
         return HLC_ERR;
     }
     trx->clearTimerFd = timerFd;
+    ATOMIC_ADD(g_ubrAsyncClearNum, 1);
 #endif
     return HLC_OK;
 }
@@ -983,7 +986,7 @@ void *UbrTrxCloseCallback(void *args)
     }
     trx->ubrRx.trxState = UBR_STATE_CLOSED;
     int fd = (int)trx->localShm.fd;
-    if (trx->type != UBR_TRX && g_beforeSocketClose != NULL) {
+    if (trx->type == TCP_TRX && g_beforeSocketClose != NULL) {
         g_beforeSocketClose(fd);
     }
     do {
@@ -1010,7 +1013,7 @@ void *UbrTrxCloseCallback(void *args)
             break;
         }
     } while (0);
-    if (trx->type != UBR_TRX && g_afterSocketClose != NULL) {
+    if (trx->type == TCP_TRX && g_afterSocketClose != NULL) {
         g_afterSocketClose(fd);
     }
     
@@ -1070,7 +1073,7 @@ RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
     if (UNLIKELY(UbrTrxCloseCheck(trx) != HLC_OK)) {
         return HLC_ERR;
     }
-    if (trx->type != UBR_TRX && g_beforeSocketClose != NULL) {
+    if (trx->type == TCP_TRX && g_beforeSocketClose != NULL) {
         g_beforeSocketClose(fd);
     }
     trx->ubrTx.trxState = UBR_STATE_CLOSED;  // 本端要关闭了，停止send
@@ -1097,7 +1100,7 @@ RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
 
     ReleaseLinkInfoFromMgr(trx);
     ReleaseUbrTrxFromMgr(trx);
-    if (trx->type != UBR_TRX && g_afterSocketClose != NULL) {
+    if (trx->type == TCP_TRX && g_afterSocketClose != NULL) {
         g_afterSocketClose(fd);
     }
     

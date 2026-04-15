@@ -434,7 +434,7 @@ void CloseTimerFd(uint32_t fd)
     g_timerFdCtxMap[fd].status = TIMER_CONTEXT_NOT_USING;
     g_timerFdCtxMap[fd].fd = 0;
     g_timerFdCtxMap[fd].periodical = 0;
-    if (close((int)fd) != 0) {
+    if (sys_close((int)fd) != 0) {
         HLC_LOG_ERROR("Failed to close timer fd=%d, errno=%d.", fd, errno);
         return;
     }
