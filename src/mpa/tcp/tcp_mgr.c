@@ -306,6 +306,14 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
             HLC_LOG_WARN("Fill Socket addr fail");
             // 此处不返回错误，accept接口支持参数为空时正常返回
         }
+        // Accept成功时需要获得正确的远端地址,并完成其填充
+        Socket *sock = g_socketMgr.table[fd];
+        errno_t err = memcpy_s(&sock->remoteAddr, sizeof(sock->remoteAddr), addr, *addrLen);
+        if (UNLIKELY(err != EOK)) {
+            HLC_LOG_ERROR("Failed to store addr to remote addr. errno=%d.", err);
+            return HLC_ERR;
+        }
+        sock->remoteAddrLen = *addrLen;
         g_socketMgr.table[fd]->status = SOCKET_STATUS_CONNECTED;
         return fd;
     }
@@ -459,6 +467,13 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
             tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
             return HLC_ERR;
         }
+        // 创建成功时,拷贝
+        errno_t err = memcpy_s(&tcpSock->sock.remoteAddr, sizeof(tcpSock->sock.remoteAddr), addr, addrLen);
+        if (UNLIKELY(err != EOK)) {
+            HLC_LOG_ERROR("Failed to store addr to remote addr. errno=%d.", err);
+            return HLC_ERR;
+        }
+        tcpSock->sock.remoteAddrLen = addrLen;
         FREE_PTR(tcpSock);
         return HLC_OK;
     }
