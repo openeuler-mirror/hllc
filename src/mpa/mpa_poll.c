@@ -1,0 +1,132 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ */
+
+#include <sys/poll.h>
+#include "common.h"
+#include "sock_unix.h"
+#include "hlc_config.h"
+#include "socket_def.h"
+#include "tcp_socket_def.h"
+#include "udp_sock_def.h"
+#include "udp_mgr.h"
+#include "socket_mgr.h"
+#include "ubr_listener.h"
+#include "ubr_trx.h"
+#include "mpa_epoll.h"
+#include "mpa_poll_util.h"
+#include "mpa_poll.h"
+
+
+STATIC int TcpCommPollInProcess(Socket *socket)
+{
+    if ((socket->status >= SOCKET_STATUS_CLOSING) && (socket->closeType == UBR_CALL_BACK_CLOSE)) {
+        return HLC_OK;
+    }
+    if (socket->status != SOCKET_STATUS_CONNECTED) {
+        HLC_LOG_WARN("Tcp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
+        return HLC_ERR;
+    }
+    TcpComSocket *tcpComm = GET_TCP_COM_SOCKET(socket);
+    return IsUbrTrxReadable(tcpComm->trx, 0);
+}
+
+STATIC int TcpListenPollInProcess(Socket *socket)
+{
+    if (socket->status != SOCKET_STATUS_LISTENED) {
+        HLC_LOG_WARN("Listen socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
+        return HLC_ERR;
+    }
+    TcpListenSocket *tcpListen = GET_TCP_LISTEN_SOCKET(socket);
+    return IsUbrListenerNeedProcess(tcpListen->listener, 0);
+}
+
+STATIC int PollInEventProcess(Socket *socket)
+{
+    switch (socket->type) {
+        case SOCKET_TYPE_TCP_LISTEN:
+            return TcpListenPollInProcess(socket);
+        case SOCKET_TYPE_TCP_CLIENT:
+        case SOCKET_TYPE_TCP_SERVER:
+            return TcpCommPollInProcess(socket);
+        case SOCKET_TYPE_TCP:
+            return HLC_RETRY;
+        default:
+            HLC_LOG_ERROR("Invalid socket type. type=%d", socket->type);
+            return HLC_ERR;
+    }
+}
+
+STATIC void PollEventProcess(struct pollfd *fds, nfds_t nfds, int *rdCnt)
+{
+    for (uint32_t i = 0; i < nfds; i++) {
+        int fd = fds[i].fd;
+        if (UNLIKELY(fd < 0 || fd >= (int)g_socketMgr.capacity)) {
+            HLC_LOG_ERROR("Invalid fd in poll fds, fd=%d.", fd);
+            continue;
+        }
+        Socket *socket = g_socketMgr.table[fd];
+        if (socket == NULL) {
+            int ret = sys_poll(&fds[i], 1, 0);
+            if (UNLIKELY(ret < 0)) {
+                HLC_LOG_ERROR("Poll system call failed, ret=%d, errno=%d, fd=%d", ret, errno, fd);
+                *rdCnt = HLC_ERR;
+                return;
+            }
+            *rdCnt += ret;
+            continue;
+        }
+        if (fds[i].events & POLLIN) {
+            int ret = PollInEventProcess(socket);
+            if (UNLIKELY(ret == HLC_ERR)) {
+                HLC_LOG_ERROR("Invalid fd in poll fds, fd=%d.", fd);
+                continue;
+            }
+            if (ret == HLC_OK) {
+                *rdCnt += 1;
+                fds[i].revents |= POLLIN;
+            } else {
+                fds[i].revents &= ~POLLIN;
+            }
+        }
+    }
+}
+
+int Poll(struct pollfd *fds, nfds_t nfds, int timeout)
+{
+    int rdCnt = 0;
+    if (timeout < 0) {  // 阻塞模式poll
+        MUXER_BLOCK_STATE state = GetMuxerBlockState();
+        uint64_t spinEndTime = GetCurNanoSeconds() + (uint64_t)g_hlcConfig->muxerSpinUsec * USEC_TO_NSEC;
+        uint32_t sleepTime = 1;
+        while (1) {
+            switch (state) {
+                case MUXER_POLLING:
+                    PollEventProcess(fds, nfds, &rdCnt);
+                    break;
+                case MUXER_SPINNING:
+                    PollEventProcess(fds, nfds, &rdCnt);
+                    state = spinEndTime < GetCurNanoSeconds() ? MUXER_SLEEPING : state;
+                    break;
+                case MUXER_SLEEPING:
+                    usleep(sleepTime);
+                    sleepTime = (sleepTime << 1) > g_hlcConfig->muxerMaxUsleep ?
+                        g_hlcConfig->muxerMaxUsleep : (sleepTime << 1);
+                    state = MUXER_SPINNING;
+                    break;
+                default:
+                    HLC_LOG_ERROR("Block mode poll state is error.");
+                    return HLC_ERR;
+            }
+            if (rdCnt != 0) {
+                return rdCnt;
+            }
+        }
+    } else {  // 非阻塞模式epoll_wait
+        uint64_t timeoutStamp = GetCurNanoSeconds() + (uint64_t)timeout * MSEC_TO_NSEC;
+        do {
+            PollEventProcess(fds, nfds, &rdCnt);
+        } while (rdCnt == 0 && timeoutStamp > GetCurNanoSeconds());
+    }
+    return rdCnt;
+}

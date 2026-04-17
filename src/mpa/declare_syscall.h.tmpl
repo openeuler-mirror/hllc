@@ -25,6 +25,7 @@ HLC_MK_DECL(ssize_t, recvfrom,
 HLC_MK_DECL(int, epoll_create, (int size));
 HLC_MK_DECL(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *event));
 HLC_MK_DECL(int, epoll_wait, (int epfd, struct epoll_event *events, int maxevents, int timeout));
+HLC_MK_DECL(int, poll, (struct pollfd *fds, nfds_t nfds, int timeout));
 HLC_MK_DECL(int, select, (int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exset, struct timeval *timeout));
 HLC_MK_DECL(int, setsockopt, (int socket, int level, int option_name,
     const void *option_value, socklen_t option_len));

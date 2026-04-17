@@ -7,6 +7,7 @@
 
 #include <sys/socket.h>
 #include <sys/epoll.h>
+#include <sys/poll.h>
 
 #define HLC_MK_DECL(ret, fn, args) extern ret (*sys_##fn) args
 #include "declare_syscall.h.tmpl"
