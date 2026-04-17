@@ -164,6 +164,9 @@ RETURN_CODE TcpComSocketCreate(TcpSocket *tcpSock, int fd, UbrTrx *ubrTrx, SOCKE
     tcpComSock->sock.sock.fd = fd;
     tcpComSock->trx = ubrTrx;
     tcpComSock->sock.sock.type = type;
+    if (type == SOCKET_TYPE_TCP_SERVER) {
+        tcpComSock->sock.sock.sflag = 0;
+    }
     RETURN_CODE rc = InsertSocket(&tcpComSock->sock.sock);
     if (UNLIKELY(rc != HLC_OK)) {
         FREE_PTR(tcpComSock);

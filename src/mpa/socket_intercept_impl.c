@@ -12,6 +12,7 @@
 #include <sys/ioctl.h>
 #include <netinet/in.h>
 #include <sys/epoll.h>
+#include <sys/poll.h>
 #include <stdbool.h>
 #include <stdarg.h>
 #include <linux/sockios.h>
@@ -26,6 +27,7 @@
 #include "tcp_mgr.h"
 #include "udp_mgr.h"
 #include "mpa_epoll.h"
+#include "mpa_poll.h"
 #include "socket_mgr.h"
 #include "mpa_select.h"
 #include "port_mgr.h"
@@ -683,6 +685,18 @@ HLC_INTERCEPT(int, select, (int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exs
     }
 
     return readyFd;
+}
+
+HLC_INTERCEPT(int, poll, (struct pollfd *fds, nfds_t nfds, int timeout))
+{
+    ENSURE_HLC_INIT(sys_poll, fds, nfds, timeout);
+    if (UNLIKELY(fds == NULL)) {
+        HLC_LOG_ERROR("The input fds is NULL for hlc_poll.");
+        errno = EFAULT;
+        return HLC_ERR;
+    }
+    int rc = Poll(fds, nfds, timeout);
+    return rc;
 }
 
 HLC_INTERCEPT(int, setsockopt, (int socket, int level, int option_name,
