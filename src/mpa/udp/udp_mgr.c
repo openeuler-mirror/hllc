@@ -816,6 +816,7 @@ RETURN_CODE UdpClose(UdpSocket *const udpSocket)
     }
 
     udpSocket->sock.status = SOCKET_STATUS_CLOSING;
+    udpSocket->sock.closeType = UBR_SEND_CLOSE;
     RETURN_CODE res = HLC_OK;
     // 删除timer
     DeleteTimerSafe(udpSocket->notifierFd);

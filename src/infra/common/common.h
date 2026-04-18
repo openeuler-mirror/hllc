@@ -135,7 +135,6 @@ typedef enum {
     MPA_UDP_RDLIST_FULL = -210,
     MPA_UDP_UBR_CONNECT_FAIL = -211,
     // ubr模块
-    UBR_NOT_CONNECTED = -300,
     UBR_ERR_ADDR_IN_USE = -301,
 } RETURN_CODE;
 

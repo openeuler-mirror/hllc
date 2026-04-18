@@ -22,6 +22,11 @@ typedef enum {
     MUXER_SLEEPING,
 } MUXER_BLOCK_STATE;
 
+typedef enum {
+    EPOLL_NODE_USED,
+    EPOLL_NODE_FREE,
+} EpollNodeStatus;
+
 static inline MUXER_BLOCK_STATE GetMuxerBlockState(void)
 {
     if (g_hlcConfig->muxerMaxUsleep == 0) {
@@ -39,6 +44,7 @@ typedef struct EpListNode {
     EpItem epItem;
     struct EpListNode *prev;
     struct EpListNode *next;
+    EpollNodeStatus status;
 } EpListNode;
 
 typedef struct {

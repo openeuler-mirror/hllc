@@ -13,8 +13,14 @@
 extern "C" {
 #endif
 
+STATIC RETURN_CODE AddEventIntoRdList(EpList *rdllist, EpItem epItem, uint32_t epEvent);
+STATIC int TcpListenEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
+STATIC int TcpCommEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
+STATIC int UdpEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
 STATIC int EpInEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
+STATIC int TcpCommEpOutProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
 STATIC int EpOutEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
+STATIC void HlcEpollProcess(EventPoll *eventPoll);
 STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt);
 
 #ifdef __cplusplus

@@ -98,7 +98,7 @@ int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
     return HLC_OK;
 }
 
-static RETURN_CODE AddEventIntoRdList(EpList *rdllist, EpItem epItem, uint32_t epEvent)
+STATIC RETURN_CODE AddEventIntoRdList(EpList *rdllist, EpItem epItem, uint32_t epEvent)
 {
     if (IsExistInEpollList(rdllist, epItem.fd) == HLC_OK) {
         EpollListModify(rdllist, epItem.fd, epEvent);
@@ -113,10 +113,14 @@ static RETURN_CODE AddEventIntoRdList(EpList *rdllist, EpItem epItem, uint32_t e
     return HLC_OK;
 }
 
-static int TcpListenEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+STATIC int TcpListenEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
     if (socket->status != SOCKET_STATUS_LISTENED) {
         HLC_LOG_WARN("Listen socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
+        if (socket->closeType == UBR_SEND_CLOSE) {
+            EpollListRemove(eventPoll->waitList, socket->fd);
+            return MPA_MUXER_NOT_READY;
+        }
         return HLC_ERR;
     }
     TcpListenSocket *tcpListen = GET_TCP_LISTEN_SOCKET(socket);
@@ -131,7 +135,7 @@ static int TcpListenEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *soc
     return rc;
 }
 
-static int TcpCommEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+STATIC int TcpCommEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
     RETURN_CODE rc = HLC_OK;
     do {
@@ -148,6 +152,10 @@ static int TcpCommEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socke
         }
         if (socket->status != SOCKET_STATUS_CONNECTED) {
             HLC_LOG_WARN("Tcp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
+            if (socket->closeType == UBR_SEND_CLOSE) {
+                EpollListRemove(eventPoll->waitList, socket->fd);
+                return MPA_MUXER_NOT_READY;
+            }
             return HLC_ERR;
         }
         TcpComSocket *tcpComm = GET_TCP_COM_SOCKET(socket);
@@ -163,10 +171,14 @@ static int TcpCommEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socke
     return rc;
 }
 
-static int UdpEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+STATIC int UdpEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
     if (socket->status == SOCKET_STATUS_CLOSING || socket->status == SOCKET_STATUS_CLOSED) {
         HLC_LOG_WARN("Udp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
+        if (socket->closeType == UBR_SEND_CLOSE) {
+            EpollListRemove(eventPoll->waitList, socket->fd);
+            return MPA_MUXER_NOT_READY;
+        }
         return HLC_ERR;
     }
     UdpSocket *udpSocket = GET_UDP_SOCKET(socket);
@@ -199,10 +211,14 @@ STATIC int EpInEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
     }
 }
 
-static int TcpCommEpOutProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+STATIC int TcpCommEpOutProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
     if (socket->status != SOCKET_STATUS_CONNECTED) {
         HLC_LOG_WARN("Tcp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
+        if (socket->closeType == UBR_SEND_CLOSE) {
+            EpollListRemove(eventPoll->waitList, socket->fd);
+            return MPA_MUXER_NOT_READY;
+        }
         return HLC_ERR;
     }
     TcpComSocket *tcpComm = GET_TCP_COM_SOCKET(socket);
@@ -231,31 +247,34 @@ STATIC int EpOutEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket
     }
 }
 
-static void HlcEpollProcess(EventPoll *eventPoll)
+STATIC void HlcEpollProcess(EventPoll *eventPoll)
 {
     SPIN_LOCK_GUARD(eventPoll->waitList->spinLock);
     EpListNode *curNode = eventPoll->waitList->head->next;
     EpListNode *nextNode = NULL;
     for (; curNode != eventPoll->waitList->tail; curNode = nextNode) {
         nextNode = curNode->next;
+        if (curNode->status == EPOLL_NODE_FREE) {
+            continue;
+        }
         int fd = curNode->epItem.fd;
         Socket *socket = g_socketMgr.table[fd];
         if (socket == NULL) {
             HLC_LOG_WARN("Invalid fd in epoll wait list, epfd=%d, fd=%d.", eventPoll->epfd, fd);
-            EpollListRemove(eventPoll->waitList, fd);
+            curNode->status = EPOLL_NODE_FREE;
             continue;
         }
         if (curNode->epItem.event.events & EPOLLIN) {
             if (EpInEventProcess(eventPoll, curNode->epItem, socket) == HLC_ERR) {
                 HLC_LOG_WARN("Invalid fd in epoll wait list, epfd=%d, fd=%d.", eventPoll->epfd, fd);
-                EpollListRemove(eventPoll->waitList, fd);
+                curNode->status = EPOLL_NODE_FREE;
                 continue;
             }
         }
         if (curNode->epItem.event.events & EPOLLOUT) {
             if (EpOutEventProcess(eventPoll, curNode->epItem, socket) == HLC_ERR) {
                 HLC_LOG_WARN("Invalid fd in epoll wait list, epfd=%d, fd=%d.", eventPoll->epfd, fd);
-                EpollListRemove(eventPoll->waitList, fd);
+                curNode->status = EPOLL_NODE_FREE;
                 continue;
             }
         }
@@ -406,6 +425,7 @@ RETURN_CODE EpollListInsert(EpList *epList, EpItem epItem)
     newNode->epItem = epItem;
     newNode->prev = epList->tail->prev;
     newNode->next = epList->tail;
+    newNode->status = EPOLL_NODE_USED;
     epList->tail->prev->next = newNode;
     epList->tail->prev = newNode;
     epList->length++;

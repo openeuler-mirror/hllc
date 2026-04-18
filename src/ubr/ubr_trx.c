@@ -398,7 +398,7 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const
 static inline RETURN_CODE CheckTrxSendPreCheck(UbrTrx *trx)
 {
     if (UNLIKELY(trx->ubrTx.trxState != UBR_STATE_CONNECTED)) {
-        HLC_LOG_ERROR("Trx send failed, trx is not connected state.");
+        HLC_LOG_ERROR("Trx send failed, trx is not connected state=%d.", trx->ubrTx.trxState);
         return HLC_ERR;
     }
 
@@ -479,8 +479,8 @@ static RETURN_CODE CheckTrxRecvParam(UbrTrx *trx, const void *buf, uint32_t bufL
     }
 
     if (UNLIKELY(trx->ubrRx.trxState != UBR_STATE_CONNECTED)) {
-        HLC_LOG_ERROR("Trx recv failed, trx is not connected statep=%d", trx->ubrRx.trxState);
-        return UBR_NOT_CONNECTED;
+        HLC_LOG_ERROR("Trx recv failed, trx is not connected state=%d.", trx->ubrRx.trxState);
+        return HLC_ERR;
     }
     if (UNLIKELY(buf == NULL)) {
         HLC_LOG_ERROR("Trx recv failed, buf is null.");
@@ -513,9 +513,8 @@ static inline void UpdateDataQTail(UbrTrx *trx)
 int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
 {
     // 1. ubr状态判断
-    RETURN_CODE rc = HLC_OK;
-    if (UNLIKELY((rc = CheckTrxRecvParam(trx, dest, bufLen)) != HLC_OK)) {
-        return (rc == UBR_NOT_CONNECTED) ? 0 : rc;
+    if (UNLIKELY(CheckTrxRecvParam(trx, dest, bufLen) != HLC_OK)) {
+        return HLC_ERR;
     }
 
     int32_t totalCopied = 0;
@@ -570,9 +569,8 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
 
 int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
 {
-    RETURN_CODE rc = HLC_OK;
-    if (UNLIKELY((rc = CheckTrxRecvParam(trx, buf, bufLen)) != HLC_OK)) {
-        return (rc == UBR_NOT_CONNECTED) ? 0 : rc;
+    if (UNLIKELY(CheckTrxRecvParam(trx, buf, bufLen) != HLC_OK)) {
+        return HLC_ERR;
     }
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localDataQ.addr;
     uint32_t readPosEnd = trx->ubrRx.readPos;
@@ -662,9 +660,8 @@ ssize_t UbrTrxRecvmsg(UbrTrx *trx, const struct iovec *iov, int iovcnt)
 
 ssize_t UbrTrxReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt)
 {
-    RETURN_CODE rc = HLC_OK;
-    if (UNLIKELY((rc = CheckTrxRecvParam(trx, iov, (uint32_t)iovcnt)) != HLC_OK)) {
-        return (rc == UBR_NOT_CONNECTED) ? 0 : rc;
+    if (UNLIKELY(CheckTrxRecvParam(trx, iov, (uint32_t)iovcnt) != HLC_OK)) {
+        return HLC_ERR;
     }
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localDataQ.addr;
     uint32_t readPosEnd = trx->ubrRx.readPos;
@@ -724,9 +721,8 @@ static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size
 
 ssize_t UbrTrxReadvBlockMode(UbrTrx *trx, const struct iovec *iov, int iovcnt)
 {
-    RETURN_CODE rc = HLC_OK;
-    if (UNLIKELY((rc = CheckTrxRecvParam(trx, iov, (uint32_t)iovcnt)) != HLC_OK)) {
-        return (rc == UBR_NOT_CONNECTED) ? 0 : rc;
+    if (UNLIKELY(CheckTrxRecvParam(trx, iov, (uint32_t)iovcnt) != HLC_OK)) {
+        return HLC_ERR;
     }
 
     size_t remainBufLen = 0;
