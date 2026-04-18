@@ -501,3 +501,116 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST_TCP_CLOSE_CALLBACK) {
     FREE_PTR(tcpSock);
     FREE_PTR(tcpComSock);
 }
+
+ssize_t ReturnErr() {
+    return -1;
+}
+TEST_F(TcpMgrTest, TEST_SEND_RECV_BRANCH_COVER) {
+    Stub stub;
+    TcpComSocket tcpComSock;
+    tcpComSock.sock.sock.status = SOCKET_STATUS_CONNECTED;
+    UbrTrx trx;
+    tcpComSock.trx = &trx;
+    tcpComSock.trx->ubrTx.trxState = UBR_STATE_CLOSED;
+    tcpComSock.sock.sock.closeType = UBR_CALL_BACK_CLOSE;
+
+    stub.set(UbrTrxSend, ReturnErr);
+    stub.set(UbrTrxRecv, ReturnErr);
+    tcpComSock.sock.sock.sflag = O_NONBLOCK;
+    TcpSend(&tcpComSock, nullptr, 0, 0);
+    TcpRecv(&tcpComSock, nullptr, 0, 0);
+    tcpComSock.sock.sock.sflag = 0;
+    TcpSend(&tcpComSock, nullptr, 0, 0);
+    TcpRecv(&tcpComSock, nullptr, 0, 0);
+    stub.reset(UbrTrxRecv);
+    stub.reset(UbrTrxSend);
+}
+
+ssize_t ReturnRetry() {
+    return HLC_RETRY;
+}
+ssize_t ReturnOK() {
+    return HLC_OK;
+}
+TEST_F(TcpMgrTest, TEST_TcpWritev) {
+    Stub stub;
+    TcpComSocket tcpComSock;
+    UbrTrx trx;
+    tcpComSock.trx = &trx;
+    tcpComSock.trx->ubrTx.trxState = UBR_STATE_CLOSED;
+    tcpComSock.sock.sock.closeType = UBR_CALL_BACK_CLOSE;
+
+    tcpComSock.sock.sock.status = SOCKET_STATUS_CLOSING;
+    TcpWritev(&tcpComSock, nullptr, 0);
+
+    tcpComSock.sock.sock.status = SOCKET_STATUS_CONNECTING;
+    tcpComSock.sock.sock.sflag = O_NONBLOCK;
+    TcpWritev(&tcpComSock, nullptr, 0);
+
+    tcpComSock.sock.sock.status = SOCKET_STATUS_CONNECTED;
+    stub.set(UbrTrxWritev, ReturnErr);
+    tcpComSock.sock.sock.sflag = O_NONBLOCK;
+    TcpWritev(&tcpComSock, nullptr, 0);
+    tcpComSock.sock.sock.sflag = 0;
+    TcpWritev(&tcpComSock, nullptr, 0);
+    tcpComSock.sock.sock.closeType = UBR_SEND_CLOSE;
+    tcpComSock.sock.sock.sflag = O_NONBLOCK;
+    TcpWritev(&tcpComSock, nullptr, 0);
+    tcpComSock.sock.sock.sflag = 0;
+    TcpWritev(&tcpComSock, nullptr, 0);
+    stub.reset(UbrTrxWritev);
+
+    stub.set(UbrTrxWritev, ReturnRetry);
+    tcpComSock.sock.sock.sflag = O_NONBLOCK;
+    TcpWritev(&tcpComSock, nullptr, 0);
+    stub.reset(UbrTrxWritev);
+
+    stub.set(UbrTrxWritev, ReturnOK);
+    tcpComSock.sock.sock.sflag = O_NONBLOCK;
+    TcpWritev(&tcpComSock, nullptr, 0);
+    tcpComSock.sock.sock.sflag = 0;
+    TcpWritev(&tcpComSock, nullptr, 0);
+    stub.reset(UbrTrxWritev);
+}
+
+TEST_F(TcpMgrTest, TEST_TcpReadv) {
+    Stub stub;
+    TcpComSocket tcpComSock;
+    UbrTrx trx;
+    tcpComSock.trx = &trx;
+    tcpComSock.trx->ubrTx.trxState = UBR_STATE_CLOSED;
+    tcpComSock.sock.sock.closeType = UBR_CALL_BACK_CLOSE;
+
+    tcpComSock.sock.sock.status = SOCKET_STATUS_CLOSING;
+    TcpReadv(&tcpComSock, nullptr, 0);
+
+    tcpComSock.sock.sock.status = SOCKET_STATUS_CONNECTING;
+    tcpComSock.sock.sock.sflag = O_NONBLOCK;
+    TcpReadv(&tcpComSock, nullptr, 0);
+
+    tcpComSock.sock.sock.sflag = O_NONBLOCK;
+    tcpComSock.sock.sock.status = SOCKET_STATUS_CONNECTED;
+    stub.set(UbrTrxReadv, ReturnErr);
+    TcpReadv(&tcpComSock, nullptr, 0);
+    tcpComSock.sock.sock.closeType = UBR_SEND_CLOSE;
+    TcpReadv(&tcpComSock, nullptr, 0);
+    stub.reset(UbrTrxReadv);
+    stub.set(UbrTrxReadv, ReturnRetry);
+    TcpReadv(&tcpComSock, nullptr, 0);
+    stub.reset(UbrTrxReadv);
+    stub.set(UbrTrxReadv, ReturnOK);
+    TcpReadv(&tcpComSock, nullptr, 0);
+    stub.reset(UbrTrxReadv);
+
+    tcpComSock.sock.sock.sflag = 0;
+    tcpComSock.sock.sock.status = SOCKET_STATUS_CONNECTED;
+    tcpComSock.sock.sock.closeType = UBR_CALL_BACK_CLOSE;
+    stub.set(UbrTrxReadvBlockMode, ReturnErr);
+    TcpReadv(&tcpComSock, nullptr, 0);
+    tcpComSock.sock.sock.closeType = UBR_SEND_CLOSE;
+    TcpReadv(&tcpComSock, nullptr, 0);
+    stub.reset(UbrTrxReadvBlockMode);
+    stub.set(UbrTrxReadvBlockMode, ReturnOK);
+    TcpReadv(&tcpComSock, nullptr, 0);
+    stub.reset(UbrTrxReadvBlockMode);
+}

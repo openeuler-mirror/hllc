@@ -492,6 +492,7 @@ RETURN_CODE TcpListenSocketClose(TcpListenSocket *tcpListenSock)
         return HLC_OK;
     }
     tcpListenSock->sock.sock.status = SOCKET_STATUS_CLOSING;
+    tcpListenSock->sock.sock.closeType = UBR_SEND_CLOSE;
     if (tcpListenSock->listener != NULL) {
         if (UbrListenerDestroy(tcpListenSock->listener) != HLC_OK) {
             HLC_LOG_ERROR("Failed to destroy listener (fd=%d)", tcpListenSock->sock.sock.fd);
@@ -658,7 +659,12 @@ ssize_t TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
     if (isNonBlock) {
         rc = UbrTrxSend(sock->trx, buf, (uint32_t)buflen);
         if (UNLIKELY(rc == HLC_ERR)) {
-            HLC_LOG_ERROR("Non-blocking send msg in failed, connection has been closed.");
+            if (sock->trx->ubrTx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
+                HLC_LOG_WARN("Non-blocking send msg is failed, connection reset by peer.");
+                errno = ECONNRESET;
+                return HLC_ERR;
+            }
+            HLC_LOG_ERROR("Non-blocking send msg is failed, broken pipe.");
             errno = EPIPE;
             return HLC_ERR;
         } else if (UNLIKELY(rc == HLC_RETRY)) {
@@ -671,7 +677,12 @@ ssize_t TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
     // Block mode
     while ((rc = UbrTrxSend(sock->trx, buf, (uint32_t)buflen)) == HLC_RETRY) {}
     if (UNLIKELY(rc == HLC_ERR)) {
-        HLC_LOG_ERROR("Send msg failed, connection has been closed.");
+        if (sock->trx->ubrTx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
+            HLC_LOG_WARN("Send msg failed, connection reset by peer.");
+            errno = ECONNRESET;
+            return HLC_ERR;
+        }
+        HLC_LOG_ERROR("Send msg failed, broken pipe.");
         errno = EPIPE;
         return HLC_ERR;
     }
@@ -703,12 +714,12 @@ ssize_t TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags)
     if (isNonBlock) {
         rc = UbrTrxRecv(sock->trx, buf, (uint32_t)buflen);
         if (UNLIKELY(rc == HLC_ERR)) {
-            if (sock->trx->ubrRx.trxState >= UBR_STATE_CLOSING) {
-                HLC_LOG_WARN("Non-blocking recv msg is failed, connection has been closed.");
-                errno = lastErrno;
+            if (sock->trx->ubrRx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
+                HLC_LOG_WARN("Non-blocking recv msg is failed, connection reset by peer.");
+                errno = ECONNRESET;
                 return 0;
             }
-            HLC_LOG_ERROR("Non-blocking recv msg is failed.");
+            HLC_LOG_ERROR("Non-blocking recv msg is failed, broken pipe.");
             errno = EPIPE;
             return HLC_ERR;
         } else if (UNLIKELY(rc == HLC_RETRY)) {
@@ -723,12 +734,12 @@ ssize_t TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags)
     // Block mode
     rc = UbrTrxRecvBlockMode(sock->trx, (uint8_t *)buf, (uint32_t)buflen);
     if (UNLIKELY(rc == HLC_ERR)) {
-        if (sock->trx->ubrRx.trxState >= UBR_STATE_CLOSING) {
-            HLC_LOG_WARN("Recv msg is failed, connection has been closed.");
-            errno = lastErrno;
+        if (sock->trx->ubrRx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
+            HLC_LOG_WARN("Recv msg is failed, connection reset by peer.");
+            errno = ECONNRESET;
             return 0;
         }
-        HLC_LOG_ERROR("Recv msg is failed.");
+        HLC_LOG_ERROR("Recv msg is failed, broken pipe.");
         errno = EPIPE;
         return HLC_ERR;
     }
@@ -759,7 +770,12 @@ ssize_t TcpWritev(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
     if (isNonBlock) {
         rc = UbrTrxWritev(sock->trx, iov, iovcnt);
         if (UNLIKELY(rc == HLC_ERR)) {
-            HLC_LOG_ERROR("Non-blocking send msg in failed, connection has been closed.");
+            if (sock->trx->ubrTx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
+                HLC_LOG_WARN("Non-blocking writev msg is failed, connection reset by peer.");
+                errno = ECONNRESET;
+                return HLC_ERR;
+            }
+            HLC_LOG_ERROR("Non-blocking writev msg is failed, broken pipe.");
             errno = EPIPE;
             return HLC_ERR;
         } else if (UNLIKELY(rc == HLC_RETRY)) {
@@ -772,7 +788,12 @@ ssize_t TcpWritev(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
     // Block mode
     while ((rc = UbrTrxWritev(sock->trx, iov, iovcnt)) == HLC_RETRY) {}
     if (UNLIKELY(rc == HLC_ERR)) {
-        HLC_LOG_ERROR("Send msg failed, connection has been closed.");
+        if (sock->trx->ubrTx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
+            HLC_LOG_WARN("Writev msg is failed, connection reset by peer.");
+            errno = ECONNRESET;
+            return HLC_ERR;
+        }
+        HLC_LOG_ERROR("Writev msg is failed, broken pipe.");
         errno = EPIPE;
         return HLC_ERR;
     }
@@ -799,7 +820,12 @@ ssize_t TcpReadv(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
     if (isNonBlock) {
         rc = UbrTrxReadv(sock->trx, iov, iovcnt);
         if (UNLIKELY(rc == HLC_ERR)) {
-            HLC_LOG_ERROR("Non-blocking readv msg in failed, connection has been closed.");
+            if (sock->trx->ubrRx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
+                HLC_LOG_WARN("Non-blocking readv msg is failed, connection reset by peer.");
+                errno = ECONNRESET;
+                return 0;
+            }
+            HLC_LOG_ERROR("Non-blocking readv msg is failed, broken pipe.");
             errno = EPIPE;
             return HLC_ERR; // 被关闭
         } else if (UNLIKELY(rc == HLC_RETRY)) {
@@ -814,7 +840,12 @@ ssize_t TcpReadv(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
     // Block mode
     rc = UbrTrxReadvBlockMode(sock->trx, iov, iovcnt);
     if (UNLIKELY(rc == HLC_ERR)) {
-        HLC_LOG_ERROR("Readv msg failed, connection has been closed.");
+        if (sock->trx->ubrRx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
+            HLC_LOG_WARN("Readv msg is failed, connection reset by peer.");
+            errno = ECONNRESET;
+            return 0;
+        }
+        HLC_LOG_ERROR("Readv msg is failed, broken pipe.");
         errno = EPIPE;
         return HLC_ERR;
     }

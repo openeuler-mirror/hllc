@@ -945,3 +945,94 @@ TEST_F(EpollTest, TEST_HLC_MUXER_STUB) {
     g_hlcConfig->muxerMaxUsleep = 1;
     EXPECT_EQ(GetMuxerBlockState(), MUXER_SPINNING);
 }
+
+TEST_F(EpollTest, TEST_EPOLL_BRANCH_COVER) {
+    Stub stub;
+    int epfd = 0;
+    int fd = 1;
+    g_socketMgr.table[epfd] = nullptr;
+    g_socketMgr.table[fd] = nullptr;
+    ASSERT_EQ(EpollCtl(epfd, 0, fd, nullptr), HLC_ERR);
+
+    EpList *epList = EpollListInit();
+    EpollSocket epSocket;
+    epSocket.ep.waitList = epList;
+    epSocket.ep.rdllist = epList;
+    g_socketMgr.table[epfd] = &(epSocket.sock);
+    TcpComSocket tcpComSock;
+    tcpComSock.sock.sock.type = SOCKET_TYPE_TCP_CLIENT;
+    UbrTrx trx;
+    tcpComSock.trx = &trx;
+    g_socketMgr.table[fd] = &(tcpComSock.sock.sock);
+    struct epoll_event event;
+    stub.set(EpollListReplace, ReturnOk);
+    EpollCtl(epfd, EPOLL_CTL_MOD, fd, &event);
+    stub.reset(EpollListReplace);
+
+    EpItem epItem;
+    Socket socket;
+    socket.status = SOCKET_STATUS_CREATED;
+    socket.closeType = UBR_SEND_CLOSE;
+    EventPoll eventPoll;
+    stub.set(EpollListRemove, ReturnVoid);
+    int ret = TcpListenEpInProcess(&eventPoll, epItem, &socket);
+    ASSERT_EQ(ret, MPA_MUXER_NOT_READY);
+    ret = TcpCommEpInProcess(&eventPoll, epItem, &socket);
+    ASSERT_EQ(ret, MPA_MUXER_NOT_READY);
+    socket.status = SOCKET_STATUS_CLOSED;
+    ret = UdpEpInProcess(&eventPoll, epItem, &socket);
+    ASSERT_EQ(ret, MPA_MUXER_NOT_READY);
+    ret = TcpCommEpOutProcess(&eventPoll, epItem, &socket);
+    ASSERT_EQ(ret, MPA_MUXER_NOT_READY);
+    stub.reset(EpollListRemove);
+
+    UdpSocket udpSock;
+    stub.set(UdpSocketInEventReady, ReturnError);
+    UdpEpInProcess(&eventPoll, epItem, &(udpSock.sock));
+    stub.reset(UdpSocketInEventReady);
+
+    socket.type = SOCKET_TYPE_TCP;
+    ret = EpInEventProcess(nullptr, epItem, &socket);
+    ASSERT_EQ(ret, HLC_RETRY);
+    ret = EpOutEventProcess(nullptr, epItem, &socket);
+    ASSERT_EQ(ret, HLC_RETRY);
+
+    tcpComSock.sock.sock.status = SOCKET_STATUS_CONNECTED;
+    stub.set(IsUbrTrxWriteable, ReturnOk);
+    stub.set(AddEventIntoRdList, ReturnError);
+    TcpCommEpOutProcess(&eventPoll, epItem, &(tcpComSock.sock.sock));
+    stub.reset(AddEventIntoRdList);
+    stub.reset(IsUbrTrxWriteable);
+
+    eventPoll.waitList = EpollListInit();
+    EpItem epItem1 = {.fd = fd, .event = {0}};
+    EpollListInsert(eventPoll.waitList, epItem1);
+    EpListNode *curNode = eventPoll.waitList->head->next;
+    curNode->status = EPOLL_NODE_FREE;
+    EpItem epItem2 = {.fd = fd + 1, .event = {0}};
+    g_socketMgr.table[epItem2.fd] = nullptr;
+    EpollListInsert(eventPoll.waitList, epItem2);
+    EpItem epItem3 = {.fd = fd + 2, .event = {EPOLLIN}};
+    g_socketMgr.table[epItem3.fd] = &socket;
+    EpollListInsert(eventPoll.waitList, epItem3);
+    EpItem epItem4 = {.fd = fd + 3, .event = {EPOLLOUT}};
+    g_socketMgr.table[epItem4.fd] = &socket;
+    EpollListInsert(eventPoll.waitList, epItem4);
+    EpItem epItem5 = {.fd = fd + 4, .event = {EPOLLHUP}};
+    g_socketMgr.table[epItem5.fd] = &socket;
+    EpollListInsert(eventPoll.waitList, epItem5);
+    stub.set(EpInEventProcess, ReturnError);
+    stub.set(EpOutEventProcess, ReturnError);
+    HlcEpollProcess(&eventPoll);
+    stub.reset(EpInEventProcess);
+    stub.reset(EpOutEventProcess);
+
+    EpollListDestroy(eventPoll.waitList);
+    EpollListDestroy(epList);
+    g_socketMgr.table[epfd] = nullptr;
+    g_socketMgr.table[fd] = nullptr;
+    g_socketMgr.table[fd + 1] = nullptr;
+    g_socketMgr.table[fd + 2] = nullptr;
+    g_socketMgr.table[fd + 3] = nullptr;
+    g_socketMgr.table[fd + 4] = nullptr;
+}
