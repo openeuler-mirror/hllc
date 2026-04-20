@@ -59,6 +59,7 @@ typedef struct {
     EpList *rdllist;
     AtomicBool quit;        // true = 要求所有等待者退出
     AtomicInt cnt;         // 记录当前想要尝试获取锁的数量
+    AtomicInt sysFdCnt;    // 记录当前系统fd数量
     int epfd;
 } EventPoll;
 
@@ -71,6 +72,7 @@ typedef struct {
     (EpollSocket *)((uint8_t *)(sockPtr) - __builtin_offsetof(EpollSocket, sock))
 
 int EpollCreate(int epfd);
+int EpollCtlSysFd(int epfd, int op);
 int EpollCtl(int epfd, int op, int fd, struct epoll_event *event);
 int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout);
 

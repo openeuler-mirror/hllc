@@ -599,7 +599,10 @@ HLC_INTERCEPT(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *eve
         return HLC_ERR;
     }
     if (g_socketMgr.table[epfd] == NULL || g_socketMgr.table[fd] == NULL) {    // 需要操作的fd不是hlc管理的fd
-        return sys_epoll_ctl(epfd, op, fd, event);
+        int ret = sys_epoll_ctl(epfd, op, fd, event);
+        if (ret == -1 || g_socketMgr.table[epfd] == NULL) {
+            return ret;
+        }
     }
     Socket *socket = g_socketMgr.table[epfd];
     if (socket->type != SOCKET_TYPE_EPOLL) {
@@ -613,8 +616,13 @@ HLC_INTERCEPT(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *eve
         errno = EBADF;
         return HLC_ERR;
     }
+    int rc = 0;
     ATOMIC_ADD(epSocket->ep.cnt, 1);
-    int rc = EpollCtl(epfd, op, fd, event);
+    if (g_socketMgr.table[fd] == NULL) {
+        rc = EpollCtlSysFd(epfd, op);
+    } else {
+        rc = EpollCtl(epfd, op, fd, event);
+    }
     ATOMIC_SUB(epSocket->ep.cnt, 1);
     return rc;
 }

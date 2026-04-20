@@ -61,6 +61,7 @@ typedef enum {
 } EventQState;
 
 typedef enum {
+    UBR_NOT_CLOSE,
     UBR_SEND_CLOSE,
     UBR_CALL_BACK_CLOSE
 } UbrCloseType;
