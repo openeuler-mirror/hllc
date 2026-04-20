@@ -1036,3 +1036,17 @@ TEST_F(EpollTest, TEST_EPOLL_BRANCH_COVER) {
     g_socketMgr.table[fd + 3] = nullptr;
     g_socketMgr.table[fd + 4] = nullptr;
 }
+
+TEST_F(EpollTest, TEST_EpollCtlSysFd) {
+    int epfd = 1;
+    g_socketMgr.table[epfd] = NULL;
+    int ret = EpollCtlSysFd(epfd, 0);
+    ASSERT_EQ(ret, -1);
+    EpollSocket epSocket;
+    epSocket.ep.waitList = EpollListInit();
+    g_socketMgr.table[epfd] = &(epSocket.sock);
+    ret = EpollCtlSysFd(epfd, EPOLL_CTL_DEL);
+    ASSERT_EQ(ret, 0);
+    EpollListDestroy(epSocket.ep.waitList);
+    g_socketMgr.table[epfd] = NULL;
+}

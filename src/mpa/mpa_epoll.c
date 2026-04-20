@@ -46,7 +46,28 @@ int EpollCreate(int epfd)
     }
     ATOMIC_INIT(epSocket->ep.cnt, 0);
     ATOMIC_INIT(epSocket->ep.quit, false);
+    ATOMIC_INIT(epSocket->ep.sysFdCnt, 0);
     g_socketMgr.table[epfd] = &(epSocket->sock);
+    return HLC_OK;
+}
+
+int EpollCtlSysFd(int epfd, int op)
+{
+    if (UNLIKELY(g_socketMgr.table[epfd] == NULL)) {
+        HLC_LOG_ERROR("Hlc epoll ctl input invalid epfd, epoll fd=%d.", epfd);
+        errno = EBADF;
+        return HLC_ERR;
+    }
+    EpollSocket *epSocket = GET_EPOLL_SOCKET(g_socketMgr.table[epfd]);
+    EventPoll *eventPoll = &epSocket->ep;
+    SPIN_LOCK_GUARD(eventPoll->waitList->spinLock);
+    if (op == EPOLL_CTL_ADD) {
+        ATOMIC_ADD(epSocket->ep.sysFdCnt, 1);
+    } else if (op == EPOLL_CTL_DEL) {
+        if (ATOMIC_LOAD(epSocket->ep.sysFdCnt) > 0) {
+            ATOMIC_SUB(epSocket->ep.sysFdCnt, 1);
+        }
+    }
     return HLC_OK;
 }
 
@@ -300,13 +321,15 @@ STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, 
     if (*rdCnt == maxevents) {
         return;
     }
-    int rc = sys_epoll_wait(eventPoll->epfd, events + *rdCnt, maxevents - *rdCnt, 0);
-    if (UNLIKELY(rc == HLC_ERR)) {
-        HLC_LOG_ERROR("Epoll wait system call failed. errno=%d", errno);
-        *rdCnt = HLC_ERR;
-        return;
+    if (ATOMIC_LOAD(eventPoll->sysFdCnt) > 0) {
+        int rc = sys_epoll_wait(eventPoll->epfd, events + *rdCnt, maxevents - *rdCnt, 0);
+        if (UNLIKELY(rc == HLC_ERR)) {
+            HLC_LOG_ERROR("Epoll wait system call failed. errno=%d", errno);
+            *rdCnt = HLC_ERR;
+            return;
+        }
+        *rdCnt += rc;
     }
-    *rdCnt += rc;
 }
 
 int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout)
