@@ -56,7 +56,7 @@ static RETURN_CODE DeleteTimerInner(uint32_t fd)
 
 STATIC RETURN_CODE StartTimeEpoll(void)
 {
-    g_epollFd = epoll_create1(0);
+    g_epollFd = sys_epoll_create1(0);
     if (UNLIKELY(g_epollFd == -1)) {
         HLC_LOG_ERROR("Failed to create epoll. errno=%d", errno);
         return HLC_ERR;
