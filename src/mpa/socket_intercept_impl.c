@@ -772,6 +772,7 @@ HLC_INTERCEPT(int, epoll_create, (int size))
 }
 
 // 当flags为EPOLL_CLOEXEC 时，新创建的epoll文件描述符在调用exec系列函数时会自动关闭
+#if 0
 HLC_INTERCEPT(int, epoll_create1, (int flags))
 {
     ENSURE_HLC_INIT(sys_epoll_create1, flags);
@@ -790,6 +791,7 @@ HLC_INTERCEPT(int, epoll_create1, (int flags))
     }
     return sysEpollFd;
 }
+#endif
 
 HLC_INTERCEPT(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *event))
 {

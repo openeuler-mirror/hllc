@@ -43,7 +43,7 @@ HLC_MK_DECL(int, ioctl, (int fd, unsigned long int op, ...));
 HLC_MK_DECL(ssize_t , read, (int fd, void *buf, size_t count));
 HLC_MK_DECL(ssize_t , write, (int fd, const void *buf, size_t count));
 
-HLC_MK_DECL(int , epoll_create1, (int flags));
+// HLC_MK_DECL(int , epoll_create1, (int flags));
 HLC_MK_DECL(int , epoll_pwait, (int epfd, struct epoll_event*events, int maxevents, int timeout, const sigset_t *sigmask));
 
 HLC_MK_DECL(int , getpeername, (int fd, struct sockaddr *addr, socklen_t *__restrict addrLen));
