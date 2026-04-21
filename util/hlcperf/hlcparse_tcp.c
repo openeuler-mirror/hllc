@@ -27,7 +27,7 @@
 
 #define MAX_BYTE_NUM 255
 #define PARAM_MAX_LENGTH 32
-#define MEMSTROE_MULTICAST_NUM 7
+#define MEMSTORE_MULTICAST_NUM 7
 
 typedef enum {
     SOCK_MODE_BLOCK = 0,
@@ -53,7 +53,7 @@ MUXER_TGR_MODE g_muxerTrgMode = MUXER_TGR_LT;
 int g_epfd = -1;
 uint8_t g_lstFds[FD_SETSIZE] = {0};
 uint8_t g_commFds[FD_SETSIZE] = {0};
-uint8_t g_acceptFds[MEMSTROE_MULTICAST_NUM] = {0};
+uint8_t g_acceptFds[MEMSTORE_MULTICAST_NUM] = {0};
 uint8_t g_activeStandbyFds[FD_SETSIZE] = {0};
 pthread_mutex_t g_commMutexs[FD_SETSIZE] = {[0 ... FD_SETSIZE - 1] = PTHREAD_MUTEX_INITIALIZER};
 struct timeval g_selectTimeout = {0};
@@ -761,7 +761,7 @@ static void *DoTcpAccept(void *argc)
     InitFdStats(fd); // 确保创建好
     {
         LOCK_GUARD(g_acceptMutex);
-        for (int i = 0; i < MEMSTROE_MULTICAST_NUM; ++i) {
+        for (int i = 0; i < MEMSTORE_MULTICAST_NUM; ++i) {
             if (g_acceptFds[i] == 0) {
                 g_acceptFds[i] = fd;
                 printf("Tcp server get commFd. fd=%d, idx=%d.\n", fd, i);
@@ -845,7 +845,7 @@ void ExecuteClose(int argc, char *argv[])
     int fd = atoi(argv[1]); // 第一个参数为fd, 约束为数字, 暂不做校验
     g_lstFds[fd] = 0;
     g_commFds[fd] = 0;
-    for (int i = 0; i < MEMSTROE_MULTICAST_NUM; ++i) {
+    for (int i = 0; i < MEMSTORE_MULTICAST_NUM; ++i) {
         if (g_acceptFds[i] == fd) {
             g_acceptFds[i] = 0;
         }
@@ -1379,7 +1379,7 @@ static int RttcVEpollProc(void)
         return 0;
     }
     int linkCnt = 0;
-    for (int idx = 0; idx < MEMSTROE_MULTICAST_NUM; ++idx) {
+    for (int idx = 0; idx < MEMSTORE_MULTICAST_NUM; ++idx) {
         if (g_acceptFds[idx] == 0) {
             continue;
         }
@@ -1391,6 +1391,8 @@ static int RttcVEpollProc(void)
         ev.data.fd = fd;
         if (epoll_ctl(g_epfd, EPOLL_CTL_ADD, fd, &ev) < 0) {
             printf("Rttcv epoll add failed, epfd=%d, fd=%d.\n", g_epfd, fd);
+            close(g_epfd);
+            g_epfd = -1;
             return 0;
         }
     }
@@ -1416,6 +1418,8 @@ static int InitRttcVParams(int *linkCnt, pthread_t *recvThread)
         return HLC_ERR;
     }
     if (RttcVCreateThread(recvThread) != HLC_OK) {
+        close(g_epfd);
+        g_epfd = -1;
         return HLC_ERR;
     }
     return HLC_OK;
@@ -1447,7 +1451,7 @@ void DoRttcV(DataExParam *p)
         }
         uint64_t startT = LatencyStart();
         int fd = 0;
-        for (int commFdIdx = 0; commFdIdx < MEMSTROE_MULTICAST_NUM; ++commFdIdx) {
+        for (int commFdIdx = 0; commFdIdx < MEMSTORE_MULTICAST_NUM; ++commFdIdx) {
             if (g_acceptFds[commFdIdx] == 0) {
                 continue;
             }
@@ -1485,6 +1489,8 @@ static int InitRttsVParams(DataExParam *p, uint8_t **recvHdrBuf, uint8_t **recvB
     ev.data.fd = p->fd;
     if (epoll_ctl(g_epfd, EPOLL_CTL_ADD, p->fd, &ev) < 0) {
         printf("Rttsv epoll add failed, epfd=%d, fd=%d\n", g_epfd, p->fd);
+        close(g_epfd);
+        g_epfd = -1;
         return HLC_ERR;
     }
 
@@ -1492,6 +1498,8 @@ static int InitRttsVParams(DataExParam *p, uint8_t **recvHdrBuf, uint8_t **recvB
     *recvHdrBuf = (uint8_t*)calloc(1, recvHdrLen);
     if (*recvHdrBuf == NULL) {
         printf("Malloc recv header buffer failed.\n");
+        close(g_epfd);
+        g_epfd = -1;
         return HLC_ERR;
     }
     int recvBodyLen = p->buflen;
@@ -1499,12 +1507,16 @@ static int InitRttsVParams(DataExParam *p, uint8_t **recvHdrBuf, uint8_t **recvB
     if (*recvBodyBuf == NULL) {
         printf("Malloc recv body buffer failed.\n");
         FREE_PTR(*recvHdrBuf);
+        close(g_epfd);
+        g_epfd = -1;
         return HLC_ERR;
     }
 
     if (FillWritev(iov, 4) != HLC_OK) {    // mmsd ack为4 Byte
         FREE_PTR(*recvHdrBuf);
         FREE_PTR(*recvBodyBuf);
+        close(g_epfd);
+        g_epfd = -1;
         return HLC_ERR;
     }
     return HLC_OK;
