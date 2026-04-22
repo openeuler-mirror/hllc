@@ -27,6 +27,7 @@
 
 #define MAX_BYTE_NUM 255
 #define PARAM_MAX_LENGTH 32
+#define MEMSTORE_MULTICAST_NUM 7
 
 typedef enum {
     SOCK_MODE_BLOCK = 0,
@@ -52,10 +53,12 @@ MUXER_TGR_MODE g_muxerTrgMode = MUXER_TGR_LT;
 int g_epfd = -1;
 uint8_t g_lstFds[FD_SETSIZE] = {0};
 uint8_t g_commFds[FD_SETSIZE] = {0};
+uint8_t g_acceptFds[MEMSTORE_MULTICAST_NUM] = {0};
 uint8_t g_activeStandbyFds[FD_SETSIZE] = {0};
 pthread_mutex_t g_commMutexs[FD_SETSIZE] = {[0 ... FD_SETSIZE - 1] = PTHREAD_MUTEX_INITIALIZER};
 struct timeval g_selectTimeout = {0};
 pthread_mutex_t g_selectMutex = PTHREAD_MUTEX_INITIALIZER;  // 用于防止select和close fd并发执行
+pthread_mutex_t g_acceptMutex = PTHREAD_MUTEX_INITIALIZER;  // 用于防止多线程accept并发执行
 #define DEFAULT_WARMUP_ITERS 100000
 typedef enum {
     DO_WARMUP_ON = 0,
@@ -756,6 +759,16 @@ static void *DoTcpAccept(void *argc)
         return NULL;
     }
     InitFdStats(fd); // 确保创建好
+    {
+        LOCK_GUARD(g_acceptMutex);
+        for (int i = 0; i < MEMSTORE_MULTICAST_NUM; ++i) {
+            if (g_acceptFds[i] == 0) {
+                g_acceptFds[i] = fd;
+                printf("Tcp server get commFd. fd=%d, idx=%d.\n", fd, i);
+                break;
+            }
+        }
+    }
     errno = lastErrno;
 
     printf("Accept serverFd=%d success, acceptFd=%d, client addr=\"%s\" port=%u.\n",
@@ -832,6 +845,11 @@ void ExecuteClose(int argc, char *argv[])
     int fd = atoi(argv[1]); // 第一个参数为fd, 约束为数字, 暂不做校验
     g_lstFds[fd] = 0;
     g_commFds[fd] = 0;
+    for (int i = 0; i < MEMSTORE_MULTICAST_NUM; ++i) {
+        if (g_acceptFds[i] == fd) {
+            g_acceptFds[i] = 0;
+        }
+    }
     int rc = 0;
     if (g_muxerTimeout == -1) {
         struct timespec lockTimeout;
@@ -1239,102 +1257,320 @@ void DoReadv(DataExParam *p)
     }
 }
 
-static void FillIovec(struct iovec *iov, uint8_t *buffer, int buflen)
+static int FillWritev(struct iovec *iov, size_t bodyLen)
 {
-    iov->iov_base = buffer;
-    iov->iov_len = buflen;
+    size_t headerLen = 28;  // hcom header为28 Byte
+    uint8_t *header = (uint8_t*)calloc(1, headerLen);
+    if (header == NULL) {
+        printf("Calloc writev header failed.\n");
+        return HLC_ERR;
+    }
+    iov[0].iov_base = header;
+    iov[0].iov_len = headerLen;
+ 
+    uint8_t *body = (uint8_t*)calloc(1, bodyLen);
+    if (body == NULL) {
+        printf("Calloc writev body failed.\n");
+        FREE_PTR(header);
+        return HLC_ERR;
+    }
+    iov[1].iov_base = body;
+    iov[1].iov_len = bodyLen;
+    for (int i = 0; i < iov[0].iov_len; ++i) {
+        header[i] = (uint8_t)(i & MAX_BYTE_NUM);
+    }
+    for (int i = 0; i < iov[1].iov_len; ++i) {
+        body[i] = (uint8_t)(i & MAX_BYTE_NUM);
+    }
+    return HLC_OK;
+}
+
+static void FreeWritev(struct iovec *iov, size_t nvec)
+{
+    for (int i = 0; i < nvec; ++i) {
+        FREE_PTR(iov[i].iov_base);
+        iov[i].iov_len = 0;
+    }
+}
+
+AtomicBool g_rttcVQuit;
+AtomicInt g_rttcVCbDone;
+AtomicBool g_rttcVBroken;
+static void *RttcVRecvMsg(void*)
+{
+    pthread_setname_np(pthread_self(), "RttcVRecvMsg");
+    int recvHdrLen = 28;    // hcom header为28 Byte
+    uint8_t *recvHdrBuf = (uint8_t*)calloc(1, recvHdrLen);
+    if (recvHdrBuf == NULL) {
+        printf("Malloc recv header buffer failed.\n");
+        ATOMIC_STORE(g_rttcVBroken, true);
+        return NULL;
+    }
+    int recvBodyLen = 4;    // mmsd ack为4 Byte
+    uint8_t *recvBodyBuf = (uint8_t*)calloc(1, recvBodyLen);
+    if (recvBodyBuf == NULL) {
+        printf("Malloc recv body buffer failed.\n");
+        FREE_PTR(recvHdrBuf);
+        ATOMIC_STORE(g_rttcVBroken, true);
+        return NULL;
+    }
+
+    struct epoll_event events[FD_SETSIZE];
+    while (!ATOMIC_LOAD(g_rttcVQuit)) {
+        int rdCnt = epoll_wait(g_epfd, events, FD_SETSIZE, 500);
+        if (rdCnt < 0) {
+            printf("Rttcv recv epoll_wait failed, errno=%d.\n", errno);
+            ATOMIC_STORE(g_rttcVBroken, true);
+            break;
+        }
+        for (int i = 0; i < rdCnt; ++i) {
+            int fd = events[i].data.fd;
+            ssize_t rhdrLen = recv(fd, recvHdrBuf, recvHdrLen, 0);
+            if (UNLIKELY(rhdrLen <= 0)) {
+                printf("Rttcv fd=%d recv header failed, ret=%zd, errno=%d.\n", fd, rhdrLen, errno);
+                ATOMIC_STORE(g_rttcVBroken, true);
+                ATOMIC_STORE(g_rttcVQuit, true);
+                break;
+            }
+            ssize_t rBodyLen = recv(fd, recvBodyBuf, recvBodyLen, 0);
+            if (UNLIKELY(rBodyLen <= 0)) {
+                printf("Rttcv fd=%d recv body failed, ret=%zd, errno=%d.\n", fd, rBodyLen, errno);
+                ATOMIC_STORE(g_rttcVBroken, true);
+                ATOMIC_STORE(g_rttcVQuit, true);
+                break;
+            }
+            ATOMIC_ADD(g_rttcVCbDone, 1);
+        }
+    }
+    FREE_PTR(recvHdrBuf);
+    FREE_PTR(recvBodyBuf);
+    close(g_epfd);
+    g_epfd = -1;
+    return NULL;
+}
+
+static int RttcVCreateThread(pthread_t *recvThread)
+{
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    cpu_set_t cpuset;
+    CPU_ZERO(&cpuset);
+    int mainCore = sched_getcpu();
+    CPU_SET(mainCore + 1, &cpuset);
+    if (pthread_attr_setaffinity_np(&attr, sizeof(cpu_set_t), &cpuset) != 0) {
+        printf("Rttcv set thread affinity failed, cpuCore=%d, errno=%d.\n", mainCore + 1, errno);
+        pthread_attr_destroy(&attr);
+        return HLC_ERR;
+    }
+    if (pthread_create(recvThread, &attr, RttcVRecvMsg, NULL) != 0) {
+        printf("Rttcv create thread failed. errno=%d.\n", errno);
+        pthread_attr_destroy(&attr);
+        return HLC_ERR;
+    }
+    pthread_attr_destroy(&attr);
+    return HLC_OK;
+}
+
+static int RttcVEpollProc(void)
+{
+    g_epfd = epoll_create(1);
+    if (g_epfd < 0) {
+        printf("Rttcv create epoll fd fail, errno=%d.\n", errno);
+        return 0;
+    }
+    int linkCnt = 0;
+    for (int idx = 0; idx < MEMSTORE_MULTICAST_NUM; ++idx) {
+        if (g_acceptFds[idx] == 0) {
+            continue;
+        }
+        int fd = g_acceptFds[idx];
+        ++linkCnt;
+ 
+        struct epoll_event ev;
+        ev.events = EPOLLIN;
+        ev.data.fd = fd;
+        if (epoll_ctl(g_epfd, EPOLL_CTL_ADD, fd, &ev) < 0) {
+            printf("Rttcv epoll add failed, epfd=%d, fd=%d.\n", g_epfd, fd);
+            close(g_epfd);
+            g_epfd = -1;
+            return 0;
+        }
+    }
+    return linkCnt;
+}
+
+static int InitRttcVParams(int *linkCnt, pthread_t *recvThread)
+{
+    static bool initialized = false;
+    if (!initialized) {
+        ATOMIC_INIT(g_rttcVQuit, false);
+        ATOMIC_INIT(g_rttcVCbDone, 0);
+        ATOMIC_INIT(g_rttcVBroken, false);
+        initialized = true;
+    } else {
+        ATOMIC_STORE(g_rttcVQuit, false);
+        ATOMIC_STORE(g_rttcVCbDone, 0);
+        ATOMIC_STORE(g_rttcVBroken, false);
+    }
+
+    *linkCnt = RttcVEpollProc();
+    if (*linkCnt <= 0) {
+        return HLC_ERR;
+    }
+    if (RttcVCreateThread(recvThread) != HLC_OK) {
+        close(g_epfd);
+        g_epfd = -1;
+        return HLC_ERR;
+    }
+    return HLC_OK;
 }
 
 void DoRttcV(DataExParam *p)
 {
-    uint8_t *sntf = NULL;
-    uint8_t *rcvf = NULL;
-    if (ConstructRttcData(&sntf, &rcvf, p->buflen) != HLC_OK) {
+    int linkCnt = 0;
+    pthread_t recvThread;
+    if (InitRttcVParams(&linkCnt, &recvThread) != HLC_OK) {
         return;
     }
 
-    size_t nvec = 1;
-    struct iovec writevec[1];
-    FillIovec(writevec, sntf, p->buflen);
-    struct iovec readvec[1];
-    FillIovec(readvec, rcvf, p->buflen);
-    ssize_t rcs = 0;
-    ssize_t rcc = 0;
-    uint64_t startT = 0;
-    int isFail = 0;
     TokenBucket tb = {0};
     if (TokenBucketInit(&tb, p->iops, g_hlcConfig->timerCpuCores, g_hlcConfig->coreArraySize) != HLC_OK) {
         printf("Initialize token bucket failed.\n");
-        FREE_PTR(sntf);
-        FREE_PTR(rcvf);
-        return;
+        ATOMIC_STORE(g_rttcVBroken, true);
+        p->times = 0;
     }
-    for (uint64_t i = 0; i < p->times; i++) {
+    size_t nvec = 2;    // 消息构造分为 2 部分
+    struct iovec writevec[2];    // 消息构造分为 2 部分
+    if (FillWritev(writevec, p->buflen) != HLC_OK) {
+        ATOMIC_STORE(g_rttcVBroken, true);
+        p->times = 0;
+    }
+    for (int i = 0; i < p->times; ++i) {
         if (p->iops > 0) {
             TokenBucketGetToken(&tb);
         }
-        startT = LatencyStart();
-        rcs = writev(p->fd, writevec, nvec);
-        if (UNLIKELY(rcs < 0)) {
-            printf("Rttcv fd=%d send fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
-            isFail = 1;
+        uint64_t startT = LatencyStart();
+        int fd = 0;
+        for (int commFdIdx = 0; commFdIdx < MEMSTORE_MULTICAST_NUM; ++commFdIdx) {
+            if (g_acceptFds[commFdIdx] == 0) {
+                continue;
+            }
+            fd = g_acceptFds[commFdIdx];
+            ssize_t writevLen = writev(fd, writevec, nvec);
+            if (writevLen < 0) {
+                printf("Rttcv fd=%d send fail, idx=%d, ret=%zd, errno=%d.\n", fd, i, writevLen, errno);
+                ATOMIC_STORE(g_rttcVBroken, true);
+                break;
+            }
+        }
+        while (ATOMIC_LOAD(g_rttcVCbDone) != linkCnt && !ATOMIC_LOAD(g_rttcVBroken)) {}
+        ATOMIC_STORE(g_rttcVCbDone, 0);
+        if (ATOMIC_LOAD(g_rttcVBroken)) {
             break;
         }
-        rcc = readv(p->fd, readvec, nvec);
-        if (UNLIKELY(rcc <= 0)) {
-            printf("Rttcv fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
-            isFail = 1;
-            break;
-        }
-        LatencyEnd(p->fd, TCP_RTT_V_LATENCY, startT);
-        if (g_dataCheckSwitch == DATA_CHECK_ON && DataCheckWithFd(p->fd, sntf, rcs, rcvf, rcc) != HLC_OK) {
-            isFail = 1;
-            break;
-        }
+        LatencyEnd((uint32_t)fd, TCP_RTT_V_LATENCY, startT);
+    }
+    ATOMIC_STORE(g_rttcVQuit, true);
+    pthread_join(recvThread, NULL);
+    FreeWritev(writevec, nvec);
+    TokenBucketDestroy(&tb);
+    printf("Rttcv %s.\n", ATOMIC_LOAD(g_rttcVBroken) ? "failed" : "success");
+}
+
+static int InitRttsVParams(DataExParam *p, uint8_t **recvHdrBuf, uint8_t **recvBodyBuf, struct iovec *iov)
+{
+    g_epfd = epoll_create(1);
+    if (g_epfd < 0) {
+        printf("Rttsv create epoll fd fail, errno=%d.\n", errno);
+        return HLC_ERR;
+    }
+    struct epoll_event ev;
+    ev.events = EPOLLIN;
+    ev.data.fd = p->fd;
+    if (epoll_ctl(g_epfd, EPOLL_CTL_ADD, p->fd, &ev) < 0) {
+        printf("Rttsv epoll add failed, epfd=%d, fd=%d\n", g_epfd, p->fd);
+        close(g_epfd);
+        g_epfd = -1;
+        return HLC_ERR;
     }
 
-    FREE_PTR(sntf);
-    FREE_PTR(rcvf);
-    TokenBucketDestroy(&tb);
-    printf("Rttcv %s.\n", isFail ? "failed" : "success");
+    int recvHdrLen = 28;    // hcom header为28 Byte
+    *recvHdrBuf = (uint8_t*)calloc(1, recvHdrLen);
+    if (*recvHdrBuf == NULL) {
+        printf("Malloc recv header buffer failed.\n");
+        close(g_epfd);
+        g_epfd = -1;
+        return HLC_ERR;
+    }
+    int recvBodyLen = p->buflen;
+    *recvBodyBuf = (uint8_t*)calloc(1, recvBodyLen);
+    if (*recvBodyBuf == NULL) {
+        printf("Malloc recv body buffer failed.\n");
+        FREE_PTR(*recvHdrBuf);
+        close(g_epfd);
+        g_epfd = -1;
+        return HLC_ERR;
+    }
+
+    if (FillWritev(iov, 4) != HLC_OK) {    // mmsd ack为4 Byte
+        FREE_PTR(*recvHdrBuf);
+        FREE_PTR(*recvBodyBuf);
+        close(g_epfd);
+        g_epfd = -1;
+        return HLC_ERR;
+    }
+    return HLC_OK;
 }
 
 void DoRttsV(DataExParam *p)
 {
-    uint8_t *rcvf = (uint8_t*)malloc(p->buflen);
-    if (rcvf == NULL) {
-        printf("Malloc recv buffer failed.\n");
+    int recvHdrLen = 28;    // hcom header为28 Byte
+    uint8_t *recvHdrBuf = NULL;
+    int recvBodyLen = p->buflen;
+    uint8_t *recvBodyBuf = NULL;
+    size_t nvec = 2;    // 消息构造分为 2 部分
+    struct iovec writevec[2];    // 消息构造分为 2 部分
+    if (InitRttsVParams(p, &recvHdrBuf, &recvBodyBuf, writevec) != HLC_OK) {
         return;
     }
-    for (uint32_t i = 0; i < p->buflen; i++) {
-        rcvf[i] = 0;
-    }
 
-    ssize_t rcs = 0;
-    ssize_t rcc = 0;
     int isFail = 0;
-    size_t nvec = 1;
-    struct iovec readvec[1];
-    readvec[0].iov_base = rcvf;
-    readvec[0].iov_len = p->buflen;
-
-    for (uint64_t i = 0; i < p->times; i++) {
-        rcc = readv(p->fd, readvec, nvec);
-        if (UNLIKELY(rcc <= 0)) {
-            printf("Rttsv fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
-            isFail = 1;
+    int reaminTimes = 0;
+    struct epoll_event events[FD_SETSIZE];
+    while (reaminTimes < p->times && !isFail) {
+        int rdCnt = epoll_wait(g_epfd, events, FD_SETSIZE, 500);
+        if (rdCnt < 0) {
+            printf("Rttsv recv epoll_wait failed, errno=%d.\n", errno);
             break;
         }
-        readvec[0].iov_len = rcc <= p->buflen ? rcc : p->buflen;
-        rcs = writev(p->fd, readvec, nvec);
-        if (UNLIKELY(rcs < 0)) {
-            printf("Rttsv fd=%d send fail, idx=%llu, ret=%zd, errno=%d\n", p->fd, i, rcs, errno);
-            isFail = 1;
-            break;
+        for (int i = 0; i < rdCnt; ++i) {
+            int fd = events[i].data.fd;
+            ssize_t rHdrLen = recv(p->fd, recvHdrBuf, recvHdrLen, 0);
+            if (rHdrLen <= 0) {
+                printf("Rttcv fd=%d recv fail, idx=%d, ret=%zd, errno=%d.\n", p->fd, reaminTimes, rHdrLen, errno);
+                isFail = 1;
+                break;
+            }
+            ssize_t rBodyLen = recv(p->fd, recvBodyBuf, recvBodyLen, 0);
+            if (rBodyLen <= 0) {
+                printf("Rttcv fd=%d recv fail, idx=%d, ret=%zd, errno=%d.\n", p->fd, reaminTimes, rBodyLen, errno);
+                isFail = 1;
+                break;
+            }
+            ssize_t writevLen = writev(fd, writevec, nvec);
+            if (writevLen < 0) {
+                printf("Rttsv fd=%d send fail, idx=%u, ret=%d, errno=%d\n", fd, reaminTimes, writevLen, errno);
+                isFail = 1;
+                break;
+            }
+            ++reaminTimes;
         }
     }
-
-    FREE_PTR(rcvf);
+    FREE_PTR(recvHdrBuf);
+    FREE_PTR(recvBodyBuf);
+    FreeWritev(writevec, nvec);
+    close(g_epfd);
+    g_epfd = -1;
     printf("Rttsv %s.\n", isFail ? "failed" : "success");
 }
 
