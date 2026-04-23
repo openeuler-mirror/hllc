@@ -764,15 +764,13 @@ static void *DoTcpAccept(void *argc)
         for (int i = 0; i < MEMSTORE_MULTICAST_NUM; ++i) {
             if (g_acceptFds[i] == 0) {
                 g_acceptFds[i] = fd;
-                printf("Tcp server get commFd. fd=%d, idx=%d.\n", fd, i);
                 break;
             }
         }
+        printf("Accept serverFd=%d success, acceptFd=%d, client addr=\"%s\" port=%u.\n",
+            serverFd, fd, inet_ntoa(clientAddr.sin_addr), ntohs(clientAddr.sin_port));
     }
     errno = lastErrno;
-
-    printf("Accept serverFd=%d success, acceptFd=%d, client addr=\"%s\" port=%u.\n",
-        serverFd, fd, inet_ntoa(clientAddr.sin_addr), ntohs(clientAddr.sin_port));
     PrintShm(fd);
     free(argc);
     argc = NULL;
