@@ -741,7 +741,7 @@ HLC_INTERCEPT(int, setsockopt, (int socket, int level, int option_name,
 HLC_INTERCEPT(ssize_t, writev, (int fd, const struct iovec *iov, int iovcnt))
 {
     ENSURE_HLC_INIT(sys_writev, fd, iov, iovcnt);
-    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
+    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL || iovcnt <= 0)) {
         return sys_writev(fd, iov, iovcnt);
     }
     if (UNLIKELY(iov == NULL)) {
@@ -767,7 +767,7 @@ HLC_INTERCEPT(ssize_t, writev, (int fd, const struct iovec *iov, int iovcnt))
 HLC_INTERCEPT(ssize_t, readv, (int fd, const struct iovec *iov, int iovcnt))
 {
     ENSURE_HLC_INIT(sys_readv, fd, iov, iovcnt);
-    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
+    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL || iovcnt <= 0)) {
         return sys_readv(fd, iov, iovcnt);
     }
     if (UNLIKELY(iov == NULL)) {

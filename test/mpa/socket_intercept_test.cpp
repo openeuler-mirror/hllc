@@ -23,6 +23,7 @@
 #include "latency_mgr.h"
 #include "socket_mgr.h"
 #include "tcp_socket_def.h"
+#include "tcp_mgr.h"
 
 class SocketInterceptTest : public ::testing::Test {
 public:
@@ -278,4 +279,78 @@ TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_TEST_BIND_FAILED) {
     EXPECT_EQ(bind(fd, (struct sockaddr*)&a, sizeof(struct sockaddr_in6)), -1);
     close(fd);
     fd = -1;
+}
+
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_poll) {
+    int ret = poll(nullptr, 0, 0);
+    EXPECT_EQ(ret, -1);
+}
+
+RETURN_CODE ReturnOk();
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_writev) {
+    ssize_t ret = writev(-1, nullptr, 0);
+    EXPECT_EQ(ret, -1);
+    ret = writev(INT32_MAX, nullptr, 0);
+    EXPECT_EQ(ret, -1);
+    int fd = 1;
+    g_socketMgr.table[fd] = nullptr;
+    ret = writev(fd, nullptr, 1);
+    EXPECT_EQ(ret, -1);
+
+    Socket socket;
+    g_socketMgr.table[fd] = &socket;
+    ret = writev(fd, nullptr, 1);
+    EXPECT_EQ(ret, -1);
+
+    socket.type = SOCKET_TYPE_TCP_LISTEN;
+    struct iovec iov[1];
+    ret = writev(fd, iov, 1);
+    EXPECT_EQ(ret, -1);
+
+    socket.type = SOCKET_TYPE_UDP;
+    ret = writev(fd, iov, 1);
+    EXPECT_EQ(ret, -1);
+
+    socket.type = SOCKET_TYPE_TCP_SERVER;
+    Stub stub;
+    stub.set(TcpWritev, ReturnOk);
+    ret = writev(fd, iov, 1);
+    stub.reset(TcpWritev);
+    EXPECT_EQ(ret, 0);
+
+    g_socketMgr.table[fd] = nullptr;
+}
+
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_readv) {
+    ssize_t ret = readv(-1, nullptr, 0);
+    EXPECT_EQ(ret, -1);
+    ret = readv(INT32_MAX, nullptr, 0);
+    EXPECT_EQ(ret, -1);
+    int fd = 1;
+    g_socketMgr.table[fd] = nullptr;
+    ret = readv(fd, nullptr, 1);
+    EXPECT_EQ(ret, -1);
+
+    Socket socket;
+    g_socketMgr.table[fd] = &socket;
+    ret = readv(fd, nullptr, 1);
+    EXPECT_EQ(ret, -1);
+
+    socket.type = SOCKET_TYPE_TCP_LISTEN;
+    struct iovec iov[1];
+    ret = readv(fd, iov, 1);
+    EXPECT_EQ(ret, -1);
+
+    socket.type = SOCKET_TYPE_UDP;
+    ret = readv(fd, iov, 1);
+    EXPECT_EQ(ret, -1);
+
+    socket.type = SOCKET_TYPE_TCP_SERVER;
+    Stub stub;
+    stub.set(TcpReadv, ReturnOk);
+    ret = readv(fd, iov, 1);
+    stub.reset(TcpReadv);
+    EXPECT_EQ(ret, 0);
+
+    g_socketMgr.table[fd] = nullptr;
 }
