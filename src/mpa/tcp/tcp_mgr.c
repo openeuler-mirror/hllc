@@ -359,19 +359,19 @@ static void *ConnectThreadFunc(void* arg)
             tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
             tcpSock->sock.bgErrno = errno;
         } else {
+            // 创建成功时,拷贝
+            errno_t err = memcpy_s(&tcpSock->sock.remoteAddr,
+                                   sizeof(tcpSock->sock.remoteAddr),
+                                   (struct sockaddr*)&params->addr, params->addrLen);
+            if (UNLIKELY(err != EOK)) {
+                HLC_LOG_ERROR("Failed to store addr to remote addr. errno=%d. %s", errno, strerror(errno));
+                tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
+                tcpSock->sock.bgErrno = errno;
+            }
+            tcpSock->sock.remoteAddrLen = params->addrLen;
             usleep(1);
             FREE_PTR(tcpSock);
         }
-
-        // 创建成功时,拷贝
-        errno_t err = memcpy_s(&tcpSock->sock.remoteAddr, sizeof(tcpSock->sock.remoteAddr), (struct sockaddr*)&params->addr, params->addrLen);
-        if (UNLIKELY(err != EOK)) {
-            HLC_LOG_ERROR("Failed to store addr to remote addr. errno=%d. %s", errno, strerror(errno));
-            tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
-            tcpSock->sock.bgErrno = errno;
-        }
-        tcpSock->sock.remoteAddrLen = params->addrLen; 
-
     }
     FREE_PTR(params);
     return NULL;

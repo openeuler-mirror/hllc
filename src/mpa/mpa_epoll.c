@@ -314,7 +314,8 @@ STATIC void HlcEpollProcess(EventPoll *eventPoll)
     }
 }
 
-STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt, const sigset_t *sigmask)
+STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt,
+    const sigset_t *sigmask)
 {
     HlcEpollProcess(eventPoll);
     uint32_t readyNum = eventPoll->rdllist->length;
@@ -331,12 +332,7 @@ STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, 
         return;
     }
     if (ATOMIC_LOAD(eventPoll->sysFdCnt) > 0) {
-        int rc = -1;
-        if (sigmask == NULL) {
-            rc = sys_epoll_wait(eventPoll->epfd, events + *rdCnt, maxevents - *rdCnt, 0);
-        } else {
-            rc = sys_epoll_pwait(eventPoll->epfd, events + *rdCnt, maxevents - *rdCnt, 0, sigmask);
-        }
+        int rc = sys_epoll_pwait(eventPoll->epfd, events + *rdCnt, maxevents - *rdCnt, 0, sigmask);
         if (UNLIKELY(rc == HLC_ERR)) {
             HLC_LOG_ERROR("Epoll wait system call failed. errno=%d", errno);
             *rdCnt = HLC_ERR;

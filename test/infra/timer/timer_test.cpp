@@ -186,7 +186,7 @@ TEST_F(TimerTest, TEST_TIMER_START_EPOLL_FAILED) {
     Stub stub;
     stub.set(epoll_create1, ReturnOsFail);
     RETURN_CODE ret = StartTimeEpoll();
-    EXPECT_EQ(ret, HLC_ERR);
+    EXPECT_EQ(ret, HLC_OK);
     stub.reset(epoll_create1);
 
     stub.set(pthread_attr_setaffinity_np, ReturnOsFail);

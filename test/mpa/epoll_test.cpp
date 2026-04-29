@@ -575,7 +575,7 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_COVER) {
 
     eventPoll.waitList = &epList;
     eventPoll.rdllist = &epList;
-    EpollEventProcess(&eventPoll, events, 2, &rdCnt);
+    EpollEventProcess(&eventPoll, events, 2, &rdCnt, NULL);
 }
 
 TEST_F(EpollTest, TEST_HLC_EPOLL_LIST_FAILED) {
@@ -929,13 +929,13 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_STUB) {
     g_socketMgr.table[epfd] = (Socket*)&epSocket;
     ATOMIC_STORE(epSocket.ep.quit, 1);
     struct epoll_event events;
-    EXPECT_EQ(EpollWait(epfd, &events, 10, -1), HLC_ERR);
-    EXPECT_EQ(EpollWait(epfd, &events, 10, 0), HLC_ERR);
+    EXPECT_EQ(EpollWait(epfd, &events, 10, -1, NULL), HLC_ERR);
+    EXPECT_EQ(EpollWait(epfd, &events, 10, 0, NULL), HLC_ERR);
 
     ATOMIC_STORE(epSocket.ep.quit, 0);
     g_hlcConfig->muxerMaxUsleep = 1;
     stub.set(EpollEventProcess, EpollEventProcessStub);
-    EXPECT_EQ(EpollWait(epfd, &events, 10, -1), 1);
+    EXPECT_EQ(EpollWait(epfd, &events, 10, -1, NULL), 1);
     stub.reset(EpollEventProcess);
     g_socketMgr.table[epfd] = NULL;
     close(fd);
