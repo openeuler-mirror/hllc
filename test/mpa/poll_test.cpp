@@ -224,7 +224,7 @@ TEST_F(PollTest, TEST_Poll) {
     fds[0].fd = 2;
     fds[0].events = POLLIN;
     stub.set(PollEventProcess, PollEventProcessStub);
-    Poll(fds, 1, -1);
+    Poll(fds, 1, -1, MSEC_TO_NSEC, nullptr);
     stub.reset(PollEventProcess);
     g_hlcConfig->muxerMaxUsleep = muxerMaxUsleep;
 }
@@ -236,18 +236,18 @@ TEST_F(PollTest, TEST_PollEventProcess) {
     fds[0].fd = -1;
     fds[0].events = POLLIN;
     int rdCnt = 0;
-    PollEventProcess(fds, 1, &rdCnt);
+    PollEventProcess(fds, 1, &rdCnt, nullptr);
 
     int fd = 1;
     fds[0].fd = fd;
     stub.set(sys_poll, ReturnError);
-    PollEventProcess(fds, 1, &rdCnt);
+    PollEventProcess(fds, 1, &rdCnt, nullptr);
     stub.reset(sys_poll);
 
     Socket socket;
     g_socketMgr.table[fd] = &socket;
     stub.set(PollInEventProcess, ReturnError);
-    PollEventProcess(fds, 1, &rdCnt);
+    PollEventProcess(fds, 1, &rdCnt, nullptr);
     stub.reset(PollInEventProcess);
     g_socketMgr.table[fd] = nullptr;
 }
@@ -273,4 +273,18 @@ TEST_F(PollTest, TEST_TcpCommPollInProcess) {
     TcpCommPollInProcess(&socket);
     socket.closeType = UBR_SEND_CLOSE;
     TcpCommPollInProcess(&socket);
+}
+
+RETURN_CODE ReturnOk();
+TEST_F(PollTest, TEST_PPoll) {
+    Stub stub;
+    struct pollfd fds[1];
+    fds[0].fd = 2;
+    fds[0].events = POLLIN;
+    stub.set(Poll, ReturnOk);
+    int ret = ppoll(nullptr, 1, nullptr, nullptr);
+    EXPECT_EQ(ret, -1);
+    struct timespec timeout = {.tv_sec = 0, .tv_nsec = 0};
+    ppoll(fds, 1, &timeout, nullptr);
+    stub.reset(Poll);
 }

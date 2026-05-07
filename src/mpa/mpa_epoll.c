@@ -19,7 +19,6 @@
 #include "mpa_epoll_util.h"
 #include "mpa_epoll.h"
 
-#define MSEC_TO_NSEC 1000000
 
 int EpollCreate(int epfd)
 {
