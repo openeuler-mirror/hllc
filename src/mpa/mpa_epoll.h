@@ -8,9 +8,9 @@
 #include <sys/epoll.h>
 #include <stdint.h>
 #include <pthread.h>
-#include <stdbool.h>
 #include "common.h"
 #include "socket_def.h"
+#include "hlc_config.h"
 
 #ifdef __cplusplus
 extern "C" {

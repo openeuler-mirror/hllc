@@ -8,7 +8,6 @@
 #include <stdint.h>
 #include <sys/epoll.h>
 #include "common.h"
-#include "hlc_config.h"
 #include "log.h"
 #include "mpa_epoll.h"
 #include "tcp_mgr.h"

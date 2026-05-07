@@ -22,7 +22,6 @@
 #include "hlc.h"
 #include "ip_utils.h"
 #include "latency_mgr.h"
-#include "hlc_config.h"
 #include "latency_mgr.h"
 #include "tcp_mgr.h"
 #include "udp_mgr.h"
