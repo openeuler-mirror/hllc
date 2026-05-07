@@ -26,6 +26,7 @@ HLC_MK_DECL(int, epoll_create, (int size));
 HLC_MK_DECL(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *event));
 HLC_MK_DECL(int, epoll_wait, (int epfd, struct epoll_event *events, int maxevents, int timeout));
 HLC_MK_DECL(int, poll, (struct pollfd *fds, nfds_t nfds, int timeout));
+HLC_MK_DECL(int, ppoll, (struct pollfd *fds, nfds_t nfds, const struct timespec *timeout, const sigset_t *sigmask));
 HLC_MK_DECL(int, select, (int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exset, struct timeval *timeout));
 HLC_MK_DECL(int, setsockopt, (int socket, int level, int option_name,
     const void *option_value, socklen_t option_len));
@@ -38,6 +39,18 @@ HLC_MK_DECL(ssize_t, recvmsg, (int socket, struct msghdr *message, int flags));
 HLC_MK_DECL(int, sendmmsg, (int socket, struct mmsghdr *msgvec, unsigned int vlen, int flags));
 HLC_MK_DECL(int, recvmmsg, (int socket, struct mmsghdr *msgvec, unsigned int vlen, int flags, struct timespec *timeout));
 HLC_MK_DECL(int, ioctl, (int fd, unsigned long int op, ...));
+
+HLC_MK_DECL(ssize_t , read, (int fd, void *buf, size_t count));
+HLC_MK_DECL(ssize_t , write, (int fd, const void *buf, size_t count));
+
+HLC_MK_DECL(int , epoll_create1, (int flags));
+HLC_MK_DECL(int , epoll_pwait, (int epfd, struct epoll_event*events, int maxevents, int timeout, const sigset_t *sigmask));
+
+HLC_MK_DECL(int , getpeername, (int fd, struct sockaddr *addr, socklen_t *__restrict addrLen));
+
+HLC_MK_DECL(int, dup, (int oldfd));
+HLC_MK_DECL(int, dup2, (int oldfd, int newfd));
+HLC_MK_DECL(int, dup3, (int oldfd, int newfd, int flags));
 
 #undef HLC_MK_DECL
 #undef HLC_MK_DECL_OPTIONAL
