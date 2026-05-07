@@ -428,18 +428,7 @@ void DoRecv(DataExParam *p);
 static void *ExecuteDoRecv(void *arg)
 {
     DataExParam *param = (DataExParam *)arg;
-    param->isNeedClose = 0;
     DoRecv(param);
-    if (param->isNeedClose) {
-        char fdStr[PARAM_MAX_LENGTH];
-        char *argv[] = {
-            "close",      // argv[0]
-            fdStr,        // argv[1] = fd 的字符串形式
-            NULL          // 必须以 NULL 结尾
-        };
-        snprintf_s(fdStr, sizeof(fdStr), sizeof(fdStr) - 1, "%d", param->fd); // 将 int 转为字符串
-        ExecuteClose(ARGS_NUM_2, argv);
-    }
     sleep(1);   // 等待1s，确保所有数据状态已刷新
     pthread_mutex_unlock(&g_commMutexs[param->fd]);
     FREE_PTR(param);
@@ -917,6 +906,7 @@ void DoSend(DataExParam *p)
 
 void DoRecv(DataExParam *p)
 {
+    p->isNeedClose = 0;
     // 构造数据：
     uint8_t *buffer = (uint8_t*)calloc(1, p->buflen);
     if (buffer == NULL) {
@@ -954,6 +944,16 @@ void DoRecv(DataExParam *p)
     FREE_PTR(buffer);
     if (!isFail) {
         printf("Recv to fd=%d, recv cnt=%llu, recv bytes=%zd.\n", p->fd, p->times, rcvBytes);
+    }
+    if (p->isNeedClose) {
+        char fdStr[PARAM_MAX_LENGTH];
+        char *argv[] = {
+            "close",      // argv[0]
+            fdStr,        // argv[1] = fd 的字符串形式
+            NULL          // 必须以 NULL 结尾
+        };
+        snprintf_s(fdStr, sizeof(fdStr), sizeof(fdStr) - 1, "%d", p->fd); // 将 int 转为字符串
+        ExecuteClose(ARGS_NUM_2, argv);
     }
 }
 

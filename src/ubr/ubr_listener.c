@@ -247,6 +247,7 @@ RETURN_CODE IsUbrListenerNeedProcess(UbrListener *listener, uint32_t epEvent)
         HLC_LOG_ERROR("The listen to be checked is NULL.");
         return HLC_ERR;
     }
+    LOCK_GUARD(listener->listenerLock);
     if (UNLIKELY(listener->listenerShm.addr == NULL)) {
         HLC_LOG_ERROR("The listener shared memory is NULL.");
         return HLC_ERR;
