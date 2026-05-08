@@ -224,7 +224,8 @@ TEST_F(PollTest, TEST_Poll) {
     fds[0].fd = 2;
     fds[0].events = POLLIN;
     stub.set(PollEventProcess, PollEventProcessStub);
-    Poll(fds, 1, -1, MSEC_TO_NSEC, nullptr);
+    int ret = Poll(fds, 1, -1, MSEC_TO_NSEC, nullptr);
+    EXPECT_EQ(ret, HLC_ERR);
     stub.reset(PollEventProcess);
     g_hlcConfig->muxerMaxUsleep = muxerMaxUsleep;
 }
@@ -255,24 +256,29 @@ TEST_F(PollTest, TEST_PollEventProcess) {
 TEST_F(PollTest, TEST_PollInEventProcess) {
     Socket socket;
     socket.type = SOCKET_TYPE_TCP;
-    PollInEventProcess(&socket);
+    int ret = PollInEventProcess(&socket);
+    EXPECT_EQ(ret, HLC_RETRY);
     socket.type = SOCKET_TYPE_UDP;
-    PollInEventProcess(&socket);
+    ret = PollInEventProcess(&socket);
+    EXPECT_EQ(ret, HLC_ERR);
 }
 
 TEST_F(PollTest, TEST_TcpListenPollInProcess) {
     Socket socket;
     socket.status = SOCKET_STATUS_CLOSED;
-    TcpListenPollInProcess(&socket);
+    int ret = TcpListenPollInProcess(&socket);
+    EXPECT_EQ(ret, HLC_ERR);
 }
 
 TEST_F(PollTest, TEST_TcpCommPollInProcess) {
     Socket socket;
     socket.status = SOCKET_STATUS_CLOSED;
     socket.closeType = UBR_CALL_BACK_CLOSE;
-    TcpCommPollInProcess(&socket);
+    int ret = TcpCommPollInProcess(&socket);
+    EXPECT_EQ(ret, HLC_OK);
     socket.closeType = UBR_SEND_CLOSE;
-    TcpCommPollInProcess(&socket);
+    ret = TcpCommPollInProcess(&socket);
+    EXPECT_EQ(ret, HLC_ERR);
 }
 
 RETURN_CODE ReturnOk();
@@ -285,6 +291,7 @@ TEST_F(PollTest, TEST_PPoll) {
     int ret = ppoll(nullptr, 1, nullptr, nullptr);
     EXPECT_EQ(ret, -1);
     struct timespec timeout = {.tv_sec = 0, .tv_nsec = 0};
-    ppoll(fds, 1, &timeout, nullptr);
+    ret = ppoll(fds, 1, &timeout, nullptr);
+    EXPECT_EQ(ret, 0);
     stub.reset(Poll);
 }

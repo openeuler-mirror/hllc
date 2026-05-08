@@ -67,13 +67,8 @@ STATIC void PollEventProcess(struct pollfd *fds, nfds_t nfds, int *rdCnt, const 
         }
         Socket *socket = g_socketMgr.table[fd];
         if (socket == NULL) {
-            int ret = 0;
-            if (sigmask == NULL) {
-                ret = sys_poll(&fds[i], 1, 0);
-            } else {
-                struct timespec timeout = {.tv_sec = 0, .tv_nsec = 0};
-                ret = sys_ppoll(&fds[i], 1, &timeout, sigmask);
-            }
+            struct timespec timeout = {.tv_sec = 0, .tv_nsec = 0};
+            int ret = sys_ppoll(&fds[i], 1, &timeout, sigmask);
             if (UNLIKELY(ret < 0)) {
                 HLC_LOG_ERROR("Poll system call failed, ret=%d, errno=%d, fd=%d", ret, errno, fd);
                 *rdCnt = HLC_ERR;
