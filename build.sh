@@ -48,18 +48,17 @@ mkdir -p output
 cd `dirname $0`
 root_dir=$(pwd)
 echo "root dir: ${root_dir}"
-gtest_dir=${root_dir}/third_party/gtest/
+gtest_dir=${root_dir}/third_party/googletest/
 securec_dir=${root_dir}/third_party/securec/
-cjson_dir=${root_dir}/third_party/cjson/
-uthash_dir=${root_dir}/third_party/uthash
-mkdir -p ${gtest_dir}
-mkdir -p ${cjson_dir}
-mkdir -p ${uthash_dir}
+cjson_dir=${root_dir}/third_party/cJSON/
 
 make_gtest() {
     if [ ! -e "${gtest_dir}/usr" ]; then
+        cd ${gtest_dir}
+        cmake .
         make gtest -j $(nproc)
         make install DESTDIR=${gtest_dir}
+        cd -
     fi
 }
 
@@ -271,7 +270,7 @@ do_ut() {
     lcov --remove hlc.info "${root_dir}/test/*" -o hlc.info --rc lcov_branch_coverage=1
     lcov --remove hlc.info "*/12.3.0/*" -o hlc.info --rc lcov_branch_coverage=1
     lcov --remove hlc.info "*/gtest/*" -o hlc.info --rc lcov_branch_coverage=1
-    lcov --remove hlc.info "*/cjson/*" -o hlc.info --rc lcov_branch_coverage=1
+    lcov --remove hlc.info "*/cJSON/*" -o hlc.info --rc lcov_branch_coverage=1
     genhtml --branch-coverage -o result hlc.info --show-details
     mv test_detail.xml result/
 }
