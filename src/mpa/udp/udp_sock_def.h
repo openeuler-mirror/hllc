@@ -94,6 +94,7 @@ typedef struct {
     uint32_t notifierFd;
     MultitConnect *multitConnect;
     uint32_t listenerTimerFd;
+    uint32_t udpCloseTimerFd;
     UdpTrxRdlist rdlist;
     UdpTrxRdlist epollRdList;
     UdpTrxTable trxTable;

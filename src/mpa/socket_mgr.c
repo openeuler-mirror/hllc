@@ -19,9 +19,9 @@
 #define WAIT_UNLOCK_TIME_US 1000
 
 SocketMgr g_socketMgr = {NULL, 0};
-RETURN_CODE(*g_beforeSocketClose)(int) = NULL;
-RETURN_CODE(*g_afterSocketClose)(int) = NULL;
-RETURN_CODE(*g_afterUdpClose)(const char *, int) = NULL;
+RETURN_CODE(*g_beforeSocketClose)(Socket*) = NULL;
+RETURN_CODE(*g_afterSocketClose)(Socket*) = NULL;
+RETURN_CODE(*g_afterUdpClose)(const char *, Socket*) = NULL;
 
 RETURN_CODE SocketMgrInit(void)
 {
@@ -78,6 +78,8 @@ void SocketMgrDeInit(void)
         usleep(WAIT_UNLOCK_TIME_US);
     }
 
+    // 尝试销毁组播表
+    DestroyMulticastStatusTable();
     free(g_socketMgr.table);
     g_socketMgr.capacity = 0;
     g_socketMgr.table = NULL;
@@ -108,7 +110,6 @@ int MpaCloseFd(int fd)
             HLC_LOG_ERROR("Failed to close udp socket.");
         }
         sys_close(fd);
-        free(sock);
     } else {
         ret = TcpSocketClose(GET_TCP_SOCKET(sock));
         if (ret != HLC_OK) {

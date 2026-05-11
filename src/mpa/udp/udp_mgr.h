@@ -16,6 +16,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
 #define ACCEPT_RETRY 5
 #define LISTENER_DESTROY_RETRY_INTERVAL 10 // us
 #define MULTICAST_STATUS_TABLE_MAX_SIZE_BYTE 4194304
@@ -26,6 +27,7 @@ extern "C" {
 #define UDP_MAX_PACK_SIZE 65535
 #define MAX_SUPPORTED_IOVEC_LEN 1024
 #define MULTICAST_NOTIFY_FREQ 1000000 // 1 ms
+
 RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag);
 RETURN_CODE UdpSocketConnect(UdpSocket *udpSock, const struct sockaddr *addr, socklen_t addrLen);
 ssize_t UdpSocketSend(UdpSocket * const udpSock, const uint8_t *buf, const size_t size, int flags);
@@ -42,12 +44,14 @@ int UdpSocketRecvmmsg(UdpSocket *udpSock, struct mmsghdr *msgvec, unsigned int v
 
 RETURN_CODE UdpSetSockOpt(UdpSocket * const udpSocket, int level, int optionName,
     const void *optionValue, socklen_t optionLen);
-RETURN_CODE UdpClose(UdpSocket *const udpSocket);
+RETURN_CODE UdpAddClearTimer(UdpSocket *udpSocket);
+void *UdpAsyncClearCallback(void *args);
+RETURN_CODE UdpClose(UdpSocket *udpSocket);
 RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent);
 RETURN_CODE CreateMulticastStatusTable(void);
 void DestroyMulticastStatusTable(void);
 RETURN_CODE HlcUdpListen(UdpSocket *udpSocket);
-RETURN_CODE AfterUdpSocketClose(const char *shmName, int fd);
+RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket);
 RETURN_CODE CloseUdpSocketListener(UdpSocket * const udpSocket);
 #ifdef __cplusplus
 }

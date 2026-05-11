@@ -134,6 +134,7 @@ static void UbrListenerMgrFree(void)
             HLC_LOG_ERROR("Failed to destroy listenerLock, listener index=%d.", i);
         }
     }
+
     FREE_PTR(g_ubrMgr.listenerMgr);
     return;
 }
@@ -285,6 +286,11 @@ RETURN_CODE ReleaseUbrListenerFromMgr(UbrListener *listener)
     }
 
     uint32_t idx = listener->listenerMgrIndex;
+    if (idx >= g_ubrMgr.listenerCap) {
+        HLC_LOG_ERROR("Release listener failed, listener index is invalid, index=%u, cap=%u.", idx,
+            g_ubrMgr.listenerCap);
+        return HLC_ERR;
+    }
     if (g_ubrMgr.listenerMgrUnitStatus[idx] == UBR_MGR_UNIT_FREE) {
         HLC_LOG_ERROR("Release listener failed, listener is not in manager.");
         return HLC_ERR;

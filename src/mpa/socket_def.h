@@ -32,7 +32,7 @@ typedef enum {
 } SOCKET_STATUS;
 
 typedef struct {
-    SOCKET_STATUS status;
+    volatile SOCKET_STATUS status;
     uint32_t sflag; // socket's flag
     SOCKET_TYPE type; // socket's type
     int bgErrno;

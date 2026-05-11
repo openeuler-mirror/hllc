@@ -49,10 +49,6 @@ extern "C" {
 #define LOCK_FILE_NAME_SUFFIX ".lock"
 #define LOCK_FILE_PATH_LEN 128
 
-extern RETURN_CODE(*g_beforeSocketClose)(int);
-extern RETURN_CODE(*g_afterSocketClose)(int);
-extern RETURN_CODE(*g_afterUdpClose)(const char *, int);
-
 extern AtomicInt g_ubrAsyncClearNum;    // 用于进程退出时，等待所有socket资源清理定时器执行完成
 
 typedef enum {
@@ -142,6 +138,7 @@ typedef struct TagUbrTrx {
     int timerFd;
     int hbTimerFd;  // 心跳定时器fd
     int clearTimerFd;
+    void *callbackArgs;
     AtomicInt closeCnt;
     AtomicInt closeState;
 } UbrTrx;
