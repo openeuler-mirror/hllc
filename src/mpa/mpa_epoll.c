@@ -157,9 +157,10 @@ STATIC int TcpListenEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *soc
 STATIC int TcpCommEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
     RETURN_CODE rc = HLC_OK;
+    TcpComSocket *tcpComm = GET_TCP_COM_SOCKET(socket);
     do {
-        if ((socket->status >= SOCKET_STATUS_CLOSING) &&
-            socket->closeType == UBR_CALL_BACK_CLOSE) {
+        if ((socket->status >= SOCKET_STATUS_CLOSING && socket->closeType == UBR_CALL_BACK_CLOSE) ||
+            (tcpComm->trx->ubrRx.trxState == UBR_STATE_SHUTDOWN && socket->closeType != UBR_SEND_SHUTDOWN)) {
             if (!(epItem.event.events & EPOLLET)) {
                 break;
             }
@@ -177,7 +178,6 @@ STATIC int TcpCommEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socke
             }
             return HLC_ERR;
         }
-        TcpComSocket *tcpComm = GET_TCP_COM_SOCKET(socket);
         rc = IsUbrTrxReadable(tcpComm->trx, epItem.event.events);
         if (rc != HLC_OK) {
             return rc;

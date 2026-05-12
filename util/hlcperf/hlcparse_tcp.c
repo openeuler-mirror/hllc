@@ -73,6 +73,7 @@ void ExecuteListen(int argc, char *argv[]);
 void ExecuteSetMode(int argc, char *argv[]);
 void ExecuteAccept(int argc, char *argv[]);
 void ExecuteClose(int argc, char *argv[]);
+void ExecuteShutdown(int argc, char *argv[]);
 void ExecuteSend(int argc, char *argv[]);
 void ExecuteRecv(int argc, char *argv[]);
 void ExecuteRttc(int argc, char *argv[]);
@@ -98,6 +99,7 @@ Command g_tcpCommands[] = {
     {"setmode", ExecuteSetMode, "setmode [none/select/epoll/epoll1] [lt/et] [timeout]"},
     {"accept", ExecuteAccept, "accept [listenfd]->acceptfd [concurrent] [threadNum]"},
     {"close", ExecuteClose, "close [connectfd/acceptfd/listenfd/epfd]"},
+    {"shutdown", ExecuteShutdown, "shutdown [connectfd/acceptfd/listenfd] [how: 0:RD/1:WR/2:RDWR]"},
     {"send", ExecuteSend, "send [connectfd/acceptfd] [blocksize] [iops] [times] [nonblock/block]"},
     {"recv", ExecuteRecv, "recv [connectfd/acceptfd] [buflen] [iops] [times] [nonblock/block]"},
     {"rttc", ExecuteRttc, "rttc [connectfd/acceptfd] [blocksize] [iops] [times] [nonblock/block]"},
@@ -1078,6 +1080,36 @@ void ExecuteClose(int argc, char *argv[])
     }
     printf("Close fd=%d success.\n", fd);
     fd = -1;
+}
+
+void ExecuteShutdown(int argc, char *argv[])
+{
+    if (argc != ARGS_NUM_3) {
+        printf("Usage: shutdown <fd> <how>\n");
+        return;
+    }
+
+    int fd = atoi(argv[1]);
+    int how = atoi(argv[2]);
+    int rc = 0;
+
+    if (g_muxerTimeout == -1) {
+        struct timespec timeout = { .tv_sec = 1, .tv_nsec = 0 };
+        int ret = pthread_mutex_timedlock(&g_selectMutex, &timeout);
+        rc = shutdown(fd, how);
+        if (ret == 0) {
+            pthread_mutex_unlock(&g_selectMutex);
+        }
+    } else {
+        LOCK_GUARD(g_selectMutex);
+        rc = shutdown(fd, how);
+    }
+
+    if (rc < 0) {
+        printf("Shutdown fd=%d fail, errno=%d.\n", fd, errno);
+    } else {
+        printf("Shutdown fd=%d success.\n", fd);
+    }
 }
 
 void DoWrite(DataExParam *p)

@@ -976,6 +976,44 @@ TEST_F(UbrTest, TEST_UBR_MUL_CLOSE) {
     UbrListenerDestroy(listener);
 }
 
+TEST_F(UbrTest, TEST_UBR_SHUTDOWN_LOGIC) {
+    HLC_LOG_ERROR("TEST_UBR_SHUTDOWN_LOGIC start.\n");
+    UbrTrx *clientTrx = nullptr;
+    UbrTrx *serverTrx = nullptr;
+    UbrListener *listener = UbrListenerCreate(g_listenName, 0);
+    if (listener == NULL) {
+        printf("UbrListenerCreate failed\n");
+        return;
+    }
+
+    char clientName[SHM_MAX_NAME_BUFF_LEN] = {0};
+    pid_t pid = getpid();
+    snprintf_s(clientName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%d_%s", pid, "127.0.0.1:26");
+    
+    std::thread clientT(CreateLinkClient, std::ref(clientTrx), "SHUTDOWN_LOGIC_TEST", clientName);
+
+    RETURN_CODE rc = HLC_RETRY;
+    while ((rc = UbrListenerAccept(listener, 0, &serverTrx, UBR_TRX)) == HLC_RETRY) {};
+    ASSERT_EQ(rc, HLC_OK);
+    clientT.join();
+
+    EXPECT_EQ(UbrTrxShutdown(clientTrx, SHUT_RD), HLC_OK);
+    EXPECT_EQ(clientTrx->ubrRx.trxState, UBR_STATE_SHUTDOWN);
+
+    EXPECT_EQ(UbrTrxShutdown(serverTrx, SHUT_WR), HLC_OK);
+    EXPECT_EQ(serverTrx->ubrTx.trxState, UBR_STATE_SHUTDOWN);
+
+    EXPECT_EQ(UbrTrxShutdown(clientTrx, SHUT_RDWR), HLC_OK);
+    EXPECT_EQ(clientTrx->ubrTx.trxState, UBR_STATE_SHUTDOWN);
+
+    EXPECT_EQ(clientTrx->ubrRx.trxState, UBR_STATE_SHUTDOWN);
+    EXPECT_EQ(serverTrx->ubrTx.trxState, UBR_STATE_SHUTDOWN);
+
+    UbrTrxClose(clientTrx);
+    UbrTrxClose(serverTrx);
+    UbrListenerDestroy(listener);
+}
+
 void CreateLink(UbrTrx **clientTrx, UbrTrx **serverTrx, UbrListener **listener)
 {
     HLC_LOG_ERROR("Create link start.");

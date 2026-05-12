@@ -1012,6 +1012,29 @@ HLC_INTERCEPT(int, setsockopt, (int socket, int level, int option_name,
     return sys_setsockopt(socket, level, option_name, option_value, option_len);
 }
 
+HLC_INTERCEPT(int, shutdown, (int fd, int how))
+{
+    ENSURE_HLC_INIT(sys_shutdown, fd, how);
+
+    if (UNLIKELY(how != SHUT_RD && how != SHUT_WR && how != SHUT_RDWR)) {
+        HLC_LOG_ERROR("Shutdown failed, invalid how argument: %d.", how);
+        errno = EINVAL;
+        return -1;
+    }
+
+    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
+        return sys_shutdown(fd, how);
+    }
+
+    Socket *sock = g_socketMgr.table[fd];
+    
+    if (sock->type >= SOCKET_TYPE_TCP && sock->type <= SOCKET_TYPE_TCP_CLIENT) {
+        return TcpSocketShutdown(GET_TCP_SOCKET(sock), how);
+    }
+
+    return sys_shutdown(fd, how);
+}
+
 HLC_INTERCEPT(ssize_t, writev, (int fd, const struct iovec *iov, int iovcnt))
 {
     ENSURE_HLC_INIT(sys_writev, fd, iov, iovcnt);
