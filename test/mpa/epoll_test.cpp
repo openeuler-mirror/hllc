@@ -976,14 +976,14 @@ TEST_F(EpollTest, TEST_EPOLL_BRANCH_COVER) {
     EventPoll eventPoll;
     stub.set(EpollListRemove, ReturnVoid);
     int ret = TcpListenEpInProcess(&eventPoll, epItem, &socket);
-    ASSERT_EQ(ret, MPA_MUXER_NOT_READY);
+    ASSERT_EQ(ret, MPA_MUXER_DEL_CURNODE);
     ret = TcpCommEpInProcess(&eventPoll, epItem, &socket);
-    ASSERT_EQ(ret, MPA_MUXER_NOT_READY);
+    ASSERT_EQ(ret, MPA_MUXER_DEL_CURNODE);
     socket.status = SOCKET_STATUS_CLOSED;
     ret = UdpEpInProcess(&eventPoll, epItem, &socket);
-    ASSERT_EQ(ret, MPA_MUXER_NOT_READY);
+    ASSERT_EQ(ret, MPA_MUXER_DEL_CURNODE);
     ret = TcpCommEpOutProcess(&eventPoll, epItem, &socket);
-    ASSERT_EQ(ret, MPA_MUXER_NOT_READY);
+    ASSERT_EQ(ret, MPA_MUXER_DEL_CURNODE);
     stub.reset(EpollListRemove);
 
     UdpSocket udpSock;
