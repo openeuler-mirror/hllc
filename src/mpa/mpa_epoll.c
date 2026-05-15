@@ -139,8 +139,7 @@ STATIC int TcpListenEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *soc
     if (socket->status != SOCKET_STATUS_LISTENED) {
         HLC_LOG_WARN("Listen socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
         if (socket->closeType == UBR_SEND_CLOSE) {
-            EpollListRemove(eventPoll->waitList, socket->fd);
-            return MPA_MUXER_NOT_READY;
+            return MPA_MUXER_DEL_CURNODE;
         }
         return HLC_ERR;
     }
@@ -174,8 +173,7 @@ STATIC int TcpCommEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socke
         if (socket->status != SOCKET_STATUS_CONNECTED) {
             HLC_LOG_WARN("Tcp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
             if (socket->closeType == UBR_SEND_CLOSE) {
-                EpollListRemove(eventPoll->waitList, socket->fd);
-                return MPA_MUXER_NOT_READY;
+                return MPA_MUXER_DEL_CURNODE;
             }
             return HLC_ERR;
         }
@@ -197,8 +195,7 @@ STATIC int UdpEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
     if (socket->status == SOCKET_STATUS_CLOSING || socket->status == SOCKET_STATUS_CLOSED) {
         HLC_LOG_WARN("Udp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
         if (socket->closeType == UBR_SEND_CLOSE) {
-            EpollListRemove(eventPoll->waitList, socket->fd);
-            return MPA_MUXER_NOT_READY;
+            return MPA_MUXER_DEL_CURNODE;
         }
         return HLC_ERR;
     }
@@ -237,8 +234,7 @@ STATIC int TcpCommEpOutProcess(EventPoll *eventPoll, EpItem epItem, Socket *sock
     if (socket->status != SOCKET_STATUS_CONNECTED) {
         HLC_LOG_WARN("Tcp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
         if (socket->closeType == UBR_SEND_CLOSE) {
-            EpollListRemove(eventPoll->waitList, socket->fd);
-            return MPA_MUXER_NOT_READY;
+            return MPA_MUXER_DEL_CURNODE;
         }
         return HLC_ERR;
     }
@@ -286,16 +282,24 @@ STATIC void HlcEpollProcess(EventPoll *eventPoll)
             continue;
         }
         if (curNode->epItem.event.events & EPOLLIN) {
-            if (EpInEventProcess(eventPoll, curNode->epItem, socket) == HLC_ERR) {
+            RETURN_CODE rc = EpInEventProcess(eventPoll, curNode->epItem, socket);
+            if (rc == HLC_ERR) {
                 HLC_LOG_WARN("Invalid fd in epoll wait list, epfd=%d, fd=%d.", eventPoll->epfd, fd);
                 curNode->status = EPOLL_NODE_FREE;
+                continue;
+            } else if (rc == MPA_MUXER_DEL_CURNODE) {
+                EpollListRemove(eventPoll->waitList, fd);
                 continue;
             }
         }
         if (curNode->epItem.event.events & EPOLLOUT) {
-            if (EpOutEventProcess(eventPoll, curNode->epItem, socket) == HLC_ERR) {
+            RETURN_CODE rc = EpOutEventProcess(eventPoll, curNode->epItem, socket);
+            if (rc == HLC_ERR) {
                 HLC_LOG_WARN("Invalid fd in epoll wait list, epfd=%d, fd=%d.", eventPoll->epfd, fd);
                 curNode->status = EPOLL_NODE_FREE;
+                continue;
+            } else if (rc == MPA_MUXER_DEL_CURNODE) {
+                EpollListRemove(eventPoll->waitList, fd);
                 continue;
             }
         }
