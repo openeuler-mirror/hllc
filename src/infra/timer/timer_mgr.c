@@ -325,6 +325,11 @@ void DeleteTimerSafe(uint32_t fd)
         return;
     }
 
+    if (g_hlcConfig == NULL || fd >= g_hlcConfig->maxSystemFd) {
+        HLC_LOG_ERROR("Delete Timer fd failed. Invalid fd=%d exceeds the maximum range.", fd);
+        return;
+    }
+
     if (pthread_spin_lock(&g_timerFdCtxMap[fd].spinLock) != 0) {
         HLC_LOG_ERROR("Failed to lock while deleting timer(%d). errno=%d", fd, errno);
         return;

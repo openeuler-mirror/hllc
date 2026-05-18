@@ -347,7 +347,7 @@ void ExcuteClose(int argc, char *argv[])
 
 void SendData(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
 {
-    uint32_t usleepTime = SEC_TO_MICROSEC / iops;
+    uint32_t usleepTime = iops ? SEC_TO_MICROSEC / iops : 0;
     char *sendBuf = (char *)calloc(buflen, sizeof(char));
     if (sendBuf == NULL) {
         printf("Apply send memory failed.\n");
@@ -396,7 +396,7 @@ static int RecvDataCheck(uint32_t totalRecvLen, char *recvBuf, uint32_t recvLen)
 
 void RecvData(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
 {
-    uint32_t usleepTime = SEC_TO_MICROSEC / iops;
+    uint32_t usleepTime = iops ? SEC_TO_MICROSEC / iops : 0;
     char *recvBuf = (char *)calloc(buflen, sizeof(char));
     if (recvBuf == NULL) {
         printf("Apply recv memory failed.\n");
@@ -447,14 +447,17 @@ static int RttCInit(char **sendBuf, char **recvBuf, uint32_t buflen)
     }
 
     *recvBuf = (char *)calloc(buflen, sizeof(char));
-    if (recvBuf == NULL) {
+    if (*recvBuf == NULL) {
         printf("Apply recv memory failed.\n");
+        FREE_PTR(*sendBuf);
         return HLC_ERR;
     }
 
     RETURN_CODE rc = InitFdStats(0);
     if (rc != HLC_OK) {
         printf("Latency init failed.\n");
+        FREE_PTR(*sendBuf);
+        FREE_PTR(*recvBuf);
         return rc;
     }
     return HLC_OK;
@@ -648,7 +651,12 @@ void ExcuteSend(int argc, char *argv[])
     p->iops = iops;
     p->times = times;
     p->operation = SEND;
-    pthread_create(&tid, NULL, ExcuteDataExchange, p);
+    int ret = pthread_create(&tid, NULL, ExcuteDataExchange, p);
+    if (ret != 0) {
+        printf("Create send thread failed.\n");
+        FREE_PTR(p);
+        return;
+    }
     pthread_detach(tid);
 }
 
@@ -674,7 +682,12 @@ void ExcuteRecv(int argc, char *argv[])
     p->iops = iops;
     p->times = times;
     p->operation = RECV;
-    pthread_create(&tid, NULL, ExcuteDataExchange, p);
+    int ret = pthread_create(&tid, NULL, ExcuteDataExchange, p);
+    if (ret != 0) {
+        printf("Create recv thread failed.\n");
+        FREE_PTR(p);
+        return;
+    }
     pthread_detach(tid);
 }
 
@@ -958,7 +971,7 @@ RETURN_CODE TokenBucketInit(TokenBucket *tb, int capacity, uint32_t *cores, uint
         pthread_attr_destroy(&tb->attr);
         return HLC_ERR;
     }
-
+    pthread_attr_destroy(&tb->attr);
     return HLC_OK;
 }
 

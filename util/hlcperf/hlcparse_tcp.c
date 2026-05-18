@@ -190,7 +190,8 @@ static int CreateTcpSocketAndBind(struct sockaddr_in *addr)
     }
 
     // reuseip
-    int rc = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &addr, sizeof(struct sockaddr_in));
+    int opt = 1;
+    int rc = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
     if (rc < 0) {
         printf("set reuse socket fail, errno=%d.\n", errno);
         close(fd);
@@ -715,7 +716,13 @@ void ExecuteSetMode(int argc, char *argv[])
                 return;
             }
             pthread_t epollTid;
-            pthread_create(&epollTid, NULL, DoTcpEpoll, NULL);
+            int ret = pthread_create(&epollTid, NULL, DoTcpEpoll, NULL);
+            if (ret != 0) {
+                printf("Create tcp epoll thread failed.\n");
+                close(g_epfd);
+                g_epfd = -1;
+                return;
+            }
             pthread_detach(epollTid);
             break;
         default:
@@ -745,6 +752,7 @@ static void *DoTcpAccept(void *argc)
     }
     if (fd < 0) {
         printf("Accept serverFd=%d fail, ret=%d, errno=%d.\n", serverFd, fd, errno);
+        FREE_PTR(serverFdPtr);
         return NULL;
     }
     InitFdStats(fd); // 确保创建好
@@ -1790,7 +1798,12 @@ void ExecuteSend(int argc, char *argv[])
     arg->operation = SEND;
 
     pthread_t tid;
-    pthread_create(&tid, NULL, ExecuteDataExchange, arg);
+    int ret = pthread_create(&tid, NULL, ExecuteDataExchange, arg);
+    if (ret != 0) {
+        printf("Create send thread failed.\n");
+        FREE_PTR(arg);
+        return;
+    }
     pthread_detach(tid);
 }
 
@@ -1809,7 +1822,12 @@ void ExecuteRecv(int argc, char *argv[])
     }
     arg->operation = RECV;
     pthread_t tid;
-    pthread_create(&tid, NULL, ExecuteDataExchange, arg);
+    int ret = pthread_create(&tid, NULL, ExecuteDataExchange, arg);
+    if (ret != 0) {
+        printf("Create recv thread failed.\n");
+        FREE_PTR(arg);
+        return;
+    }
     pthread_detach(tid);
 }
 
@@ -1863,7 +1881,12 @@ void ExecuteWritev(int argc, char *argv[])
     arg->operation = WRITEV;
 
     pthread_t tid;
-    pthread_create(&tid, NULL, ExecuteDataExchange, arg);
+    int ret = pthread_create(&tid, NULL, ExecuteDataExchange, arg);
+    if (ret != 0) {
+        printf("Create writev thread failed.\n");
+        FREE_PTR(arg);
+        return;
+    }
     pthread_detach(tid);
 }
 
@@ -1882,7 +1905,12 @@ void ExecuteReadv(int argc, char *argv[])
     }
     arg->operation = READV;
     pthread_t tid;
-    pthread_create(&tid, NULL, ExecuteDataExchange, arg);
+    int ret = pthread_create(&tid, NULL, ExecuteDataExchange, arg);
+    if (ret != 0) {
+        printf("Create readv thread failed.\n");
+        FREE_PTR(arg);
+        return;
+    }
     pthread_detach(tid);
 }
 

@@ -60,6 +60,8 @@ RETURN_CODE UbsShmInterfacesLoad(void)
         HLC_MK_UBSM_OPTIONAL(ret, fn, args);                                         \
         if ((fn) == NULL) {                                                          \
             HLC_LOG_ERROR("Fail load ubs_mem func \"%s\" error:%s", #fn, dlerror()); \
+            dlclose(dlhandler);                                                      \
+            dlhandler = NULL;                                                        \
             return HLC_ERR;                                                          \
         }                                                                            \
     } while (0)
@@ -636,11 +638,11 @@ RETURN_CODE DestroyShmTimer(ShmList *shmList)
 
 RETURN_CODE IsExistInShmList(ShmList *shmList, const SHM *shm)
 {
-    LOCK_GUARD(shmList->shmLock);
     if (UNLIKELY(shmList == NULL)) {
         HLC_LOG_INFO("Shm list is null.");
         return HLC_ERR;
     }
+    LOCK_GUARD(shmList->shmLock);
 
     ShmListNode *curNode = shmList->head;
     while (curNode != NULL) {

@@ -397,6 +397,10 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const
 
 static inline RETURN_CODE CheckTrxSendPreCheck(UbrTrx *trx)
 {
+    if (UNLIKELY(trx == NULL)) {
+        HLC_LOG_ERROR("Trx send failed, trx is null.");
+        return HLC_ERR;
+    }
     if (UNLIKELY(trx->ubrTx.trxState != UBR_STATE_CONNECTED)) {
         HLC_LOG_ERROR("Trx send failed, trx is not connected state=%d.", trx->ubrTx.trxState);
         return HLC_ERR;
