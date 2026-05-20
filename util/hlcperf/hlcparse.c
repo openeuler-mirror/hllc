@@ -237,6 +237,11 @@ void ExcuteListen(int argc, char *argv[])
         return;
     }
 
+    if (g_hlcConfig == NULL) {
+        printf("Hlc config is null.\n");
+        return;
+    }
+
     if (strncmp(serverIp, g_hlcConfig->ip, MAX_IP_LENGTH) != 0) {
         printf("Request ip not match hlc config ip, ipStr=%s, ipconfig=%s\n", serverIp, g_hlcConfig->ip);
         return;

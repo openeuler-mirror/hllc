@@ -348,6 +348,11 @@ void DeleteTimerSafe(uint32_t fd)
 
 void DeleteTimer(uint32_t fd)
 {
+    if (fd >= g_hlcConfig->maxSystemFd) {
+        HLC_LOG_WARN("The timer fd=%d is invalid.", fd);
+        return;
+    }
+
     if (g_timerFdCtxMap == NULL) {
         HLC_LOG_WARN("The timer is not initialized.");
         return;

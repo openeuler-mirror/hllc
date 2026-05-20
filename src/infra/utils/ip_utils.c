@@ -217,6 +217,10 @@ ssize_t Ipv4AddrStrRangeSize(const char *addr1, const char *addr2)
 
 bool IsValidUdpRemoteMulticastSAddr(const in_addr_t multiSAddr)
 {
+    if (UNLIKELY(g_hlcConfig == NULL)) {
+        HLC_LOG_ERROR("Hlc config is null.");
+        return false;
+    }
     const int64_t ipRangeIndex = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, multiSAddr);
     if (ipRangeIndex < 0 || ipRangeIndex >= g_hlcConfig->udpMulticastIpRangeSize) {
         HLC_LOG_ERROR("Multicast addr needs to be in the range of min_remote_multicast_ip '%s' "

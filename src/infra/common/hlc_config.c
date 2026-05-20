@@ -333,41 +333,42 @@ RETURN_CODE HlcConfigLoad(const char *hlcConfigPath, cJSON **json)
         fclose(file);
         return HLC_ERR;
     }
-    size_t length = (size_t)ftell(file);
+    long length = ftell(file);
+    if (length < 0) {
+        HLC_LOG_ERROR("HLC config file length get failed, errno=%d", errno);
+        fclose(file);
+        return HLC_ERR;
+    }
     if (fseek(file, 0, SEEK_SET) != 0) {
         HLC_LOG_ERROR("HLC config file seek to start failed, errno=%d", errno);
         fclose(file);
         return HLC_ERR;
     }
-    char *buffer = (char *)malloc(length + 1);
+    char *buffer = (char *)malloc((size_t)length + 1);
     if (buffer == NULL) {
         HLC_LOG_ERROR("HLC config malloc failed");
         fclose(file);
         return HLC_ERR;
     }
-    if (fread(buffer, 1, length, file) != length) {
+    if (fread(buffer, 1, (size_t)length, file) != (size_t)length) {
         HLC_LOG_ERROR("HLC config file read failed, errno=%d", errno);
-        free(buffer);
-        buffer = NULL;
+        FREE_PTR(buffer);
         fclose(file);
         return HLC_ERR;
     }
-    buffer[length] = '\0';
+    buffer[(size_t)length] = '\0';
     if (fclose(file) != 0) {
         HLC_LOG_ERROR("HLC config file close failed, errno=%d", errno);
-        free(buffer);
-        buffer = NULL;
+        FREE_PTR(buffer);
         return HLC_ERR;
     }
     *json = cJSON_Parse(buffer);
     if (*json == NULL) {
         HLC_LOG_ERROR("HLC config cJSON_Parse failed");
-        free(buffer);
-        buffer = NULL;
+        FREE_PTR(buffer);
         return HLC_ERR;
     }
-    free(buffer);
-    buffer = NULL;
+    FREE_PTR(buffer);
     return HLC_OK;
 }
 

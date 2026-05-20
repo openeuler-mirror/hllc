@@ -74,6 +74,10 @@ RETURN_CODE UbsShmInterfacesLoad(void)
 static RETURN_CODE CompareUbsShmRegionAttr(const ubsmem_region_attributes_t *oldAttr,
     const ubsmem_region_attributes_t *newAttr)
 {
+    if (oldAttr == NULL || newAttr == NULL) {
+        HLC_LOG_ERROR("Ubs region attr is null.");
+        return HLC_ERR;
+    }
     if (oldAttr->host_num != newAttr->host_num) {
         HLC_LOG_ERROR("Ubs region attr host_num changed, old=%d, new=%d.", oldAttr->host_num, newAttr->host_num);
         return HLC_ERR;
