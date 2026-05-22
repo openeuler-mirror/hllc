@@ -578,6 +578,12 @@ ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
         return -1;
     }
 
+    if (UNLIKELY(1 + message->msg_iovlen > MAX_SUPPORTED_IOVEC_LEN)) {
+        HLC_LOG_ERROR("The iov len exceeds the max supported length. iovlen:%lu, MAX_SUPPORTED:%d",
+            1 + message->msg_iovlen, MAX_SUPPORTED_IOVEC_LEN);
+        return HLC_ERR;
+    }
+
     RETURN_CODE ret = UdpAutoBind(udpSock);
     if (ret != HLC_OK) {
         return -1;
@@ -1703,6 +1709,7 @@ RETURN_CODE CreateMulticastStatusTable(void)
         retCode = ShmLocalMmap(&shm, PROT_READ | PROT_WRITE);
         if (retCode != HLC_OK) {
             HLC_LOG_ERROR("Failed to mmap local shm");
+            FREE_PTR(g_statusTable);
             ReleaseFileLock(lockFd);
             return retCode;
         }

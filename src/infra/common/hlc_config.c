@@ -414,11 +414,13 @@ RETURN_CODE HlcConfigInit(void)
     ret = HlcConfigRelatedCheck();
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("Hlc config check failed.");
+        HlcConfigFini();
         return HLC_ERR;
     }
 
     if (gethostname(g_hlcConfig->hostname, MAX_HOST_NAME_DESC_LENGTH) != 0) {
         HLC_LOG_ERROR("hlc config gethostname failed, errno=%d.\n", errno);
+        HlcConfigFini();
         return HLC_ERR;
     }
 
