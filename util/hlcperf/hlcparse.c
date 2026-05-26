@@ -993,7 +993,6 @@ void TokenBucketDestroy(TokenBucket *tb)
     }
 
     pthread_join(tb->tid, NULL);
-    pthread_attr_destroy(&tb->attr);
 }
 
 // 生产令牌，仅capacity大于0时生效
