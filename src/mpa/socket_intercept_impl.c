@@ -42,7 +42,6 @@
 #define HLC_MK_DECL(ret, fn, args) strong_alias(hlc_##fn, fn)
 #include "declare_syscall.h.tmpl"
 
-#define WAIT_UNLOCK_TIME_US 10
 
 const int SUPPORTED_SOCKET_DOMAIN = AF_INET; // 当前仅考虑ipv4, 且不考虑AF_LOCAL
 const int SUPPORTED_SOCKET_TYPE[] = {SOCK_STREAM, SOCK_DGRAM, SOCK_NONBLOCK, SOCK_CLOEXEC}; // SOCK_NONBLOCK
@@ -525,40 +524,7 @@ HLC_INTERCEPT(int, close, (int fd))
         // debug: unsupported fd or socket is clearified.
         return sys_close(fd);
     }
-    Socket *sock = g_socketMgr.table[fd];
-    if (sock->type == SOCKET_TYPE_EPOLL) {
-        EpollSocket *epSocket = (EpollSocket*)g_socketMgr.table[fd];
-        // 2. 等待所有尝试获取锁的操作退出
-        ATOMIC_STORE(epSocket->ep.quit, true);
-        while (ATOMIC_LOAD(epSocket->ep.cnt) > 0) {
-            usleep(WAIT_UNLOCK_TIME_US);
-        }
-        g_socketMgr.table[fd] = NULL;
-        EpollListDestroy(epSocket->ep.rdllist);
-        EpollListDestroy(epSocket->ep.waitList);
-        FREE_PTR(epSocket);
-        sys_close(fd);
-        return HLC_OK;
-    }
-
-    RETURN_CODE ret = HLC_OK;
-    if (sock->type == SOCKET_TYPE_UDP) {
-        ret = UdpClose(GET_UDP_SOCKET(sock));
-        if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Failed to close udp socket.");
-        }
-        sys_close(fd);
-        free(sock);
-    } else {
-        ret = TcpSocketClose(GET_TCP_SOCKET(sock));
-        if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Failed to close tcp socket.");
-        }
-        sys_close(fd);
-    }
-    g_socketMgr.table[fd] = NULL;
-    DestroyFdStats(fd);
-    return ret;
+    return MpaCloseFd(fd);
 }
 
 HLC_INTERCEPT(int, epoll_create, (int size))

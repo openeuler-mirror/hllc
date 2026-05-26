@@ -16,6 +16,8 @@
 #include "ubr_trx.h"
 #include "socket_mgr.h"
 
+#define WAIT_UNLOCK_TIME_US 1000
+
 SocketMgr g_socketMgr = {NULL, 0};
 RETURN_CODE(*g_beforeSocketClose)(int) = NULL;
 RETURN_CODE(*g_afterSocketClose)(int) = NULL;
@@ -69,15 +71,52 @@ void SocketMgrDeInit(void)
         }
 
         // 调用断链方法如：close(i)，最好使用内部的断链方法
-        if (g_socketMgr.table[i]->type == SOCKET_TYPE_EPOLL) {
-            close((int)i);
-        } else {
-            free(g_socketMgr.table[i]);
-            g_socketMgr.table[i] = NULL;
-        }
+        MpaCloseFd((int)i);
+    }
+
+    while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {    // 等待所有异步断链任务退出
+        usleep(WAIT_UNLOCK_TIME_US);
     }
 
     free(g_socketMgr.table);
     g_socketMgr.capacity = 0;
     g_socketMgr.table = NULL;
+}
+
+int MpaCloseFd(int fd)
+{
+    Socket *sock = g_socketMgr.table[fd];
+    if (sock->type == SOCKET_TYPE_EPOLL) {
+        EpollSocket *epSocket = (EpollSocket*)g_socketMgr.table[fd];
+        // 2. 等待所有尝试获取锁的操作退出
+        ATOMIC_STORE(epSocket->ep.quit, true);
+        while (ATOMIC_LOAD(epSocket->ep.cnt) > 0) {
+            usleep(WAIT_UNLOCK_TIME_US);
+        }
+        g_socketMgr.table[fd] = NULL;
+        EpollListDestroy(epSocket->ep.rdllist);
+        EpollListDestroy(epSocket->ep.waitList);
+        FREE_PTR(epSocket);
+        sys_close(fd);
+        return HLC_OK;
+    }
+
+    RETURN_CODE ret = HLC_OK;
+    if (sock->type == SOCKET_TYPE_UDP) {
+        ret = UdpClose(GET_UDP_SOCKET(sock));
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Failed to close udp socket.");
+        }
+        sys_close(fd);
+        free(sock);
+    } else {
+        ret = TcpSocketClose(GET_TCP_SOCKET(sock));
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Failed to close tcp socket.");
+        }
+        sys_close(fd);
+    }
+    g_socketMgr.table[fd] = NULL;
+    DestroyFdStats(fd);
+    return ret;
 }

@@ -19,7 +19,6 @@
 #include "hlc_startup.h"
 #include "hlc.h"
 
-static __attribute__((constructor(101))) void HlcStartup(void); // 101为用户态进程最高优先级
 
 typedef struct {
     RETURN_CODE (* init)(void);
@@ -79,6 +78,10 @@ int HlcInit(void)
     }
 
     g_isHlcInitFailed = false; // 初始化成功
+    int ret = atexit(HlcFini);
+    if (ret != 0) {
+        HLC_LOG_WARN("Hlc atexit failed, ret=%d", ret);
+    }
     return HLC_OK;
 }
 
@@ -102,15 +105,4 @@ void HlcFini(void)
     }
 
     g_hlcInitLevel = HLC_INIT_NONE;
-}
-
-void HlcStartup(void)
-{
-    RETURN_CODE ret = HlcInit();
-    if (ret != HLC_OK) {
-        fprintf(stderr, "Load libhlc.so failed.\n"); // 此时日志不可用，输出到标准错误
-        exit(EXIT_FAILURE); // 由于初始化失败异常退出
-    }
-
-    HLC_LOG_INFO("libhlc.so init success.");
 }
