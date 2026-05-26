@@ -1510,26 +1510,34 @@ static RETURN_CODE GetRemoteAddrFromMemName(const char *name, const struct socka
     return HLC_OK;
 }
 
-static RETURN_CODE GetMulticastNodeFromMemName(const char *name, uint32_t *nodeIndex)
+static RETURN_CODE GetNodeFromMemName(const char *name, uint32_t *connectNode, uint32_t *acceptNode)
 {
-    RETURN_CODE ret = HLC_ERR;
-    char nodeStr[2] = {0}; // 不会超过2位数
-    if ((ret = sscanf_s(name, "%*[^_]_%*[^_]_%*[^_]_%*[^_]_%[^_]", nodeStr, sizeof(nodeStr))) != 1) {
-        HLC_LOG_ERROR("Failed to extract node. shmname=%s, ret=%d.", name, ret);
+    if (name == NULL || connectNode == NULL || acceptNode == NULL) {
+        HLC_LOG_ERROR("Invalid param.");
+        return HLC_ERR;
+    }
+
+    int retNum = 0;
+    errno = 0;
+    retNum = sscanf_s(name, "%*[^_]_%*[^_]_%u", connectNode);
+    if (retNum != 1) {
+        HLC_LOG_ERROR("Failed to extract node num. errno=%d.", errno);
         return HLC_ERR;
     }
     errno = 0;
-    uint32_t node = (uint32_t)strtol(nodeStr, NULL, 10); // 10进制
-    if (node == 0 && errno == ERANGE) {
-        HLC_LOG_ERROR("Parse node string fail.");
+    retNum = sscanf_s(name, "%*[^_]_%*[^_]_%*[^_]_%*[^_]_%u", acceptNode);
+    if (retNum != 1) {
+        HLC_LOG_ERROR("Failed to extract node num. errno=%d.", errno);
         return HLC_ERR;
     }
 
-    if (node > MAX_NODE_NUM) {
+    if (*connectNode < 1 || *acceptNode < 1 || *connectNode >= MAX_NODE_NUM || *acceptNode >= MAX_NODE_NUM) {
+        HLC_LOG_ERROR("Invalid node num. connectNode=%u, acceptNode=%u.", *connectNode, *acceptNode);
         return HLC_ERR;
     }
-
-    *nodeIndex = node - 1;
+    
+    (*connectNode)--;
+    (*acceptNode)--;
     return HLC_OK;
 }
 
@@ -1819,17 +1827,24 @@ static UDP_TRX_TYPE ShmType(const char *name)
     return UDP_TRX_TYPE_NORMAL;
 }
 
+STATIC INLINE uint64_t GetMulticastAddrOffset(UdpSocket *sock, const struct sockaddr_in *addr, uint32_t nodeIndex)
+{
+    // 上层确保sock, addr非空
+    uint16_t realPort = ntohs(addr->sin_port);
+    uint32_t portIndex = realPort - g_hlcConfig->hlcMinPort;
+    uint32_t ipRangeIndex = (uint32_t)IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, addr->sin_addr.s_addr);
+    return (ipRangeIndex * sock->trxTable.portRangeSize * MAX_NODE_NUM) + portIndex * MAX_NODE_NUM + nodeIndex;
+}
+
 RETURN_CODE AfterUdpSocketClose(const char *shmName, int fd)
 {
     UdpSocket *udpSocket = NULL;
     Socket *socket = g_socketMgr.table[fd];
-
     if (socket == NULL) { // 主动close时后，socket此时已释放
         return HLC_OK;
     }
 
     udpSocket = GET_UDP_SOCKET(socket);
-
     struct sockaddr remoteAddr = {0};
     UDP_TRX_TYPE type = ShmType(shmName);
     if (type == UDP_TRX_TYPE_MULTICAST) {
@@ -1847,21 +1862,18 @@ RETURN_CODE AfterUdpSocketClose(const char *shmName, int fd)
         component->trxlist = NULL;
         FREE_PTR(trxList);
     } else {
-        uint32_t node = 0;
-        if (GetMulticastNodeFromMemName(shmName, &node) != HLC_OK) {
+        uint32_t connectNode = 0;
+        uint32_t acceptNode = 0;
+        if (GetNodeFromMemName(shmName, &connectNode, &acceptNode) != HLC_OK) {
             return HLC_ERR;
         }
-        if (trxList[node] != NULL) {
-            uint16_t realPort = ntohs(((const struct sockaddr_in *)&remoteAddr)->sin_port);
-            uint32_t portIndex = realPort - g_hlcConfig->hlcMinPort;
-            int64_t ipRangeIndex = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr,
-                ((const struct sockaddr_in *)&remoteAddr)->sin_addr.s_addr);
-            uint64_t offset = ((uint32_t)ipRangeIndex *
-                (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1) * MAX_NODE_NUM) +
-                portIndex * MAX_NODE_NUM + node;
-            trxList[node] = NULL;
+        
+        if (trxList[acceptNode] != NULL) {
+            uint64_t offset = GetMulticastAddrOffset(udpSocket, (const struct sockaddr_in *)&remoteAddr, acceptNode);
             udpSocket->multitConnect[offset].connectedStatus = UDP_MULTI_CONNECTING;
         }
+        trxList[connectNode] = NULL;
+        trxList[acceptNode] = NULL;
     }
     ATOMIC_ADD(udpSocket->trxTable.version, 1);
     return HLC_OK;
