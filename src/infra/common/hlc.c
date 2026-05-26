@@ -54,6 +54,9 @@ int HlcInit(void)
 
     for (; g_hlcInitLevel < HLC_INIT_ALL; g_hlcInitLevel++) {
         int32_t step = (int32_t)g_hlcInitLevel;
+        if (g_hlcFunc[step].init == NULL) {
+            continue;
+        }
         RETURN_CODE initRet = g_hlcFunc[step].init();
         if (initRet == HLC_OK) {
             continue;

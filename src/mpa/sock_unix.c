@@ -43,14 +43,14 @@ RETURN_CODE InitSyscall(void)
     }
 
     // dlopen加载函数
-    void* dlhandle;
+    void* dlhandle = NULL;
     for (int i = 0; g_commonPaths[i] != NULL; i++) {
-        dlhandle = dlopen(g_commonPaths[i], RTLD_NOW | RTLD_GLOBAL);
+        dlhandle = dlopen(g_commonPaths[i], RTLD_NOW | RTLD_GLOBAL | RTLD_NODELETE);
         if (dlhandle != 0) {
             break;
         }
     }
-    if (dlhandle == 0) {
+    if (dlhandle == NULL) {
         return HLC_ERR;
     }
 #define HLC_MK_DECL_OPTIONAL(ret, fn, args) \
@@ -70,7 +70,6 @@ RETURN_CODE InitSyscall(void)
     } while (0)
 #include "declare_syscall.h.tmpl"
 
-    dlclose(dlhandle);
     g_isSysApiLoaded = 1;
     return HLC_OK;
 }

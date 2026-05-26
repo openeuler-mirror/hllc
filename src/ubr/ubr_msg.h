@@ -5,7 +5,7 @@
 #ifndef UBR_MSG_H_
 #define UBR_MSG_H_
 
-#include "stdint.h"
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {

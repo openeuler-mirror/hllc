@@ -466,7 +466,7 @@ static ssize_t MulticastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr
     }
     uint32_t offset = ((uint32_t)ipRangeIndex * (uint32_t)sock->trxTable.portRangeSize * MAX_NODE_NUM) +
         portIndex * MAX_NODE_NUM;
-    for (uint32_t nodeIndex = 0; nodeIndex <= MAX_NODE_NUM; nodeIndex++) {
+    for (uint32_t nodeIndex = 0; nodeIndex < MAX_NODE_NUM; nodeIndex++) {
         if (MulticastUbrConnect(sock, destAddr, nodeIndex, offset + nodeIndex) != HLC_OK) {
             continue;
         }
@@ -905,7 +905,7 @@ STATIC RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
             /* 通常来自于组播listener的accept，需要获取对端的nodelocation */
             retNum = sscanf_s(trx->localShm.name, "%*[^_]_%*[^_]_%hu", &remoteNodeLocation);
         }
-        if (retNum != 1) {
+        if (retNum != 1 || remoteNodeLocation <= 0 || remoteNodeLocation > MAX_NODE_NUM) { // 1 <= eid <= MAX_NOEE_NUM
             HLC_LOG_ERROR("Failed to extract remote node num. errno=%d.", errno);
             return HLC_ERR;
         }

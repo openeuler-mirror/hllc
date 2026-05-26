@@ -30,6 +30,11 @@ char *GetTimerFdCtxStatFilePath(int timerFd)
 
 static RETURN_CODE DeleteTimerInner(uint32_t fd)
 {
+    if (UNLIKELY(g_hlcConfig == NULL || fd >= g_hlcConfig->maxSystemFd)) {
+        HLC_LOG_ERROR("Invalid param, fd = %u, which exceeds the limit of fd in global config.", fd);
+        return HLC_ERR;
+    }
+
     if (g_timerFdCtxMap == NULL) {
         HLC_LOG_WARN("The timer is not initialized.");
         return HLC_OK;
@@ -431,6 +436,11 @@ uint32_t GetActiveTimerNum(void)
 
 void CloseTimerFd(uint32_t fd)
 {
+    if (UNLIKELY(g_hlcConfig == NULL || fd >= g_hlcConfig->maxSystemFd)) {
+        HLC_LOG_ERROR("Invalid param, fd = %u, which exceeds the limit of fd in global config.", fd);
+        return;
+    }
+
     if (g_timerFdCtxMap[fd].freeFn != NULL) {
         g_timerFdCtxMap[fd].freeFn(g_timerFdCtxMap[fd].args);
     }
