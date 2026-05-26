@@ -66,7 +66,10 @@ static inline void LatencyEnd(const uint32_t fd, const LatencyTaskType type, uin
 #ifndef LATENCY_DISABLE
     /* 性能敏感区，上层需保证fd为合理范围，此处不做额外校验 */
     uint64_t end = GetCurrentTimeValue();
-
+    if (UNLIKELY(fd >= g_hlcConfig->maxSystemFd || g_latencyStats[fd].tasks == NULL)) {
+        HLC_LOG_ERROR("latency fd %u invalid, or tasks is null", fd);
+        return;
+    }
     LatencyTaskStat *taskStat = &g_latencyStats[fd].tasks[type];
     if (LIKELY(end > startVal)) {
         taskStat->slots[taskStat->cur].latency = end - startVal;

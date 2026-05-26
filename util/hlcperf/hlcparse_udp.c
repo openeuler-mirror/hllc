@@ -142,7 +142,7 @@ static void UdpClose(void)
 
 static SOCKET_STATUS GetSocketStatus(void)
 {
-    if (g_sockfd < 0) {
+    if (g_sockfd < 0 || g_sockfd >= g_socketMgr.capacity) {
         printf("Socket has been closed.\n");
         return SOCKET_STATUS_CREATED;
     }
