@@ -17,6 +17,7 @@
 extern "C" {
 #endif
 
+STATIC INLINE uint64_t GetMulticastAddrOffset(UdpSocket *sock, const struct sockaddr_in *addr, uint32_t nodeIndex);
 STATIC INLINE RETURN_CODE FindTrx(const UdpSocket *udpSock, const struct sockaddr *addr, UbrTrx **trxPtr);
 STATIC RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
     UbrTrx * const trx, UDP_MULTICAST_PARAM multicastFlag);

@@ -830,6 +830,49 @@ TEST_F(UdpTest, UDP_RECVMMSG_TEST) {
     close(fd);
 }
 
+TEST_F(UdpTest, UDP_AFTER_CLOSE_TEST) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_GT(fd, 0);
+
+    UdpSocket *sock = GET_UDP_SOCKET(g_socketMgr.table[fd]);
+
+    char multicastShmName[SHM_MAX_NAME_BUFF_LEN] = "HLC_7F000001:C350_1_E1000001:C350_2_S";
+    char unicastShmName[SHM_MAX_NAME_BUFF_LEN] = "HLC_7F000001:C350_1_7F000002:C350_2_S";
+    struct sockaddr_in localAddr;
+    char localIpStr[IP_MAX_SIZE] = "127.0.0.1";
+    uint16_t Port = 50000;
+    int ret = ConstructSockAddr(&localAddr, localIpStr, Port);
+    ASSERT_EQ(ret, 0);
+    ASSERT_EQ(bind(fd, (const struct sockaddr *)&localAddr, sizeof(localAddr)), 0);
+
+    struct sockaddr_in remoteUaddr;
+    char remoteUipStr[IP_MAX_SIZE] = "127.0.0.2";
+    ret = ConstructSockAddr(&remoteUaddr, remoteUipStr, Port);
+    ASSERT_EQ(ret, 0);
+
+    struct sockaddr_in remoteMaddr;
+    char remoteMipStr[IP_MAX_SIZE] = "225.0.0.1";
+    ret = ConstructSockAddr(&remoteMaddr, remoteMipStr, Port);
+    ASSERT_EQ(ret, 0);
+
+    UbrTrx uTrx = {0};
+    strcpy_s(uTrx.localShm.name, SHM_MAX_NAME_BUFF_LEN, "HLC_7F000001:C350_1_7F000002:C350_2_S");
+    UbrTrx mTrx = {0};
+    strcpy_s(mTrx.localShm.name, SHM_MAX_NAME_BUFF_LEN, "HLC_7F000001:C350_1_E1000001:C350_2_S");
+
+    ret = AddTrx(sock, (const struct sockaddr *)&remoteUaddr, &uTrx, MP_IS_NOT_MULTICAST_TRX);
+    ASSERT_EQ(ret, 0);
+    ret = AddTrx(sock, (const struct sockaddr *)&remoteMaddr, &mTrx, MP_JOINED);
+    ASSERT_EQ(ret, 0);
+    ret = AfterUdpSocketClose(unicastShmName, fd);
+    ASSERT_EQ(ret, 0);
+    ret = AfterUdpSocketClose(multicastShmName, fd);
+    ASSERT_EQ(ret, 0);
+    close(fd);
+    ret = AfterUdpSocketClose(multicastShmName, fd);
+    ASSERT_EQ(ret, 0);
+}
+
 static int ConstructSockAddr(struct sockaddr_in * const addr, char *ip, uint16_t port)
 {
     addr->sin_family = AF_INET;
