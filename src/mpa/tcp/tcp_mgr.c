@@ -562,6 +562,7 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
         }
         default:{
             HLC_LOG_ERROR("Unsupported Tcp socket type for close: %d", tcpSock->sock.type);
+            FREE_PTR(tcpSock);
             ret = HLC_ERR;
         }
     }
