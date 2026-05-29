@@ -426,6 +426,9 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST_TCP_CLOSE) {
     EXPECT_EQ(TcpSocketClose(tcpSock), HLC_ERR);
     printf("case 1 pass\n");
 
+    tcpSock = (TcpSocket *)calloc(1, sizeof(TcpSocket));
+    tcpSock->sock = *sock;
+    g_socketMgr.table[15] = &tcpSock->sock;
     tcpSock->sock.type = SOCKET_TYPE_TCP;
     EXPECT_EQ(TcpSocketClose(tcpSock), HLC_OK);
     printf("case 2 pass\n");
