@@ -798,6 +798,7 @@ HLC_INTERCEPT(int, ioctl, (int fd, unsigned long int op, ...))
     va_copy(argsCopy, args);
 
     void * param = va_arg(args, void *);
+    ENSURE_HLC_INIT(sys_ioctl, fd, op, param);
     int ret = sys_ioctl(fd, op, param);
     va_end(args);
     if (ret < 0) {
