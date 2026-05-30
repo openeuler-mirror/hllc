@@ -806,11 +806,11 @@ HLC_INTERCEPT(int, ioctl, (int fd, unsigned long int op, ...))
     }
     if (op == FIONBIO) {
         int *flag = va_arg(argsCopy, int *);
-        va_end(argsCopy);
         if (*flag == 1) {
             g_socketMgr.table[fd]->sflag |= O_NONBLOCK;
         }
     }
+    va_end(argsCopy);
     return ret;
 }
 
