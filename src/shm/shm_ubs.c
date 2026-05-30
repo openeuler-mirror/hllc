@@ -501,11 +501,9 @@ RETURN_CODE UbsShmInit(void)
 
 RETURN_CODE UbsShmFini(void)
 {
-    int ret = ubsmem_finalize();
-    if (ret != UBSM_OK) {
-        HLC_LOG_ERROR("Ubs shm finalize fail, ret=%d.", ret);
-        return HLC_ERR;
-    }
+    /* atexit在主进程退出时调用ubsmem_finalize，存在动态库卸载和资源调用顺序上的问题，此处先删除
+     * ubsm_sdk的资源释放，在进程退出后由os自动回收
+     */
 
     if (UNLIKELY(DestroyShmTimer(g_shmList) != HLC_OK)) {
         HLC_LOG_ERROR("Ubs shm list finalize failed.");

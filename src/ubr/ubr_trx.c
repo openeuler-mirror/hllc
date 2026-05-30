@@ -10,6 +10,7 @@
 #include <string.h>
 #include <sys/epoll.h>
 #include "securec.h"
+#include "sock_unix.h"
 #include "shm_mgr.h"
 #include "ubr_mgr.h"
 #include "timer_mgr.h"
@@ -195,14 +196,14 @@ RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t mode)
     while (flock(*lockFd, LOCK_EX | LOCK_NB) != 0) {
         if (errno != EWOULDBLOCK) {
             HLC_LOG_ERROR("Failed to acquire lock. Path: %s, Errno: %d", lockFilePath, errno);
-            close(*lockFd);
+            sys_close(*lockFd);
             *lockFd = -1;
             return HLC_ERR;
         }
         HLC_LOG_INFO_LIMIT("Resource locked by another process. Try again later.");
         if (HasTimedOut(startTime, g_hlcConfig->connectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("Aquire Lock failed, task time out.");
-            close(*lockFd);
+            sys_close(*lockFd);
             *lockFd = -1;
             return HLC_ERR_TIMEOUT;
         }
@@ -223,7 +224,7 @@ void ReleaseFileLock(int lockFd)
         HLC_LOG_ERROR("Failed to release lock. Errno: %d", errno);
     }
 
-    if (close(lockFd) == -1) {
+    if (sys_close(lockFd) == -1) {
         HLC_LOG_ERROR("Failed to close lock file. Errno: %d", errno);
     }
     return;

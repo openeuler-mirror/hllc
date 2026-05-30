@@ -798,6 +798,7 @@ HLC_INTERCEPT(int, ioctl, (int fd, unsigned long int op, ...))
     va_copy(argsCopy, args);
 
     void * param = va_arg(args, void *);
+    ENSURE_HLC_INIT(sys_ioctl, fd, op, param);
     int ret = sys_ioctl(fd, op, param);
     va_end(args);
     if (ret < 0) {
@@ -805,11 +806,11 @@ HLC_INTERCEPT(int, ioctl, (int fd, unsigned long int op, ...))
     }
     if (op == FIONBIO) {
         int *flag = va_arg(argsCopy, int *);
-        va_end(argsCopy);
         if (*flag == 1) {
             g_socketMgr.table[fd]->sflag |= O_NONBLOCK;
         }
     }
+    va_end(argsCopy);
     return ret;
 }
 

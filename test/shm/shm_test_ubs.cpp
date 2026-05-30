@@ -355,13 +355,7 @@ TEST_F(ShmTestUbs, SHM_TEST_UBS_LOCAL_MMAP) {
     g_hlcConfig->shmType = type;
 }
 TEST_F(ShmTestUbs, SHM_TEST_UBS_FINI) {
-    uint32_t type = g_hlcConfig->shmType;
-    g_hlcConfig->shmType = (uint32_t)SHM_TYPE_UBS;
     Stub stub;
-    stub.set(ubsmem_finalize, ubsmem_finalize_fail);
-    EXPECT_EQ(UbsShmFini(), HLC_ERR);
-    ShmMgrFini();
-    stub.reset(ubsmem_finalize);
     stub.set(ubsmem_finalize, ubsmem_finalize_success);
     stub.set(DestroyShmTimer, DestroyShmTimerFail);
     EXPECT_EQ(UbsShmFini(), HLC_ERR);
@@ -371,7 +365,6 @@ TEST_F(ShmTestUbs, SHM_TEST_UBS_FINI) {
     ShmMgrFini();
     stub.reset(DestroyShmTimer);
     stub.reset(ubsmem_finalize);
-    g_hlcConfig->shmType = type;
 }
 
 static void TraverseShmList(ShmList* shmList)

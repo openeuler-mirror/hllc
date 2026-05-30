@@ -90,6 +90,8 @@ int HlcInit(void)
 
 void HlcFini(void)
 {
+    LOCK_GUARD(g_hlcInitLock);
+
     if (g_hlcInitLevel <= HLC_INIT_NONE) {
         HLC_LOG_INFO("Hlc has been de-inited.");
         return;
