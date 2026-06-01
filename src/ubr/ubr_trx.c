@@ -17,12 +17,16 @@
 #include "hlc_config.h"
 #include "statistics.h"
 #include "validation_utils.h"
+#include "udp_mgr.h"
 #include "ubr_util.h"
 #include "ubr_trx.h"
 
 pthread_mutex_t g_listenerLock = PTHREAD_MUTEX_INITIALIZER;
 uint32_t g_sleepTime[UBR_TASK_STEP_NUM] = {0};
 AtomicInt g_ubrAsyncClearNum = ATOMIC_VAR_INIT(0);
+extern RETURN_CODE(*g_beforeSocketClose)(Socket*);
+extern RETURN_CODE(*g_afterSocketClose)(Socket*);
+extern RETURN_CODE(*g_afterUdpClose)(const char *, Socket*);
 
 STATIC RETURN_CODE UbrTrxMapLocalShm(UbrTrx *trx, SHM *localShm)
 {
@@ -809,7 +813,9 @@ void *UbrAsynClearCallback(void *args)
         HLC_LOG_ERROR("Trx close, release shm %s trx failed.", trx->localShm.name);
     }
     ReleaseLinkInfoFromMgr(trx);
+#ifndef UT
     ATOMIC_SUB(g_ubrAsyncClearNum, 1);
+#endif
     return NULL;
 }
 
@@ -986,9 +992,8 @@ void *UbrTrxCloseCallback(void *args)
         return NULL;
     }
     trx->ubrRx.trxState = UBR_STATE_CLOSED;
-    int fd = (int)trx->localShm.fd;
     if (trx->type == TCP_TRX && g_beforeSocketClose != NULL) {
-        g_beforeSocketClose(fd);
+        g_beforeSocketClose(trx->callbackArgs);
     }
     do {
         if (ATOMIC_LOAD(trx->closeCnt) == 0) {
@@ -1015,11 +1020,11 @@ void *UbrTrxCloseCallback(void *args)
         }
     } while (0);
     if (trx->type == TCP_TRX && g_afterSocketClose != NULL) {
-        g_afterSocketClose(fd);
+        g_afterSocketClose(trx->callbackArgs);
     }
-    
+
     if (trx->type == UDP_TRX && g_afterUdpClose != NULL) {
-        g_afterUdpClose(trx->remoteShm.name, fd);
+        g_afterUdpClose(trx->remoteShm.name, trx->callbackArgs);
     }
 
     return NULL;
@@ -1075,7 +1080,7 @@ RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
         return HLC_ERR;
     }
     if (trx->type == TCP_TRX && g_beforeSocketClose != NULL) {
-        g_beforeSocketClose(fd);
+        g_beforeSocketClose(trx->callbackArgs);
     }
     trx->ubrTx.trxState = UBR_STATE_CLOSED;  // 本端要关闭了，停止send
     trx->ubrRx.trxState = UBR_STATE_CLOSED;  // 本端要关闭了，停止recv
@@ -1092,21 +1097,21 @@ RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
 
     int rc = ShmLocalFree(&trx->remoteShm);
     if (rc != HLC_OK) {
-        HLC_LOG_ERROR("%s, delete remote shm failed. ret=%d", typeName, rc);
+        HLC_LOG_ERROR("%s, delete remote shm failed. ret=%d, fd=%d", typeName, rc, fd);
     }
     rc = ShmLocalFree(&trx->localShm);
     if (rc != HLC_OK) {
-        HLC_LOG_ERROR("%s, delete local shm failed. ret=%d", typeName, rc);
+        HLC_LOG_ERROR("%s, delete local shm failed. ret=%d, fd=%d", typeName, rc, fd);
     }
 
     ReleaseLinkInfoFromMgr(trx);
     ReleaseUbrTrxFromMgr(trx);
     if (trx->type == TCP_TRX && g_afterSocketClose != NULL) {
-        g_afterSocketClose(fd);
+        g_afterSocketClose(trx->callbackArgs);
     }
-    
+
     if (trx->type == UDP_TRX && g_afterUdpClose != NULL) {
-        g_afterUdpClose(trx->remoteShm.name, fd);
+        g_afterUdpClose(trx->remoteShm.name, trx->callbackArgs);
     }
     return HLC_OK;
 }

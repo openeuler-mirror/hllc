@@ -27,8 +27,8 @@ ssize_t TcpReadv(TcpComSocket *sock, const struct iovec *iov, int iovcnt);
 RETURN_CODE TcpSetsockopt(TcpSocket *sock, int level, int optname, const void *optval, socklen_t *optlen);
 RETURN_CODE TcpGetsockopt(TcpSocket *sock, int level, int optname, void *optval, socklen_t *optlen);
 RETURN_CODE TcpSocketClose(TcpSocket *tcpSock);
-RETURN_CODE BeforeSocketClose(int fd);
-RETURN_CODE AfterSocketClose(int fd);
+RETURN_CODE BeforeSocketClose(Socket* sock);
+RETURN_CODE AfterSocketClose(Socket* sock);
 RETURN_CODE TcpListenSocketClose(TcpListenSocket *tcpListenSock);
 
 #ifdef __cplusplus

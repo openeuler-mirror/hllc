@@ -172,6 +172,7 @@ RETURN_CODE TcpComSocketCreate(TcpSocket *tcpSock, int fd, UbrTrx *ubrTrx, SOCKE
         FREE_PTR(tcpComSock);
         return rc;
     }
+    ubrTrx->callbackArgs = &tcpComSock->sock.sock;
     return HLC_OK;
 }
 
@@ -463,23 +464,25 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
     return TcpSocketPthreadCreate(tcpSock, addr, addrLen);
 }
 
-RETURN_CODE BeforeSocketClose(int fd)
+RETURN_CODE BeforeSocketClose(Socket* sock)
 {
-    if (g_socketMgr.table[fd] == NULL) {
+    if (sock == NULL) {
         return HLC_ERR;
     }
-    g_socketMgr.table[fd]->status = SOCKET_STATUS_CLOSING;
-    g_socketMgr.table[fd]->closeType = UBR_CALL_BACK_CLOSE;
+
+    sock->status = SOCKET_STATUS_CLOSING;
+    sock->closeType = UBR_CALL_BACK_CLOSE;
     return HLC_OK;
 }
 
-RETURN_CODE AfterSocketClose(int fd)
+RETURN_CODE AfterSocketClose(Socket* sock)
 {
-    if (g_socketMgr.table[fd] == NULL) {
-        HLC_LOG_ERROR("The peer TcpComSocket has been released, fd=%d", fd);
+    if (sock == NULL) {
+        HLC_LOG_ERROR("The peer TcpComSocket has been released.");
         return HLC_ERR;
     }
-    g_socketMgr.table[fd]->status = SOCKET_STATUS_CLOSED;
+
+    sock->status = SOCKET_STATUS_CLOSED;
     return HLC_OK;
 }
 

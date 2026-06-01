@@ -78,6 +78,7 @@ static RETURN_CODE BindUdpPort(int fd, Socket *sock, struct sockaddr_in *addrIn)
         ret = sys_bind(fd, (struct sockaddr *)addrIn, sizeof(*addrIn));
         if (ret < 0) {
             HLC_LOG_ERROR("Port:%d has been taken (fd=%d).", ntohs(addrIn->sin_port), fd);
+            DeleteTimerSafe((GET_UDP_SOCKET(sock))->listenerTimerFd);
             CloseUdpSocketListener(GET_UDP_SOCKET(sock));
             sock->localAddr = temp;
             return HLC_ERR;
@@ -93,6 +94,7 @@ static RETURN_CODE BindUdpPort(int fd, Socket *sock, struct sockaddr_in *addrIn)
         }
         ret = sys_bind(fd, (struct sockaddr *)addrIn, sizeof(*addrIn));
         if (ret < 0) {
+            DeleteTimerSafe((GET_UDP_SOCKET(sock))->listenerTimerFd);
             CloseUdpSocketListener(GET_UDP_SOCKET(sock));
             sock->localAddr = temp;
             continue;

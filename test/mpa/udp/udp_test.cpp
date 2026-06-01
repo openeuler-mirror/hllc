@@ -26,6 +26,8 @@
 #include "sock_unix.h"
 #include "udp_utils.h"
 #include "udp_test.h"
+#include "ubr_trx.h"
+#include "ubr_mgr.h"
 
 #define BUF_LEN 16
 #define NODE_IN_MULTICAST_GROUP 2
@@ -39,6 +41,7 @@ RETURN_CODE UT_UbrTrxConnect(const char *listenerName, const char *localName, co
     UNREFERENCE_PARAM(type);
 
     *ubrTrxPtr = (UbrTrx *)malloc(sizeof(UbrTrx));
+    (void)memset(*ubrTrxPtr, 0, sizeof(UbrTrx));
     strcpy((*ubrTrxPtr)->localShm.name, "HLC_7F000001:C380_1_7F000001:C382_2_C");
     return HLC_OK;
 }
@@ -56,6 +59,7 @@ RETURN_CODE UT_UbrTrxMultiConnect(const char *listenerName, const char *localNam
     UNREFERENCE_PARAM(type);
 
     *ubrTrxPtr = (UbrTrx *)malloc(sizeof(UbrTrx));
+    (void)memset(*ubrTrxPtr, 0, sizeof(UbrTrx));
     strcpy((*ubrTrxPtr)->localShm.name, "HLC_7F000001:C380_1_E1000001:C38C_2_C");
     return HLC_OK;
 }
@@ -92,16 +96,19 @@ RETURN_CODE UT_UbrListernerAccept(UbrListener *listener, uint32_t fd, UbrTrx **u
     UNREFERENCE_PARAM(fd);
     UNREFERENCE_PARAM(type);
     *ubrTrxPtr = (UbrTrx *)malloc(sizeof(UbrTrx));
+    (void)memset(*ubrTrxPtr, 0, sizeof(UbrTrx));
     strcpy((*ubrTrxPtr)->remoteShm.name, "HLC_7F000001:C380_7F000001:C382_S");
     return HLC_OK;
 }
-RETURN_CODE UT_UbrListernerMulticastAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr,
+RETURN_CODE UT_UbrListenerMulticastAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr,
     const UbrTrxType type)
 {
     /* try accpet 方法如何区分组播单播？ */
     UNREFERENCE_PARAM(listener);
     UNREFERENCE_PARAM(fd);
+    UNREFERENCE_PARAM(type);
     *ubrTrxPtr = (UbrTrx *)malloc(sizeof(UbrTrx));
+    (void)memset(*ubrTrxPtr, 0, sizeof(UbrTrx));
     strcpy((*ubrTrxPtr)->remoteShm.name, "HLC_7F000001:C380_1_E1000001:C38C_2_S");
     strcpy((*ubrTrxPtr)->localShm.name, "HLC_7F000001:C380_1_E1000001:C38C_2_C");
     return HLC_OK;
@@ -109,7 +116,12 @@ RETURN_CODE UT_UbrListernerMulticastAccept(UbrListener *listener, uint32_t fd, U
 
 UbrListener *UT_UbrListenerCreate(const char *listenerName, const uint32_t fd)
 {
-    UbrListener *listener = (UbrListener *)malloc(sizeof(UbrListener));
+    (void)listenerName;
+    UbrListener *listener = NULL;
+    RETURN_CODE rc = AcquireUbrListenerFromMgr(&listener);
+    if (rc != HLC_OK) {
+        return NULL;
+    }
     listener->listenerShm.fd = fd;
     return listener;
 }
@@ -153,8 +165,10 @@ RETURN_CODE UT_CheckConnectedStatus(uint32_t nodeNum, uint32_t rangeIdex, uint32
 
 RETURN_CODE UT_UbrListenerDestroy(UbrListener *listener)
 {
-    free(listener);
-    return HLC_OK;
+    if (listener == NULL) {
+        return HLC_OK;
+    }
+    return ReleaseUbrListenerFromMgr(listener);
 }
 
 void *UT_calloc_fail(size_t nelem, size_t elsize)
@@ -171,16 +185,6 @@ RETURN_CODE UT_CreateMulticastStatusTable(void)
     return HLC_ERR;
 }
 static int ConstructSockAddr(struct sockaddr_in * const addr, char *ip, uint16_t port);
-TEST_F(UdpTest, UDP_CREATE_TEST) {
-    RETURN_CODE ret = UdpSocketCreate(NULL, 0, 0, 0);
-    EXPECT_EQ(ret, HLC_ERR);
-    int fd = socket(AF_INET, SOCK_DGRAM, 0);
-    Socket *sock = g_socketMgr.table[fd];
-    EXPECT_GT(fd, 0);
-    EXPECT_EQ(sock->fd, fd);
-    EXPECT_EQ(sock->status, SOCKET_STATUS_CREATED);
-    close(fd);
-}
 
 TEST_F(UdpTest, UDP_SOCKET_CREATE_FAILED) {
     Stub stub;
@@ -229,6 +233,70 @@ TEST_F(UdpTest, UDP_SOCKET_CREATE_FAILED) {
     stub.set(ShmLocalFree, ReturnHlcError);
     close(fd);
     stub.reset(ShmLocalFree);
+}
+
+TEST_F(UdpTest, UDP_SENDMSG_MULTICAST_TEST) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    int mfd = socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_GT(fd, 0);
+    ASSERT_GT(mfd, 0);
+
+    Stub stub;
+    stub.set(UbrTrxSendmsg, UT_UbrTrxSendmsg);
+    stub.set(UbrTrxConnect, UT_UbrTrxMultiConnect);
+    stub.set(UbrTrxClose, UT_UbrTrxClose);
+    stub.set(UbrListenerCreate, UT_UbrListenerCreate);
+    stub.set(UbrListenerDestroy, UT_UbrListenerDestroy);
+    stub.set(UbrListenerAccept, UT_UbrListenerMulticastAccept);
+
+    struct sockaddr_in destAddr;
+    char ip[IP_MAX_SIZE] = "225.0.0.1";
+    uint16_t serverPort = UDP_UNICAST_SERVER_PORT;
+    ConstructSockAddr(&destAddr, ip, serverPort);
+    int ret = bind(mfd, (struct sockaddr *)&destAddr, sizeof(destAddr));
+    ASSERT_GT(mfd, 0);
+
+    struct ip_mreq mreq;
+    mreq.imr_multiaddr.s_addr = inet_addr("225.0.0.1");
+    g_hlcConfig->nodeLocation = 2;
+    ret = setsockopt(mfd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq));
+    ASSERT_EQ(ret, 0);
+    sleep(1);
+    g_hlcConfig->nodeLocation = 1;
+
+    struct iovec iov[1];
+    char message[] = "Hello UDP!";
+    iov[0].iov_base = message;
+    iov[0].iov_len = strlen(message);
+
+    struct msghdr msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.msg_name = &destAddr;          // 目标地址
+    msg.msg_namelen = sizeof(destAddr);
+    msg.msg_iov = iov;                  // 数据缓冲区数组
+    msg.msg_iovlen = 1;   
+
+    ssize_t retSize = sendmsg(fd, &msg, 0);
+
+    EXPECT_GT(retSize, 0);
+
+    close(fd);
+    close(mfd);
+
+    while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {
+        usleep(1000);
+    }
+}
+
+TEST_F(UdpTest, UDP_CREATE_TEST) {
+    RETURN_CODE ret = UdpSocketCreate(NULL, 0, 0, 0);
+    EXPECT_EQ(ret, HLC_ERR);
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    Socket *sock = g_socketMgr.table[fd];
+    EXPECT_GT(fd, 0);
+    EXPECT_EQ(sock->fd, fd);
+    EXPECT_EQ(sock->status, SOCKET_STATUS_CREATED);
+    close(fd);
 }
 
 TEST_F(UdpTest, RDLIST_INIT_FAILED) {
@@ -372,7 +440,7 @@ TEST_F(UdpTest, UDP_MOCK_RECVFROM_TEST) {
     stub.set(UbrTrxRecv, UT_UbrTrxRecv);
     stub.set(UbrTrxClose, UT_UbrTrxClose);
     stub.set(UbrTrxRecvBlockMode, UT_UbrTrxRecvBlockMode);
-    stub.set(UbrListenerDestroy, UT_UbrListenerDestroy);
+    stub.set(UbrListenerDestroy, UT_UbrListenerDestroy); 
     struct sockaddr_in localAddr;
     char localIp[IP_MAX_SIZE]= "127.0.0.1";
     uint16_t localPort = 50048;
@@ -380,7 +448,6 @@ TEST_F(UdpTest, UDP_MOCK_RECVFROM_TEST) {
     int ret = ConstructSockAddr(&localAddr, localIp, localPort);
     ASSERT_EQ(ret, 0);
     ASSERT_EQ(bind(fd, (const struct sockaddr *)&localAddr, sizeof(localAddr)), 0);
-
     struct sockaddr_in addr;
     char ip[IP_MAX_SIZE]= "127.0.0.1";
     uint16_t port = 50050;
@@ -412,6 +479,8 @@ TEST_F(UdpTest, UDP_MOCK_SEND_TEST) {
     stub.set(UbrTrxConnect, UT_UbrTrxConnect);
     stub.set(UbrTrxSend, UT_UbrTrxSend);
     stub.set(UbrTrxClose, UT_UbrTrxClose);
+    stub.set(UbrListenerCreate, UT_UbrListenerCreate);
+    stub.set(UbrListenerDestroy, UT_UbrListenerDestroy);
 
     struct sockaddr_in addr;
     char ip[IP_MAX_SIZE]= "127.0.0.1";
@@ -425,6 +494,9 @@ TEST_F(UdpTest, UDP_MOCK_SEND_TEST) {
     EXPECT_EQ(size, BUF_LEN);
 
     close(fd);
+    while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {
+        usleep(1000);
+    }
 }
 
 TEST_F(UdpTest, UDP_MOCK_MULTI_SEND_TEST) {
@@ -438,6 +510,8 @@ TEST_F(UdpTest, UDP_MOCK_MULTI_SEND_TEST) {
     stub.set(UbrTrxConnect, UT_UbrTrxConnect);
     stub.set(UbrTrxSend, UT_UbrTrxSend);
     stub.set(UbrTrxClose, UT_UbrTrxClose);
+    stub.set(UbrListenerCreate, UT_UbrListenerCreate);
+    stub.set(UbrListenerDestroy, UT_UbrListenerDestroy);
 
     uint8_t buf[BUF_LEN];
     ssize_t size = send(fd, buf, BUF_LEN, 0);
@@ -462,6 +536,9 @@ TEST_F(UdpTest, UDP_MOCK_MULTI_SEND_TEST) {
     size = sendto(fd, buf, BUF_LEN, 0, (const struct sockaddr *)&sin2, sizeof(sin2));
     EXPECT_EQ(size, BUF_LEN);
     close(fd);
+    while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {
+        usleep(1000);
+    }
 }
 
 TEST_F(UdpTest, UDP_MOCK_MULTI_RECV_TEST) {
@@ -488,6 +565,9 @@ TEST_F(UdpTest, UDP_MOCK_MULTI_RECV_TEST) {
     EXPECT_EQ(size, BUF_LEN);
 
     close(fd);
+    while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {
+        usleep(1000);
+    }
 }
 
 TEST_F(UdpTest, UDP_MOCK_ADD_MEMERSHIP_RECV_TEST) {
@@ -496,7 +576,7 @@ TEST_F(UdpTest, UDP_MOCK_ADD_MEMERSHIP_RECV_TEST) {
 
     struct sockaddr_in sin;
     char ip[IP_MAX_SIZE] = "225.0.0.1";
-    ConstructSockAddr(&sin, ip, 50060);
+    ConstructSockAddr(&sin, ip, 50062);
     struct ip_mreq mreq;
     mreq.imr_multiaddr.s_addr = sin.sin_addr.s_addr;
 
@@ -507,7 +587,7 @@ TEST_F(UdpTest, UDP_MOCK_ADD_MEMERSHIP_RECV_TEST) {
     EXPECT_EQ(sock->sock.status, SOCKET_STATUS_CREATED);
 
     Stub stub;
-    stub.set(UbrListenerAccept, UT_UbrListernerMulticastAccept);
+    stub.set(UbrListenerAccept, UT_UbrListenerMulticastAccept);
     stub.set(UbrListenerCreate, UT_UbrListenerCreate);
     stub.set(UbrTrxRecv, UT_UbrTrxRecv);
     stub.set(UbrTrxClose, UT_UbrTrxClose);
@@ -522,6 +602,9 @@ TEST_F(UdpTest, UDP_MOCK_ADD_MEMERSHIP_RECV_TEST) {
     ret = setsockopt(fd, IPPROTO_IP, IP_DROP_MEMBERSHIP, &mreq, sizeof(mreq));
     ASSERT_EQ(ret, 0);
     close(fd);
+    while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {
+        usleep(1000);
+    }
 }
 
 TEST_F(UdpTest, UDP_MOCK_MULTICAST_SEND_TEST) {
@@ -531,7 +614,7 @@ TEST_F(UdpTest, UDP_MOCK_MULTICAST_SEND_TEST) {
     UdpSocket *memSock = (UdpSocket *)g_socketMgr.table[memFd];
 
     struct sockaddr bindAddr;
-    IpPortStr2SockAddr("127.0.0.1:50060", &bindAddr);
+    IpPortStr2SockAddr("127.0.0.1:50061", &bindAddr);
     int ret = bind(memFd, &bindAddr, sizeof(bindAddr));
     EXPECT_GT(fd, 0);
     EXPECT_EQ(sock->sock.fd, fd);
@@ -542,6 +625,7 @@ TEST_F(UdpTest, UDP_MOCK_MULTICAST_SEND_TEST) {
     stub.set(UbrTrxSend, UT_UbrTrxSend);
     stub.set(UbrTrxClose, UT_UbrTrxClose);
     stub.set(UbrListenerCreate, UT_UbrListenerCreate);
+    stub.set(UbrListenerDestroy, UT_UbrListenerDestroy);
 
     struct ip_mreq mreq;
     mreq.imr_multiaddr.s_addr = inet_addr("225.0.0.1");
@@ -551,7 +635,7 @@ TEST_F(UdpTest, UDP_MOCK_MULTICAST_SEND_TEST) {
 
     struct sockaddr_in addr;
     char ip[IP_MAX_SIZE]= "225.0.0.1";
-    uint16_t port = 50060;
+    uint16_t port = 50061;
     ret = ConstructSockAddr(&addr, ip, port);
     ASSERT_EQ(ret, 0);
 
@@ -559,9 +643,12 @@ TEST_F(UdpTest, UDP_MOCK_MULTICAST_SEND_TEST) {
     uint8_t buf[BUF_LEN];
     ssize_t size = send(fd, buf, BUF_LEN, 0);
     EXPECT_EQ(size, BUF_LEN);
-
+    printf("fd=%d,memfd=%d", fd,memFd);
     close(fd);
     close(memFd);
+    while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {
+        usleep(1000);
+    }
 }
 
 TEST_F(UdpTest, UDP_CREATE_SOCKET_FAILED) {
@@ -583,6 +670,8 @@ TEST_F(UdpTest, UDP_SENDMSG_TEST) {
     stub.set(UbrTrxSendmsg, UT_UbrTrxSendmsg);
     stub.set(UbrTrxConnect, UT_UbrTrxConnect);
     stub.set(UbrTrxClose, UT_UbrTrxClose);
+    stub.set(UbrListenerCreate, UT_UbrListenerCreate);
+    stub.set(UbrListenerDestroy, UT_UbrListenerDestroy);
 
     struct sockaddr_in destAddr;
     char ip[IP_MAX_SIZE] = "127.0.0.1";
@@ -616,6 +705,8 @@ TEST_F(UdpTest, UDP_SENDTO_UBR_CONNECT_FAIL_TEST) {
     stub.set(UbrTrxSend, UT_UbrTrxSend);
     stub.set(UbrTrxConnect, ReturnHlcError);
     stub.set(UbrTrxClose, UT_UbrTrxClose);
+    stub.set(UbrListenerCreate, UT_UbrListenerCreate);
+    stub.set(UbrListenerDestroy, UT_UbrListenerDestroy);
 
     struct sockaddr_in destAddr;
     char ip[IP_MAX_SIZE] = "127.0.0.1";
@@ -643,6 +734,8 @@ TEST_F(UdpTest, UDP_SENDMSG_UBR_CONNECT_FAIL_TEST) {
     stub.set(UbrTrxSendmsg, UT_UbrTrxSendmsg);
     stub.set(UbrTrxConnect, ReturnHlcError);
     stub.set(UbrTrxClose, UT_UbrTrxClose);
+    stub.set(UbrListenerCreate, UT_UbrListenerCreate);
+    stub.set(UbrListenerDestroy, UT_UbrListenerDestroy);
 
     struct sockaddr_in destAddr;
     char ip[IP_MAX_SIZE] = "127.0.0.1";
@@ -682,6 +775,8 @@ TEST_F(UdpTest, UDP_SENDMMSG_TEST) {
     stub.set(UbrTrxSendmsg, UT_UbrTrxSendmsg);
     stub.set(UbrTrxConnect, UT_UbrTrxConnect);
     stub.set(UbrTrxClose, UT_UbrTrxClose);
+    stub.set(UbrListenerCreate, UT_UbrListenerCreate);
+    stub.set(UbrListenerDestroy, UT_UbrListenerDestroy);
 
     struct sockaddr_in destAddr;
     char ip[IP_MAX_SIZE] = "127.0.0.1";
@@ -703,57 +798,12 @@ TEST_F(UdpTest, UDP_SENDMMSG_TEST) {
     int sucCnt = sendmmsg(fd, mhdr, 1, 0);
     EXPECT_EQ(sucCnt, 1);
     EXPECT_GT(mhdr[0].msg_len, 0);
-
     close(fd);
+    while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {
+        usleep(1000);
+    }
 }
 
-TEST_F(UdpTest, UDP_SENDMSG_MULTICAST_TEST) {
-    int fd = socket(AF_INET, SOCK_DGRAM, 0);
-    int mfd = socket(AF_INET, SOCK_DGRAM, 0);
-    ASSERT_GT(fd, 0);
-    ASSERT_GT(fd, 0);
-
-    Stub stub;
-    stub.set(UbrTrxSendmsg, UT_UbrTrxSendmsg);
-    stub.set(UbrTrxConnect, UT_UbrTrxMultiConnect);
-    stub.set(UbrTrxClose, UT_UbrTrxClose);
-    stub.set(UbrListenerCreate, UT_UbrListenerCreate);
-    stub.set(UbrListenerAccept, UT_UbrListernerMulticastAccept);
-
-    struct sockaddr_in destAddr;
-    char ip[IP_MAX_SIZE] = "225.0.0.1";
-    uint16_t serverPort = UDP_UNICAST_SERVER_PORT;
-    ConstructSockAddr(&destAddr, ip, serverPort);
-    int ret = bind(mfd, (struct sockaddr *)&destAddr, sizeof(destAddr));
-    ASSERT_GT(mfd, 0);
-
-    struct ip_mreq mreq;
-    mreq.imr_multiaddr.s_addr = inet_addr("225.0.0.1");
-    g_hlcConfig->nodeLocation = 2;
-    ret = setsockopt(mfd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq));
-    ASSERT_EQ(ret, 0);
-    sleep(1);
-    g_hlcConfig->nodeLocation = 1;
-
-    struct iovec iov[1];
-    char message[] = "Hello UDP!";
-    iov[0].iov_base = message;
-    iov[0].iov_len = strlen(message);
-
-    struct msghdr msg;
-    memset(&msg, 0, sizeof(msg));
-    msg.msg_name = &destAddr;          // 目标地址
-    msg.msg_namelen = sizeof(destAddr);
-    msg.msg_iov = iov;                  // 数据缓冲区数组
-    msg.msg_iovlen = 1;   
-
-    ssize_t retSize = sendmsg(fd, &msg, 0);
-
-    EXPECT_GT(retSize, 0);
-
-    close(fd);
-    close(mfd);
-}
 
 TEST_F(UdpTest, UDP_RECVMSG_TEST) {
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
@@ -789,6 +839,9 @@ TEST_F(UdpTest, UDP_RECVMSG_TEST) {
     EXPECT_EQ(retSize, BUF_LEN);
 
     close(fd);
+    while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {
+        usleep(1000);
+    }
 }
 
 TEST_F(UdpTest, UDP_RECVMMSG_TEST) {
@@ -828,6 +881,9 @@ TEST_F(UdpTest, UDP_RECVMMSG_TEST) {
     EXPECT_GT(mhdr[0].msg_len, 0);
 
     close(fd);
+    while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {
+        usleep(1000);
+    }
 }
 
 TEST_F(UdpTest, UDP_AFTER_CLOSE_TEST) {
@@ -839,7 +895,7 @@ TEST_F(UdpTest, UDP_AFTER_CLOSE_TEST) {
     char multicastShmName[SHM_MAX_NAME_BUFF_LEN] = "HLC_7F000001:C350_1_E1000001:C350_2_S";
     char unicastShmName[SHM_MAX_NAME_BUFF_LEN] = "HLC_7F000001:C350_1_7F000002:C350_2_S";
     struct sockaddr_in localAddr;
-    char localIpStr[IP_MAX_SIZE] = "127.0.0.1";
+    char localIpStr[IP_MAX_SIZE] = "127.0.0.3";
     uint16_t Port = 50000;
     int ret = ConstructSockAddr(&localAddr, localIpStr, Port);
     ASSERT_EQ(ret, 0);
@@ -864,13 +920,16 @@ TEST_F(UdpTest, UDP_AFTER_CLOSE_TEST) {
     ASSERT_EQ(ret, 0);
     ret = AddTrx(sock, (const struct sockaddr *)&remoteMaddr, &mTrx, MP_JOINED);
     ASSERT_EQ(ret, 0);
-    ret = AfterUdpSocketClose(unicastShmName, fd);
+    ret = AfterUdpSocketClose(unicastShmName, &sock->sock);
     ASSERT_EQ(ret, 0);
-    ret = AfterUdpSocketClose(multicastShmName, fd);
+    ret = AfterUdpSocketClose(multicastShmName, &sock->sock);
     ASSERT_EQ(ret, 0);
     close(fd);
-    ret = AfterUdpSocketClose(multicastShmName, fd);
+    ret = AfterUdpSocketClose(multicastShmName, &sock->sock);
     ASSERT_EQ(ret, 0);
+    while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {
+        usleep(1000);
+    }
 }
 
 static int ConstructSockAddr(struct sockaddr_in * const addr, char *ip, uint16_t port)

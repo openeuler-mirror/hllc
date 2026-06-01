@@ -221,6 +221,7 @@ static RETURN_CODE InitUdpSocket(UdpSocket *sock, int fd, int domain, int sflag)
     sock->sock.type = SOCKET_TYPE_UDP;
     sock->sock.fd = fd;
     sock->sock.domain = domain;
+    sock->sock.remoteAddrLen = 0;
     ((struct sockaddr_in *)&sock->sock.localAddr)->sin_family = AF_INET;
     (void)inet_pton(AF_INET, g_hlcConfig->ip, &((struct sockaddr_in *)&sock->sock.localAddr)->sin_addr);
     ((struct sockaddr_in *)&sock->sock.localAddr)->sin_port = 0;
@@ -278,9 +279,6 @@ static void DestroyUdpSocket(UdpSocket *sock)
 
     // 销毁组播建链定时器
     DestroyUdpSocketMultitConnect(sock->multitConnect);
-
-    // 尝试销毁组播表
-    DestroyMulticastStatusTable();
 }
 
 RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag)
@@ -467,6 +465,12 @@ static ssize_t MulticastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr
     uint32_t offset = ((uint32_t)ipRangeIndex * (uint32_t)sock->trxTable.portRangeSize * MAX_NODE_NUM) +
         portIndex * MAX_NODE_NUM;
     for (uint32_t nodeIndex = 0; nodeIndex < MAX_NODE_NUM; nodeIndex++) {
+        if (UNLIKELY(sock == NULL || sock->sock.status >= SOCKET_STATUS_CLOSING)) {
+            errno = EBADF;
+            HLC_LOG_ERROR("Failed to connect. sock is null or closing. fd=%d, errno=%d",
+                sock == NULL ? -1 : sock->sock.fd, errno);
+            return HLC_ERR;
+        }
         if (MulticastUbrConnect(sock, destAddr, nodeIndex, offset + nodeIndex) != HLC_OK) {
             continue;
         }
@@ -759,6 +763,12 @@ ssize_t UdpSocketRecvfrom(UdpSocket *udpSocket, uint8_t *buf, size_t size, int f
     uint64_t curVersion = 0;
 scann:
     while ((curVersion = udpSocket->trxTable.version) == 0) {
+        if (UNLIKELY(udpSocket == NULL || udpSocket->sock.status >= SOCKET_STATUS_CLOSING)) {
+            errno = EBADF;
+            HLC_LOG_ERROR("Udp recvfrom fail, socket fd=%d is null or closing, errno=%d.", udpSocket->sock.fd,
+                udpSocket == NULL ? -1 : udpSocket->sock.fd, errno);
+            return -1;
+        }
         /*  还未进行第一次建链，无法接收消息, 默认阻塞 */
         HLC_LOG_WARN_LIMIT("There is no connection is sockect fd=%d.", udpSocket->sock.fd);
     }
@@ -813,36 +823,88 @@ RETURN_CODE UdpSetSockOpt(UdpSocket * const udpSocket, int level, int optionName
     return HLC_OK;
 }
 
-RETURN_CODE UdpClose(UdpSocket *const udpSocket)
+void *UdpAsyncClearCallback(void *args)
 {
-    uint64_t startT = LatencyStart();
-    if (udpSocket->sock.status >= SOCKET_STATUS_CLOSING) {
-        HLC_LOG_WARN("The Socket is already closing or closed.");
-        return HLC_OK;
-    }
+    UdpSocket* udpSocket = (UdpSocket *)args;
 
-    udpSocket->sock.status = SOCKET_STATUS_CLOSING;
-    udpSocket->sock.closeType = UBR_SEND_CLOSE;
-    RETURN_CODE res = HLC_OK;
-    // 删除timer
-    DeleteTimerSafe(udpSocket->notifierFd);
     // 删除UdpSocket内部资源: rdlist, trxTable, MulticastTable
     DestroyUdpSocket(udpSocket);
 
     RETURN_CODE ret = CloseUdpSocketListener(udpSocket);
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("Failed to cleanup udp socket listeners.");
-        res = HLC_ERR;
+    }
+    DeleteTimer((uint32_t)udpSocket->udpCloseTimerFd);
+
+    ATOMIC_SUB(g_ubrAsyncClearNum, 1);
+    FREE_PTR(udpSocket);
+    return NULL;
+}
+
+RETURN_CODE UdpAddClearTimer(UdpSocket *udpSocket)
+{
+    if (UNLIKELY(udpSocket == NULL)) {
+        HLC_LOG_ERROR("Udp add close timer failed, Udp is null.");
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY(g_hlcConfig == NULL)) {
+        HLC_LOG_ERROR("Udp add close timer failed, hlc config is null.");
+        return HLC_ERR;
+    }
+
+    struct itimerspec timeSpec = {
+        .it_interval = {.tv_sec = 0, .tv_nsec = 0},
+        .it_value = {.tv_sec = g_hlcConfig->flyingIoTimeOut, .tv_nsec = 0}
+    };
+    int timerFd = TimerStart(&timeSpec, UdpAsyncClearCallback, (void*)udpSocket, NULL);
+    if (UNLIKELY(timerFd == -1)) {
+        HLC_LOG_ERROR("Start udp close timer failed, udp socket fd=%d", udpSocket->sock.fd);
+        return HLC_ERR;
+    }
+    udpSocket->udpCloseTimerFd = (uint32_t)timerFd;
+    ATOMIC_ADD(g_ubrAsyncClearNum, 1);
+    return HLC_OK;
+}
+
+RETURN_CODE UdpClose(UdpSocket *udpSocket)
+{
+    uint64_t startT = LatencyStart();
+    if (UNLIKELY(udpSocket == NULL || udpSocket->sock.status >= SOCKET_STATUS_CLOSING)) {
+        errno = EBADF;
+        HLC_LOG_WARN("The Socket is already closing or closed. fd=%d, errno=%d",
+            udpSocket == NULL ? -1 : udpSocket->sock.fd, errno);
+        return HLC_OK;
+    }
+
+    udpSocket->sock.status = SOCKET_STATUS_CLOSING;
+    udpSocket->sock.closeType = UBR_SEND_CLOSE;
+    // 删除timer
+    DeleteTimerSafe(udpSocket->notifierFd);
+    DeleteTimerSafe(udpSocket->listenerTimerFd);
+    if (UdpAddClearTimer(udpSocket) != HLC_OK) {
+        // 添加定时器失败（降级策略直接等待flying_io时间）
+        sleep(g_hlcConfig->flyingIoTimeOut);
+        udpSocket->sock.status = SOCKET_STATUS_CLOSED;
+        UdpAsyncClearCallback(udpSocket);
+        HLC_LOG_ERROR("Udp add close timer failed, fd=%d.", udpSocket->sock.fd);
+        return HLC_ERR;
     }
 
     udpSocket->sock.status = SOCKET_STATUS_CLOSED;
     LatencyEnd((uint32_t)udpSocket->sock.fd, UDP_CLOSE_LATENCY, startT);
     PrintfCloseDelay((uint32_t)udpSocket->sock.fd, UDP_CLOSE_LATENCY);
-    return res;
+    return HLC_OK;
 }
 
 STATIC INLINE RETURN_CODE FindTrx(const UdpSocket *udpSock, const struct sockaddr *addr, UbrTrx **trxPtr)
 {
+    if (UNLIKELY(udpSock == NULL || udpSock->sock.status >= SOCKET_STATUS_CLOSING)) {
+        errno = EBADF;
+        HLC_LOG_WARN("Find trx fail, the Socket is already closing or closed. fd=%d, errno=%d",
+            udpSock == NULL ? -1 : udpSock->sock.fd, errno);
+        return HLC_ERR;
+    }
     UdpTrxComponent *component = NULL;
     GetTrxComponent(udpSock, addr, &component);
     if (component->trxlist == NULL) {
@@ -869,64 +931,89 @@ static inline void GetTrxComponent(const UdpSocket *sock, const struct sockaddr 
     *component = &sock->trxTable.components[portOffset][ipOffset];
 }
 
+static RETURN_CODE AddTrxNormal(UdpTrxComponent *component, UbrTrx *trx)
+{
+    if (component->trxlist != NULL) {
+        HLC_LOG_WARN("Ip conflict. Cannot accept a trx with same ip addr.");
+        return HLC_OK;
+    }
+    component->trxlist = (UbrTrx **)calloc(1, sizeof(UbrTrx *));
+    if (component->trxlist == NULL) {
+        HLC_LOG_ERROR("Failed to allocate space for normal trx list. errno=%d.", errno);
+        return HLC_ERR;
+    }
+    component->type = UDP_TRX_TYPE_NORMAL;
+    component->isMulticastJoined = 0;
+    component->trxlist[0] = trx;
+    return HLC_OK;
+}
+
+static RETURN_CODE AddTrxMulticast(UdpTrxComponent *component, UbrTrx *trx, UDP_MULTICAST_PARAM multicastFlag)
+{
+    if (UNLIKELY(component->trxlist == NULL)) {
+        component->trxlist = (UbrTrx **)calloc(MAX_NODE_NUM, sizeof(UbrTrx *));
+        if (component->trxlist == NULL) {
+            HLC_LOG_ERROR("Failed to allocate space for multicast trx list. errno=%d.", errno);
+            return HLC_ERR;
+        }
+    }
+    uint16_t remoteNodeLocation = 0;
+    int retNum = 0;
+    if (multicastFlag == MP_NOT_JOINED) {
+        /* 通常来自于connect获得到的trx, 所以需要获取对端的nodelocation */
+        retNum = sscanf_s(trx->localShm.name, "%*[^_]_%*[^_]_%*[^_]_%*[^_]_%hu", &remoteNodeLocation);
+    } else {
+        /* 通常来自于组播listener的accept，需要获取对端的nodelocation */
+        retNum = sscanf_s(trx->localShm.name, "%*[^_]_%*[^_]_%hu", &remoteNodeLocation);
+    }
+    if (retNum != 1 || remoteNodeLocation <= 0 || remoteNodeLocation > MAX_NODE_NUM) {   // 1 <= eid <= MAX_NOEE_NUM
+        HLC_LOG_ERROR("Failed to extract remote node num.");
+        return HLC_ERR;
+    }
+    component->type = UDP_TRX_TYPE_MULTICAST;
+    component->isMulticastJoined = multicastFlag == MP_NOT_JOINED ? 0 : 1;
+    if (component->trxlist[remoteNodeLocation - 1] != NULL) {
+        HLC_LOG_WARN("Node conflict. Cannot accept a trx from same node and having same ip addr.");
+        return HLC_OK;
+    }
+    component->trxlist[remoteNodeLocation - 1] = trx;
+    return HLC_OK;
+}
+
 STATIC RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
     UbrTrx * const trx, UDP_MULTICAST_PARAM multicastFlag)
 {
+    if (UNLIKELY(sock == NULL || sock->sock.status >= SOCKET_STATUS_CLOSING)) {
+        errno = EBADF;
+        HLC_LOG_ERROR("Add trx fail, the Socket is already closing or closed. fd=%d, errno=%d",
+            sock == NULL ? -1 : sock->sock.fd, errno);
+        return HLC_ERR;
+    }
+    trx->callbackArgs = &sock->sock;
     UdpTrxComponent *component = NULL;
     GetTrxComponent(sock, addr, &component);
+    RETURN_CODE ret = HLC_ERR;
     if (multicastFlag == MP_IS_NOT_MULTICAST_TRX) {
-        if (component->trxlist != NULL) {
-            HLC_LOG_WARN("Ip conflict. Cannot accept a trx with same ip addr.");
-            return HLC_OK;
-        }
-        /* 首次创建 trx 列表 */
-        component->trxlist = (UbrTrx **)calloc(1, sizeof(UbrTrx *));
-        if (component->trxlist == NULL) {
-            HLC_LOG_ERROR("Failed to allocate space for normal trx list. errno=%d.", errno);
-            return HLC_ERR;
-        }
-        component->type = UDP_TRX_TYPE_NORMAL;
-        component->isMulticastJoined = 0;
-        component->trxlist[0] = trx;
+        ret = AddTrxNormal(component, trx);
     } else {
-        if (UNLIKELY(component->trxlist == NULL)) {
-            component->trxlist = (UbrTrx **)calloc(MAX_NODE_NUM, sizeof(UbrTrx *));
-            if (component->trxlist == NULL) {
-                HLC_LOG_ERROR("Failed to allocate space for multicast trx list. errno=%d.", errno);
-                return HLC_ERR;
-            }
-        }
-        uint16_t remoteNodeLocation = 0;
-        int retNum = 0;
-        if (multicastFlag == MP_NOT_JOINED) {
-            /* 通常来自于connect获得到的trx, 所以需要获取对端的nodelocation */
-            retNum = sscanf_s(trx->localShm.name, "%*[^_]_%*[^_]_%*[^_]_%*[^_]_%hu", &remoteNodeLocation);
-        } else {
-            /* 通常来自于组播listener的accept，需要获取对端的nodelocation */
-            retNum = sscanf_s(trx->localShm.name, "%*[^_]_%*[^_]_%hu", &remoteNodeLocation);
-        }
-        if (retNum != 1 || remoteNodeLocation <= 0 || remoteNodeLocation > MAX_NODE_NUM) { // 1 <= eid <= MAX_NOEE_NUM
-            HLC_LOG_ERROR("Failed to extract remote node num. errno=%d.", errno);
-            return HLC_ERR;
-        }
-        component->type = UDP_TRX_TYPE_MULTICAST;
-        component->isMulticastJoined = multicastFlag == MP_NOT_JOINED ? 0 : 1;
-        if (component->trxlist[remoteNodeLocation - 1] != NULL) {
-            HLC_LOG_WARN("Node conflict. Cannot accept a trx from same node and having same ip addr.");
-            return HLC_OK;
-        }
-        component->trxlist[remoteNodeLocation - 1] = trx;
+        ret = AddTrxMulticast(component, trx, multicastFlag);
     }
-
-    /* 更新trx table 版本号 */
+    if (ret != HLC_OK) {
+        return ret;
+    }
     DSB();
     ATOMIC_ADD(sock->trxTable.version, 1);
-
     return HLC_OK;
 }
 
 STATIC RETURN_CODE RequestNewConnection(UdpSocket * const udpSock, const struct sockaddr *addr, UbrTrx **sockTrx)
 {
+    if (UNLIKELY(udpSock == NULL || udpSock->sock.status >= SOCKET_STATUS_CLOSING)) {
+        errno = EBADF;
+        HLC_LOG_ERROR("Request new connect fail, the Socket is already closing or closed. fd=%d, errno=%d",
+            udpSock == NULL ? -1 : udpSock->sock.fd, errno);
+        return HLC_ERR;
+    }
     char remoteIpHex[MAX_IP_PORT_STR_LEN];
     SockAddr2IpHexStr(addr, remoteIpHex, MAX_IP_PORT_STR_LEN);
 
@@ -1088,6 +1175,11 @@ STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
     size_t curIndex = udpSocket->rdlist.statIdx;
     int recvSize = 0;
     for (; recvSize <= 0; curIndex = udpSocket->rdlist.size == 0 ? 0 : (curIndex + 1) % udpSocket->rdlist.size) {
+        if (UNLIKELY(udpSocket->sock.status >= SOCKET_STATUS_CLOSING)) {
+            errno = EBADF;
+            HLC_LOG_ERROR("Failed to recv from trx, udp socket fd=%d, errno=%d", udpSocket->sock.fd, errno);
+            return HLC_ERR;
+        }
         if (UNLIKELY(udpSocket->trxTable.version != udpSocket->trxTable.lastVersion)) {
             return MPA_UDP_OLD_RDLIST;
         }
@@ -1162,11 +1254,20 @@ void MulticastConnectFree(void *args)
 
 void *MulticastConnect(void *args)
 {
+    if (UNLIKELY(args == NULL)) {
+        HLC_LOG_ERROR("Args is null.");
+        return NULL;
+    }
     UdpConnect *connect = (UdpConnect *)args;
     UdpSocket *sock = connect->sock;
     struct sockaddr *multicastAddr = connect->multicastAddr;
     uint32_t nodeIndex = connect->nodeIndex;
     uint32_t offset = connect->offset;
+
+    if (UNLIKELY(sock == NULL || sock->sock.status >= SOCKET_STATUS_CLOSING)) {
+        HLC_LOG_ERROR("Sock is null or closing, no need to connect, fd=%d.", sock == NULL ? -1 : sock->sock.fd);
+        return NULL;
+    }
 
     if (sock->multitConnect[offset].connectedStatus == UDP_MULTI_CONNECTED) {
         return NULL;
@@ -1256,6 +1357,13 @@ static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
     char remoteName[SHM_MAX_NAME_LEN];
     char memName[SHM_MAX_NAME_LEN];
 
+    if (UNLIKELY(sock == NULL || sock->sock.status >= SOCKET_STATUS_CLOSING)) {
+        HLC_LOG_ERROR("Socket is closing, can not connect with node %d.", nodeIndex + 1);
+        errno = EBADF;
+        HLC_LOG_ERROR("Multicast connect fail, the Socket is already closing or closed, can not connect with node %d,"
+            "fd=%d, errno=%d", nodeIndex + 1, sock == NULL ? -1 : sock->sock.fd, errno);
+        return HLC_ERR;
+    }
     if (CheckJoinedStatus(sock, nodeIndex, offset) != HLC_OK) {
         return HLC_ERR;
     }
@@ -1299,6 +1407,12 @@ static ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const 
 {
     UNREFERENCE_PARAM(flags);
     UNREFERENCE_PARAM(addrLen);
+    if (UNLIKELY(sock == NULL || sock->sock.status >= SOCKET_STATUS_CLOSING)) {
+        errno = EBADF;
+        HLC_LOG_ERROR("Failed to send. sock is null or sock status is closing. fd=%d, errno=%d",
+            sock == NULL ? -1 : sock->sock.fd, errno);
+        return HLC_ERR;
+    }
     int successFlag = 0;
     int successSendSize = 0;
     uint16_t realPort = ntohs(((const struct sockaddr_in *)destAddr)->sin_port);
@@ -1315,6 +1429,12 @@ static ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const 
     uint32_t offset = ((uint32_t)ipRangeIndex * (uint32_t)sock->trxTable.portRangeSize * MAX_NODE_NUM) +
         portIndex * MAX_NODE_NUM;
     for (uint32_t nodeIndex = 0; nodeIndex < MAX_NODE_NUM; nodeIndex++) {
+        if (UNLIKELY(sock == NULL || sock->sock.status >= SOCKET_STATUS_CLOSING)) {
+            errno = EBADF;
+            HLC_LOG_ERROR("Failed to connect. sock is null or sock status is closing, fd=%d, errno=%d.",
+                sock == NULL ? -1 : sock->sock.fd, errno);
+            return HLC_ERR;
+        }
         if (MulticastUbrConnect(sock, destAddr, nodeIndex, offset + nodeIndex) != HLC_OK) {
             continue;
         }
@@ -1322,8 +1442,8 @@ static ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const 
             .trxlist[nodeIndex];
         int sendSize = UbrTrxSend(trx, buf, (uint32_t)size);
         if (sendSize == HLC_RETRY) {
-            HLC_LOG_ERROR_LIMIT("Failed to send the message. Dataq is probably full. ret=%d", sendSize);
             errno = EAGAIN;
+            HLC_LOG_ERROR_LIMIT("Failed to send message. Dataq is probably full. ret=%d, errno=%d", sendSize, errno);
             return -1;
         }
 
@@ -1365,6 +1485,12 @@ static ssize_t UnicastSendto(UdpSocket *const sock, const uint8_t *buf, const si
 {
     UNREFERENCE_PARAM(flags);
     UNREFERENCE_PARAM(addrLen);
+    if (sock == NULL || sock->sock.status >= SOCKET_STATUS_CLOSING) {
+        errno = EBADF;
+        HLC_LOG_ERROR("Unicast send to fail ,socket is not open or is closing, fd=%d, errno=%d.",
+            sock == NULL ? -1 : sock->sock.fd, errno);
+        return HLC_ERR;
+    }
     UbrTrx *sockTrx = NULL;
 
     int64_t ipRangeIndex = IPV4Offset(g_hlcConfig->minRemoteIp.addr.s_addr,
@@ -1564,11 +1690,16 @@ static RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
     uint32_t retry = 0;
 
     while (retry++ < maxTry) {
+        if (UNLIKELY(udpSock == NULL || udpSock->sock.status >= SOCKET_STATUS_CLOSING)) {
+            HLC_LOG_ERROR("Sock is null or closing, try accept fail, fd=%d.", udpSock == NULL ? -1 : udpSock->sock.fd);
+            return HLC_ERR;
+        }
         RETURN_CODE ret = UbrListenerAccept(listener, (uint32_t)udpSock->sock.fd, &ubrTrx, UDP_TRX);
         if (ret != HLC_OK) {
             HLC_LOG_WARN_LIMIT("Failed to accept a connection.");
             continue;
         }
+
         struct sockaddr remoteAddr = {0};
         if (multicastFlag == MP_IS_NOT_MULTICAST_TRX) {
             ret = GetRemoteAddrFromMemName(ubrTrx->remoteShm.name, &udpSock->sock.localAddr, &remoteAddr,
@@ -1597,7 +1728,6 @@ static RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
 
 RETURN_CODE CloseUdpSocketListener(UdpSocket * const udpSocket)
 {
-    DeleteTimerSafe(udpSocket->listenerTimerFd);
     RETURN_CODE ret = HLC_ERR;
     if (udpSocket->listener != NULL) {
         /* 尝试删除socket中的listener */
@@ -1716,7 +1846,7 @@ RETURN_CODE CreateMulticastStatusTable(void)
         HLC_LOG_WARN_LIMIT("The memory status table is already exists.");
         retCode = ShmLocalMmap(&shm, PROT_READ | PROT_WRITE);
         if (retCode != HLC_OK) {
-            HLC_LOG_ERROR("Failed to mmap local shm");
+            HLC_LOG_ERROR("Failed to mmap local shm. ret=%d", retCode);
             FREE_PTR(g_statusTable);
             ReleaseFileLock(lockFd);
             return retCode;
@@ -1836,11 +1966,12 @@ STATIC INLINE uint64_t GetMulticastAddrOffset(UdpSocket *sock, const struct sock
     return (ipRangeIndex * sock->trxTable.portRangeSize * MAX_NODE_NUM) + portIndex * MAX_NODE_NUM + nodeIndex;
 }
 
-RETURN_CODE AfterUdpSocketClose(const char *shmName, int fd)
+RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket)
 {
     UdpSocket *udpSocket = NULL;
-    Socket *socket = g_socketMgr.table[fd];
-    if (socket == NULL) { // 主动close时后，socket此时已释放
+
+    if (UNLIKELY(socket == NULL || socket->status >= SOCKET_STATUS_CLOSING)) { // 主动close时后，socket此时已释放
+        HLC_LOG_ERROR("Sock is null or closing, fd=%d.", socket == NULL ? -1 : socket->fd);
         return HLC_OK;
     }
 
