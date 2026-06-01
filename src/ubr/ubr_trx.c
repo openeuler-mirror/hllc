@@ -1151,7 +1151,7 @@ void *UbrTrxHBCallback(void *args)
     HLC_LOG_INFO("Hlc heartbeat, start to clear trx resource. fd=%d, hbTimerFd=%d, shmName=%s",
         fd, trx->hbTimerFd, trx->localShm.name);
     UbrPassiveClearTrx(trx, fd, UBR_HEARTBEAT);
-    HLC_LOG_INFO("Hlc heartbeat clear trx resource finish.");
+    HLC_LOG_INFO("Hlc heartbeat clear trx resource finish. fd=%d.", fd);
     return NULL;
 }
 
@@ -1168,10 +1168,6 @@ RETURN_CODE IsUbrTrxReadable(UbrTrx *trx, uint32_t epEvent)
     }
     if (UNLIKELY(trx->localShm.addr == NULL)) {
         HLC_LOG_ERROR("The trx localShm to be checked is NULL.");
-        return HLC_ERR;
-    }
-    if (UNLIKELY(trx->ubrTx.trxState != UBR_STATE_CONNECTED)) {
-        HLC_LOG_ERROR("The trx is not connected state.");
         return HLC_ERR;
     }
 
