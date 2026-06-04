@@ -689,7 +689,8 @@ static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size
     size_t iovPos = 0;
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localDataQ.addr;
     bool notEofEncountered = true;
-    while (notEofEncountered && remainBufLen > 0) {
+    size_t localRemainBufLen = remainBufLen;
+    while (notEofEncountered && localRemainBufLen > 0) {
         if (UNLIKELY(CheckTrxRecvPreCheck(trx) != HLC_OK)) {
             return HLC_ERR;
         }
@@ -703,8 +704,8 @@ static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size
         }
         uint8_t chunkMsgLen = currentChunk->header[UBR_MSG_LEN_INDEX];
         uint8_t curIndex = currentChunk->header[UBR_MSG_CUR_INDEX];
-        uint8_t recvLen = remainBufLen > (size_t)(chunkMsgLen - curIndex) ?
-            (chunkMsgLen - curIndex) : (uint8_t)remainBufLen;
+        uint8_t recvLen = localRemainBufLen > (size_t)(chunkMsgLen - curIndex) ?
+            (chunkMsgLen - curIndex) : (uint8_t)localRemainBufLen;
         while (iovIndex < iovcnt && recvLen > 0) {
             size_t copyLen = recvLen > (iov[iovIndex].iov_len - iovPos) ?
                 iov[iovIndex].iov_len - iovPos : (size_t)recvLen;
@@ -716,7 +717,7 @@ static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size
                 iovIndex++;
                 iovPos = 0;
             }
-            remainBufLen -= copyLen;
+            localRemainBufLen -= copyLen;
             totalRecvLen += (ssize_t)copyLen;
         }
         currentChunk->header[UBR_MSG_CUR_INDEX] = curIndex;
