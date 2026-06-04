@@ -33,10 +33,10 @@ do
 done
 
 opt=""
-if [ ${pmu} = "enable" ] ; then
+if [ "${pmu}" = "enable" ] ; then
     opt="${opt} -DPMU_ENABLE=1"
 fi
-if [ ${rack_type} = "new" ] ; then
+if [ "${rack_type}" = "new" ] ; then
     opt="${opt} -DNEW_RACK_SHM=1"
 fi
 
@@ -45,7 +45,7 @@ rm -rf hlc/hlc_test.log
 mkdir -p build
 mkdir -p output
 
-cd `dirname $0`
+cd "$(dirname "$0")"
 root_dir=$(pwd)
 echo "root dir: ${root_dir}"
 gtest_dir=${root_dir}/third_party/googletest/
@@ -88,87 +88,87 @@ do_pmu_build() {
 
 do_build_debug() {
     cd ${root_dir}/build
-    packDirName="sim"
+    pack_dir_name="sim"
     if [ "${sim}" = "no" ] ; then
-        localOpt="${opt} -DLS64=1"
-        packDirName="physical"
+        local_opt="${opt} -DLS64=1"
+        pack_dir_name="physical"
     fi
 
-    cmake .. ${localOpt} -DCMAKE_BUILD_TYPE=Debug
-    unset localOpt
+    cmake .. ${local_opt} -DCMAKE_BUILD_TYPE=Debug
+    unset local_opt
     make_env
     make -j $(nproc)
     cd ../package
     if [ "${rpm}" = "rpm" ] ; then
-        sh hlc_pack.sh debug ${packDirName}
+        sh hlc_pack.sh debug ${pack_dir_name}
     fi
     if [ "${deb}" = "deb" ] ; then
-        sh hlc_pack_deb.sh debug ${packDirName}
+        sh hlc_pack_deb.sh debug ${pack_dir_name}
     fi
 }
 
 do_build_release() {
     cd ${root_dir}/build
-    packDirName="sim"
+    pack_dir_name="sim"
     if [ "${sim}" = "no" ] ; then
-        localOpt="${opt} -DLS64=1"
-        packDirName="physical"
+        local_opt="${opt} -DLS64=1"
+        pack_dir_name="physical"
     fi
-    cmake .. ${localOpt} -DCMAKE_BUILD_TYPE=Release
-    unset localOpt
+    cmake .. ${local_opt} -DCMAKE_BUILD_TYPE=Release
+    unset local_opt
     make_env
     make -j $(nproc)
     cd ../package
     if [ "${rpm}" = "rpm" ] ; then
-        sh hlc_pack.sh ${packDirName}
+        sh hlc_pack.sh ${pack_dir_name}
     fi
     if [ "${deb}" = "deb" ] ; then
-        sh hlc_pack_deb.sh ${packDirName}
+        sh hlc_pack_deb.sh ${pack_dir_name}
     fi
 }
 
 do_build_nolat() {
     # build no-lat version rpm
     cd ${root_dir}/build
-    packDirName="sim"
+    pack_dir_name="sim"
     if [ "${sim}" = "no" ] ; then
-        localOpt="${opt} -DLS64=1"
-        packDirName="physical"
+        local_opt="${opt} -DLS64=1"
+        pack_dir_name="physical"
     fi
-    cmake .. ${localOpt} -DCMAKE_BUILD_TYPE=Release -DLATENCY_DISABLE=1
-    unset localOpt
+    cmake .. ${local_opt} -DCMAKE_BUILD_TYPE=Release -DLATENCY_DISABLE=1
+    unset local_opt
     make_env
     make -j $(nproc)
     cd ../package
     if [ "${rpm}" = "rpm" ] ; then
-        sh hlc_pack.sh nolat ${packDirName}
+        sh hlc_pack.sh nolat ${pack_dir_name}
     fi
     if [ "${deb}" = "deb" ] ; then
-        sh hlc_pack_deb.sh nolat ${packDirName}
+        sh hlc_pack_deb.sh nolat ${pack_dir_name}
     fi
-    unset packDirName
+    unset pack_dir_name
 }
 
 do_build_asan() {
     # build asan version rpm
     cd ${root_dir}/build
-    packDirName="sim"
+    pack_dir_name="sim"
     if [ "${sim}" = "no" ] ; then
-        localOpt="${opt} -DLS64=1"
-        packDirName="physical"
+        local_opt="${opt} -DLS64=1"
+        pack_dir_name="physical"
     fi
-    cmake .. ${localOpt} -DCMAKE_BUILD_TYPE=Release -DUSE_ASAN=True
-    unset localOpt
+    cmake .. ${local_opt} -DCMAKE_BUILD_TYPE=Release -DUSE_ASAN=True
+    unset local_opt
     make_env
     make -j $(nproc)
     cd ../package
     if [ "${rpm}" = "rpm" ] ; then
-        sh hlc_pack.sh asan ${packDirName}
+        sh hlc_pack.sh asan ${pack_dir_name}
     fi
     if [ "${deb}" = "deb" ] ; then
-        sh hlc_pack_deb.sh asan ${packDirName}
+        sh hlc_pack_deb.sh asan ${pack_dir_name}
     fi
-    unset packDirName
+    unset pack_dir_name
 }
 
 do_build() {

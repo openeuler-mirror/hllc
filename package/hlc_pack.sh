@@ -29,11 +29,12 @@ target_dir=''
 VERSION="1.0.0"
 packagename=$(cat ./hlc.spec | grep '%define name' | awk -F ' ' '{print $3}')
 hlcperfpackagename=$(cat ./hlcperf.spec | grep '%define name' | awk -F ' ' '{print $3}')
+rpm_build_tmp="${hlc_dir}/build/rpm_build_tmp"
 
 initialize()
 {
-    if [ -d "$curd/tmp" ]; then
-        rm -rf $curd/tmp
+    if [ -d "$rpm_build_tmp" ]; then
+        rm -rf $rpm_build_tmp
     fi
 
     if [ "${sim}" = "true" ]; then
@@ -44,72 +45,72 @@ initialize()
         target_dir="${hlc_dir}/output/ub-physical/${type}"
     fi
 
-    mkdir -p $curd/tmp/rpmbuild/BUILD
-    mkdir -p $curd/tmp/rpmbuild/RPMS
-    mkdir -p $curd/tmp/rpmbuild/SOURCES
-    mkdir -p $curd/tmp/rpmbuild/SPECS
-    mkdir -p $curd/tmp/rpmbuild/SRPMS
+    mkdir -p $rpm_build_tmp/rpmbuild/BUILD
+    mkdir -p $rpm_build_tmp/rpmbuild/RPMS
+    mkdir -p $rpm_build_tmp/rpmbuild/SOURCES
+    mkdir -p $rpm_build_tmp/rpmbuild/SPECS
+    mkdir -p $rpm_build_tmp/rpmbuild/SRPMS
 
-    mkdir -p $curd/tmp/hlc_rpm/lib
-    mkdir -p $curd/tmp/hlc_rpm/conf
-    mkdir -p $curd/tmp/hlc_rpm/bin
+    mkdir -p $rpm_build_tmp/hlc_rpm/lib
+    mkdir -p $rpm_build_tmp/hlc_rpm/conf
+    mkdir -p $rpm_build_tmp/hlc_rpm/bin
 
     #so文件
-    cp -rf $hlc_dir/build/my_pkg_root/lib/libhlc.so $curd/tmp/hlc_rpm/lib/
-    cp -rf $hlc_dir/third_party/securec/lib/libsecurec.so $curd/tmp/hlc_rpm/lib/
+    cp -rf $hlc_dir/build/my_pkg_root/lib/libhlc.so $rpm_build_tmp/hlc_rpm/lib/
+    cp -rf $hlc_dir/third_party/securec/lib/libsecurec.so $rpm_build_tmp/hlc_rpm/lib/
 
     #bin文件
-    cp -rf $hlc_dir/build/my_pkg_root/bin/hlctool $curd/tmp/hlc_rpm/bin/
+    cp -rf $hlc_dir/build/my_pkg_root/bin/hlctool $rpm_build_tmp/hlc_rpm/bin/
     
     #conf文件
-    cp -rf $hlc_dir/conf/hlc_config.json $curd/tmp/hlc_rpm/conf/
+    cp -rf $hlc_dir/conf/hlc_config.json $rpm_build_tmp/hlc_rpm/conf/
 
     #启动脚本文件
-    cp -rf $hlc_dir/conf/hlc $curd/tmp/hlc_rpm/bin/
+    cp -rf $hlc_dir/conf/hlc $rpm_build_tmp/hlc_rpm/bin/
 
-    cd $curd/tmp
+    cd $rpm_build_tmp
     tar -zcvf hlc_rpm.tar.gz hlc_rpm/
-    cp $curd/tmp/hlc_rpm.tar.gz $curd/tmp/rpmbuild/SOURCES/
-    cp $curd/hlc.spec $curd/tmp/rpmbuild/SPECS/
+    cp $rpm_build_tmp/hlc_rpm.tar.gz $rpm_build_tmp/rpmbuild/SOURCES/
+    cp $curd/hlc.spec $rpm_build_tmp/rpmbuild/SPECS/
 }
 
 initialize_hlcperf()
 {
-    mkdir -p $curd/tmp/hlcperf_rpm/bin
+    mkdir -p $rpm_build_tmp/hlcperf_rpm/bin
 
     #bin文件
-    cp -rf $hlc_dir/build/my_pkg_root/bin/hlcperf $curd/tmp/hlcperf_rpm/bin
+    cp -rf $hlc_dir/build/my_pkg_root/bin/hlcperf $rpm_build_tmp/hlcperf_rpm/bin
 
-    cd $curd/tmp
+    cd $rpm_build_tmp
     tar -zcvf hlcperf_rpm.tar.gz hlcperf_rpm/
-    cp $curd/tmp/hlcperf_rpm.tar.gz $curd/tmp/rpmbuild/SOURCES/
-    cp $curd/hlcperf.spec $curd/tmp/rpmbuild/SPECS/
+    cp $rpm_build_tmp/hlcperf_rpm.tar.gz $rpm_build_tmp/rpmbuild/SOURCES/
+    cp $curd/hlcperf.spec $rpm_build_tmp/rpmbuild/SPECS/
 }
 
 pack_binary()
 {
-    cd $curd/tmp/rpmbuild/SPECS
-    sed -e "s/%define version .*/%define version $VERSION/" $curd/tmp/rpmbuild/SPECS/hlc.spec > "$curd/tmp/rpmbuild/SPECS/${packagename}-${VERSION}.spec"
+    cd $rpm_build_tmp/rpmbuild/SPECS
+    sed -e "s/%define version .*/%define version $VERSION/" $rpm_build_tmp/rpmbuild/SPECS/hlc.spec > "$rpm_build_tmp/rpmbuild/SPECS/${packagename}-${VERSION}.spec"
     rpmbuild -bb ${packagename}-${VERSION}.spec
     if [ $? -ne $execsuccess ]; then
         echo "failed"
         exit $execfailed
     fi
 
-    cp -R $curd/tmp/rpmbuild/RPMS/aarch64/${packagename}-${VERSION}*.aarch64.rpm $target_dir
+    cp -R $rpm_build_tmp/rpmbuild/RPMS/aarch64/${packagename}-${VERSION}*.aarch64.rpm $target_dir
 }
 
 pack_binary_perf()
 {
-    cd $curd/tmp/rpmbuild/SPECS
-    sed -e "s/%define version .*/%define version $VERSION/" $curd/tmp/rpmbuild/SPECS/hlcperf.spec > "$curd/tmp/rpmbuild/SPECS/${hlcperfpackagename}-${VERSION}.spec"
+    cd $rpm_build_tmp/rpmbuild/SPECS
+    sed -e "s/%define version .*/%define version $VERSION/" $rpm_build_tmp/rpmbuild/SPECS/hlcperf.spec > "$rpm_build_tmp/rpmbuild/SPECS/${hlcperfpackagename}-${VERSION}.spec"
     rpmbuild -bb ${hlcperfpackagename}-${VERSION}.spec
     if [ $? -ne $execsuccess ]; then
         echo "failed"
         exit $execfailed
     fi
 
-    cp -R $curd/tmp/rpmbuild/RPMS/aarch64/${hlcperfpackagename}-${VERSION}*.aarch64.rpm $target_dir
+    cp -R $rpm_build_tmp/rpmbuild/RPMS/aarch64/${hlcperfpackagename}-${VERSION}*.aarch64.rpm $target_dir
 }
 
 main()

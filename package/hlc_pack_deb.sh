@@ -22,7 +22,6 @@ do
         sim="false"
     fi
 done
-hlc_dir=$curd/..
 
 # 设置hlc默认值
 HLC_PKG_NAME="hlc"
@@ -39,22 +38,22 @@ HLCPERF_PKG_VERSION="1.0.0"
 HLCPERF_PKG_RELEASE="1"
 HLCPERF_PKG_ARCH="arm64"
 HLCPERF_PKG_MAINTAINER="hlcperf Software"
-HLCPERF_PKG_DESCRIPTION_SHORT="hlcperf interface functions hlcperf rpm"
+HLCPERF_PKG_DESCRIPTION_SHORT="hlcperf interface functions hlcperf deb"
 HLCPERF_PKG_DESCRIPTION_LONG="hlcperf interface functions hlcperf deb, include hlcperf file"
 
-hlc_dir=$curd/..
+hlc_dir=$(pwd)/..
 target_dir=''
 # 设置默认输出目录和安装目录
 INSTALL_DIR=/opt/hlc
-TMP_DIR=$curd/tmp/deb
+TMP_DIR="${hlc_dir}/build/deb_build_tmp"
 # hlc完整的包名
 HLC_FULL_PKG_NAME="${HLC_PKG_NAME}_${HLC_PKG_VERSION}-${HLC_PKG_RELEASE}_${HLC_PKG_ARCH}"
 HLC_WORK_DIR="${TMP_DIR}/${HLC_FULL_PKG_NAME}"
-HLC_DEBIAN_DIR="${HLC_WORK_DIR}/DEBIAN"
+HLC_DEBIAN_DIR="${TMP_DIR}/${HLC_FULL_PKG_NAME}/DEBIAN"
 # hlcperf完整的包名
 HLCPERF_FULL_PKG_NAME="${HLCPERF_PKG_NAME}_${HLCPERF_PKG_VERSION}-${HLCPERF_PKG_RELEASE}_${HLCPERF_PKG_ARCH}"
 HLCPERF_WORK_DIR="${TMP_DIR}/${HLCPERF_FULL_PKG_NAME}"
-HLCPERF_DEBIAN_DIR="${HLCPERF_WORK_DIR}/DEBIAN"
+HLCPERF_DEBIAN_DIR="${TMP_DIR}/${HLCPERF_FULL_PKG_NAME}/DEBIAN"
 
 initialize_deb()
 {

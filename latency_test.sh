@@ -1,4 +1,7 @@
 #!/bin/bash
+#------------------------------------------------------------------------------------
+# Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+#------------------------------------------------------------------------------------
 set -e
 
 # 定义变量
@@ -39,7 +42,7 @@ if [ $# -eq 0 ]; then
     RUN_UDP=true
 else
     for arg in "$@"; do
-        case $arg in
+        case "$arg" in
             tcp)
                 RUN_TCP=true
                 ;;
