@@ -9,9 +9,6 @@
 #include <unistd.h>
 #include <sys/shm.h>
 #include <sys/mman.h>
-#include <sys/stat.h>
-#include <fcntl.h>
-#include <errno.h>
 #include <stdbool.h>
 #include "ubs_mem.h"
 

@@ -91,13 +91,13 @@ static inline void PostSem(sem_t **sem)
 #define SEMAPHORE_WAIT_GUARD_WITH_CLOSE(semPtr)                        \
     sem_t *__attribute__((cleanup(PostSemWithClose))) _semPtr = ({    \
         sem_wait(semPtr);                                               \
-        semPtr;                                                         \
+        (semPtr);                                                         \
     })
 
 #define SEMAPHORE_WAIT_GUARD(semPtr)                                   \
     sem_t *__attribute__((cleanup(PostSem))) _semPtr = ({    \
         sem_wait(semPtr);                                               \
-        semPtr;                                                         \
+        (semPtr);                                                       \
     })
 
 #ifdef __cplusplus
