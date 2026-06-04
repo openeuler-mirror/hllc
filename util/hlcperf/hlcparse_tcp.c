@@ -743,7 +743,7 @@ static void *DoTcpAccept(void *argc)
     int *serverFdPtr = (int *)argc;
     int serverFd = *serverFdPtr;
     struct sockaddr_in clientAddr;
-    socklen_t addrLen = 0;
+    socklen_t addrLen = sizeof(clientAddr);
     errno_t lastErrno = errno;
     errno = 0;
     int fd = accept(serverFd, (struct sockaddr*)&clientAddr, &addrLen);
