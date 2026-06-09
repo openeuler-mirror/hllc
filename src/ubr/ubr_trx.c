@@ -1075,16 +1075,8 @@ RETURN_CODE UbrAddHBTimer(UbrTrx *trx)
     return HLC_OK;
 }
 
-RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
+static void UbrCleanupTrxResources(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
 {
-    if (UNLIKELY(UbrTrxCloseCheck(trx) != HLC_OK)) {
-        return HLC_ERR;
-    }
-    if (trx->type == TCP_TRX && g_beforeSocketClose != NULL) {
-        g_beforeSocketClose(trx->callbackArgs);
-    }
-    trx->ubrTx.trxState = UBR_STATE_CLOSED;  // 本端要关闭了，停止send
-    trx->ubrRx.trxState = UBR_STATE_CLOSED;  // 本端要关闭了，停止recv
     DeleteTimerSafe((uint32_t)trx->timerFd);
     const char *typeName = NULL;
     if (type == UBR_HEARTBEAT) {
@@ -1107,12 +1099,35 @@ RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
 
     ReleaseLinkInfoFromMgr(trx);
     ReleaseUbrTrxFromMgr(trx);
-    if (trx->type == TCP_TRX && g_afterSocketClose != NULL) {
-        g_afterSocketClose(trx->callbackArgs);
+}
+
+RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
+{
+    if (UNLIKELY(UbrTrxCloseCheck(trx) != HLC_OK)) {
+        return HLC_ERR;
+    }
+    UbrTrxType trxType = trx->type;
+    Socket *sock = (Socket *)trx->callbackArgs;
+    char remoteShmName[SHM_MAX_NAME_BUFF_LEN];
+    int ret = strncpy_s(remoteShmName, SHM_MAX_NAME_BUFF_LEN, trx->remoteShm.name, SHM_MAX_NAME_BUFF_LEN - 1);
+    if (ret != 0) {
+        HLC_LOG_ERROR("Copy remote shared memory name failed, ret=%d.", ret);
+        return HLC_ERR;
+    }
+    if (trxType == TCP_TRX && g_beforeSocketClose != NULL) {
+        g_beforeSocketClose(sock);
+    }
+    trx->ubrTx.trxState = UBR_STATE_CLOSED;  // 本端要关闭了，停止send
+    trx->ubrRx.trxState = UBR_STATE_CLOSED;  // 本端要关闭了，停止recv
+
+    UbrCleanupTrxResources(trx, fd, type);
+
+    if (trxType == TCP_TRX && g_afterSocketClose != NULL) {
+        g_afterSocketClose(sock);
     }
 
-    if (trx->type == UDP_TRX && g_afterUdpClose != NULL) {
-        g_afterUdpClose(trx->remoteShm.name, trx->callbackArgs);
+    if (trxType == UDP_TRX && g_afterUdpClose != NULL) {
+        g_afterUdpClose(remoteShmName, sock);
     }
     return HLC_OK;
 }

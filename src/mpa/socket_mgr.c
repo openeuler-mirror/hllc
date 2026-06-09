@@ -16,8 +16,6 @@
 #include "ubr_trx.h"
 #include "socket_mgr.h"
 
-#define WAIT_UNLOCK_TIME_US 1000
-
 SocketMgr g_socketMgr = {NULL, 0};
 RETURN_CODE(*g_beforeSocketClose)(Socket*) = NULL;
 RETURN_CODE(*g_afterSocketClose)(Socket*) = NULL;

@@ -160,6 +160,7 @@ RETURN_CODE TcpComSocketCreate(TcpSocket *tcpSock, int fd, UbrTrx *ubrTrx, SOCKE
             fd, errno, strerror(errno));
         return HLC_ERR;
     }
+    ATOMIC_INIT(tcpComSock->closingCnt, 0);
     tcpComSock->sock = *tcpSock;
     tcpComSock->sock.sock.fd = fd;
     tcpComSock->trx = ubrTrx;
@@ -469,7 +470,10 @@ RETURN_CODE BeforeSocketClose(Socket* sock)
     if (sock == NULL) {
         return HLC_ERR;
     }
-
+    if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
+        TcpComSocket *tcpComSock = GET_TCP_COM_SOCKET(sock);
+        ATOMIC_ADD(tcpComSock->closingCnt, 1);
+    }
     sock->status = SOCKET_STATUS_CLOSING;
     sock->closeType = UBR_CALL_BACK_CLOSE;
     return HLC_OK;
@@ -483,6 +487,10 @@ RETURN_CODE AfterSocketClose(Socket* sock)
     }
 
     sock->status = SOCKET_STATUS_CLOSED;
+    if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
+        TcpComSocket *tcpComSock = GET_TCP_COM_SOCKET(sock);
+        ATOMIC_SUB(tcpComSock->closingCnt, 1);
+    }
     return HLC_OK;
 }
 
@@ -554,6 +562,9 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
             TcpComSocket *tcpComSock = GET_TCP_COM_SOCKET(&tcpSock->sock);
             if (TcpComSocketClose(tcpComSock) != HLC_OK) {
                 ret = HLC_ERR;
+            }
+            while (ATOMIC_LOAD(tcpComSock->closingCnt) > 0) {
+                usleep(WAIT_UNLOCK_TIME_US);
             }
             FREE_PTR(tcpComSock);
             break;
