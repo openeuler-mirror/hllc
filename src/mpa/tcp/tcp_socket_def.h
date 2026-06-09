@@ -19,6 +19,7 @@ typedef struct {
 typedef struct {
     TcpSocket sock;
     UbrTrx *trx;
+    AtomicInt closingCnt;       // 记录当前正在清理资源的行为
 } TcpComSocket;
 // assert sock != NULL
 #define GET_TCP_SOCKET(sockPtr) (TcpSocket *)((uint8_t *)(sockPtr) - __builtin_offsetof(TcpSocket, sock))

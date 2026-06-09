@@ -649,6 +649,7 @@ TEST_F(SelectTest, TEST_HLC_SELECT_STUB)
     TcpComSocket tcpComSock;
     tcpComSock.sock.sock.type = SOCKET_TYPE_TCP_CLIENT;
     tcpComSock.sock.sock.status = SOCKET_STATUS_CONNECTED;
+    tcpComSock.closingCnt = 0;
     tcpComSock.trx = NULL;
     g_socketMgr.table[fd] = (Socket*)&tcpComSock;
     EXPECT_EQ(IsFdWriteable(fd), HLC_ERR);
@@ -727,4 +728,11 @@ TEST_F(SelectTest, TEST_HLC_SELECT_STUB)
     EXPECT_EQ(HlcSelect(&hlcselectArgs, &hlcFdset), 1);
     stub.reset(SelectEventProcess);
     g_socketMgr.table[fd] = NULL;
+}
+
+TEST_F(SelectTest, TEST_CLEANUP_SOCKET_TABLE)
+{
+    for (uint32_t i = 0; i < g_socketMgr.capacity; i++) {
+        g_socketMgr.table[i] = NULL;
+    }
 }

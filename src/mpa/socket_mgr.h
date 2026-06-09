@@ -21,6 +21,8 @@ extern "C"
 {
 #endif
 
+#define WAIT_UNLOCK_TIME_US 1000
+
 typedef struct {
     Socket **table;
     uint32_t capacity;
