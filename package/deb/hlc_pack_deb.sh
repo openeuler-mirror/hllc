@@ -28,21 +28,14 @@ HLC_PKG_NAME="hlc"
 HLC_PKG_VERSION="1.0.0"
 HLC_PKG_RELEASE="1"
 HLC_PKG_ARCH="arm64"
-HLC_PKG_MAINTAINER="HLC Software"
-HLC_PKG_DESCRIPTION_SHORT="HLC interface functions hlc deb"
-HLC_PKG_DESCRIPTION_LONG="HLC interface functions hlc deb, include .so file and configure file"
 
 # 设置hlcperf默认值
 HLCPERF_PKG_NAME="hlcperf"
 HLCPERF_PKG_VERSION="1.0.0"
 HLCPERF_PKG_RELEASE="1"
 HLCPERF_PKG_ARCH="arm64"
-HLCPERF_PKG_MAINTAINER="hlcperf Software"
-HLCPERF_PKG_DESCRIPTION_SHORT="hlcperf interface functions hlcperf deb"
-HLCPERF_PKG_DESCRIPTION_LONG="hlcperf interface functions hlcperf deb, include hlcperf file"
 
-hlc_dir=$(pwd)/..
-target_dir=''
+hlc_dir=$(pwd)/../..
 # 设置默认输出目录和安装目录
 INSTALL_DIR=/opt/hlc
 TMP_DIR="${hlc_dir}/build/deb_build_tmp"
@@ -83,7 +76,7 @@ initialize_deb()
     cp -rf $hlc_dir/build/my_pkg_root/bin/hlctool ${HLC_WORK_DIR}${INSTALL_DIR}/bin
     
     #conf文件
-    cp -rf $hlc_dir/conf/hlc_config.json ${HLC_WORK_DIR}${INSTALL_DIR}/conf
+    cp -rf $hlc_dir/config.json ${HLC_WORK_DIR}${INSTALL_DIR}/conf/hlc_config.json
 
     #启动脚本文件
     cp -rf $hlc_dir/conf/hlc ${HLC_WORK_DIR}${INSTALL_DIR}/bin
@@ -91,42 +84,12 @@ initialize_deb()
 
 create_hlc_control_file()
 {
-echo "Create control file..."
-cat > "$HLC_DEBIAN_DIR/control" << EOF
-Package: $HLC_PKG_NAME
-Version: $HLC_PKG_VERSION-$HLC_PKG_RELEASE
-Architecture: $HLC_PKG_ARCH
-Maintainer: $HLC_PKG_MAINTAINER
-Description: $HLC_PKG_DESCRIPTION_SHORT$HLC_PKG_DESCRIPTION_LONG
-EOF
+    cp -rfp hlc_control "$HLC_DEBIAN_DIR/control"
 }
 
 create_hlc_postinst_file()
 {
-
-echo "create postinst file..."
-cat > "$HLC_DEBIAN_DIR/postinst" << 'EOF'
-#!/bin/bash
-set -e
-
-INSTALL_DIR=/opt/hlc
-echo "========================================"
-
-chmod 750 $INSTALL_DIR
-chmod 550 $INSTALL_DIR/lib
-chmod 550 $INSTALL_DIR/bin
-chmod 750 $INSTALL_DIR/conf
-
-chmod 550 $INSTALL_DIR/lib/libhlc.so
-chmod 550 $INSTALL_DIR/bin/hlc
-chmod 550 $INSTALL_DIR/bin/hlctool
-chmod 640 $INSTALL_DIR/conf/hlc_config.json
-
-echo "install success..."
-echo "========================================"
-echo "install path: $INSTALL_DIR"
-EOF
-chmod 755 "$HLC_DEBIAN_DIR/postinst"
+    cp -rfp hlc_postinst "$HLC_DEBIAN_DIR/postinst"
 }
 
 pack_deb_binary()
@@ -152,6 +115,7 @@ pack_deb_binary()
     echo "hlc package info..."
     dpkg-deb --info $target_dir/${HLC_FULL_PKG_NAME}.deb
     dpkg-deb --contents $target_dir/${HLC_FULL_PKG_NAME}.deb | head -20
+    cd -
 }
 
 initialize_perf_deb()
@@ -168,35 +132,12 @@ initialize_perf_deb()
 
 create_hlcperf_control_file()
 {
-echo "Create control file..."
-cat > "$HLCPERF_DEBIAN_DIR/control" << EOF
-Package: $HLCPERF_PKG_NAME
-Version: $HLCPERF_PKG_VERSION-$HLCPERF_PKG_RELEASE
-Architecture: $HLCPERF_PKG_ARCH
-Maintainer: $HLCPERF_PKG_MAINTAINER
-Description: $HLCPERF_PKG_DESCRIPTION_LONG
-EOF
+    cp -rfp hlcperf_control "$HLCPERF_DEBIAN_DIR/control"
 }
 
 create_hlcperf_postinst_file()
 {
-echo "create postinst file..."
-cat > "$HLCPERF_DEBIAN_DIR/postinst" << 'EOF'
-#!/bin/bash
-set -e
-
-INSTALL_DIR=/opt/hlc
-echo "========================================"
-
-chmod 750 $INSTALL_DIR
-chmod 550 $INSTALL_DIR/bin
-chmod 550 $INSTALL_DIR/bin/hlcperf
-
-echo "install success..."
-echo "========================================"
-echo "install path: $INSTALL_DIR"
-EOF
-chmod 755 "$HLCPERF_DEBIAN_DIR/postinst"
+    cp -rfp hlcperf_postinst "$HLCPERF_DEBIAN_DIR/postinst"
 }
 
 pack_deb_perf_binary()
@@ -224,6 +165,7 @@ pack_deb_perf_binary()
     echo "hlcperf package info..."
     dpkg-deb --info $target_dir/${HLCPERF_FULL_PKG_NAME}.deb
     dpkg-deb --contents $target_dir/${HLCPERF_FULL_PKG_NAME}.deb | head -20
+    cd -
 }
 
 main()

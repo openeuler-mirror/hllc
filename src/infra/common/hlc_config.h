@@ -22,7 +22,7 @@
 #include "ubs_mem_def.h"
 
 #ifdef UT
-#define HLC_CONFIG_PATH ROOT_PATH "/conf/hlc_config.json"
+#define HLC_CONFIG_PATH ROOT_PATH "/config.json"
 #else
 #define HLC_CONFIG_PATH "/opt/hlc/conf/hlc_config.json"
 #endif

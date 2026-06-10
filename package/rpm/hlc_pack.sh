@@ -24,8 +24,7 @@ do
         sim="false"
     fi
 done
-hlc_dir=$curd/..
-target_dir=''
+hlc_dir=$curd/../..
 VERSION="1.0.0"
 packagename=$(cat ./hlc.spec | grep '%define name' | awk -F ' ' '{print $3}')
 hlcperfpackagename=$(cat ./hlcperf.spec | grep '%define name' | awk -F ' ' '{print $3}')
@@ -63,7 +62,7 @@ initialize()
     cp -rf $hlc_dir/build/my_pkg_root/bin/hlctool $rpm_build_tmp/hlc_rpm/bin/
     
     #conf文件
-    cp -rf $hlc_dir/conf/hlc_config.json $rpm_build_tmp/hlc_rpm/conf/
+    cp -rf $hlc_dir/config.json $rpm_build_tmp/hlc_rpm/conf/hlc_config.json
 
     #启动脚本文件
     cp -rf $hlc_dir/conf/hlc $rpm_build_tmp/hlc_rpm/bin/

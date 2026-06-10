@@ -88,41 +88,43 @@ do_pmu_build() {
 
 do_build_debug() {
     cd ${root_dir}/build
-    pack_dir_name="sim"
-    if [ "${sim}" = "no" ] ; then
+    local pack_dir_name="sim"
+    local local_opt="${opt}"
+    if [ "$1" = "no" ] ; then
         local_opt="${opt} -DLS64=1"
         pack_dir_name="physical"
     fi
 
     cmake .. ${local_opt} -DCMAKE_BUILD_TYPE=Debug
-    unset local_opt
     make_env
     make -j $(nproc)
-    cd ../package
     if [ "${rpm}" = "rpm" ] ; then
+        cd ../package/rpm
         sh hlc_pack.sh debug ${pack_dir_name}
     fi
     if [ "${deb}" = "deb" ] ; then
+        cd ../package/deb
         sh hlc_pack_deb.sh debug ${pack_dir_name}
     fi
 }
 
 do_build_release() {
     cd ${root_dir}/build
-    pack_dir_name="sim"
-    if [ "${sim}" = "no" ] ; then
+    local pack_dir_name="sim"
+    local local_opt="${opt}"
+    if [ "$1" = "no" ] ; then
         local_opt="${opt} -DLS64=1"
         pack_dir_name="physical"
     fi
     cmake .. ${local_opt} -DCMAKE_BUILD_TYPE=Release
-    unset local_opt
     make_env
     make -j $(nproc)
-    cd ../package
     if [ "${rpm}" = "rpm" ] ; then
+        cd ../package/rpm
         sh hlc_pack.sh ${pack_dir_name}
     fi
     if [ "${deb}" = "deb" ] ; then
+        cd ../package/deb
         sh hlc_pack_deb.sh ${pack_dir_name}
     fi
 }
@@ -130,45 +132,45 @@ do_build_release() {
 do_build_nolat() {
     # build no-lat version rpm
     cd ${root_dir}/build
-    pack_dir_name="sim"
-    if [ "${sim}" = "no" ] ; then
+    local pack_dir_name="sim"
+    local local_opt="${opt}"
+    if [ "$1" = "no" ] ; then
         local_opt="${opt} -DLS64=1"
         pack_dir_name="physical"
     fi
     cmake .. ${local_opt} -DCMAKE_BUILD_TYPE=Release -DLATENCY_DISABLE=1
-    unset local_opt
     make_env
     make -j $(nproc)
-    cd ../package
     if [ "${rpm}" = "rpm" ] ; then
+        cd ../package/rpm
         sh hlc_pack.sh nolat ${pack_dir_name}
     fi
     if [ "${deb}" = "deb" ] ; then
+        cd ../package/deb
         sh hlc_pack_deb.sh nolat ${pack_dir_name}
     fi
-    unset pack_dir_name
 }
 
 do_build_asan() {
     # build asan version rpm
     cd ${root_dir}/build
-    pack_dir_name="sim"
-    if [ "${sim}" = "no" ] ; then
+    local pack_dir_name="sim"
+    local local_opt="${opt}"
+    if [ "$1" = "no" ] ; then
         local_opt="${opt} -DLS64=1"
         pack_dir_name="physical"
     fi
     cmake .. ${local_opt} -DCMAKE_BUILD_TYPE=Release -DUSE_ASAN=True
-    unset local_opt
     make_env
     make -j $(nproc)
-    cd ../package
     if [ "${rpm}" = "rpm" ] ; then
+        cd ../package/rpm
         sh hlc_pack.sh asan ${pack_dir_name}
     fi
     if [ "${deb}" = "deb" ] ; then
+        cd ../package/deb
         sh hlc_pack_deb.sh asan ${pack_dir_name}
     fi
-    unset pack_dir_name
 }
 
 do_build() {
@@ -180,73 +182,65 @@ do_build() {
         rm -rf build
         mkdir -p build
         cd build
-        sim="no"
-        do_build_debug ${rpm} ${deb}
+        do_build_debug "no" ${rpm} ${deb}
 
         echo "Building Debug Simulation Version"
         cd ${root_dir}
         rm -rf build
         mkdir -p build
         cd build
-        sim="yes"
-        do_build_debug ${rpm} ${deb}
+        do_build_debug "yes" ${rpm} ${deb}
 
         echo "Building No-latency Physical Version"
         cd ${root_dir}
         rm -rf build
         mkdir -p build
         cd build
-        sim="no"
-        do_build_nolat ${rpm} ${deb}
+        do_build_nolat "no" ${rpm} ${deb}
 
         echo "Building No-latency Simulation Version"
         cd ${root_dir}
         rm -rf build
         mkdir -p build
         cd build
-        sim="yes"
-        do_build_nolat ${rpm} ${deb}
+        do_build_nolat "yes" ${rpm} ${deb}
 
         echo "Building Release Physical Version"
         cd ${root_dir}
         rm -rf build
         mkdir -p build
         cd build
-        sim="no"
-        do_build_release ${rpm} ${deb}
+        do_build_release "no" ${rpm} ${deb}
 
         echo "Building Release Simulation Version"
         cd ${root_dir}
         rm -rf build
         mkdir -p build
         cd build
-        sim="yes"
-        do_build_release ${rpm} ${deb}
+        do_build_release "yes" ${rpm} ${deb}
 
         echo "Building Asan Physical Version"
         cd ${root_dir}
         rm -rf build
         mkdir -p build
         cd build
-        sim="no"
-        do_build_asan ${rpm} ${deb}
+        do_build_asan "no" ${rpm} ${deb}
 
         echo "Building Asan Simulation Version"
         cd ${root_dir}
         rm -rf build
         mkdir -p build
         cd build
-        sim="yes"
-        do_build_asan ${rpm} ${deb}
+        do_build_asan "yes" ${rpm} ${deb}
 
     elif [ "${type}" = "debug" ] || [ "${type}" = "DEBUG" ] ; then
-        do_build_debug
+        do_build_debug ${sim}
     elif [ "${type}" = "nolat" ] || [ "${type}" = "NOLAT" ] ; then
-        do_build_nolat
+        do_build_nolat ${sim}
     elif [ "${type}" = "asan" ] || [ "${type}" = "ASAN" ] ; then
-        do_build_asan
+        do_build_asan ${sim}
     else
-        do_build_release
+        do_build_release ${sim}
     fi
 }
 
