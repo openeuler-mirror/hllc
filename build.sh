@@ -101,10 +101,12 @@ do_build_debug() {
     if [ "${rpm}" = "rpm" ] ; then
         cd ../package/rpm
         sh hlc_pack.sh debug ${pack_dir_name}
+        cd -
     fi
     if [ "${deb}" = "deb" ] ; then
         cd ../package/deb
         sh hlc_pack_deb.sh debug ${pack_dir_name}
+        cd -
     fi
 }
 
@@ -122,10 +124,12 @@ do_build_release() {
     if [ "${rpm}" = "rpm" ] ; then
         cd ../package/rpm
         sh hlc_pack.sh ${pack_dir_name}
+        cd -
     fi
     if [ "${deb}" = "deb" ] ; then
         cd ../package/deb
         sh hlc_pack_deb.sh ${pack_dir_name}
+        cd -
     fi
 }
 
@@ -144,10 +148,12 @@ do_build_nolat() {
     if [ "${rpm}" = "rpm" ] ; then
         cd ../package/rpm
         sh hlc_pack.sh nolat ${pack_dir_name}
+        cd -
     fi
     if [ "${deb}" = "deb" ] ; then
         cd ../package/deb
         sh hlc_pack_deb.sh nolat ${pack_dir_name}
+        cd -
     fi
 }
 
@@ -166,10 +172,12 @@ do_build_asan() {
     if [ "${rpm}" = "rpm" ] ; then
         cd ../package/rpm
         sh hlc_pack.sh asan ${pack_dir_name}
+        cd -
     fi
     if [ "${deb}" = "deb" ] ; then
         cd ../package/deb
         sh hlc_pack_deb.sh asan ${pack_dir_name}
+        cd -
     fi
 }
 
