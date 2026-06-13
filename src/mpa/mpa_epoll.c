@@ -271,14 +271,14 @@ STATIC void HlcEpollProcess(EventPoll *eventPoll)
     EpListNode *nextNode = NULL;
     for (; curNode != eventPoll->waitList->tail; curNode = nextNode) {
         nextNode = curNode->next;
-        if (curNode->status == EPOLL_NODE_FREE) {
-            continue;
-        }
         int fd = curNode->epItem.fd;
         Socket *socket = g_socketMgr.table[fd];
         if (socket == NULL) {
             HLC_LOG_WARN("Invalid fd in epoll wait list, epfd=%d, fd=%d.", eventPoll->epfd, fd);
             EpollListRemove(eventPoll->waitList, fd);
+            continue;
+        }
+        if (curNode->status == EPOLL_NODE_FREE) {
             continue;
         }
         if (curNode->epItem.event.events & EPOLLIN) {
