@@ -834,7 +834,6 @@ void *UdpAsyncClearCallback(void *args)
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("Failed to cleanup udp socket listeners.");
     }
-    DeleteTimer((uint32_t)udpSocket->udpCloseTimerFd);
 
     ATOMIC_SUB(g_ubrAsyncClearNum, 1);
     FREE_PTR(udpSocket);
@@ -848,11 +847,6 @@ RETURN_CODE UdpAddClearTimer(UdpSocket *udpSocket)
         return HLC_ERR;
     }
 
-    if (UNLIKELY(g_hlcConfig == NULL)) {
-        HLC_LOG_ERROR("Udp add close timer failed, hlc config is null.");
-        return HLC_ERR;
-    }
-
     struct itimerspec timeSpec = {
         .it_interval = {.tv_sec = 0, .tv_nsec = 0},
         .it_value = {.tv_sec = g_hlcConfig->flyingIoTimeOut, .tv_nsec = 0}
@@ -862,7 +856,6 @@ RETURN_CODE UdpAddClearTimer(UdpSocket *udpSocket)
         HLC_LOG_ERROR("Start udp close timer failed, udp socket fd=%d", udpSocket->sock.fd);
         return HLC_ERR;
     }
-    udpSocket->udpCloseTimerFd = (uint32_t)timerFd;
     ATOMIC_ADD(g_ubrAsyncClearNum, 1);
     return HLC_OK;
 }

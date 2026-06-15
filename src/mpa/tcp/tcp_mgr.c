@@ -538,6 +538,47 @@ static RETURN_CODE TcpComSocketClose(TcpComSocket *tcpComSock)
     return HLC_OK;
 }
 
+static void *TcpAsyncClearCallback(void *args)
+{
+    TcpSocket* tcpSock = (TcpSocket *)args;
+    switch (tcpSock->sock.type) {
+        case SOCKET_TYPE_TCP_LISTEN:{
+            TcpListenSocket *tcpListenSock = GET_TCP_LISTEN_SOCKET(&tcpSock->sock);
+            FREE_PTR(tcpListenSock);
+            break;
+        }
+        case SOCKET_TYPE_TCP_SERVER:
+        case SOCKET_TYPE_TCP_CLIENT:{
+            TcpComSocket *tcpComSock = GET_TCP_COM_SOCKET(&tcpSock->sock);
+            FREE_PTR(tcpComSock);
+            break;
+        }
+        default:{
+            FREE_PTR(tcpSock);
+        }
+    }
+    return NULL;
+}
+
+static RETURN_CODE TcpAddClearTimer(TcpSocket *tcpSock)
+{
+    if (UNLIKELY(tcpSock == NULL)) {
+        HLC_LOG_ERROR("Tcp add close timer failed, the pointer is null.");
+        return HLC_ERR;
+    }
+
+    struct itimerspec timeSpec = {
+        .it_interval = {.tv_sec = 0, .tv_nsec = 0},
+        .it_value = {.tv_sec = g_hlcConfig->flyingIoTimeOut, .tv_nsec = 0}
+    };
+    int timerFd = TimerStart(&timeSpec, TcpAsyncClearCallback, (void*)tcpSock, NULL);
+    if (UNLIKELY(timerFd == -1)) {
+        HLC_LOG_ERROR("Start tcp close timer failed, tcp socket fd=%d", tcpSock->sock.fd);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
 // 断链
 RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
 {
@@ -554,7 +595,6 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
             if (TcpListenSocketClose(tcpListenSock) != HLC_OK) {
                 ret = HLC_ERR;
             }
-            FREE_PTR(tcpListenSock);
             break;
         }
         case SOCKET_TYPE_TCP_SERVER:
@@ -566,19 +606,20 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
             while (ATOMIC_LOAD(tcpComSock->closingCnt) > 0) {
                 usleep(WAIT_UNLOCK_TIME_US);
             }
-            FREE_PTR(tcpComSock);
             break;
         }
         case SOCKET_TYPE_TCP:{
             tcpSock->sock.status = SOCKET_STATUS_CLOSED;
-            FREE_PTR(tcpSock);
             break;
         }
         default:{
             HLC_LOG_ERROR("Unsupported Tcp socket type for close: %d", tcpSock->sock.type);
-            FREE_PTR(tcpSock);
             ret = HLC_ERR;
         }
+    }
+    if (UNLIKELY(TcpAddClearTimer(tcpSock) != HLC_OK)) {
+        sleep(g_hlcConfig->flyingIoTimeOut);
+        TcpAsyncClearCallback(tcpSock);
     }
     LatencyEnd((uint32_t)fd, TCP_CLOSE_LATENCY, start);
     PrintfCloseDelay((uint32_t)fd, TCP_CLOSE_LATENCY);
