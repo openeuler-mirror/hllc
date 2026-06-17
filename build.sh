@@ -52,6 +52,14 @@ gtest_dir=${root_dir}/third_party/googletest/
 securec_dir=${root_dir}/third_party/securec/
 cjson_dir=${root_dir}/third_party/cJSON/
 
+debug_secure_c_flags="-fstack-protector-strong -fPIE -fPIC -ftrapv"
+debug_secure_cxx_flags="-fstack-protector-strong -fPIE -fPIC -ftrapv"
+debug_secure_link_flags="-pie -Wl,-z,now -Wl,-z,relro -Wl,-z,noexecstack"
+release_secure_c_flags="-O3 -D_FORTIFY_SOURCE=3 -fstack-protector-strong -fPIE -fPIC"
+release_secure_cxx_flags="-O3 -D_FORTIFY_SOURCE=3 -fstack-protector-strong -fPIE -fPIC"
+release_secure_link_flags="-pie -Wl,-z,now -Wl,-z,relro -Wl,-z,noexecstack -Wl,--disable-new-dtags"
+strip_cmd="strip --strip-all"
+
 make_gtest() {
     if [ ! -e "${gtest_dir}/usr" ]; then
         cd ${gtest_dir}
@@ -95,7 +103,13 @@ do_build_debug() {
         pack_dir_name="physical"
     fi
 
-    cmake .. ${local_opt} -DCMAKE_BUILD_TYPE=Debug
+    cmake .. ${local_opt} -DCMAKE_BUILD_TYPE=Debug \
+        -DCMAKE_C_FLAGS="${debug_secure_c_flags}"  \
+        -DCMAKE_CXX_FLAGS="${debug_secure_cxx_flags}"  \
+        -DCMAKE_EXE_LINKER_FLAGS="${debug_secure_link_flags}" \
+        -DCMAKE_SHARED_LINKER_FLAGS="${debug_secure_link_flags}" \
+        -DCMAKE_MODULE_LINKER_FLAGS="${debug_secure_link_flags}" || exit 1
+
     make_env
     make -j $(nproc)
     if [ "${rpm}" = "rpm" ] ; then
@@ -118,9 +132,22 @@ do_build_release() {
         local_opt="${opt} -DLS64=1"
         pack_dir_name="physical"
     fi
-    cmake .. ${local_opt} -DCMAKE_BUILD_TYPE=Release
+
+    # Skip RPATH to prevent runtime path injection
+    cmake .. ${local_opt} -DCMAKE_C_FLAGS="${release_secure_c_flags}" \
+      -DCMAKE_CXX_FLAGS="${release_secure_cxx_flags}" \
+      -DCMAKE_EXE_LINKER_FLAGS="${release_secure_link_flags}" \
+      -DCMAKE_SHARED_LINKER_FLAGS="${release_secure_link_flags}" \
+      -DCMAKE_MODULE_LINKER_FLAGS="${release_secure_link_flags}" \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_SKIP_RPATH=ON \
+      -DCMAKE_STRIP="/usr/bin/strip" || exit 1
+
     make_env
     make -j $(nproc)
+    find ./my_pkg_root/lib/ -maxdepth 1 -type f -name "*.so*" -exec ${strip_cmd} {} \;
+    ${strip_cmd} ./my_pkg_root/bin/*
+    ${strip_cmd} ../third_party/securec/lib/libsecurec.so
     if [ "${rpm}" = "rpm" ] ; then
         cd ../package/rpm
         sh hlc_pack.sh ${pack_dir_name}
@@ -142,9 +169,23 @@ do_build_nolat() {
         local_opt="${opt} -DLS64=1"
         pack_dir_name="physical"
     fi
-    cmake .. ${local_opt} -DCMAKE_BUILD_TYPE=Release -DLATENCY_DISABLE=1
+
+    # Skip RPATH to prevent runtime path injection
+    cmake .. ${local_opt} -DCMAKE_C_FLAGS="${release_secure_c_flags}" \
+      -DCMAKE_CXX_FLAGS="${release_secure_cxx_flags}" \
+      -DCMAKE_EXE_LINKER_FLAGS="${release_secure_link_flags}" \
+      -DCMAKE_SHARED_LINKER_FLAGS="${release_secure_link_flags}" \
+      -DCMAKE_MODULE_LINKER_FLAGS="${release_secure_link_flags}" \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_SKIP_RPATH=ON \
+      -DCMAKE_STRIP="/usr/bin/strip" \
+      -DLATENCY_DISABLE=1 || exit 1
+
     make_env
     make -j $(nproc)
+    find ./my_pkg_root/lib/ -maxdepth 1 -type f -name "*.so*" -exec ${strip_cmd} {} \;
+    ${strip_cmd} ./my_pkg_root/bin/*
+    ${strip_cmd} ../third_party/securec/lib/libsecurec.so
     if [ "${rpm}" = "rpm" ] ; then
         cd ../package/rpm
         sh hlc_pack.sh nolat ${pack_dir_name}
@@ -166,7 +207,15 @@ do_build_asan() {
         local_opt="${opt} -DLS64=1"
         pack_dir_name="physical"
     fi
-    cmake .. ${local_opt} -DCMAKE_BUILD_TYPE=Release -DUSE_ASAN=True
+
+    cmake .. ${local_opt} -DCMAKE_C_FLAGS="${debug_secure_c_flags}" \
+      -DCMAKE_CXX_FLAGS="${debug_secure_cxx_flags}" \
+      -DCMAKE_EXE_LINKER_FLAGS="${debug_secure_link_flags}" \
+      -DCMAKE_SHARED_LINKER_FLAGS="${debug_secure_link_flags}" \
+      -DCMAKE_MODULE_LINKER_FLAGS="${debug_secure_link_flags}" \
+      -DCMAKE_BUILD_TYPE=Debug \
+      -DUSE_ASAN=True || exit 1
+
     make_env
     make -j $(nproc)
     if [ "${rpm}" = "rpm" ] ; then
