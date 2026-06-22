@@ -1336,8 +1336,6 @@ static void UdpSocketConnectTimer(UdpSocket * const sock, const struct sockaddr 
     if (timerFd < 0) {
         HLC_LOG_ERROR("Failed to create connect timer.(fd=%d, errno=%d %s).", sock->sock.fd, errno, strerror(errno));
         sock->multitConnect[offset].connectedStatus = UDP_MULTI_NOT_CONNECTED;
-        FREE_PTR(connect->multicastAddr);
-        FREE_PTR(connect);
         return;
     }
     sock->multitConnect[offset].timerFd = (uint32_t)timerFd;
@@ -1572,6 +1570,8 @@ static RETURN_CODE JoinMulticastGroup(UdpSocket * const sock, const struct ip_mr
     int32_t notifierFd = TimerStart(&time, MulticastNotifyProc, addrIn, MulticastNotifyFreeProc);
     if (notifierFd < 0) {
         HLC_LOG_ERROR("Failed to create notifier timer. ret=%d, errno=%d.", notifierFd, errno);
+        UbrListenerDestroy(listener);
+        sock->multicastListener = NULL;
         return HLC_ERR;
     }
     sock->notifierFd = (uint32_t)notifierFd;
