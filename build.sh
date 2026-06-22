@@ -55,8 +55,8 @@ cjson_dir=${root_dir}/third_party/cJSON/
 debug_secure_c_flags="-fstack-protector-strong -fPIE -fPIC -ftrapv"
 debug_secure_cxx_flags="-fstack-protector-strong -fPIE -fPIC -ftrapv"
 debug_secure_link_flags="-pie -Wl,-z,now -Wl,-z,relro -Wl,-z,noexecstack"
-release_secure_c_flags="-O3 -D_FORTIFY_SOURCE=3 -fstack-protector-strong -fPIE -fPIC"
-release_secure_cxx_flags="-O3 -D_FORTIFY_SOURCE=3 -fstack-protector-strong -fPIE -fPIC"
+release_secure_c_flags="-O3 -fPIE -fPIC"
+release_secure_cxx_flags="-O3 -fPIE -fPIC"
 release_secure_link_flags="-pie -Wl,-z,now -Wl,-z,relro -Wl,-z,noexecstack -Wl,--disable-new-dtags"
 strip_cmd="strip --strip-all"
 
