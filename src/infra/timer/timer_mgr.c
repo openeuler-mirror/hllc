@@ -377,12 +377,18 @@ int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *arg
 {
     if (g_epollFd == -1) {
         HLC_LOG_ERROR("Timer epoll encountered internal error.");
+        if (freeFn != NULL) {
+            freeFn(args);
+        }
         return -1;
     }
 
     int timerFd = timerfd_create(CLOCK_MONOTONIC, 0);
     if (UNLIKELY(timerFd >= (int)g_hlcConfig->maxSystemFd || timerFd == -1)) {
         HLC_LOG_ERROR("Failed to create timerfd=%d. errno=%d", timerFd, errno);
+        if (freeFn != NULL) {
+            freeFn(args);
+        }
         return -1;
     }
 
@@ -406,8 +412,7 @@ int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *arg
         .data = {.fd = timerFd}
     };
 
-    int32_t ret = sys_epoll_ctl(g_epollFd, EPOLL_CTL_ADD, timerFd, &event);
-    if (UNLIKELY(ret != 0)) {
+    if (UNLIKELY(sys_epoll_ctl(g_epollFd, EPOLL_CTL_ADD, timerFd, &event) != 0)) {
         CloseTimerFd((uint32_t)timerFd);
         HLC_LOG_ERROR("Failed to add event to epoll. errno=%d", errno);
         return -1;
@@ -415,8 +420,7 @@ int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *arg
 
     atomic_fetch_add(&g_totalTimerNum, 1);
 
-    ret = timerfd_settime(timerFd, 0, time, NULL);
-    if (UNLIKELY(ret != 0)) {
+    if (UNLIKELY(timerfd_settime(timerFd, 0, time, NULL) != 0)) {
         if (sys_epoll_ctl(g_epollFd, EPOLL_CTL_DEL, timerFd, NULL) != 0) {
             HLC_LOG_ERROR("Failed to delete the timer fd=%d with errno=%d.", timerFd, errno);
         }
