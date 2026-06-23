@@ -631,7 +631,6 @@ ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
         }
         return recvSize;
     }
-    return -1;
 }
 
 int UdpSocketSendmmsg(UdpSocket *udpSock, struct mmsghdr *msgvec, unsigned int vlen, int flags)
