@@ -285,6 +285,7 @@ HLC_INTERCEPT(int, bind, (int fd, const struct sockaddr *addr, socklen_t len))
     if (port < g_hlcConfig->hlcMinPort || port > g_hlcConfig->hlcMaxPort) {
         // debug: unsupported port.
         FreeRealSocketPtr(&g_socketMgr.table[fd]);
+        DestroyFdStats(fd);
         return sys_bind(fd, addr, len);
     }
 

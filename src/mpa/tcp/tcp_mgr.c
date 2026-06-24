@@ -559,7 +559,7 @@ static void *TcpAsyncClearCallback(void *args)
     }
     return NULL;
 }
-
+#ifndef UT
 static RETURN_CODE TcpAddClearTimer(TcpSocket *tcpSock)
 {
     if (UNLIKELY(tcpSock == NULL)) {
@@ -578,6 +578,7 @@ static RETURN_CODE TcpAddClearTimer(TcpSocket *tcpSock)
     }
     return HLC_OK;
 }
+#endif
 
 // 断链
 RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
@@ -617,10 +618,14 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
             ret = HLC_ERR;
         }
     }
+#ifndef UT
     if (UNLIKELY(TcpAddClearTimer(tcpSock) != HLC_OK)) {
         sleep(g_hlcConfig->flyingIoTimeOut);
         TcpAsyncClearCallback(tcpSock);
     }
+#else
+    TcpAsyncClearCallback(tcpSock);
+#endif
     LatencyEnd((uint32_t)fd, TCP_CLOSE_LATENCY, start);
     PrintfCloseDelay((uint32_t)fd, TCP_CLOSE_LATENCY);
     return ret;
