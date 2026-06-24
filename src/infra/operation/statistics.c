@@ -541,6 +541,7 @@ int HlcStatInit(void)
         DeleteTimerSafe((uint32_t)g_delayFd);
         DeleteTimerSafe((uint32_t)g_linkFd);
         HLC_LOG_ERROR("Hlc create ubevent statistic timer failed.");
+        return HLC_ERR;
     }
 
     HLC_LOG_INFO("Hlc stat module init success");
