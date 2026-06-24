@@ -42,7 +42,7 @@ RETURN_CODE IpPortStr2SockAddr(const char *ipstr, struct sockaddr *addr)
  
     struct sockaddr_in *sin = (struct sockaddr_in *)addr;
  
-    sin->sin_port = ntohs((uint16_t)portNum);
+    sin->sin_port = htons((uint16_t)portNum);
     if (inet_pton(AF_INET, ipPart, &sin->sin_addr) != 1) {
         HLC_LOG_ERROR("Failed to conver str to addr");
         free(copy);
