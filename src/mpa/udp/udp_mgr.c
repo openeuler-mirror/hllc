@@ -877,9 +877,14 @@ RETURN_CODE UdpClose(UdpSocket *udpSocket)
     if (UdpAddClearTimer(udpSocket) != HLC_OK) {
         // 添加定时器失败（降级策略直接等待flying_io时间）
         sleep(g_hlcConfig->flyingIoTimeOut);
-        udpSocket->sock.status = SOCKET_STATUS_CLOSED;
-        UdpAsyncClearCallback(udpSocket);
         HLC_LOG_ERROR("Udp add close timer failed, fd=%d.", udpSocket->sock.fd);
+        DestroyUdpSocket(udpSocket);
+        RETURN_CODE ret = CloseUdpSocketListener(udpSocket);
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Failed to cleanup udp socket listeners.");
+        }
+        udpSocket->sock.status = SOCKET_STATUS_CLOSED;
+        FREE_PTR(udpSocket);
         return HLC_ERR;
     }
 
