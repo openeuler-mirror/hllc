@@ -11,6 +11,7 @@ sim=yes
 rpm=norpm
 deb=nodeb
 rack_type=old
+fuzz=no
 for arg in "$@"
 do
     if [ "${arg}" = "pmu" ] || [ "${arg}" = "PMU" ] ; then
@@ -27,6 +28,8 @@ do
         sim="no"
     elif [ "${arg}" = "ut" ] || [ "${arg}" = "UT" ] ; then
         ut="yes"
+    elif [ "${arg}" = "fuzz" ] || [ "${arg}" = "FUZZ" ] ; then
+        fuzz="yes"
     else
         type=${arg}
     fi
@@ -51,6 +54,7 @@ echo "root dir: ${root_dir}"
 gtest_dir=${root_dir}/third_party/googletest/
 securec_dir=${root_dir}/third_party/securec/
 cjson_dir=${root_dir}/third_party/cJSON/
+fuzz_dir=${root_dir}/third_party/secodefuzz/
 
 debug_secure_c_flags="-fstack-protector-strong -fPIE -fPIC -ftrapv"
 debug_secure_cxx_flags="-fstack-protector-strong -fPIE -fPIC -ftrapv"
@@ -78,10 +82,23 @@ make_securec() {
     fi
 }
 
+make_fuzz() {
+    if [ ! -e "${fuzz_dir}/build" ]; then
+        mkdir -p "${fuzz_dir}/build"
+        cd "${fuzz_dir}/build"
+        cmake ..
+        make -j $(nproc)
+        cd -
+    fi
+}
+
 make_env() {
     make_securec
     if [ "$1" = "ut" ] ; then
         make_gtest
+    elif [ "$1" = "fuzz" ] ; then
+        make_gtest
+        make_fuzz
     fi
 }
 
@@ -326,8 +343,21 @@ do_ut() {
     mv test_detail.xml result/
 }
 
+do_fuzz() {
+    do_pmu_build
+    cd build
+    cmake .. ${opt} -DCMAKE_BUILD_TYPE=Debug -DUT=1 -DUSE_FUZZ=True
+    make_env "fuzz"
+    make -j $(nproc)
+
+    cd ${root_dir}
+    ASAN_OPTIONS=detect_odr_violation=0 ./build/my_pkg_root/bin/hlc_test --gtest_filter="*_DTFUZZ"
+}
+
 if [ "$ut" = "yes" ] ; then
     do_ut
+elif [ "$fuzz" = "yes" ] ; then
+    do_fuzz
 else
     do_build
 fi

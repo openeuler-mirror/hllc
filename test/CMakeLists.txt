@@ -35,7 +35,13 @@ include_directories(${HEADER_DIRS}
     ${PROJECT_SOURCE_PATH}/third_party/googletest/usr/local/include/
     ${PROJECT_SOURCE_PATH}/third_party/cJSON/
     ${PROJECT_SOURCE_PATH}/third_party/securec/include/
+    ${PROJECT_SOURCE_PATH}/third_party/secodefuzz/Secodefuzz/
+    ${PROJECT_SOURCE_PATH}/third_party/examples/xml-lib/libxml2-2.6.26/include
 )
+
+if (NOT DEFINED USE_FUZZ OR NOT USE_FUZZ)
+    list(FILTER src EXCLUDE REGEX "dtfuzz/*")
+endif()
 
 add_executable(hlc_test ${src})
 
@@ -44,7 +50,18 @@ target_link_directories(hlc_test PRIVATE
     ${PROJECT_SOURCE_PATH}/build/my_pkg_root/lib
     ${RACK_MEM_STUB_LIB_PATH}
     ${PROJECT_SOURCE_PATH}/third_party/securec/lib
+    ${PROJECT_SOURCE_PATH}/third_party/secodefuzz/build/
 )
+
+if (${USE_FUZZ})
+    target_link_libraries(hlc_test PRIVATE
+        libSecodefuzz.a
+        libSecodepits.a
+        /usr/lib64/libxml2.so.2
+    )
+    target_compile_options(hlc_test PUBLIC -g -fsanitize=address -fsanitize=leak -fsanitize=undefined -fno-omit-frame-pointer -fno-common -fsanitize-recover=address,all -fsanitize-coverage=trace-pc)
+    target_link_options(hlc_test PUBLIC -g -fsanitize=address -fsanitize=leak -fsanitize=undefined -fno-omit-frame-pointer -fno-common -fsanitize-recover=address,all -fsanitize-coverage=trace-pc)
+endif()
 
 target_link_libraries(hlc_test PRIVATE
     ${COMMON_LIBS}
