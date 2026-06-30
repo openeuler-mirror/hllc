@@ -261,7 +261,7 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
 {
     TcpSocket *tcpSock = &(tcpListenSock->sock);
     if (tcpSock->sock.status != SOCKET_STATUS_LISTENED) {
-        HLC_LOG_ERROR("Invalid socket state: expected LISTENED(%d), current=%d (fd=%d)0",
+        HLC_LOG_ERROR("Invalid socket state: expected LISTENED(%d), current=%d (fd=%d).",
             SOCKET_STATUS_LISTENED,
             tcpSock->sock.status,
             tcpSock->sock.fd);
