@@ -275,6 +275,7 @@ void HlcSelectServer(int listenFd, int selectTimeout)
             Socket *sock = g_socketMgr.table[listenFd];
             TcpListenSocket *listenSocket = (TcpListenSocket *)sock;
             TcpComSocket *comSocket = (TcpComSocket *)malloc(sizeof(TcpComSocket));
+            ATOMIC_INIT(comSocket->closingCnt, 0);
             comSocket->sock.sock.type = SOCKET_TYPE_TCP_SERVER;
             comSocket->sock.sock.status = SOCKET_STATUS_CONNECTED;
             int cfd = socket(AF_INET, SOCK_STREAM, 0);

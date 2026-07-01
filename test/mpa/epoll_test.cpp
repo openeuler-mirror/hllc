@@ -221,6 +221,7 @@ TEST_F(EpollTest, TEST_EPOLL_CTL) {
     g_socketMgr.table[epfd]->type = SOCKET_TYPE_TCP_LISTEN;
     int testFd = 1000;
     TcpComSocket *commSock = (TcpComSocket *)malloc(sizeof(TcpComSocket));
+    ATOMIC_INIT(commSock->closingCnt, 0);
     g_socketMgr.table[testFd] = (Socket *)commSock;
     struct epoll_event event;
     event.events = EPOLLIN;
@@ -280,6 +281,7 @@ void HlcServer(int listenFd, int epTimeout, uint8_t isEtMode, uint8_t needRecv, 
                 }
                 TcpListenSocket *lisSock = (TcpListenSocket *)sock;
                 TcpComSocket *commSock = (TcpComSocket *)malloc(sizeof(TcpComSocket));
+                ATOMIC_INIT(commSock->closingCnt, 0);
                 commSock->sock.sock.type = SOCKET_TYPE_TCP_SERVER;
                 int cfd = socket(AF_INET, SOCK_STREAM, 0);
                 commSock->sock.sock.fd = cfd;

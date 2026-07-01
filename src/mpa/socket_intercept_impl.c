@@ -313,6 +313,12 @@ HLC_INTERCEPT(int, connect, (int fd, const struct sockaddr *addr, socklen_t len)
 {
     ENSURE_HLC_INIT(sys_connect, fd, addr, len);
 
+    if (UNLIKELY(addr == NULL)) {
+        HLC_LOG_ERROR("The addr of connect is null, fd=%d", fd);
+        errno = EFAULT;
+        return HLC_ERR;
+    }
+
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         // debug: unsupported fd or socket is clearified.
         return sys_connect(fd, addr, len);
@@ -330,6 +336,7 @@ HLC_INTERCEPT(int, connect, (int fd, const struct sockaddr *addr, socklen_t len)
     if (port < g_hlcConfig->hlcMinPort || port > g_hlcConfig->hlcMaxPort) {
         // debug: unsupported port.
         FreeRealSocketPtr(&g_socketMgr.table[fd]);
+        DestroyFdStats(fd);
         return sys_connect(fd, addr, len);
     }
 
