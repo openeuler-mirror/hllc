@@ -337,6 +337,7 @@ do_ut() {
     lcov --remove hlc.info "/usr/local/*" -o hlc.info --rc lcov_branch_coverage=1
     lcov --remove hlc.info "${root_dir}/test/*" -o hlc.info --rc lcov_branch_coverage=1
     lcov --remove hlc.info "*/12.3.0/*" -o hlc.info --rc lcov_branch_coverage=1
+    lcov --remove hlc.info "*/14.3.0/*" -o hlc.info --rc lcov_branch_coverage=1
     lcov --remove hlc.info "*/gtest/*" -o hlc.info --rc lcov_branch_coverage=1
     lcov --remove hlc.info "*/cJSON/*" -o hlc.info --rc lcov_branch_coverage=1
     genhtml --branch-coverage -o result hlc.info --show-details

@@ -21,12 +21,70 @@
 #include "ubr_util.h"
 #include "ubr_trx.h"
 
-pthread_mutex_t g_listenerLock = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t g_listenerMutexListLock = PTHREAD_MUTEX_INITIALIZER;
+static ListenerMutexNode *g_listenerMutexList = NULL;
 uint32_t g_sleepTime[UBR_TASK_STEP_NUM] = {0};
 AtomicInt g_ubrAsyncClearNum = ATOMIC_VAR_INIT(0);
 extern RETURN_CODE(*g_beforeSocketClose)(Socket*);
 extern RETURN_CODE(*g_afterSocketClose)(Socket*);
 extern RETURN_CODE(*g_afterUdpClose)(const char *, Socket*);
+
+pthread_mutex_t *GetListenerMutex(const char *listenerMutexName)
+{
+    pthread_mutex_t *mutex = NULL;
+    LOCK_GUARD(g_listenerMutexListLock);
+    ListenerMutexNode *cur = g_listenerMutexList;
+    while (cur != NULL) {
+        if (strncmp(cur->mutexName, listenerMutexName, SHM_MAX_NAME_BUFF_LEN) == 0) {
+            mutex = &cur->mutex;
+            return mutex;
+        }
+        cur = cur->next;
+    }
+    ListenerMutexNode *newNode = (ListenerMutexNode *)malloc(sizeof(ListenerMutexNode));
+    if (newNode == NULL) {
+        HLC_LOG_ERROR("Malloc listener mutex node failed, listener mutex name=%s.", listenerMutexName);
+        return NULL;
+    }
+ 
+    if (memset_s(newNode, sizeof(ListenerMutexNode), 0, sizeof(ListenerMutexNode)) != 0) {
+        HLC_LOG_ERROR("Memset listener mutex node failed, listener mutex name=%s.", listenerMutexName);
+        FREE_PTR(newNode);
+        return NULL;
+    }
+ 
+    if (strncpy_s(newNode->mutexName, SHM_MAX_NAME_BUFF_LEN, listenerMutexName, SHM_MAX_NAME_BUFF_LEN - 1) != 0) {
+        HLC_LOG_ERROR("Strncpy listener mutex name failed, listener mutex name=%s.", listenerMutexName);
+        FREE_PTR(newNode);
+        return NULL;
+    }
+ 
+    if (pthread_mutex_init(&newNode->mutex, NULL) != 0) {
+        HLC_LOG_ERROR("Init listener mutex failed, listener mutex name=%s.", listenerMutexName);
+        FREE_PTR(newNode);
+        return NULL;
+    }
+ 
+    newNode->next = g_listenerMutexList;
+    g_listenerMutexList = newNode;
+    mutex = &newNode->mutex;
+    return mutex;
+}
+ 
+void ListenerMutexListFree(void)
+{
+    LOCK_GUARD(g_listenerMutexListLock);
+    ListenerMutexNode *cur = g_listenerMutexList;
+    while (cur != NULL) {
+        ListenerMutexNode *next = cur->next;
+        if (pthread_mutex_destroy(&cur->mutex) != 0) {
+            HLC_LOG_ERROR("Destroy listener mutex failed, current mutex name=%s", cur->mutexName);
+        }
+        free(cur);
+        cur = next;
+    }
+    g_listenerMutexList = NULL;
+}
 
 STATIC RETURN_CODE UbrTrxMapLocalShm(UbrTrx *trx, SHM *localShm)
 {
@@ -289,15 +347,9 @@ RETURN_CODE UbrMapRemoteShmAddTimer(SHM *localTrxShm, UbrTrx *trx, const char *l
     return HLC_OK;
 }
 
-STATIC RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx *trx, const char *localName)
+STATIC RETURN_CODE UbrTrxWriteListenerQ(UbrTrx *trx, SHM *listenerQShm, SHM *localTrxShm,
+    uint32_t connectTimeout, const char *localName)
 {
-    LOCK_GUARD(g_listenerLock);
-    uint32_t connectTimeout = g_hlcConfig->connectTimeout;
-    if (trx->type == UDP_QUICK_TRX) {
-        connectTimeout = 1;
-        trx->type = UDP_TRX; // UDP_QUICK_TRX仅用于修改timeout值
-    }
-
     UbrListenerData *writePosListenQ = (UbrListenerData *)listenerQShm->addr + g_hlcConfig->nodeLocation;
     UbrListenerData writePosMsg = {{0}, localTrxShm->len, UBR_MSG_CHUNK_EXIST, connectTimeout};
     int ret = strncpy_s(writePosMsg.name, SHM_MAX_NAME_BUFF_LEN, localTrxShm->name, SHM_MAX_NAME_BUFF_LEN - 1);
@@ -324,19 +376,42 @@ STATIC RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
         HLC_LOG_ERROR("Connect trx %s memset_s failed, err = %d.", localName, err);
         return HLC_ERR;
     }
-    RETURN_CODE rc = UbrMapRemoteShmAddTimer(localTrxShm, trx, localName);
+    return HLC_OK;
+}
+
+STATIC RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx *trx, const char *localName)
+{
+    pthread_mutex_t *listenerMutex = GetListenerMutex(listenerQShm->name);
+    if (UNLIKELY(listenerMutex == NULL)) {
+        HLC_LOG_ERROR("Get listener mutex failed, listenerShmName=%s.", listenerQShm->name);
+        return HLC_ERR;
+    }
+    LOCK_GUARD(*listenerMutex);
+    uint32_t connectTimeout = g_hlcConfig->connectTimeout;
+    if (trx->type == UDP_QUICK_TRX) {
+        connectTimeout = 1;
+        trx->type = UDP_TRX; // UDP_QUICK_TRX仅用于修改timeout值
+    }
+
+    RETURN_CODE rc = UbrTrxWriteListenerQ(trx, listenerQShm, localTrxShm, connectTimeout, localName);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Ubr trx write listener shm or wait accept fail, local name=%s, rc=%d", localTrxShm->name, rc);
+        return rc;
+    }
+
+    rc = UbrMapRemoteShmAddTimer(localTrxShm, trx, localName);
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Connect Trx failed, local shm name=%s", localTrxShm->name);
         return rc;
     }
     PrewriteUbrRx(&trx->ubrRx); // 预写本端共享内存
     PrewriteUbrTx(&trx->ubrTx); // 预写对端共享内存
-    ((UbrEventQMsg *)trx->ubrRx.remoteTxEventQ.addr)->flag = UBR_STATE_CONNECTED;   // 通知对端本端已经准备好
+    ((UbrEventQMsg *)trx->ubrRx.remoteTxEventQ.addr)->flag = UBR_STATE_CONNECTED; // 通知对端本端已经准备好
     ((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag = UBR_STATE_CONNECTED;
-    trx->ubrTx.trxState = UBR_STATE_CONNECTED;  //  设置ubrtrx状态为已连接
+    trx->ubrTx.trxState = UBR_STATE_CONNECTED; // 设置ubrtrx状态为已连接
     trx->ubrRx.trxState = UBR_STATE_CONNECTED;
 
-    ShmRemoteFree(listenerQShm);   // 解除映射listenerQ
+    ShmRemoteFree(listenerQShm); // 解除映射listenerQ
     AcquireLinkInfoToMgr(listenerQShm->name, trx);
     return HLC_OK;
 }
@@ -484,7 +559,7 @@ static RETURN_CODE CheckTrxRecvParam(UbrTrx *trx, const void *buf, uint32_t bufL
     }
 
     if (UNLIKELY((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr == NULL)) {
-        HLC_LOG_ERROR("Trx send failed, localTxEventQ addr is NULL.");
+        HLC_LOG_ERROR("Trx recv failed, localRxEventQ addr is NULL.");
         return HLC_ERR;
     }
 

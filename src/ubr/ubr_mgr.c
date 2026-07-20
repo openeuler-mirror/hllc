@@ -154,6 +154,7 @@ void UbrMgrFini(void)
     g_ubrMgr.trxCap = 0;
     g_ubrMgr.listenerNum = 0;
     g_ubrMgr.listenerCap = 0;
+    ListenerMutexListFree();
     LinkInfoFini();
 }
 

@@ -158,7 +158,27 @@ typedef enum {
     UBR_HEARTBEAT,
 }PASSIVE_DISC_TYPE;
 
+typedef struct TagListenerMutexNode {
+    char mutexName[SHM_MAX_NAME_BUFF_LEN];
+    pthread_mutex_t mutex;
+    struct TagListenerMutexNode *next;
+} ListenerMutexNode;
+
 extern uint32_t g_sleepTime[UBR_TASK_STEP_NUM];
+
+/**
+ * @description: 根据listenerName在锁链表获取锁,锁不存在则创建锁并加入链表
+ * @param *listenerMutexName [in] 建链时需要映射锁名
+ * @return pthread_mutex_t* 成功返回锁，失败返回NULL
+ */
+pthread_mutex_t *GetListenerMutex(const char *listenerMutexName);
+ 
+ 
+/**
+ * @description: 从锁链表清理所有锁
+ */
+void ListenerMutexListFree(void);
+
 /**
  * @description: 为trx映射本端共享内存和对端共享内存
  * @param *trx [in/out] 待映射的trx
