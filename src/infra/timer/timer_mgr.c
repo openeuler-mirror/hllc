@@ -72,8 +72,8 @@ STATIC RETURN_CODE StartTimeEpoll(void)
     }
 
     /* 将配置文件中的timer核心赋值到set中 */
-    for (uint32_t i = 0; i < g_hlcConfig->coreArraySize; i++) {
-        CPU_SET(g_hlcConfig->timerCpuCores[i], &cpuset);
+    for (uint32_t i = 0; i < g_hlcConfig->timerCpuCores.arraySize; i++) {
+        CPU_SET(g_hlcConfig->timerCpuCores.arrayList[i], &cpuset);
     }
 
     int ret = pthread_attr_setaffinity_np(&attr, sizeof(cpu_set_t), &cpuset);
@@ -163,8 +163,8 @@ STATIC RETURN_CODE ExecuteCallback(int32_t timerFd)
     cpu_set_t cpuset;
     CPU_ZERO(&cpuset);
         /* 将配置文件中的timer核心赋值到set中 */
-    for (uint32_t i = 0; i < g_hlcConfig->coreArraySize; i++) {
-        CPU_SET(g_hlcConfig->timerCpuCores[i], &cpuset);
+    for (uint32_t i = 0; i < g_hlcConfig->timerCpuCores.arraySize; i++) {
+        CPU_SET(g_hlcConfig->timerCpuCores.arrayList[i], &cpuset);
     }
 
     error_t err = pthread_attr_setaffinity_np(&attr, sizeof(cpu_set_t), &cpuset);

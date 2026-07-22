@@ -16,7 +16,8 @@
         "min_remote_multicast_ip": "225.0.0.1",
         "max_remote_multicast_ip": "225.0.0.100",
         "muxer_spin_usec": 32,
-        "muxer_max_usleep": 0
+        "muxer_max_usleep": 0,
+        "nonblock_connect_cpu_cores": [1,2,3] 
     },
     "ubr": {
         "data_queue_size": 4,

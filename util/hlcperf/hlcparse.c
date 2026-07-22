@@ -957,7 +957,7 @@ void ExcuteGetShmAddr(int argc, char *argv[])
 
 static void *TokenBucketWorker(void *args);
 // 初始化令牌桶，需要tb指针等有效且失败后内部会清理资源
-RETURN_CODE TokenBucketInit(TokenBucket *tb, int capacity, uint32_t *cores, uint32_t coreNum)
+RETURN_CODE TokenBucketInit(TokenBucket *tb, int capacity, ArrayConfig *coreArrayConfig)
 {
     if (tb == NULL) {
         return HLC_ERR;
@@ -982,7 +982,8 @@ RETURN_CODE TokenBucketInit(TokenBucket *tb, int capacity, uint32_t *cores, uint
     if (ret != 0) {
         return HLC_ERR;
     }
-
+    uint32_t *cores = coreArrayConfig->arrayList;
+    uint32_t coreNum = coreArrayConfig->arraySize;
     if (cores != NULL && coreNum != 0) { // 按需设置CPU亲和性
         cpu_set_t cpuset;
         CPU_ZERO(&cpuset);

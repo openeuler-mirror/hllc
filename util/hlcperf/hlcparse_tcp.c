@@ -1332,7 +1332,7 @@ void DoRttc(DataExParam *p)
     uint64_t iters = p->times;
     int flag = p->flag;
     TokenBucket tb = {0};
-    if (TokenBucketInit(&tb, iops, g_hlcConfig->timerCpuCores, g_hlcConfig->coreArraySize) != HLC_OK) {
+    if (TokenBucketInit(&tb, iops, &g_hlcConfig->timerCpuCores) != HLC_OK) {
         printf("Initialize token bucket failed.\n");
         FreeRttcData(sntf, rcvf);
         return;
@@ -1681,7 +1681,7 @@ void DoRttcV(DataExParam *p)
     }
 
     TokenBucket tb = {0};
-    if (TokenBucketInit(&tb, p->iops, g_hlcConfig->timerCpuCores, g_hlcConfig->coreArraySize) != HLC_OK) {
+    if (TokenBucketInit(&tb, p->iops, &g_hlcConfig->timerCpuCores) != HLC_OK) {
         printf("Initialize token bucket failed.\n");
         ATOMIC_STORE(g_rttcVBroken, true);
         p->times = 0;
@@ -1895,7 +1895,7 @@ void DoRttcS(DataExParam *p)
     int isFail = 0;
     uint64_t i;
     TokenBucket tb = {0};
-    if (TokenBucketInit(&tb, p->iops, g_hlcConfig->timerCpuCores, g_hlcConfig->coreArraySize) != HLC_OK) {
+    if (TokenBucketInit(&tb, p->iops, &g_hlcConfig->timerCpuCores) != HLC_OK) {
         printf("Initialize token bucket failed.\n");
         FREE_PTR(sntf);
         FREE_PTR(rcvf);

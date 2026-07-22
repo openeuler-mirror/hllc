@@ -31,6 +31,7 @@ HLC_MK_DECL(int, select, (int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exset
 HLC_MK_DECL(int, setsockopt, (int socket, int level, int option_name,
     const void *option_value, socklen_t option_len));
 HLC_MK_DECL(int, shutdown, (int fd, int how));
+HLC_MK_DECL(int, getsockopt, (int fd, int level, int optname, void *optval, socklen_t* optlen));
 HLC_MK_DECL(ssize_t, readv, (int fd, const struct iovec *iov, int iovcnt));
 HLC_MK_DECL(ssize_t, writev, (int fd, const struct iovec *iov, int iovcnt));
 HLC_MK_DECL(int, fcntl, (int fd, int cmd, ...));

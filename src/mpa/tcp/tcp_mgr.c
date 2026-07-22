@@ -379,6 +379,25 @@ static void *ConnectThreadFunc(void* arg)
     return NULL;
 }
 
+static int InitThreadAffinity(pthread_attr_t *attr)
+{
+    if (attr == NULL) {
+        return HLC_ERR;
+    }
+    if (g_hlcConfig == NULL) {
+        HLC_LOG_ERROR("Config Module is not initialized.");
+        return HLC_ERR;
+    }
+
+    cpu_set_t cpuset;
+    CPU_ZERO(&cpuset);
+    for (uint32_t i = 0; i < g_hlcConfig->nonblockConnectCores.arraySize; i++) {
+        CPU_SET(g_hlcConfig->nonblockConnectCores.arrayList[i], &cpuset);
+    }
+
+    return pthread_attr_setaffinity_np(attr, sizeof(cpu_set_t), &cpuset);
+}
+
 static RETURN_CODE TcpSocketPthreadCreate(TcpSocket *tcpSock, const struct sockaddr *addr, socklen_t addrLen)
 {
     pthread_t tid;
@@ -399,16 +418,35 @@ static RETURN_CODE TcpSocketPthreadCreate(TcpSocket *tcpSock, const struct socka
     params->addrLen = addrLen;
     params->tcpSock = tcpSock;
     params->fd = tcpSock->sock.fd;
-    
-    int pthreadRet = pthread_create(&tid, NULL, ConnectThreadFunc, params);
+
+    pthread_attr_t attr;
+    int attrRet = pthread_attr_init(&attr);
+    if (UNLIKELY(attrRet != 0)) {
+        tcpSock->sock.bgErrno = errno;
+        HLC_LOG_ERROR("Failed to init thread attr (fd=%d), errno=%d", tcpSock->sock.fd, errno);
+        FREE_PTR(params);
+        return HLC_ERR;
+    }
+
+    int ret = InitThreadAffinity(&attr);
+    if (UNLIKELY(ret != 0)) {
+        HLC_LOG_ERROR("Failed to init thread affinity (fd=%d), ret=%d", tcpSock->sock.fd, ret);
+        pthread_attr_destroy(&attr);
+        FREE_PTR(params);
+        return HLC_ERR;
+    }
+ 
+    int pthreadRet = pthread_create(&tid, &attr, ConnectThreadFunc, params);
     if (pthreadRet != 0) {
         HLC_LOG_ERROR("Thread creation failed (fd=%d, err=%d %s)",
             tcpSock->sock.fd, pthreadRet, strerror(pthreadRet));
+        pthread_attr_destroy(&attr);
         FREE_PTR(params);
         tcpSock->sock.bgErrno = EAGAIN;
         return HLC_ERR;
     }
     pthread_detach(tid);
+    pthread_attr_destroy(&attr);
     return HLC_ERR;
 }
 

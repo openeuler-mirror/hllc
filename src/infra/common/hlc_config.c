@@ -83,9 +83,8 @@ static RETURN_CODE CheckArrayItem(ConfigItem *item, cJSON *jsonValue)
         return HLC_OK;
     }
 
-    g_hlcConfig->coreArraySize = (uint32_t)arraySize;
-
-    int *intArray = (int*)malloc((size_t)arraySize * sizeof(int));
+    ArrayConfig *arrayConfig = (ArrayConfig *)item->configValue;
+    uint32_t *intArray = (uint32_t*)malloc((size_t)arraySize * sizeof(uint32_t));
     if (intArray == NULL) {
         HLC_LOG_ERROR("Memory allocation failed for config item=%s", item->key);
         return HLC_ERR;
@@ -99,19 +98,20 @@ static RETURN_CODE CheckArrayItem(ConfigItem *item, cJSON *jsonValue)
             return HLC_ERR;
         }
 
-        intArray[i] = arrayItem->valueint;
+        intArray[i] = (uint32_t)arrayItem->valueint;
         int minValue = item->minValue;
         int maxValue = item->maxValue;
         if (minValue == UNDEFINE_NUM && maxValue == UNDEFINE_NUM) {
             continue;
         }
-        if (minValue > maxValue || intArray[i] < minValue || intArray[i] > maxValue) {
+        if (minValue > maxValue || intArray[i] < (uint32_t)minValue || intArray[i] > (uint32_t)maxValue) {
             HLC_LOG_ERROR("Config %s error, values range from %d to %d", item->key, minValue, maxValue);
             FREE_PTR(intArray);
             return HLC_ERR;
         }
     }
-    *(int **)item->configValue = intArray;
+    arrayConfig->arraySize = (uint32_t)arraySize;
+    arrayConfig->arrayList = intArray;
     return HLC_OK;
 }
 
@@ -264,7 +264,7 @@ RETURN_CODE HlcConfigParse(cJSON **json)
             &g_hlcConfig->latencyStatNum, MIN_LATENCY_STAT_NUM_CONFIG,
             MAX_LATENCY_STAT_NUM_CONFIG, 0, ValidateNumberRange},
         {"timer_cpu_cores", "infra", HLC_CONFIG_TYPE_INT_ARRAY, &g_hlcConfig->timerCpuCores,
-            0, TIMER_CPU_CORE_MAX, 0, NULL},
+            0, CPU_CORE_MAX, 0, NULL},
         {"hlc_log_level", "infra", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->hlcLogLevel, 0, 0, 0, ValidateLogLevel},
         {"stat_printf_switch", "infra", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->statPrintfSwitch,
             STAT_OFF, STAT_UP, 0, ValidateNumberRange},
@@ -287,6 +287,8 @@ RETURN_CODE HlcConfigParse(cJSON **json)
             MPA_MUXER_SPIN_USERC_MIN, MPA_MUXER_SPIN_USERC_MAX, 0, ValidateNumberRange},
         {"muxer_max_usleep", "mpa", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->muxerMaxUsleep,
             MPA_MUXER_MAX_USLEEP_MIN, MPA_MUXER_MAX_USLEEP_MAX, 0, ValidateNumberRange},
+        {"nonblock_connect_cpu_cores", "mpa", HLC_CONFIG_TYPE_INT_ARRAY, &g_hlcConfig->nonblockConnectCores,
+            0, CPU_CORE_MAX, 0, NULL},
         {"data_queue_size", "ubr", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->dataQueueSize, DATA_QUEUE_MIN_SIZE, DATA_QUEUE_MAX_SIZE, 0, ValidateNumberRange},
         {"tail_update_after_read", "ubr", HLC_CONFIG_TYPE_UINT32,
@@ -432,7 +434,7 @@ void HlcConfigFini(void)
 {
     if (g_hlcConfig != NULL) {
         g_hlcConfig->statPrintfSwitch = STAT_OFF;
-        FREE_PTR(g_hlcConfig->timerCpuCores);
+        FREE_PTR(g_hlcConfig->timerCpuCores.arrayList);
         FREE_PTR(g_hlcConfig);
     }
 }

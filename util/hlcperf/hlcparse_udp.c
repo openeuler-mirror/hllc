@@ -1064,7 +1064,7 @@ static void UdpDoNormalRttc(const UdpDataExParam *p)
     ssize_t receiveByte = 0;
     ssize_t sendByte = 0;
     TokenBucket tb = {0};
-    if (TokenBucketInit(&tb, p->iops, g_hlcConfig->timerCpuCores, g_hlcConfig->coreArraySize) != HLC_OK) {
+    if (TokenBucketInit(&tb, p->iops, &g_hlcConfig->timerCpuCores) != HLC_OK) {
         FreeRttcData(sntf, rcvf);
         return;
     }
@@ -1180,7 +1180,7 @@ static void UdpDoMultRttc(UdpDataExParam *p)
 
     DoPrePing(p->buflen, sntf, rcvf, (struct sockaddr *)&serverAddr, memberNum);
 
-    if (TokenBucketInit(&tb, p->iops, g_hlcConfig->timerCpuCores, g_hlcConfig->coreArraySize) != HLC_OK) {
+    if (TokenBucketInit(&tb, p->iops, &g_hlcConfig->timerCpuCores) != HLC_OK) {
         FreeRttcData(sntf, rcvf);
         return;
     }

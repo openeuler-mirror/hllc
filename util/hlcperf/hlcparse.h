@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <hlc_config.h>
 #include "common.h"
 
 #ifdef __cplusplus
@@ -115,11 +116,10 @@ typedef struct {
  *
  * @param tb 令牌桶数据结构
  * @param capacity 表示令牌上限，即IOPS(capacity>=0), capacity为0时生产、消费令牌动作均停止
- * @param cores 线程绑定的核心，为空时不设置
- * @param coreNum 线程绑定的核心数，为0时不设置
+ * @param cores 线程绑定的核心，coreArrayConfig->arrayList为空时不设置,coreArrayConfig.arraySize，为0时不设置
  * @return RETURN_CODE 返回值HLC_OK成功，HLC_ERROR失败
  */
-RETURN_CODE TokenBucketInit(TokenBucket *tb, int capacity, uint32_t *cores, uint32_t coreNum);
+RETURN_CODE TokenBucketInit(TokenBucket *tb, int capacity, ArrayConfig *coreArrayConfig);
 /**
  * @brief 销毁令牌桶内部资源，仅用于TokenBucketInit初始化成功后的tb指针
  *
