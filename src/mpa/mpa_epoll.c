@@ -138,7 +138,7 @@ STATIC int TcpListenEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *soc
         HLC_LOG_WARN("Listen socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
         if (socket->closeType == UBR_SEND_CLOSE) {
             EpollListRemove(eventPoll->waitList, socket->fd);
-            return MPA_MUXER_NOT_READY;
+            return MPA_MUXER_DEL_CURNODE;
         }
         return HLC_ERR;
     }
@@ -174,7 +174,7 @@ STATIC int TcpCommEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socke
             HLC_LOG_WARN("Tcp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
             if (socket->closeType == UBR_SEND_CLOSE) {
                 EpollListRemove(eventPoll->waitList, socket->fd);
-                return MPA_MUXER_NOT_READY;
+                return MPA_MUXER_DEL_CURNODE;
             }
             return HLC_ERR;
         }
@@ -196,7 +196,7 @@ STATIC int UdpEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
         HLC_LOG_WARN("Udp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
         if (socket->closeType == UBR_SEND_CLOSE) {
             EpollListRemove(eventPoll->waitList, socket->fd);
-            return MPA_MUXER_NOT_READY;
+            return MPA_MUXER_DEL_CURNODE;
         }
         return HLC_ERR;
     }
@@ -236,7 +236,7 @@ STATIC int TcpCommEpOutProcess(EventPoll *eventPoll, EpItem epItem, Socket *sock
         HLC_LOG_WARN("Tcp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
         if (socket->closeType == UBR_SEND_CLOSE) {
             EpollListRemove(eventPoll->waitList, socket->fd);
-            return MPA_MUXER_NOT_READY;
+            return MPA_MUXER_DEL_CURNODE;
         }
         return HLC_ERR;
     }

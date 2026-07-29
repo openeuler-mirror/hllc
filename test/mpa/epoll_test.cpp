@@ -809,7 +809,7 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_UDP) {
     printf("======== hlcepoll non-block mode end ========\n");
     close(serverFd);
     close(cfd);
-    usleep(1000);
+    sleep(1);
 }
 
 void HlcServerEpollout(int listenFd, int &cfd)
