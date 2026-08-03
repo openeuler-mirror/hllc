@@ -832,8 +832,8 @@ ssize_t TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags)
         return 0;
     }
 
-    int rc = (bool)isNonBlock ? UbrTrxRecv(sock->trx, buf, (uint32_t)buflen) :
-                         UbrTrxRecvBlockMode(sock->trx, (uint8_t *)buf, (uint32_t)buflen);
+    int rc = (isNonBlock == 1) ? UbrTrxRecv(sock->trx, buf, (uint32_t)buflen) :
+        UbrTrxRecvBlockMode(sock->trx, (uint8_t *)buf, (uint32_t)buflen);
     if ((bool)isNonBlock && UNLIKELY(rc == HLC_RETRY)) {
         errno = EAGAIN;
         return HLC_ERR;

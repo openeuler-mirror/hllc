@@ -230,25 +230,28 @@ static void GetHlcSocketname(Socket *sock, struct sockaddr *addr, socklen_t *add
 static int GetHlcPeerSocketname(Socket *sock, struct sockaddr *addr, socklen_t *addrLen)
 {
     if (sock == NULL || addr == NULL || addrLen == NULL) {
-        HLC_DEBUG_LOG("Input params is NULL.");
+        HLC_LOG_ERROR("Input params is NULL.");
         return HLC_ERR;
     }
 
     socklen_t inputLen = *addrLen;
     *addrLen = sizeof(struct sockaddr_in);
     if (inputLen == 0) {
-        HLC_DEBUG_LOG("Input addrLen is 0, don't write input addr buffer.");
+        HLC_LOG_ERROR("Input addrLen is 0, don't write input addr buffer.");
         return HLC_ERR;
     }
 
     struct sockaddr_in *addrIn = (struct sockaddr_in*)addr;
     // 包含 TCP 服务端accept 客户端
     if (sock->status < SOCKET_STATUS_CONNECTED && sock->type != SOCKET_TYPE_UDP) {
+        HLC_LOG_ERROR("Can not write input addr buffer. fd=%d, type=%u, status=%u",
+            sock->fd, sock->type, sock->status);
         return HLC_ERR;
     }
     if (sock->type == SOCKET_TYPE_UDP) {
         struct sockaddr_in *remoteAddr = (struct sockaddr_in*)&sock->remoteAddr;
         if (remoteAddr->sin_port == 0) {
+            HLC_LOG_ERROR("UDP socket's remote port is 0, can't write input addr buffer. fd=%d", sock->fd);
             return HLC_ERR;
         }
     }
@@ -637,40 +640,6 @@ HLC_INTERCEPT(ssize_t, read, (int fd, void *buf, size_t count))
     HLC_LOG_ERROR("Protocal not supported yet");
     return HLC_ERR;
 }
-static void HlcSocketPut(Socket *sock, int fd)
-{
-    if (sock == NULL) {
-        return;
-    }
-    if (__sync_sub_and_fetch(&sock->refCount, 1) > 0) {
-        return;
-    }
-
-    if (sock->type == SOCKET_TYPE_EPOLL) {
-        EpollSocket *epSocket = (EpollSocket*)sock;
-        ATOMIC_STORE(epSocket->ep.quit, true);
-        while (ATOMIC_LOAD(epSocket->ep.cnt) > 0) {
-            usleep(WAIT_UNLOCK_TIME_US);
-        }
-        EpollListDestroy(epSocket->ep.rdllist);
-        EpollListDestroy(epSocket->ep.waitList);
-        FREE_PTR(epSocket);
-    } else if (sock->type == SOCKET_TYPE_TCP_SERVER ||
-               sock->type == SOCKET_TYPE_TCP_CLIENT ||
-               sock->type == SOCKET_TYPE_TCP_LISTEN ||
-               sock->type == SOCKET_TYPE_TCP) {
-        if (TcpSocketClose(GET_TCP_SOCKET(sock)) != HLC_OK) {
-            HLC_LOG_ERROR("Failed to close tcp socket.");
-        }
-    } else if (sock->type == SOCKET_TYPE_UDP) {
-        if (UdpClose(GET_UDP_SOCKET(sock)) != HLC_OK) {
-            HLC_LOG_ERROR("Failed to close udp socket.");
-        }
-        free(sock);
-    }
-    
-    DestroyFdStats(fd);
-}
 
 static inline void HlcDoDup(int oldfd, int newfd)
 {
@@ -703,16 +672,15 @@ HLC_INTERCEPT(int, dup2, (int oldfd, int newfd))
     if (g_socketMgr.table == NULL) {
         return sys_dup2(oldfd, newfd);
     }
-    Socket *oldNewSock = NULL;
+    Socket *newFdOriSock = NULL;
     if (!IsFdOutOfCapacity(newfd) && oldfd != newfd) {
-        oldNewSock = g_socketMgr.table[newfd];
+        newFdOriSock = g_socketMgr.table[newfd];
     }
  
     int retfd = sys_dup2(oldfd, newfd);
     if (retfd >= 0 && oldfd != newfd) {
-        g_socketMgr.table[newfd] = NULL;
-        if (oldNewSock) {
-            HlcSocketPut(oldNewSock, newfd);
+        if (newFdOriSock != NULL) {
+            MpaCloseFd(newfd);
         }
         HlcDoDup(oldfd, retfd);
     }
@@ -725,16 +693,15 @@ HLC_INTERCEPT(int, dup3, (int oldfd, int newfd, int flags))
     if (g_socketMgr.table == NULL) {
         return sys_dup3(oldfd, newfd, flags);
     }
-    Socket *oldNewSock = NULL;
+    Socket *newFdOriSock = NULL;
     if (!IsFdOutOfCapacity(newfd) && oldfd != newfd) {
-        oldNewSock = g_socketMgr.table[newfd];
+        newFdOriSock = g_socketMgr.table[newfd];
     }
  
     int retfd = sys_dup3(oldfd, newfd, flags);
     if (retfd >= 0 && oldfd != newfd) {
-        g_socketMgr.table[newfd] = NULL;
-        if (oldNewSock) {
-            HlcSocketPut(oldNewSock, newfd);
+        if (newFdOriSock != NULL) {
+            MpaCloseFd(newfd);
         }
         HlcDoDup(oldfd, retfd);
     }
@@ -843,45 +810,7 @@ HLC_INTERCEPT(int, epoll_wait, (int epfd, struct epoll_event *events, int maxeve
 {
     ENSURE_HLC_INIT(sys_epoll_wait, epfd, events, maxevents, timeout);
 
-    if (UNLIKELY(epfd < 0 || (uint32_t)epfd >= g_socketMgr.capacity)) {
-        HLC_LOG_ERROR("The input epfd is invalid. epfd=%d", epfd);
-        errno = EBADF;
-        return HLC_ERR;
-    }
-    if (UNLIKELY(events == NULL)) {
-        HLC_LOG_ERROR("The input events is NULL.");
-        errno = EFAULT;
-        return HLC_ERR;
-    }
-    if (UNLIKELY(maxevents <= 0)) {
-        HLC_LOG_ERROR("The input maxevents is invalid. maxevents=%d", maxevents);
-        errno = EINVAL;
-        return HLC_ERR;
-    }
-    if (UNLIKELY(timeout < -1)) {
-        HLC_LOG_ERROR("The input timeout is invalid. timeout=%d", timeout);
-        errno = EINVAL;
-        return HLC_ERR;
-    }
-    if (g_socketMgr.table[epfd] == NULL) {    // 需要操作的fd不是hlc管理的fd
-        return sys_epoll_wait(epfd, events, maxevents, timeout);
-    }
-    Socket *socket = g_socketMgr.table[epfd];
-    if (socket->type != SOCKET_TYPE_EPOLL) {
-        HLC_LOG_ERROR("This epfd is not epoll fd. epfd=%d, type=%d", epfd, socket->type);
-        errno = EPERM;
-        return HLC_ERR;
-    }
-    EpollSocket *epSocket = GET_EPOLL_SOCKET(socket);
-    if (UNLIKELY(ATOMIC_LOAD(epSocket->ep.quit))) {
-        HLC_LOG_ERROR("Epoll wait must be quit. epfd=%d.", epfd);
-        errno = EBADF;
-        return HLC_ERR;
-    }
-    ATOMIC_ADD(epSocket->ep.cnt, 1);
-    int rc = EpollWait(epfd, events, maxevents, timeout, NULL);
-    ATOMIC_SUB(epSocket->ep.cnt, 1);
-    return rc;
+    return epoll_pwait(epfd, events, maxevents, timeout, NULL);
 }
 
 HLC_INTERCEPT(int, epoll_pwait,
@@ -1028,7 +957,7 @@ HLC_INTERCEPT(int, shutdown, (int fd, int how))
 
     Socket *sock = g_socketMgr.table[fd];
     
-    if (sock->type >= SOCKET_TYPE_TCP && sock->type <= SOCKET_TYPE_TCP_CLIENT) {
+    if (sock->type == SOCKET_TYPE_TCP_SERVER || sock->type == SOCKET_TYPE_TCP_CLIENT) {
         return TcpSocketShutdown(GET_TCP_SOCKET(sock), how);
     }
 

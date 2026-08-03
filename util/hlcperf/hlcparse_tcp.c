@@ -89,7 +89,6 @@ void ExecuteRttsStandby(int argc, char *argv[]);
 void ExecuteSetWarmup(int argc, char *argv[]);
 void ExecuteWrite(int argc, char *argv[]);
 void ExecuteRead(int argc, char *argv[]);
-void ExecuteDupTest(int argc, char *argv[]);
 
 Command g_tcpCommands[] = {
     {"switchcheck", ExecuteSwitchDataCheck, "switchcheck [on/off]"},
@@ -117,7 +116,6 @@ Command g_tcpCommands[] = {
     {"switchwarmup", ExecuteSetWarmup, "switchwarmup [on/off]"},
     {"read", ExecuteRead, "read [connectfd/acceptfd] [buflen] [iops] [times] [nonblock/block]"},
     {"write", ExecuteWrite, "write [connectfd/acceptfd] [buflen] [iops] [times] [nonblock/block]"},
-    {"dup_test", ExecuteDupTest, "dup_test [fd]"},
     {NULL, NULL, NULL} // 结束标记
 };
 
@@ -431,90 +429,6 @@ static int EpollListenFdProcess(int listenFd)
         return HLC_ERR;
     }
     return HLC_OK;
-}
-
-typedef struct {
-    int fd;
-    volatile int run;
-} EchoTask;
- 
-void *AsyncEchoThread(void *arg)
-{
-    EchoTask *task = (EchoTask *)arg;
-    char buf[2048];
- 
-    while (task->run) {
-        ssize_t rc = recv(task->fd, buf, sizeof(buf), MSG_DONTWAIT);
-        if (rc > 0) {
-            send(task->fd, buf, rc, 0);
-        }
-        usleep(1000);    // 等待1000us
-    }
- 
-    return NULL;
-}
- 
-void *DoDupTest(void *arg)
-{
-    DataExParam *p = (DataExParam *)arg;
-    if (p == NULL) {
-        return NULL;
-    }
- 
-    int oldfd = p->fd;
-    pthread_t echoTid;
-    
-    int fdDup = -1;
-    int fdDup2 = 101;
-
-    int fdDup3 = 102;
- 
-    EchoTask task = {oldfd, 1};
-    pthread_create(&echoTid, NULL, AsyncEchoThread, &task);
-    
-    printf("Echoing on original fd %d. PLEASE START rttc NOW...\n", oldfd);
-    sleep(5);    // 等待5s
- 
-    fdDup = dup(oldfd);
-    if (fdDup < 0) {
-        printf("dup failed\n");
-    } else {
-        printf("dup created fd %d\n", fdDup);
-    }
- 
-    if (dup2(oldfd, fdDup2) < 0) {
-        printf("dup2 failed\n");
-    } else {
-        printf("dup2 created fd %d\n", fdDup2);
-    }
- 
-    if (dup3(oldfd, fdDup3, 0) < 0) {
-        printf("dup3 failed\n");
-    } else {
-        printf("dup3 created fd %d\n", fdDup3);
-    }
- 
-    printf("Switching echo thread to new fd %d...\n", fdDup2);
-    task.fd = fdDup2;
-    sleep(2);    // 等待2s
- 
-    printf("Closing original fd %d and extra clones (%d, %d)...\n", oldfd, fdDup, fdDup3);
-    close(oldfd);
-    if (fdDup >= 0) {
-        close(fdDup);
-    }
-    if (fdDup3 >= 0) {
-        close(fdDup3);
-    }
-    printf("Now only fd %d is supporting the connection. Sleeping 60s for rttc test...\n", fdDup2);
-
-    sleep(60);    // 等待60s
- 
-    printf("Test time up. Final cleaning...\n");
-    task.run = 0;
-    pthread_join(echoTid, NULL);
-    FREE_PTR(p);
-    return NULL;
 }
 
 void DoRecv(DataExParam *p);
@@ -2104,9 +2018,6 @@ void *ExecuteDataExchange(void *args)
         case READ:
             DoRead(p);
             break;
-        case DUP:
-            DoDupTest(p);
-            break;
         default:
             printf("Unsupported operation.\n");
             break;
@@ -2116,32 +2027,6 @@ void *ExecuteDataExchange(void *args)
         free(p);
     }
     return NULL;
-}
-
-void ExecuteDupTest(int argc, char *argv[])
-{
-    DataExParam *arg = (DataExParam*)malloc(sizeof(DataExParam));
-    if (arg == NULL) {
-        printf("malloc arg fail.\n");
-        return;
-    }
-
-    if (argc < 2) {    // 参数小于两个
-        printf("Usage: dup_test [fd]\n");
-        FREE_PTR(arg);
-        return;
-    }
- 
-    arg->fd = atoi(argv[1]);
-    arg->operation = DUP;
- 
-    pthread_t tid;
-    if (pthread_create(&tid, NULL, (void*(*)(void*))DoDupTest, arg) != 0) {
-        printf("Create thread fail\n");
-        FREE_PTR(arg);
-        return;
-    }
-    pthread_detach(tid);
 }
 
 void ExecuteSend(int argc, char *argv[])

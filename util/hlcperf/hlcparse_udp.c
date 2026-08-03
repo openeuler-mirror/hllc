@@ -88,7 +88,6 @@ void ExecuteMultiRtts(int argc, char *argv[]);
 void ExecutePrintShm(int argc, char *argv[]);
 void ExecuteUdpSetWarmup(int argc, char *argv[]);
 void ExecuteGetRecvFromIndex(int argc, char *argv[]);
-void ExecuteUdpDupTest(int argc, char *argv[]);
 void ExecuteUdpWrite(int argc, char *argv[]);
 void ExecuteUdpRead(int argc, char *argv[]);
 
@@ -113,7 +112,6 @@ Command g_udpCommands[] = {
     {"getshmaddr", ExcuteGetShmAddr, "getshmaddr [shmname]"},
     {"switchwarmup", ExecuteUdpSetWarmup, "switchwarmup [on/off]"},
     {"getrecvfromindex", ExecuteGetRecvFromIndex, "getrecvfromindex"},
-    {"dup_test", ExecuteUdpDupTest,  "dup_test [remote_ip:remote_port] [blocksize] [iops] [times]"},
     {"write", ExecuteUdpWrite, "write [remote_ip:remote_port] [blocksize] [iops] [times]"},
     {"read", ExecuteUdpRead, "read [remote_ip:remote_port] [blocksize] [iops] [times]"},
     {NULL, NULL, NULL} // 结束标记
@@ -332,67 +330,6 @@ static int CheckDataExchangeParam(int argc, char *argv[], UdpDataExParam *out)
     }
 
     return HLC_OK;
-}
-void *UdpAsyncEchoThread(void *arg)
-{
-    int fd = *(int *)arg;
-    char buf[2048];
-    struct sockaddr_in clientAddr;
-    socklen_t addrLen = sizeof(clientAddr);
-    printf("[ECHO] Thread started on fd %d\n", fd);
-    while (1) {
-        ssize_t rc = recvfrom(fd, buf, sizeof(buf), MSG_DONTWAIT,
-                              (struct sockaddr *)&clientAddr, &addrLen);
-        if (rc > 0) {
-            sendto(fd, buf, rc, 0, (struct sockaddr *)&clientAddr, addrLen);
-        }
-        usleep(1000);    // 等待1000us
-    }
-    return NULL;
-}
- 
-void UdpDoDupTest(UdpDataExParam *p)
-{
-    if (g_sockfd < 0) {
-        return;
-    }
-    int oldfd = g_sockfd;
-    
-    int fdDupAuto = -1;
-    int fdDup3Target = 102;
-
-    int fdDup2Target = 101;
- 
-    printf("\n--- [UDP FULL DUP TEST] Starting ---\n");
- 
-    fdDupAuto = dup(oldfd);
-    if (fdDupAuto < 0) {
-        printf("dup failed\n");
-        return;
-    }
-    printf("dup created fd: %d\n", fdDupAuto);
- 
-    if (dup3(oldfd, fdDup3Target, 0) < 0) {
-        printf("dup3 failed\n");
-        return;
-    }
-    printf("dup3 created fd: %d\n", fdDup3Target);
- 
-    if (dup2(oldfd, fdDup2Target) < 0) {
-        printf("dup2 failed\n");
-        return;
-    }
-    printf("dup2 created fd: %d\n", fdDup2Target);
-    pthread_t tid;
-    pthread_create(&tid, NULL, UdpAsyncEchoThread, &fdDup2Target);
- 
-    printf("Closing old fd %d and other clones (fd %d, %d)...\n",
-           oldfd, fdDupAuto, fdDup3Target);
-    
-    close(oldfd);
-    close(fdDupAuto);
-    close(fdDup3Target);
-    sleep(60);    // 等待60s
 }
 
 void UdpDoRecvFrom(UdpDataExParam *p);
@@ -1317,10 +1254,6 @@ void *UdpExecuteDataExchange(void *args)
         case UDP_READ:
             UdpDoRead(p);
             break;
-        case UDP_DUP:
-            UdpDoDupTest(p);
-            FREE_PTR(p);
-            break;
         default:
             printf("Unsupported operation.\n");
             break;
@@ -1410,28 +1343,6 @@ void ExecuteUdpRecv(int argc, char *argv[])
     FREE_PTR(arg);
 }
 
-void ExecuteUdpDupTest(int argc, char *argv[])
-{
-    if (argc != ARGS_NUM_5) {
-        printf("Usage: dup_test <remote_ip:port> <blocksize> <iops> <times>\n");
-        return;
-    }
-    
-    UdpDataExParam *arg = (UdpDataExParam*)malloc(sizeof(UdpDataExParam));
-    if (arg == NULL) {
-        printf("malloc arg fail.\n");
-        return;
-    }
- 
-    if (CheckDataExchangeParam(argc, argv, arg) != HLC_OK) {
-        free(arg);
-        return;
-    }
- 
-    arg->operation = UDP_DUP;
- 
-    UdpExecuteDataExchange(arg);
-}
 void ExecuteUdpRead(int argc, char *argv[])
 {
     if (argc != ARGS_NUM_5) {

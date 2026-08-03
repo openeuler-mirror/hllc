@@ -615,7 +615,7 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
         if (UNLIKELY(CheckTrxRecvPreCheck(trx) != HLC_OK)) {
             if (trx->ubrRx.trxState == UBR_STATE_SHUTDOWN) {
                 HLC_LOG_INFO("Recv empty but peer has shutdown WR");
-                return (int)totalCopied;
+                return 0;
             }
             return HLC_ERR;
         }
