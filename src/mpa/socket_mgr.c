@@ -9,6 +9,7 @@
 #include <sys/epoll.h>
 #include "common.h"
 #include "log.h"
+#include "thread_lock.h"
 #include "mpa_epoll.h"
 #include "tcp_mgr.h"
 #include "udp_mgr.h"
@@ -90,7 +91,9 @@ int MpaCloseFd(int fd)
         return ret;
     }
 
-    if (__sync_sub_and_fetch(&sock->refCount, 1) > 0) {
+    LOCK_GUARD(sock->lock);
+    sock->refCount--;
+    if (sock->refCount > 0) {
         g_socketMgr.table[fd] = NULL;
         DestroyFdStats(fd);
         return ret;

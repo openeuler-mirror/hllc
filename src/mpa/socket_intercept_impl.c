@@ -18,6 +18,7 @@
 #include <linux/sockios.h>
 #include "common.h"
 #include "log.h"
+#include "thread_lock.h"
 #include "hlc_startup.h"
 #include "hlc.h"
 #include "ip_utils.h"
@@ -297,6 +298,7 @@ HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
         return HLC_ERR;
     }
     sock->refCount = 1;
+    pthread_mutex_init(&sock->lock, NULL);
     g_socketMgr.table[fd] = sock;
     return fd;
 }
@@ -648,7 +650,8 @@ static inline void HlcDoDup(int oldfd, int newfd)
     }
     Socket *sock = g_socketMgr.table[oldfd];
     if (sock != NULL) {
-        __sync_add_and_fetch(&sock->refCount, 1);
+        LOCK_GUARD(sock->lock);
+        sock->refCount++;
         g_socketMgr.table[newfd] = sock;
     }
 }

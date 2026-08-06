@@ -395,6 +395,7 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_TCP) {
     UbrListener *listener = UbrListenerCreate(g_listenName, listenFd);
     ASSERT_NE(listener, nullptr);
     TcpListenSocket *lisSock = (TcpListenSocket *)malloc(sizeof(TcpListenSocket));
+    pthread_mutex_init(&(lisSock->sock.sock.lock), NULL);
     lisSock->listener = listener;
     lisSock->sock.sock.type = SOCKET_TYPE_TCP_LISTEN;
     lisSock->sock.sock.status = SOCKET_STATUS_LISTENED;
@@ -448,6 +449,7 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_CLOSE) {
     UbrListener *listener = UbrListenerCreate(g_listenName, listenFd);
     ASSERT_NE(listener, nullptr);
     TcpListenSocket *lisSock = (TcpListenSocket *)malloc(sizeof(TcpListenSocket));
+    pthread_mutex_init(&(lisSock->sock.sock.lock), NULL);
     lisSock->listener = listener;
     lisSock->sock.sock.type = SOCKET_TYPE_TCP_LISTEN;
     lisSock->sock.sock.status = SOCKET_STATUS_LISTENED;
@@ -473,6 +475,7 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_ET) {
     UbrListener *listener = UbrListenerCreate(g_listenName, listenFd);
     ASSERT_NE(listener, nullptr);
     TcpListenSocket *lisSock = (TcpListenSocket *)malloc(sizeof(TcpListenSocket));
+    pthread_mutex_init(&(lisSock->sock.sock.lock), NULL);
     lisSock->listener = listener;
     lisSock->sock.sock.type = SOCKET_TYPE_TCP_LISTEN;
     lisSock->sock.sock.status = SOCKET_STATUS_LISTENED;
@@ -492,6 +495,7 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_MODE) {
     UbrListener *listener = UbrListenerCreate(g_listenName, listenFd);
     ASSERT_NE(listener, nullptr);
     TcpListenSocket *lisSock = (TcpListenSocket *)malloc(sizeof(TcpListenSocket));
+    pthread_mutex_init(&(lisSock->sock.sock.lock), NULL);
     lisSock->listener = listener;
     lisSock->sock.sock.type = SOCKET_TYPE_TCP_LISTEN;
     lisSock->sock.sock.status = SOCKET_STATUS_LISTENED;
@@ -958,10 +962,12 @@ TEST_F(EpollTest, TEST_EPOLL_BRANCH_COVER) {
 
     EpList *epList = EpollListInit();
     EpollSocket epSocket;
+    pthread_mutex_init(&(epSocket.sock.lock), NULL);
     epSocket.ep.waitList = epList;
     epSocket.ep.rdllist = epList;
     g_socketMgr.table[epfd] = &(epSocket.sock);
     TcpComSocket tcpComSock;
+    pthread_mutex_init(&(tcpComSock.sock.sock.lock), NULL);
     tcpComSock.sock.sock.type = SOCKET_TYPE_TCP_CLIENT;
     UbrTrx trx;
     tcpComSock.trx = &trx;
@@ -1045,6 +1051,7 @@ TEST_F(EpollTest, TEST_EpollCtlSysFd) {
     int ret = EpollCtlSysFd(epfd, 0);
     ASSERT_EQ(ret, -1);
     EpollSocket epSocket;
+    pthread_mutex_init(&(epSocket.sock.lock), NULL);
     epSocket.ep.waitList = EpollListInit();
     g_socketMgr.table[epfd] = &(epSocket.sock);
     ret = EpollCtlSysFd(epfd, EPOLL_CTL_DEL);

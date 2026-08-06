@@ -45,6 +45,8 @@ int EpollCreate(int epfd)
     ATOMIC_INIT(epSocket->ep.cnt, 0);
     ATOMIC_INIT(epSocket->ep.quit, false);
     ATOMIC_INIT(epSocket->ep.sysFdCnt, 0);
+    epSocket->sock.refCount = 1;
+    pthread_mutex_init(&epSocket->sock.lock, NULL);
     g_socketMgr.table[epfd] = &(epSocket->sock);
     return HLC_OK;
 }
