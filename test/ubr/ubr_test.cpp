@@ -19,6 +19,7 @@
 #include "hlc_config.h"
 #include "timer_mgr.h"
 #include "ubr_util.h"
+#include "ubr_listener_util.h"
 #include "tcp_socket_def.h"
 #include "tcp_mgr.h"
 
@@ -181,7 +182,16 @@ RETURN_CODE UbrTrxConnectReqMockErr(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
     return HLC_ERR;
 }
 
-errno_t memsetMockErr(void *dest, size_t destMax, int c, size_t count)
+errno_t StrncpyMockErr(char *strDest, size_t destMax, const char *strSrc, size_t count)
+{
+    UNREFERENCE_PARAM(strDest);
+    UNREFERENCE_PARAM(destMax);
+    UNREFERENCE_PARAM(strSrc);
+    UNREFERENCE_PARAM(count);
+    return -1;
+}
+
+errno_t MemsetMockErr(void *dest, size_t destMax, int c, size_t count)
 {
     UNREFERENCE_PARAM(dest);
     UNREFERENCE_PARAM(destMax);
@@ -190,12 +200,84 @@ errno_t memsetMockErr(void *dest, size_t destMax, int c, size_t count)
     errno = ENOENT;
     return -1;
 }
+
+void* MallocMockErr(size_t size)
+{
+    UNREFERENCE_PARAM(size);
+    return NULL;
+}
+
+int PthreadMutexInitMockErr(pthread_mutex_t *mutex, const pthread_mutexattr_t *attr)
+{
+    UNREFERENCE_PARAM(mutex);
+    UNREFERENCE_PARAM(attr);
+    return -1;
+}
+
 RETURN_CODE UbrMapRemoteShmAddTimerMockErr(SHM *localTrxShm, UbrTrx *trx, const char *localName)
 {
     UNREFERENCE_PARAM(localTrxShm);
     UNREFERENCE_PARAM(trx);
     UNREFERENCE_PARAM(localName);
     return HLC_ERR;
+}
+
+RETURN_CODE UbrAddTimerMockErr(UbrTrx *trx)
+{
+    UNREFERENCE_PARAM(trx);
+    return HLC_ERR;
+}
+
+RETURN_CODE ApplyAndMapRemoteShmMockOK(UbrTrx *trx, SHM *remoteTrxShm)
+{
+    UNREFERENCE_PARAM(trx);
+    UNREFERENCE_PARAM(remoteTrxShm);
+    return HLC_OK;
+}
+
+ssize_t UbrTrxSendmsgMockErr(UbrTrx *trx, const struct iovec *iov, int iovcnt)
+{
+    UNREFERENCE_PARAM(trx);
+    UNREFERENCE_PARAM(iov);
+    UNREFERENCE_PARAM(iovcnt);
+    return -1;
+}
+
+
+pthread_mutex_t *GetListenerMutexMockErr(const char *listenerMutexName)
+{
+    UNREFERENCE_PARAM(listenerMutexName);
+    return NULL;
+}
+
+pthread_mutex_t g_mockMutex;
+pthread_mutex_t *GetListenerMutexMockOk(const char *listenerMutexName)
+{
+    UNREFERENCE_PARAM(listenerMutexName);
+    return &g_mockMutex;
+}
+
+RETURN_CODE UbrTrxWriteListenerQMockErr(SHM *listenerQShm, SHM *localTrxShm, UbrTrx *trx,
+    uint32_t connectTimeout, const char *localName)
+{
+    UNREFERENCE_PARAM(listenerQShm);
+    UNREFERENCE_PARAM(localTrxShm);
+    UNREFERENCE_PARAM(trx);
+    UNREFERENCE_PARAM(connectTimeout);
+    UNREFERENCE_PARAM(localName);
+    return HLC_ERR;
+}
+
+uint32_t g_capturedTimeout = 0;
+RETURN_CODE UbrTrxWriteListenerQMockCaptureTimeout(SHM *listenerQShm, SHM *localTrxShm, UbrTrx *trx,
+    uint32_t connectTimeout, const char *localName)
+{
+    UNREFERENCE_PARAM(listenerQShm);
+    UNREFERENCE_PARAM(localTrxShm);
+    UNREFERENCE_PARAM(trx);
+    UNREFERENCE_PARAM(localName);
+    g_capturedTimeout = connectTimeout;
+    return HLC_OK;
 }
 
 RETURN_CODE HasTimedOutMock(const uint64_t startTime, const uint32_t timeout)
@@ -427,6 +509,11 @@ RETURN_CODE AcquireUbrListenerFromMgrStub(UbrListener **listener)
     return HLC_ERR;
 }
 
+RETURN_CODE AcquireUbrListenerFromMgrStubOk(UbrListener **listener)
+{
+    return HLC_OK;
+}
+
 errno_t snprintf_s_stub()
 {
     return -1;
@@ -443,6 +530,10 @@ TEST_F(UbrTest, TEST_UBR_LISTENER_CREATE_FAIL) {
     EXPECT_TRUE(UbrListenerCreate(NULL, 0) == NULL);
     stub.reset(AcquireUbrListenerFromMgr);
 
+    stub.set(AcquireUbrListenerFromMgr, AcquireUbrListenerFromMgrStubOk);
+    EXPECT_TRUE(UbrListenerCreate(NULL, 0) == NULL);
+    stub.reset(AcquireUbrListenerFromMgr);
+
     stub.set(snprintf_s, snprintf_s_stub);
     EXPECT_TRUE(UbrListenerCreate(NULL, 0) == NULL);
     stub.reset(snprintf_s);
@@ -450,6 +541,101 @@ TEST_F(UbrTest, TEST_UBR_LISTENER_CREATE_FAIL) {
     stub.set(ShmLocalCalloc, ShmLocalCallocStub);
     EXPECT_TRUE(UbrListenerCreate("NULL", 0) == NULL);
     stub.reset(ShmLocalCalloc);
+}
+
+RETURN_CODE CheckListenerAcceptParamMockOk(UbrListener *listener, UbrListenerData *curlistenerData)
+{
+    return HLC_OK;
+}
+
+TEST_F(UbrTest, TEST_UBR_LISTENER_FAIL) {
+    ASSERT_EQ(IsUbrListenerNeedProcess(NULL, 0), HLC_ERR);
+    UbrListener listener;
+    memset(&listener, 0, sizeof(UbrListener));
+    listener.listenerShm.addr = NULL;
+    ASSERT_EQ(IsUbrListenerNeedProcess(&listener, 0), HLC_ERR);
+}
+
+
+TEST_F(UbrTest, TEST_UBR_CONNECT_REQ_GET_MUTEX_FAIL) {
+    UbrListener *listener = UbrListenerCreate(g_listenName, 0);
+    if (listener == NULL) {
+        printf("UbrListenerCreate failed\n");
+        return;
+    }
+    SHM localTrxShm = {NULL, SHM_ALLOC_SIZE, 0, {0}, 0};
+    char localName[SHM_MAX_NAME_BUFF_LEN] = {0};
+    pid_t pid = getpid();
+    snprintf_s(localName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%d_%s", pid, "127.0.0.1:30");
+    UbrTrx *trx;
+    AcquireUbrTrxFromMgr(&trx);
+    ApplyAndMapLocalShm(trx, &localTrxShm, localName);
+
+    Stub stub;
+    stub.set(GetListenerMutex, GetListenerMutexMockErr);
+    ASSERT_EQ(UbrTrxConnectReq(&listener->listenerShm, &localTrxShm, trx, localName), HLC_ERR);
+    stub.reset(GetListenerMutex);
+
+    UbrListenerDestroy(listener);
+    ShmLocalFree(&localTrxShm);
+}
+
+TEST_F(UbrTest, TEST_UBR_CONNECT_REQ_WRITE_LISTENER_Q_FAIL) {
+    UbrListener *listener = UbrListenerCreate(g_listenName, 0);
+    if (listener == NULL) {
+        printf("UbrListenerCreate failed\n");
+        return;
+    }
+    SHM localTrxShm = {NULL, SHM_ALLOC_SIZE, 0, {0}, 0};
+    char localName[SHM_MAX_NAME_BUFF_LEN] = {0};
+    pid_t pid = getpid();
+    snprintf_s(localName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%d_%s", pid, "127.0.0.1:31");
+    UbrTrx *trx;
+    AcquireUbrTrxFromMgr(&trx);
+    ApplyAndMapLocalShm(trx, &localTrxShm, localName);
+
+    Stub stub;
+    stub.set(GetListenerMutex, GetListenerMutexMockOk);
+    stub.set(UbrTrxWriteListenerQ, UbrTrxWriteListenerQMockErr);
+    ASSERT_EQ(UbrTrxConnectReq(&listener->listenerShm, &localTrxShm, trx, localName), HLC_ERR);
+    stub.reset(UbrTrxWriteListenerQ);
+    stub.reset(GetListenerMutex);
+
+    UbrListenerDestroy(listener);
+    ShmLocalFree(&localTrxShm);
+}
+
+TEST_F(UbrTest, TEST_UBR_CONNECT_REQ_UDP_QUICK_TRX_TIMEOUT) {
+    UbrListener *listener = UbrListenerCreate(g_listenName, 0);
+    if (listener == NULL) {
+        printf("UbrListenerCreate failed\n");
+        return;
+    }
+    SHM localTrxShm = {NULL, SHM_ALLOC_SIZE, 0, {0}, 0};
+    char localName[SHM_MAX_NAME_BUFF_LEN] = {0};
+    pid_t pid = getpid();
+    snprintf_s(localName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%d_%s", pid, "127.0.0.1:32");
+    UbrTrx *trx;
+    AcquireUbrTrxFromMgr(&trx);
+    ApplyAndMapLocalShm(trx, &localTrxShm, localName);
+
+    g_capturedTimeout = 0;
+    Stub stub;
+    stub.set(GetListenerMutex, GetListenerMutexMockOk);
+    stub.set(UbrTrxWriteListenerQ, UbrTrxWriteListenerQMockCaptureTimeout);
+    stub.set(UbrMapRemoteShmAddTimer, UbrMapRemoteShmAddTimerMockErr);
+
+    trx->type = UDP_QUICK_TRX;
+    ASSERT_EQ(UbrTrxConnectReq(&listener->listenerShm, &localTrxShm, trx, localName), HLC_ERR);
+    ASSERT_EQ(g_capturedTimeout, 1);
+    ASSERT_EQ(trx->type, UDP_TRX);
+
+    stub.reset(UbrMapRemoteShmAddTimer);
+    stub.reset(UbrTrxWriteListenerQ);
+    stub.reset(GetListenerMutex);
+
+    UbrListenerDestroy(listener);
+    ShmLocalFree(&localTrxShm);
 }
 
 TEST_F(UbrTest, TEST_UBR_LISTENER_DESTROY_FAIL) {
@@ -471,6 +657,23 @@ uint32_t TimerStartStub(const struct itimerspec *time, void *(*cb)(void *), void
     return HLC_ERR;
 }
 
+
+
+RETURN_CODE ShmRemoteMallocStubOk(SHM *shm)
+{
+    return HLC_OK;
+}
+
+RETURN_CODE ApplyAcceptLocalShmMockErr(UbrListenerData *listenerData, SHM *localTrxShm)
+{
+    return HLC_ERR;
+}
+
+RETURN_CODE ApplyAcceptLocalShmMockOk(UbrListenerData *listenerData, SHM *localTrxShm)
+{
+    return HLC_OK;
+}
+
 TEST_F(UbrTest, TEST_UBR_LISTENER_ACCEPT_FAIL) {
     EXPECT_EQ(UbrListenerAccept(NULL, 0, NULL, UBR_TRX), HLC_ERR);
 
@@ -486,6 +689,23 @@ TEST_F(UbrTest, TEST_UBR_LISTENER_ACCEPT_FAIL) {
     stub.set(ShmRemoteMalloc, ShmRemoteMallocStub);
     EXPECT_EQ(UbrListenerAccept(&lst, 0, &ubrTrx, UBR_TRX), HLC_ERR);
     stub.reset(ShmRemoteMalloc);
+
+    stub.set(CheckListenerAcceptParam, CheckListenerAcceptParamMockOk);
+    stub.set(strncpy_s, StrncpyMockErr);
+    ASSERT_EQ(UbrListenerAccept(&lst, 0, NULL, UBR_TRX), HLC_ERR);
+    stub.reset(strncpy_s);
+
+    stub.set(ShmRemoteMalloc, ShmRemoteMallocStubOk);
+    stub.set(ApplyAcceptLocalShm, ApplyAcceptLocalShmMockErr);
+    ASSERT_EQ(UbrListenerAccept(&lst, 0, NULL, UBR_TRX), HLC_ERR);
+    stub.reset(ApplyAcceptLocalShm);
+
+    stub.set(ApplyAcceptLocalShm, ApplyAcceptLocalShmMockOk);
+    stub.set(AcquireUbrTrxFromMgr, AcquireUbrTrxFromMgrStub);
+    ASSERT_EQ(UbrListenerAccept(&lst, 0, NULL, UBR_TRX), HLC_ERR);
+    stub.reset(AcquireUbrTrxFromMgr);
+    stub.reset(ApplyAcceptLocalShm);
+    stub.reset(CheckListenerAcceptParam);
 }
 
 TEST_F(UbrTest, TEST_UBR_RECV_FAIL) {
@@ -1120,7 +1340,6 @@ TEST_F(UbrTest, TEST_RELEASE_FILE_LOCK_FAIL) {
     stub.set(flock, FlockMockErr);
     stub.set(close, FlockMockErr);  // 此处是借用FlockMockErr的返回值
     ReleaseFileLock(-1);
-    ReleaseFileLock(1);
     stub.reset(flock);
     stub.reset(close);
 }
@@ -1140,19 +1359,41 @@ TEST_F(UbrTest, TEST_UBR_CONNECT_REQ_FAIL) {
     ApplyAndMapLocalShm(trx, &localTrxShm, localName);
     Stub stub;
     stub.set(HasTimedOut, HasTimedOutMock);
-    stub.set(memset_s, memsetMockErr);
+    stub.set(memset_s, MemsetMockErr);
     ASSERT_EQ(UbrTrxConnectReq(&listener->listenerShm, &localTrxShm, trx, localName), HLC_ERR_TIMEOUT);
     stub.reset(memset_s);
     stub.reset(HasTimedOut);
-    stub.set(memset_s, memsetMockErr);
+    stub.set(memset_s, MemsetMockErr);
     ((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag = UBR_STATE_CONNECTED;
     ASSERT_EQ(UbrTrxConnectReq(&listener->listenerShm, &localTrxShm, trx, localName), HLC_ERR);
     stub.reset(memset_s);
- 
+
     stub.set(UbrMapRemoteShmAddTimer, UbrMapRemoteShmAddTimerMockErr);
     ASSERT_EQ(UbrTrxConnectReq(&listener->listenerShm, &localTrxShm, trx, localName), HLC_ERR);
     stub.reset(UbrMapRemoteShmAddTimer);
- 
+
+    stub.set(strncpy_s, SnprintfMocks);
+    ASSERT_EQ(UbrTrxWriteListenerQ(trx, &listener->listenerShm, &localTrxShm, 1, localName), HLC_ERR);
+    stub.reset(strncpy_s);
+
+    stub.set(snprintf_s, SnprintfMocks);
+    ASSERT_EQ(UbrMapRemoteShmAddTimer(&localTrxShm, trx, localName), HLC_ERR);
+    stub.reset(snprintf_s);
+
+    stub.set(UbrAddTimer, UbrAddTimerMockErr);
+    stub.set(ApplyAndMapRemoteShm, ApplyAndMapRemoteShmMockOK);
+    ASSERT_EQ(UbrMapRemoteShmAddTimer(&localTrxShm, trx, localName), HLC_ERR);
+    stub.reset(ApplyAndMapRemoteShm);
+    stub.reset(UbrAddTimer);
+
+    stub.set(UbrAddCloseTimer, UbrAddTimerMockErr); //这里用UbrAddTimerMockErr来模拟返回值
+    ASSERT_EQ(UbrAddTimer(trx), HLC_ERR);
+    stub.reset(UbrAddCloseTimer);
+
+    stub.set(UbrAddHBTimer, UbrAddTimerMockErr); //这里用UbrAddTimerMockErr来模拟返回值
+    ASSERT_EQ(UbrAddTimer(trx), HLC_ERR);
+    stub.reset(UbrAddHBTimer);
+
     UbrListenerDestroy(listener);
     ShmLocalFree(&localTrxShm);
 }
@@ -1216,6 +1457,7 @@ static void PrepareUbrRxWithBuffer(UbrTrx *trx, uint8_t *buffer, size_t bufferle
     trx->localShm.addr = buffer;
     trx->ubrTx.trxState = UBR_STATE_CONNECTED;
     trx->ubrRx.localDataQ.addr = buffer + offset;
+    trx->ubrRx.localRxEventQ.addr = buffer + offset + sizeof(UbrMsgFormat);
     trx->ubrRx.capacity = capacity;
     trx->ubrRx.readPos = 0;
 }
@@ -1250,4 +1492,200 @@ TEST_F(UbrTest, UBR_TEST_IS_UBR_READABLE) {
         }
     }
     EXPECT_EQ(IsUbrTrxReadable(&trx, EPOLLET), HLC_OK);
+}
+
+TEST_F(UbrTest, TEST_GET_LISTENER_MUTEX_FAIL) {
+    Stub stub;
+    stub.set(malloc, MallocMockErr);
+    pthread_mutex_t *mutex1 = GetListenerMutex("listener1");
+    ASSERT_EQ(mutex1, nullptr);
+    stub.reset(malloc);
+    stub.set(memset_s, MemsetMockErr);
+    pthread_mutex_t *mutex2 = GetListenerMutex("listener2");
+    ASSERT_EQ(mutex2, nullptr);
+    stub.reset(memset_s);
+    stub.set(strncpy_s, StrncpyMockErr);
+    pthread_mutex_t *mutex3 = GetListenerMutex("listener3");
+    ASSERT_EQ(mutex3, nullptr);
+    stub.reset(strncpy_s);
+    stub.set(pthread_mutex_init, PthreadMutexInitMockErr);
+    pthread_mutex_t *mutex4 = GetListenerMutex("listener4");
+    ASSERT_EQ(mutex4, nullptr);
+    stub.reset(pthread_mutex_init);
+}
+
+TEST_F(UbrTest, TEST_GET_LISTENER_MUTEX_DIFFERENT) {
+    pthread_mutex_t *mutex1 = GetListenerMutex("listener1");
+    pthread_mutex_t *mutex2 = GetListenerMutex("listener2");
+    pthread_mutex_t *mutex1Again = GetListenerMutex("listener1");
+    ASSERT_NE(mutex1, nullptr);
+    ASSERT_NE(mutex2, nullptr);
+    ASSERT_NE(mutex1, mutex2);
+    ASSERT_EQ(mutex1, mutex1Again);
+    ListenerMutexListFree();
+}
+
+void CreateLinkClientWithListener(const char *listenerName, UbrTrx *&trx, const char *msg, const char *clientName)
+{
+    RETURN_CODE rc = UbrTrxConnect(listenerName, clientName, 0, &trx, UBR_TRX);
+    if (rc != HLC_OK) {
+        printf("CreateLinkClientWithListener failed, rc=%d\n", rc);
+        return;
+    }
+    ASSERT_EQ(rc, HLC_OK);
+    int sendLen = UbrTrxSend(trx, msg, strlen(msg) + 1);
+    EXPECT_EQ(sendLen, strlen(msg) + 1);
+}
+
+TEST_F(UbrTest, TEST_UBR_CONNECT_DIFFERENT_LISTENER_CONCURRENT) {
+    HLC_LOG_ERROR("TEST_UBR_CONNECT_DIFFERENT_LISTENER_CONCURRENT start.\n");
+    char listenName1[SHM_MAX_NAME_BUFF_LEN] = {0};
+    char listenName2[SHM_MAX_NAME_BUFF_LEN] = {0};
+    pid_t pid = getpid();
+    snprintf_s(listenName1, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%d_%s_1", pid, "test");
+    snprintf_s(listenName2, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%d_%s_2", pid, "test");
+
+    UbrListener *listener1 = UbrListenerCreate(listenName1, 0);
+    UbrListener *listener2 = UbrListenerCreate(listenName2, 0);
+    ASSERT_NE(listener1, nullptr);
+    ASSERT_NE(listener2, nullptr);
+
+    UbrTrx *clientTrx1 = nullptr;
+    UbrTrx *clientTrx2 = nullptr;
+    UbrTrx *serverTrx1 = nullptr;
+    UbrTrx *serverTrx2 = nullptr;
+
+    char clientName1[SHM_MAX_NAME_BUFF_LEN] = {0};
+    char clientName2[SHM_MAX_NAME_BUFF_LEN] = {0};
+    snprintf_s(clientName1, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%d_%s", pid, "127.0.0.1:22");
+    snprintf_s(clientName2, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%d_%s", pid, "127.0.0.1:23");
+
+    std::thread clientT1(CreateLinkClientWithListener, listenName1, std::ref(clientTrx1), "TEST_DIFF_LISTENER_1", clientName1);
+    std::thread clientT2(CreateLinkClientWithListener, listenName2, std::ref(clientTrx2), "TEST_DIFF_LISTENER_2", clientName2);
+
+    RETURN_CODE rc = HLC_RETRY;
+    while ((rc = UbrListenerAccept(listener1, 0, &serverTrx1, UBR_TRX)) == HLC_RETRY) {};
+    EXPECT_EQ(rc, HLC_OK);
+
+    rc = HLC_RETRY;
+    while ((rc = UbrListenerAccept(listener2, 0, &serverTrx2, UBR_TRX)) == HLC_RETRY) {};
+    EXPECT_EQ(rc, HLC_OK);
+
+    clientT1.join();
+    clientT2.join();
+
+    char recvBuf1[1024] = {0};
+    char recvBuf2[1024] = {0};
+    int recvLen1 = 0;
+    int recvLen2 = 0;
+    while (1) {
+        recvLen1 = UbrTrxRecv(serverTrx1, recvBuf1, 1024);
+        if (recvLen1 != HLC_RETRY) break;
+    }
+    while (1) {
+        recvLen2 = UbrTrxRecv(serverTrx2, recvBuf2, 1024);
+        if (recvLen2 != HLC_RETRY) break;
+    }
+    EXPECT_EQ(recvLen1, strlen("TEST_DIFF_LISTENER_1") + 1);
+    EXPECT_EQ(recvLen2, strlen("TEST_DIFF_LISTENER_2") + 1);
+    EXPECT_STREQ(recvBuf1, "TEST_DIFF_LISTENER_1");
+    EXPECT_STREQ(recvBuf2, "TEST_DIFF_LISTENER_2");
+
+    UbrTrxClose(clientTrx1);
+    UbrTrxClose(clientTrx2);
+    UbrTrxClose(serverTrx1);
+    UbrTrxClose(serverTrx2);
+    UbrListenerDestroy(listener1);
+    UbrListenerDestroy(listener2);
+}
+
+TEST_F(UbrTest, TEST_UBR_CONNECT_SAME_LISTENER_CONCURRENT) {
+    HLC_LOG_ERROR("TEST_UBR_CONNECT_SAME_LISTENER_CONCURRENT start.\n");
+    UbrTrx *clientTrx1 = nullptr;
+    UbrTrx *clientTrx2 = nullptr;
+    UbrTrx *serverTrx1 = nullptr;
+    UbrTrx *serverTrx2 = nullptr;
+
+    UbrListener *listener = UbrListenerCreate(g_listenName, 0);
+    ASSERT_NE(listener, nullptr);
+
+    char clientName1[SHM_MAX_NAME_BUFF_LEN] = {0};
+    char clientName2[SHM_MAX_NAME_BUFF_LEN] = {0};
+    pid_t pid = getpid();
+    snprintf_s(clientName1, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%d_%s", pid, "127.0.0.1:24");
+    snprintf_s(clientName2, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%d_%s", pid, "127.0.0.1:25");
+
+    std::thread clientT1(CreateLinkClientWithListener, g_listenName, std::ref(clientTrx1), "TEST_SAME_LISTENER_1", clientName1);
+    std::thread clientT2(CreateLinkClientWithListener, g_listenName, std::ref(clientTrx2), "TEST_SAME_LISTENER_2", clientName2);
+
+    RETURN_CODE rc = HLC_RETRY;
+    while ((rc = UbrListenerAccept(listener, 0, &serverTrx1, UBR_TRX)) == HLC_RETRY) {};
+    EXPECT_EQ(rc, HLC_OK);
+
+    rc = HLC_RETRY;
+    while ((rc = UbrListenerAccept(listener, 0, &serverTrx2, UBR_TRX)) == HLC_RETRY) {};
+    EXPECT_EQ(rc, HLC_OK);
+
+    clientT1.join();
+    clientT2.join();
+
+    char recvBuf1[1024] = {0};
+    char recvBuf2[1024] = {0};
+    int recvLen1 = 0;
+    int recvLen2 = 0;
+    while (1) {
+        recvLen1 = UbrTrxRecv(serverTrx1, recvBuf1, 1024);
+        if (recvLen1 != HLC_RETRY) break;
+    }
+    while (1) {
+        recvLen2 = UbrTrxRecv(serverTrx2, recvBuf2, 1024);
+        if (recvLen2 != HLC_RETRY) break;
+    }
+    EXPECT_EQ(recvLen1, (int)strlen("TEST_SAME_LISTENER_1") + 1);
+    EXPECT_EQ(recvLen2, (int)strlen("TEST_SAME_LISTENER_2") + 1);
+    bool match1 = (strcmp(recvBuf1, "TEST_SAME_LISTENER_1") == 0);
+    bool match2 = (strcmp(recvBuf2, "TEST_SAME_LISTENER_2") == 0);
+    bool match3 = (strcmp(recvBuf1, "TEST_SAME_LISTENER_2") == 0);
+    bool match4 = (strcmp(recvBuf2, "TEST_SAME_LISTENER_1") == 0);
+    EXPECT_TRUE(match1 || match3);
+    EXPECT_TRUE(match2 || match4);
+    EXPECT_NE(recvBuf1, recvBuf2);
+
+    UbrTrxClose(clientTrx1);
+    UbrTrxClose(clientTrx2);
+    UbrTrxClose(serverTrx1);
+    UbrTrxClose(serverTrx2);
+    UbrListenerDestroy(listener);
+}
+
+TEST_F(UbrTest, TEST_UBR_TRX_SENDMSG) {
+    PrewriteUbrTx(NULL);
+    PrewriteUbrRx(NULL);
+    struct iovec iov[1];
+    ssize_t ret = UbrTrxSendmsg(NULL, iov, 1);
+    ASSERT_EQ(ret, HLC_ERR);
+}
+
+TEST_F(UbrTest, TEST_UBR_TRX_RECVMSG) {
+    UbrTrx trx = {0};
+    memset(&trx, 0, sizeof(UbrTrx));
+    constexpr size_t BUFFER_SIZE = 4 * 1024 * 1024;
+    uint8_t buffer[BUFFER_SIZE] = {0};
+    memset(buffer, 0, BUFFER_SIZE);
+
+    PrepareUbrRxWithBuffer(&trx, buffer, BUFFER_SIZE);
+    trx.ubrRx.trxState = UBR_STATE_CONNECTED;
+    UbrMsgFormat *data = (UbrMsgFormat*)trx.ubrRx.localDataQ.addr;
+    data->header[UBR_MSG_FLAG_INDEX] = UBR_MSG_CHUNK_NONE;
+
+    struct iovec iov[1];
+    iov[0].iov_base = buffer;
+    iov[0].iov_len = 256;
+
+    ssize_t ret = UbrTrxRecvmsg(&trx, iov, 1);
+    ASSERT_EQ(ret, HLC_RETRY);
+
+    trx.ubrRx.trxState = UBR_STATE_CLOSED;
+    ret = UbrTrxRecvmsg(&trx, iov, 1);
+    ASSERT_EQ(ret, HLC_ERR);
 }

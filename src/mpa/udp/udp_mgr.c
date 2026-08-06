@@ -408,7 +408,7 @@ STATIC RETURN_CODE Index2Ip(uint32_t ipIndex, uint32_t portIndex, struct sockadd
     return HLC_OK;
 }
 
-static RETURN_CODE FillRdList(uint32_t ipIndex, uint32_t portIndex, const UdpSocket *sock, UdpTrxRdlist *rdList)
+STATIC RETURN_CODE FillRdList(uint32_t ipIndex, uint32_t portIndex, const UdpSocket *sock, UdpTrxRdlist *rdList)
 {
     if (rdList->size >= UDP_TRX_READLIST_CAP) {
         HLC_LOG_ERROR("Reaches the maxium of rdlist.");

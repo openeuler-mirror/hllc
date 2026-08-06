@@ -70,7 +70,7 @@ static RETURN_CODE GetMulticastIpFromMemName(const char *name, struct sockaddr *
 static inline void GetTrxComponent(const UdpSocket *sock, const struct sockaddr *addr, UdpTrxComponent **component);
 static RETURN_CODE ConstructNamesForConnect(const struct sockaddr *remoteAddr, const struct sockaddr *localAddr,
     char *remoteName, char *memName, uint32_t node);
-static RETURN_CODE FillRdList(uint32_t ipIndex, uint32_t portIndex, const UdpSocket *sock, UdpTrxRdlist *rdList);
+STATIC RETURN_CODE FillRdList(uint32_t ipIndex, uint32_t portIndex, const UdpSocket *sock, UdpTrxRdlist *rdList);
 static ssize_t MulticastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr,
     const struct iovec *iov, int iovcnt);
 void *MulticastNotifyProc(void *args);

@@ -16,6 +16,7 @@
 #include "validation_utils.h"
 #include "thread_lock.h"
 #include "common.h"
+#include "ubr_listener_util.h"
 #include "ubr_listener.h"
 
 UbrListener *UbrListenerCreate(const char *listenerName, const uint32_t fd)
@@ -66,7 +67,7 @@ RETURN_CODE UbrListenerDestroy(UbrListener *listener)
     return rc;
 }
 
-static RETURN_CODE CheckListenerAcceptParam(UbrListener *listener, UbrListenerData *curlistenerData)
+STATIC RETURN_CODE CheckListenerAcceptParam(UbrListener *listener, UbrListenerData *curlistenerData)
 {
     LOCK_GUARD(listener->listenerLock);
     if (UNLIKELY(listener == NULL || listener->listenerShm.addr == NULL)) {
@@ -164,7 +165,7 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm, 
     return HLC_OK;
 }
 
-static RETURN_CODE ApplyAcceptLocalShm(UbrListenerData *listenerData, SHM *localTrxShm)
+STATIC RETURN_CODE ApplyAcceptLocalShm(UbrListenerData *listenerData, SHM *localTrxShm)
 {
     RETURN_CODE rc;
     char clientName[SHM_MAX_NAME_BUFF_LEN];
@@ -241,7 +242,7 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
         return rc;
     }
 
-    HLC_LOG_INFO("Server listener accpet a request.");
+    HLC_LOG_INFO("Server listener accept a request, listener name=%s, fd=%d.", listener->listenerShm.name, fd);
     AcquireLinkInfoToMgr(listener->listenerShm.name, trx);
     return HLC_OK;
 }

@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 #include <pthread.h>
+#include "common.h"
 #include "ubr_trx.h"
 #include "shm_def.h"
 #include "ubr_msg.h"
@@ -65,6 +66,7 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
 RETURN_CODE IsUbrListenerNeedProcess(UbrListener *listener, uint32_t epEvent);
+
 
 #ifdef __cplusplus
 }

@@ -334,6 +334,14 @@ TEST_F(UdpTest, INDEX_TO_IP_TEST) {
     stub.set(inet_pton, ReturnOsFail);
     retCode = Index2Ip(105, 0, &localAddr);
     EXPECT_EQ(retCode, HLC_ERR);
+
+    stub.reset(inet_pton);
+    retCode = Index2Ip(50, 0, &localAddr);
+    EXPECT_EQ(retCode, HLC_OK);
+
+    stub.set(inet_pton, ReturnOsFail);
+    retCode = Index2Ip(50, 0, &localAddr);
+    EXPECT_EQ(retCode, HLC_ERR);
 }
 TEST_F(UdpTest, UDP_CONNECT_TEST) {
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
@@ -941,4 +949,132 @@ static int ConstructSockAddr(struct sockaddr_in * const addr, char *ip, uint16_t
     }
     addr->sin_port = htons(port);
     return 0;
+}
+
+RETURN_CODE UdpAddClearTimerMockErr(UdpSocket *sock)
+{
+    UNREFERENCE_PARAM(sock);
+    return HLC_ERR;
+}
+
+void DeleteTimerSafeMock(uint32_t fd)
+{
+    UNREFERENCE_PARAM(fd);
+    return;
+}
+
+RETURN_CODE CloseUdpSocketListenerMock(UdpSocket * const udpSocket)
+{
+    UNREFERENCE_PARAM(udpSocket);
+    return HLC_ERR;
+}
+
+TEST_F(UdpTest, TEST_UDP_CLOSE_FAIL) {
+    RETURN_CODE ret = UdpClose(NULL);
+    ASSERT_EQ(ret, 0);
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_GT(fd, 0);
+    UdpSocket *sock = GET_UDP_SOCKET(g_socketMgr.table[fd]);
+    sock->sock.status = SOCKET_STATUS_CONNECTED;
+    Stub stub;
+    stub.set(DeleteTimerSafe, DeleteTimerSafeMock);
+    stub.set(CloseUdpSocketListener, CloseUdpSocketListenerMock);
+    stub.set(UdpAddClearTimer, UdpAddClearTimerMockErr);
+    ret = UdpClose(sock);
+    ASSERT_EQ(ret, HLC_ERR);
+    stub.reset(UdpAddClearTimer);
+    stub.reset(CloseUdpSocketListener);
+    stub.reset(DeleteTimerSafe);
+    sys_close(fd);
+    g_socketMgr.table[fd] = NULL;
+}
+
+TEST_F(UdpTest, UDP_SOCKET_CONNECT_REMOTE_IP_BEFORE_RANGE) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_GT(fd, 0);
+
+    UdpSocket *sock = GET_UDP_SOCKET(g_socketMgr.table[fd]);
+
+    struct sockaddr_in addr;
+    char ip[IP_MAX_SIZE] = "127.0.0.0";
+    uint16_t port = 50001;
+    int ret = ConstructSockAddr(&addr, ip, port);
+    ASSERT_EQ(ret, 0);
+
+    RETURN_CODE code = UdpSocketConnect(sock, (const struct sockaddr *)&addr, sizeof(addr));
+    EXPECT_EQ(code, HLC_ERR);
+
+    close(fd);
+}
+
+errno_t MemcpyMockFail(void *dest, size_t destMax, const void *src, size_t count)
+{
+    UNREFERENCE_PARAM(dest);
+    UNREFERENCE_PARAM(destMax);
+    UNREFERENCE_PARAM(src);
+    UNREFERENCE_PARAM(count);
+    return -1;
+}
+
+TEST_F(UdpTest, UDP_SOCKET_CONNECT_MEMCPY_S_FAIL) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_GT(fd, 0);
+
+    UdpSocket *sock = GET_UDP_SOCKET(g_socketMgr.table[fd]);
+
+    Stub stub;
+    stub.set(memcpy_s, MemcpyMockFail);
+
+    struct sockaddr_in addr;
+    char ip[IP_MAX_SIZE] = "127.0.0.10";
+    uint16_t port = 50001;
+    int ret = ConstructSockAddr(&addr, ip, port);
+    ASSERT_EQ(ret, 0);
+
+    RETURN_CODE code = UdpSocketConnect(sock, (const struct sockaddr *)&addr, sizeof(addr));
+    EXPECT_EQ(code, HLC_ERR);
+
+    close(fd);
+}
+
+TEST_F(UdpTest, UDP_SOCKET_SEND_TO_FAIL) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_GT(fd, 0);
+    UdpSocket *sock = GET_UDP_SOCKET(g_socketMgr.table[fd]);
+
+    uint8_t buf[BUF_LEN];
+    struct sockaddr_in addr;
+    char ip[IP_MAX_SIZE] = "127.0.0.1";
+    uint16_t port = 50001;
+    int ret = ConstructSockAddr(&addr, ip, port);
+    ssize_t size = UdpSocketSendTo(sock, buf, UDP_MAX_PACK_SIZE + 1, 0, (const struct sockaddr *)&addr, sizeof(addr));
+    EXPECT_EQ(size, HLC_ERR);
+
+    size = UdpSocketSendTo(sock, buf, BUF_LEN, 0, (const struct sockaddr *)&addr, sizeof(addr));
+    sock->sock.status = SOCKET_STATUS_CREATED;
+    size = UdpSocketSendTo(sock, buf, BUF_LEN, 0, (const struct sockaddr *)&addr, sizeof(addr));
+    EXPECT_EQ(size, HLC_ERR);
+    close(fd);
+}
+
+TEST_F(UdpTest, FILL_RD_LIST_FAIL) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_GT(fd, 0);
+    UdpSocket *sock = GET_UDP_SOCKET(g_socketMgr.table[fd]);
+    UdpTrxRdlist *rdList = (UdpTrxRdlist *)calloc(1, sizeof(UdpTrxRdlist));
+    rdList->size = UDP_TRX_READLIST_CAP + 1;
+
+    uint32_t ipIndex = 0;
+    uint32_t portIndex = 0;
+    (void)memset(&sock->trxTable.components[ipIndex][portIndex], 0, sizeof(UdpTrxComponent));
+    sock->trxTable.components[ipIndex][portIndex].type = UDP_TRX_TYPE_MULTICAST;
+    sock->trxTable.components[ipIndex][portIndex].isMulticastJoined = 0;
+    sock->trxTable.components[ipIndex][portIndex].trxlist = NULL;
+
+    RETURN_CODE ret = FillRdList(ipIndex, portIndex, sock, rdList);
+    EXPECT_EQ(ret, MPA_UDP_RDLIST_FULL);
+
+
+    FREE_PTR(rdList);
+    close(fd);
 }
