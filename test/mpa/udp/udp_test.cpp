@@ -26,6 +26,7 @@
 #include "sock_unix.h"
 #include "udp_utils.h"
 #include "udp_test.h"
+#include "port_mgr.h"
 #include "ubr_trx.h"
 #include "ubr_mgr.h"
 
@@ -1077,4 +1078,162 @@ TEST_F(UdpTest, FILL_RD_LIST_FAIL) {
 
     FREE_PTR(rdList);
     close(fd);
+}
+
+TEST_F(UdpTest, UDP_INIT_UDP_SOCKET_TRX_TABLE_COMPONENTS_FAIL) {
+    UdpTrxTable table = {0};
+    Stub stub;
+    stub.set(calloc, ReturnNull);
+    RETURN_CODE ret = InitUdpSocketTrxTable(&table);
+    EXPECT_EQ(ret, HLC_ERR);
+}
+
+TEST_F(UdpTest, UDP_INIT_UDP_SOCKET_CONNECT_STATUS_TABLE_FAIL) {
+    MultitConnect *table = NULL;
+    Stub stub;
+    stub.set(calloc, ReturnNull);
+    RETURN_CODE ret = InitUdpSocketConnectStatusTable(&table);
+    EXPECT_EQ(ret, HLC_ERR);
+}
+
+TEST_F(UdpTest, UDP_SEND_SIZE_TOO_LARGE) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    UdpSocket *sock = (UdpSocket *)g_socketMgr.table[fd];
+    ASSERT_GT(fd, 0);
+
+    struct sockaddr_in addr;
+    char ip[IP_MAX_SIZE]= "127.0.0.1";
+    uint16_t port = 50050;
+    int ret = ConstructSockAddr(&addr, ip, port);
+    ASSERT_EQ(ret, 0);
+
+    connect(fd, (const struct sockaddr *)&addr, (socklen_t)sizeof(addr));
+
+    uint8_t buf[UDP_MAX_PACK_SIZE + 1];
+    ssize_t size = UdpSocketSendTo(sock, buf, UDP_MAX_PACK_SIZE + 1, 0, NULL, 0);
+    EXPECT_EQ(size, -1);
+    EXPECT_EQ(errno, EMSGSIZE);
+    close(fd);
+    while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {
+        usleep(1000);
+    }
+}
+
+TEST_F(UdpTest, UDP_CLOSE_LISTENER_DESTROY_FAIL) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    UdpSocket *sock = (UdpSocket *)g_socketMgr.table[fd];
+    ASSERT_GT(fd, 0);
+
+    Stub stub;
+    stub.set(UbrListenerCreate, UT_UbrListenerCreate);
+    stub.set(UbrListenerDestroy, ReturnHlcError);
+
+    struct sockaddr_in localAddr;
+    char localIpStr[IP_MAX_SIZE] = "127.0.0.1";
+    uint16_t localPort = 50048;
+    int ret = ConstructSockAddr(&localAddr, localIpStr, localPort);
+    ASSERT_EQ(ret, 0);
+    ASSERT_EQ(bind(fd, (const struct sockaddr *)&localAddr, sizeof(localAddr)), 0);
+
+    char ipStr[SHM_MAX_NAME_BUFF_LEN];
+    SockAddr2IpStr(&sock->sock.localAddr, ipStr, SHM_MAX_NAME_BUFF_LEN);
+    UbrListener *listener = UbrListenerCreate(ipStr, (uint32_t)fd);
+    sock->listener = listener;
+    sock->listenerTimerFd = 1;
+
+    ret = CloseUdpSocketListener(sock);
+    EXPECT_EQ(ret, HLC_OK);
+    close(fd);
+    while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {
+        usleep(1000);
+    }
+}
+
+TEST_F(UdpTest, UDP_CLOSE_MULTICAST_LISTENER_DESTROY_FAIL) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    UdpSocket *sock = (UdpSocket *)g_socketMgr.table[fd];
+    ASSERT_GT(fd, 0);
+
+    Stub stub;
+    stub.set(UbrListenerCreate, UT_UbrListenerCreate);
+    stub.set(UbrListenerDestroy, ReturnHlcError);
+
+    struct sockaddr_in localAddr;
+    char localIpStr[IP_MAX_SIZE] = "127.0.0.1";
+    uint16_t localPort = 50048;
+    int ret = ConstructSockAddr(&localAddr, localIpStr, localPort);
+    ASSERT_EQ(ret, 0);
+    ASSERT_EQ(bind(fd, (const struct sockaddr *)&localAddr, sizeof(localAddr)), 0);
+
+    char ipStr[SHM_MAX_NAME_BUFF_LEN];
+    SockAddr2IpStr(&sock->sock.localAddr, ipStr, SHM_MAX_NAME_BUFF_LEN);
+    UbrListener *listener = UbrListenerCreate(ipStr, (uint32_t)fd);
+    sock->multicastListener = listener;
+
+    ret = CloseUdpSocketListener(sock);
+    EXPECT_EQ(ret, HLC_OK);
+    close(fd);
+    while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {
+        usleep(1000);
+    }
+}
+
+TEST_F(UdpTest, UDP_IN_EVENT_READY_LISTENER_CREATE_FAIL) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_GT(fd, 0);
+
+    Stub stub;
+    stub.set(UbrListenerCreate, ReturnNull);
+
+    struct sockaddr_in localAddr;
+    char localIpStr[IP_MAX_SIZE] = "127.0.0.1";
+    uint16_t localPort = 50049;
+    int ret = ConstructSockAddr(&localAddr, localIpStr, localPort);
+    ASSERT_EQ(ret, 0);
+    ret = bind(fd, (const struct sockaddr *)&localAddr, sizeof(localAddr));
+    if (ret != 0) {
+        close(fd);
+        return;
+    }
+
+    UdpSocket *sock = (UdpSocket *)g_socketMgr.table[fd];
+    sock->listener = NULL;
+    sock->listenerTimerFd = 0;
+
+    ret = UdpSocketInEventReady(sock, 0);
+    EXPECT_EQ(ret, HLC_ERR);
+    close(fd);
+    while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {
+        usleep(1000);
+    }
+}
+
+TEST_F(UdpTest, UDP_SENDTO_CONNECT_FAIL) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    UdpSocket *sock = (UdpSocket *)g_socketMgr.table[fd];
+    ASSERT_GT(fd, 0);
+
+    Stub stub;
+    stub.set(UbrTrxConnect, ReturnHlcError);
+
+    struct sockaddr_in addr;
+    char ip[IP_MAX_SIZE]= "127.0.0.1";
+    uint16_t port = 50050;
+    int ret = ConstructSockAddr(&addr, ip, port);
+    ASSERT_EQ(ret, 0);
+
+    uint8_t buf[BUF_LEN];
+    ssize_t size = UdpSocketSendTo(sock, buf, BUF_LEN, 0, (const struct sockaddr *)&addr, sizeof(addr));
+    EXPECT_GE(size, 0);
+    close(fd);
+    while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {
+        usleep(1000);
+    }
+}
+
+TEST_F(UdpTest, UDP_RECVFROM_SOCK_NULL) {
+    uint8_t buf[BUF_LEN];
+    ssize_t size = UdpSocketRecvfrom(NULL, buf, BUF_LEN, 0, NULL, NULL);
+    EXPECT_EQ(size, -1);
+    EXPECT_EQ(errno, EBADF);
 }
