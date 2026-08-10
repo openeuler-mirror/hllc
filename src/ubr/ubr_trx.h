@@ -54,12 +54,14 @@ extern AtomicInt g_ubrAsyncClearNum;    // 用于进程退出时，等待所有s
 typedef enum {
     UBR_STATE_NONE,
     UBR_STATE_CONNECTED,
+    UBR_STATE_SHUTDOWN,
     UBR_STATE_CLOSING,
     UBR_STATE_CLOSED
 } EventQState;
 
 typedef enum {
     UBR_NOT_CLOSE,
+    UBR_SEND_SHUTDOWN,
     UBR_SEND_CLOSE,
     UBR_CALL_BACK_CLOSE
 } UbrCloseType;
@@ -209,6 +211,8 @@ void ReleaseFileLock(int lockFd);
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
 RETURN_CODE UbrTrxClose(UbrTrx *trx);
+
+RETURN_CODE UbrTrxShutdown(UbrTrx *trx, int how);
 
 RETURN_CODE UbrAddCloseTimer(UbrTrx *trx);
 

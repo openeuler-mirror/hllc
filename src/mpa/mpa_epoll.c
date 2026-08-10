@@ -9,7 +9,6 @@
 #include <stdbool.h>
 #include "thread_lock.h"
 #include "sock_unix.h"
-#include "hlc_config.h"
 #include "socket_def.h"
 #include "tcp_socket_def.h"
 #include "udp_sock_def.h"
@@ -20,7 +19,6 @@
 #include "mpa_epoll_util.h"
 #include "mpa_epoll.h"
 
-#define MSEC_TO_NSEC 1000000
 
 int EpollCreate(int epfd)
 {
@@ -47,6 +45,8 @@ int EpollCreate(int epfd)
     ATOMIC_INIT(epSocket->ep.cnt, 0);
     ATOMIC_INIT(epSocket->ep.quit, false);
     ATOMIC_INIT(epSocket->ep.sysFdCnt, 0);
+    epSocket->sock.refCount = 1;
+    pthread_mutex_init(&epSocket->sock.lock, NULL);
     g_socketMgr.table[epfd] = &(epSocket->sock);
     return HLC_OK;
 }
@@ -158,9 +158,9 @@ STATIC int TcpListenEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *soc
 STATIC int TcpCommEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
     RETURN_CODE rc = HLC_OK;
+    TcpComSocket *tcpComm = GET_TCP_COM_SOCKET(socket);
     do {
-        if ((socket->status >= SOCKET_STATUS_CLOSING) &&
-            socket->closeType == UBR_CALL_BACK_CLOSE) {
+        if (socket->status >= SOCKET_STATUS_CLOSING && socket->closeType == UBR_CALL_BACK_CLOSE) { // 需补充shutdown状态判断
             if (!(epItem.event.events & EPOLLET)) {
                 break;
             }
@@ -177,7 +177,6 @@ STATIC int TcpCommEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socke
             }
             return HLC_ERR;
         }
-        TcpComSocket *tcpComm = GET_TCP_COM_SOCKET(socket);
         rc = IsUbrTrxReadable(tcpComm->trx, epItem.event.events);
         if (rc != HLC_OK) {
             return rc;
@@ -309,7 +308,8 @@ STATIC void HlcEpollProcess(EventPoll *eventPoll)
     }
 }
 
-STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt)
+STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt,
+    const sigset_t *sigmask)
 {
     HlcEpollProcess(eventPoll);
     uint32_t readyNum = eventPoll->rdllist->length;
@@ -326,7 +326,7 @@ STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, 
         return;
     }
     if (ATOMIC_LOAD(eventPoll->sysFdCnt) > 0) {
-        int rc = sys_epoll_wait(eventPoll->epfd, events + *rdCnt, maxevents - *rdCnt, 0);
+        int rc = sys_epoll_pwait(eventPoll->epfd, events + *rdCnt, maxevents - *rdCnt, 0, sigmask);
         if (UNLIKELY(rc == HLC_ERR)) {
             HLC_LOG_ERROR("Epoll wait system call failed. errno=%d", errno);
             *rdCnt = HLC_ERR;
@@ -336,7 +336,7 @@ STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, 
     }
 }
 
-int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout)
+int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout, const sigset_t *sigmask)
 {
     EpollSocket *epSocket = GET_EPOLL_SOCKET(g_socketMgr.table[epfd]);
     EventPoll *eventPoll = &epSocket->ep;
@@ -353,10 +353,10 @@ int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout)
             }
             switch (state) {
                 case MUXER_POLLING:
-                    EpollEventProcess(eventPoll, events, maxevents, &rdCnt);
+                    EpollEventProcess(eventPoll, events, maxevents, &rdCnt, sigmask);
                     break;
                 case MUXER_SPINNING:
-                    EpollEventProcess(eventPoll, events, maxevents, &rdCnt);
+                    EpollEventProcess(eventPoll, events, maxevents, &rdCnt, sigmask);
                     state = spinEndTime < GetCurNanoSeconds() ? MUXER_SLEEPING : state;
                     break;
                 case MUXER_SLEEPING:
@@ -381,7 +381,7 @@ int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout)
                 errno = EBADF;
                 return HLC_ERR;
             }
-            EpollEventProcess(eventPoll, events, maxevents, &rdCnt);
+            EpollEventProcess(eventPoll, events, maxevents, &rdCnt, sigmask);
         } while (rdCnt == 0 && timeoutStamp > GetCurNanoSeconds());
     }
     return rdCnt;

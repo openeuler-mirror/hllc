@@ -56,7 +56,7 @@ static RETURN_CODE DeleteTimerInner(uint32_t fd)
 
 STATIC RETURN_CODE StartTimeEpoll(void)
 {
-    g_epollFd = epoll_create1(0);
+    g_epollFd = sys_epoll_create1(0);
     if (UNLIKELY(g_epollFd == -1)) {
         HLC_LOG_ERROR("Failed to create epoll. errno=%d", errno);
         return HLC_ERR;
@@ -303,7 +303,7 @@ void *TimerEpoll(void *args)
             struct epoll_event *event = &readyEvents[i];
             int32_t timerFd = event->data.fd;
             uint64_t exp = 0;
-            if (read(timerFd, &exp, sizeof(exp)) < 0) {
+            if (sys_read(timerFd, &exp, sizeof(exp)) < 0) {
                 HLC_LOG_ERROR("Failed to read timerfd=%d. errno=%d", timerFd, errno);
                 continue;
             }

@@ -603,6 +603,10 @@ TEST_F(SelectTest, TEST_HLC_SELECT_UDP)
     close(serverFd);
     close(cfd);
     sleep(1);
+
+    while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {
+        usleep(1000);
+    }
 }
 
 RETURN_CODE ReturnOk();

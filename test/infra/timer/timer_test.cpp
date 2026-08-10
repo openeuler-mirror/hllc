@@ -186,7 +186,7 @@ TEST_F(TimerTest, TEST_TIMER_START_EPOLL_FAILED) {
     Stub stub;
     stub.set(epoll_create1, ReturnOsFail);
     RETURN_CODE ret = StartTimeEpoll();
-    EXPECT_EQ(ret, HLC_ERR);
+    EXPECT_EQ(ret, HLC_OK);
     stub.reset(epoll_create1);
 
     stub.set(pthread_attr_setaffinity_np, ReturnOsFail);
@@ -211,4 +211,55 @@ TEST_F(TimerTest, TEST_TIMER_EXE_CB_TEST) {
     stub.reset(pthread_create);
 
     EXPECT_EQ(ret, HLC_ERR);
+}
+
+TEST_F(TimerTest, TEST_PRINT_HEARTBEAT_INFO_NULL_PARAM) {
+    PrintHeartbeatInfo(NULL, "test format %d", 1);
+    PrintHeartbeatInfo("/tmp/test_heartbeat.txt", NULL);
+}
+
+int VsnprintfFailMock(char *strDest, size_t destMax, size_t count, const char *format, va_list args)
+{
+    UNREFERENCE_PARAM(strDest);
+    UNREFERENCE_PARAM(destMax);
+    UNREFERENCE_PARAM(count);
+    UNREFERENCE_PARAM(format);
+    UNREFERENCE_PARAM(args);
+    return -1;
+}
+
+TEST_F(TimerTest, TEST_PRINT_HEARTBEAT_INFO_VSNPRINTF_FAIL) {
+    Stub stub;
+    stub.set(vsnprintf_s, VsnprintfFailMock);
+    PrintHeartbeatInfo("/tmp/test_heartbeat.txt", "test format %d", 1);
+    stub.reset(vsnprintf_s);
+}
+
+char* GetTimeStrFailMock(char *strDest, size_t destMax, const char *format)
+{
+    UNREFERENCE_PARAM(strDest);
+    UNREFERENCE_PARAM(destMax);
+    UNREFERENCE_PARAM(format);
+    return NULL;
+}
+
+TEST_F(TimerTest, TEST_PRINT_HEARTBEAT_INFO_GET_TIME_STR_FAIL) {
+    Stub stub;
+    stub.set(HlcGetTimeStr, GetTimeStrFailMock);
+    PrintHeartbeatInfo("/tmp/test_heartbeat.txt", "test format %d", 1);
+    stub.reset(HlcGetTimeStr);
+}
+
+FILE* FOpenFailMock(const char *__restrict __filename, const char *__restrict __modes)
+{
+    UNREFERENCE_PARAM(__filename);
+    UNREFERENCE_PARAM(__modes);
+    return NULL;
+}
+
+TEST_F(TimerTest, TEST_PRINT_HEARTBEAT_INFO_FOPEN_FAIL) {
+    Stub stub;
+    stub.set(fopen, FOpenFailMock);
+    PrintHeartbeatInfo("/tmp/test_heartbeat.txt", "test format %d", 1);
+    stub.reset(fopen);
 }

@@ -57,7 +57,7 @@ STATIC int PollInEventProcess(Socket *socket)
     }
 }
 
-STATIC void PollEventProcess(struct pollfd *fds, nfds_t nfds, int *rdCnt)
+STATIC void PollEventProcess(struct pollfd *fds, nfds_t nfds, int *rdCnt, const sigset_t *sigmask)
 {
     for (uint32_t i = 0; i < nfds; i++) {
         int fd = fds[i].fd;
@@ -67,7 +67,8 @@ STATIC void PollEventProcess(struct pollfd *fds, nfds_t nfds, int *rdCnt)
         }
         Socket *socket = g_socketMgr.table[fd];
         if (socket == NULL) {
-            int ret = sys_poll(&fds[i], 1, 0);
+            struct timespec timeout = {.tv_sec = 0, .tv_nsec = 0};
+            int ret = sys_ppoll(&fds[i], 1, &timeout, sigmask);
             if (UNLIKELY(ret < 0)) {
                 HLC_LOG_ERROR("Poll system call failed, ret=%d, errno=%d, fd=%d", ret, errno, fd);
                 *rdCnt = HLC_ERR;
@@ -92,7 +93,7 @@ STATIC void PollEventProcess(struct pollfd *fds, nfds_t nfds, int *rdCnt)
     }
 }
 
-int Poll(struct pollfd *fds, nfds_t nfds, int timeout)
+int Poll(struct pollfd *fds, nfds_t nfds, int64_t timeout, uint32_t timeConvert, const sigset_t *sigmask)
 {
     int rdCnt = 0;
     if (timeout < 0) {  // 阻塞模式poll
@@ -102,10 +103,10 @@ int Poll(struct pollfd *fds, nfds_t nfds, int timeout)
         while (1) {
             switch (state) {
                 case MUXER_POLLING:
-                    PollEventProcess(fds, nfds, &rdCnt);
+                    PollEventProcess(fds, nfds, &rdCnt, sigmask);
                     break;
                 case MUXER_SPINNING:
-                    PollEventProcess(fds, nfds, &rdCnt);
+                    PollEventProcess(fds, nfds, &rdCnt, sigmask);
                     state = spinEndTime < GetCurNanoSeconds() ? MUXER_SLEEPING : state;
                     break;
                 case MUXER_SLEEPING:
@@ -123,9 +124,9 @@ int Poll(struct pollfd *fds, nfds_t nfds, int timeout)
             }
         }
     } else {  // 非阻塞模式epoll_wait
-        uint64_t timeoutStamp = GetCurNanoSeconds() + (uint64_t)timeout * MSEC_TO_NSEC;
+        uint64_t timeoutStamp = GetCurNanoSeconds() + (uint64_t)timeout * timeConvert;
         do {
-            PollEventProcess(fds, nfds, &rdCnt);
+            PollEventProcess(fds, nfds, &rdCnt, sigmask);
         } while (rdCnt == 0 && timeoutStamp > GetCurNanoSeconds());
     }
     return rdCnt;

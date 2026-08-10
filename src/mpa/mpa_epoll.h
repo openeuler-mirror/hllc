@@ -8,9 +8,9 @@
 #include <sys/epoll.h>
 #include <stdint.h>
 #include <pthread.h>
-#include <stdbool.h>
 #include "common.h"
 #include "socket_def.h"
+#include "hlc_config.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -74,7 +74,7 @@ typedef struct {
 int EpollCreate(int epfd);
 int EpollCtlSysFd(int epfd, int op);
 int EpollCtl(int epfd, int op, int fd, struct epoll_event *event);
-int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout);
+int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout, const sigset_t *sigmask);
 
 EpList *EpollListInit(void);
 void EpollListDestroy(EpList *epList);

@@ -168,6 +168,8 @@ RETURN_CODE TcpComSocketCreate(TcpSocket *tcpSock, int fd, UbrTrx *ubrTrx, SOCKE
     if (type == SOCKET_TYPE_TCP_SERVER) {
         tcpComSock->sock.sock.sflag = 0;
     }
+    tcpComSock->sock.sock.refCount = 1;
+    pthread_mutex_init(&tcpComSock->sock.sock.lock, NULL);
     RETURN_CODE rc = InsertSocket(&tcpComSock->sock.sock);
     if (UNLIKELY(rc != HLC_OK)) {
         FREE_PTR(tcpComSock);
@@ -306,6 +308,14 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
             HLC_LOG_WARN("Fill Socket addr fail");
             // 此处不返回错误，accept接口支持参数为空时正常返回
         }
+        // Accept成功时需要获得正确的远端地址,并完成其填充
+        Socket *sock = g_socketMgr.table[fd];
+        errno_t err = memcpy_s(&sock->remoteAddr, sizeof(sock->remoteAddr), addr, *addrLen);
+        if (UNLIKELY(err != EOK)) {
+            HLC_LOG_ERROR("Failed to store addr to remote addr. errno=%d.", err);
+            return HLC_ERR;
+        }
+        sock->remoteAddrLen = *addrLen;
         g_socketMgr.table[fd]->status = SOCKET_STATUS_CONNECTED;
         return fd;
     }
@@ -351,6 +361,16 @@ static void *ConnectThreadFunc(void* arg)
             tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
             tcpSock->sock.bgErrno = errno;
         } else {
+            // 创建成功时,拷贝
+            errno_t err = memcpy_s(&tcpSock->sock.remoteAddr,
+                                   sizeof(tcpSock->sock.remoteAddr),
+                                   (struct sockaddr*)&params->addr, params->addrLen);
+            if (UNLIKELY(err != EOK)) {
+                HLC_LOG_ERROR("Failed to store addr to remote addr. errno=%d. %s", errno, strerror(errno));
+                tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
+                tcpSock->sock.bgErrno = errno;
+            }
+            tcpSock->sock.remoteAddrLen = params->addrLen;
             usleep(1);
             FREE_PTR(tcpSock);
         }
@@ -459,6 +479,13 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
             tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
             return HLC_ERR;
         }
+        // 创建成功时,拷贝
+        errno_t err = memcpy_s(&tcpSock->sock.remoteAddr, sizeof(tcpSock->sock.remoteAddr), addr, addrLen);
+        if (UNLIKELY(err != EOK)) {
+            HLC_LOG_ERROR("Failed to store addr to remote addr. errno=%d.", err);
+            return HLC_ERR;
+        }
+        tcpSock->sock.remoteAddrLen = addrLen;
         FREE_PTR(tcpSock);
         return HLC_OK;
     }
@@ -631,6 +658,31 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
     return ret;
 }
 
+RETURN_CODE TcpSocketShutdown(TcpSocket *tcpSock, int how)
+{
+    if (UNLIKELY(tcpSock == NULL)) {
+        HLC_LOG_ERROR("Tcp socket shutdown failed, tcpSock is null.");
+        return HLC_ERR;
+    }
+
+    TcpComSocket *tcpComSock = GET_TCP_COM_SOCKET(&tcpSock->sock);
+
+    if (UNLIKELY(tcpComSock == NULL || tcpComSock->sock.sock.status >= SOCKET_STATUS_CLOSING)) {
+        HLC_LOG_ERROR("Tcp socket shutdown failed, socket is already closing or closed.");
+        errno = EBADF;
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY(tcpComSock->trx == NULL)) {
+        HLC_LOG_ERROR("Tcp socket shutdown failed, trx is null.");
+        errno = ENOTCONN;
+        return HLC_ERR;
+    }
+
+    tcpComSock->sock.sock.closeType = UBR_SEND_SHUTDOWN;
+    return UbrTrxShutdown(tcpComSock->trx, how);
+}
+
 // 此处不内联，均为异常场景
 static RETURN_CODE WaitConnectingForSendRecv(Socket *innerSock, int isNonBlock)
 {
@@ -703,6 +755,7 @@ ssize_t TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
     int lastErrno = errno;
     Socket *innerSock = &sock->sock.sock;
     int isNonBlock = IsSocketNonBlock(flags, (int)(innerSock->sflag));
+
     if (UNLIKELY(innerSock->status >= SOCKET_STATUS_CLOSING)) { // 错误使用情况，正在close或close后调用
         HLC_LOG_ERROR("Tcp connection has been closed normally, fd=%d.", innerSock->fd);
         errno = EPIPE;
@@ -736,7 +789,13 @@ ssize_t TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
     }
 
     // Block mode
-    while ((rc = UbrTrxSend(sock->trx, buf, (uint32_t)buflen)) == HLC_RETRY) {}
+    while ((rc = UbrTrxSend(sock->trx, buf, (uint32_t)buflen)) == HLC_RETRY) {
+        if (sock->trx->ubrTx.trxState == UBR_STATE_SHUTDOWN) {
+            HLC_LOG_INFO("Send failed due to local SHUT_WR, return EPIPE.");
+            errno = EPIPE;
+            return HLC_ERR;
+        }
+    }
     if (UNLIKELY(rc == HLC_ERR)) {
         if (sock->trx->ubrTx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
             HLC_LOG_WARN("Send msg failed, connection reset by peer.");
@@ -770,30 +829,18 @@ ssize_t TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags)
         return ret;
     }
 
-    int rc = 0;
-    // Non-block mode
-    if (isNonBlock) {
-        rc = UbrTrxRecv(sock->trx, buf, (uint32_t)buflen);
-        if (UNLIKELY(rc == HLC_ERR)) {
-            if (sock->trx->ubrRx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
-                HLC_LOG_WARN("Non-blocking recv msg is failed, connection reset by peer.");
-                errno = ECONNRESET;
-                return 0;
-            }
-            HLC_LOG_ERROR("Non-blocking recv msg is failed, broken pipe.");
-            errno = EPIPE;
-            return HLC_ERR;
-        } else if (UNLIKELY(rc == HLC_RETRY)) {
-            // 重试
-            errno = EAGAIN;
-            return HLC_ERR;
-        }
-
-        return rc; // recvd pkt's bytes
+    if (UNLIKELY(sock->trx->ubrRx.trxState == UBR_STATE_SHUTDOWN)) {
+        // 本端主动关了读，直接返回 0
+        return 0;
     }
 
-    // Block mode
-    rc = UbrTrxRecvBlockMode(sock->trx, (uint8_t *)buf, (uint32_t)buflen);
+    int rc = (isNonBlock == 1) ? UbrTrxRecv(sock->trx, buf, (uint32_t)buflen) :
+        UbrTrxRecvBlockMode(sock->trx, (uint8_t *)buf, (uint32_t)buflen);
+    if ((bool)isNonBlock && UNLIKELY(rc == HLC_RETRY)) {
+        errno = EAGAIN;
+        return HLC_ERR;
+    }
+
     if (UNLIKELY(rc == HLC_ERR)) {
         if (sock->trx->ubrRx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
             HLC_LOG_WARN("Recv msg is failed, connection reset by peer.");
@@ -813,6 +860,7 @@ ssize_t TcpWritev(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
 {
     __builtin_prefetch((void*)&(sock->trx->ubrTx.localMsgSpace), 1, 1); // 以写方式预取，访问为顺序读写
     Socket *innerSock = &sock->sock.sock;
+
     if (UNLIKELY(innerSock->status >= SOCKET_STATUS_CLOSING)) { // 错误使用情况，正在close或close后调用
         HLC_LOG_ERROR("Tcp connection has been closed normally, fd=%d.", innerSock->fd);
         errno = EPIPE;
@@ -847,7 +895,13 @@ ssize_t TcpWritev(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
     }
 
     // Block mode
-    while ((rc = UbrTrxWritev(sock->trx, iov, iovcnt)) == HLC_RETRY) {}
+    while ((rc = UbrTrxWritev(sock->trx, iov, iovcnt)) == HLC_RETRY) {
+        if (sock->trx->ubrTx.trxState == UBR_STATE_SHUTDOWN) {
+            HLC_LOG_INFO("Send failed due to local SHUT_WR, return EPIPE.");
+            errno = EPIPE;
+            return HLC_ERR;
+        }
+    }
     if (UNLIKELY(rc == HLC_ERR)) {
         if (sock->trx->ubrTx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
             HLC_LOG_WARN("Writev msg is failed, connection reset by peer.");
@@ -864,6 +918,7 @@ ssize_t TcpWritev(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
 ssize_t TcpReadv(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
 {
     Socket *innerSock = &sock->sock.sock;
+
     if (UNLIKELY(innerSock->status >= SOCKET_STATUS_CLOSING)) { // close后调用, 链接被关闭
         HLC_LOG_ERROR("Tcp connection has been closed normally, fd=%d.", innerSock->fd);
         return 0; // 被正常关闭
@@ -876,30 +931,18 @@ ssize_t TcpReadv(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
         return ret;
     }
 
-    ssize_t rc = 0;
-    // Non-block mode
-    if (isNonBlock) {
-        rc = UbrTrxReadv(sock->trx, iov, iovcnt);
-        if (UNLIKELY(rc == HLC_ERR)) {
-            if (sock->trx->ubrRx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
-                HLC_LOG_WARN("Non-blocking readv msg is failed, connection reset by peer.");
-                errno = ECONNRESET;
-                return 0;
-            }
-            HLC_LOG_ERROR("Non-blocking readv msg is failed, broken pipe.");
-            errno = EPIPE;
-            return HLC_ERR; // 被关闭
-        } else if (UNLIKELY(rc == HLC_RETRY)) {
-            // 重试
-            errno = EAGAIN;
-            return HLC_ERR;
-        }
-
-        return rc; // recvd pkt's bytes
+    if (UNLIKELY(sock->trx->ubrRx.trxState == UBR_STATE_SHUTDOWN)) {
+        // 本端主动关了读，直接返回 0
+        return 0;
     }
 
-    // Block mode
-    rc = UbrTrxReadvBlockMode(sock->trx, iov, iovcnt);
+    ssize_t rc = (bool)isNonBlock ? UbrTrxReadv(sock->trx, iov, iovcnt) :
+                             UbrTrxReadvBlockMode(sock->trx, iov, iovcnt);
+    if ((bool)isNonBlock && UNLIKELY(rc == HLC_RETRY)) {
+        errno = EAGAIN;
+        return HLC_ERR;
+    }
+
     if (UNLIKELY(rc == HLC_ERR)) {
         if (sock->trx->ubrRx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
             HLC_LOG_WARN("Readv msg is failed, connection reset by peer.");

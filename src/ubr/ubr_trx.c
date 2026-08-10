@@ -613,6 +613,10 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
     while (notEofEncountered && remainingLen > 0) {
         // 2.1 状态判断
         if (UNLIKELY(CheckTrxRecvPreCheck(trx) != HLC_OK)) {
+            if (trx->ubrRx.trxState == UBR_STATE_SHUTDOWN) {
+                HLC_LOG_INFO("Recv empty but peer has shutdown WR");
+                return 0;
+            }
             return HLC_ERR;
         }
         UbrMsgFormat *currentChunk = &dataMsg[ubrRx->readPos];
@@ -767,6 +771,10 @@ static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size
     size_t localRemainBufLen = remainBufLen;
     while (notEofEncountered && localRemainBufLen > 0) {
         if (UNLIKELY(CheckTrxRecvPreCheck(trx) != HLC_OK)) {
+            if (trx->ubrRx.trxState == UBR_STATE_SHUTDOWN) {
+                HLC_LOG_INFO("Read empty but peer has shutdown WR");
+                return totalRecvLen;
+            }
             return HLC_ERR;
         }
         UbrMsgFormat *currentChunk = &dataMsg[trx->ubrRx.readPos];
@@ -1001,6 +1009,47 @@ RETURN_CODE UbrTrxClose(UbrTrx *trx)
         return HLC_ERR;
     }
     HLC_LOG_INFO("The peer is closed, local name=%s", trx->localShm.name);
+    return HLC_OK;
+}
+
+static RETURN_CODE UbrTrxShutdownCheck(UbrTrx *trx)
+{
+    if (UNLIKELY(trx == NULL)) {
+        HLC_LOG_ERROR("Ubr shutdown check failed, trx is null.");
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY(trx->ubrTx.remoteRxEventQ.addr == NULL ||
+                 trx->ubrRx.localRxEventQ.addr == NULL)) {
+        HLC_LOG_ERROR("Ubr shutdown check failed, EventQ address is NULL.");
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+RETURN_CODE UbrTrxShutdown(UbrTrx *trx, int how)
+{
+    if (UbrTrxShutdownCheck(trx) != HLC_OK) {
+        return HLC_ERR;
+    }
+
+    if (how == SHUT_WR || how == SHUT_RDWR) {
+        trx->ubrTx.trxState = UBR_STATE_SHUTDOWN;
+
+        UbrEventQMsg *remoteRxMsg = (UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr;
+        if (remoteRxMsg) {
+            remoteRxMsg->flag = UBR_STATE_SHUTDOWN;
+        }
+    }
+
+    if (how == SHUT_RD || how == SHUT_RDWR) {
+        trx->ubrRx.trxState = UBR_STATE_SHUTDOWN;
+
+        UbrEventQMsg *localRxMsg = (UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr;
+        if (localRxMsg) {
+            localRxMsg->flag = UBR_STATE_SHUTDOWN;
+        }
+    }
     return HLC_OK;
 }
 

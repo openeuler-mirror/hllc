@@ -40,6 +40,7 @@ void ExcuteConnect(int argc, char *argv[]);
 void ExcuteListen(int argc, char *argv[]);
 void ExcuteAccept(int argc, char *argv[]);
 void ExcuteClose(int argc, char *argv[]);
+void ExcuteShutdown(int argc, char *argv[]);
 void ExcuteSend(int argc, char *argv[]);
 void ExcuteRecv(int argc, char *argv[]);
 void ExcuteRttc(int argc, char *argv[]);
@@ -60,6 +61,7 @@ Command g_ubrCommands[] = {
     {"listen", ExcuteListen, "listen [server_ip:server_port]->listenfd"},
     {"accept", ExcuteAccept, "accept [listenfd]->acceptfd"},
     {"close", ExcuteClose, "close [connectfd/acceptfd/listenfd]"},
+    {"shutdown", ExcuteShutdown, "shutdown [connectfd/acceptfd/listenfd] [how: 0:RD/1:WR/2:RDWR]"},
     {"send", ExcuteSend, "send [connectfd/acceptfd] [blocksize] [iops] [times]"},
     {"recv", ExcuteRecv, "recv [connectfd/acceptfd] [buflen] [iops] [times]"},
     {"rttc", ExcuteRttc, "rttc [connectfd/acceptfd] [blocksize] [iops] [times]"},
@@ -347,6 +349,31 @@ void ExcuteClose(int argc, char *argv[])
         printf("Close fd success.\n");
     } else {
         printf("Close fd failed.\n");
+    }
+}
+
+void ExcuteShutdown(int argc, char *argv[])
+{
+    if (argc != ARGS_NUM_3) {
+        printf("Usage: shutdown <fd> <how>\n");
+        return;
+    }
+
+    int fd = atoi(argv[1]);
+    int how = atoi(argv[2]);
+
+    UbrTrxFdMapData* ubrData = GetUbrDataTrxByFd(fd);
+    if (ubrData == NULL || ubrData->type != 0) {
+        printf("Error: fd %d is not a valid Trx fd.\n", fd);
+        return;
+    }
+
+    UbrTrx* trx = ubrData->ubrTrx;
+    RETURN_CODE rc = UbrTrxShutdown(trx, how);
+    if (rc == HLC_OK) {
+        printf("UbrTrxShutdown fd=%d (how=%d) success.\n", fd, how);
+    } else {
+        printf("UbrTrxShutdown fd=%d failed, rc=%d.\n", fd, rc);
     }
 }
 

@@ -8,8 +8,8 @@
 #include <stdint.h>
 #include <sys/epoll.h>
 #include "common.h"
-#include "hlc_config.h"
 #include "log.h"
+#include "thread_lock.h"
 #include "mpa_epoll.h"
 #include "tcp_mgr.h"
 #include "udp_mgr.h"
@@ -85,7 +85,20 @@ void SocketMgrDeInit(void)
 
 int MpaCloseFd(int fd)
 {
+    RETURN_CODE ret = HLC_OK;
     Socket *sock = g_socketMgr.table[fd];
+    if (sock == NULL) {
+        return ret;
+    }
+
+    LOCK_GUARD(sock->lock);
+    sock->refCount--;
+    if (sock->refCount > 0) {
+        g_socketMgr.table[fd] = NULL;
+        DestroyFdStats(fd);
+        return ret;
+    }
+
     if (sock->type == SOCKET_TYPE_EPOLL) {
         EpollSocket *epSocket = (EpollSocket*)g_socketMgr.table[fd];
         // 2. 等待所有尝试获取锁的操作退出
@@ -101,7 +114,6 @@ int MpaCloseFd(int fd)
         return HLC_OK;
     }
 
-    RETURN_CODE ret = HLC_OK;
     if (sock->type == SOCKET_TYPE_UDP) {
         ret = UdpClose(GET_UDP_SOCKET(sock));
         if (ret != HLC_OK) {

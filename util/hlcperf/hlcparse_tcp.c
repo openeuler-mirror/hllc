@@ -1,7 +1,6 @@
 /*
 * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
 */
-
 #include <stdio.h>
 #include <sys/socket.h>
 #include <sys/epoll.h>
@@ -13,6 +12,7 @@
 #include <stdint.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <signal.h>
 #include <fcntl.h>
 #include <readline/readline.h>
 #include <sys/uio.h>
@@ -73,6 +73,7 @@ void ExecuteListen(int argc, char *argv[]);
 void ExecuteSetMode(int argc, char *argv[]);
 void ExecuteAccept(int argc, char *argv[]);
 void ExecuteClose(int argc, char *argv[]);
+void ExecuteShutdown(int argc, char *argv[]);
 void ExecuteSend(int argc, char *argv[]);
 void ExecuteRecv(int argc, char *argv[]);
 void ExecuteRttc(int argc, char *argv[]);
@@ -86,15 +87,18 @@ void ExecuteSetStandby(int argc, char *argv[]);
 void ExecuteRttcStandby(int argc, char *argv[]);
 void ExecuteRttsStandby(int argc, char *argv[]);
 void ExecuteSetWarmup(int argc, char *argv[]);
+void ExecuteWrite(int argc, char *argv[]);
+void ExecuteRead(int argc, char *argv[]);
 
 Command g_tcpCommands[] = {
     {"switchcheck", ExecuteSwitchDataCheck, "switchcheck [on/off]"},
     {"setsockmode", ExecuteSetSockMode, "setsockmode [nonblock/block]"},
     {"connect", ExecuteConnect, "connect [client_ip:client_port] [server_ip:server_port]->connectfd"},
     {"listen", ExecuteListen, "listen [server_ip:server_port]->listenfd"},
-    {"setmode", ExecuteSetMode, "setmode [none/select/epoll] [lt/et] [timeout]"},
+    {"setmode", ExecuteSetMode, "setmode [none/select/epoll/epoll1] [lt/et] [timeout]"},
     {"accept", ExecuteAccept, "accept [listenfd]->acceptfd [concurrent] [threadNum]"},
     {"close", ExecuteClose, "close [connectfd/acceptfd/listenfd/epfd]"},
+    {"shutdown", ExecuteShutdown, "shutdown [connectfd/acceptfd/listenfd] [how: 0:RD/1:WR/2:RDWR]"},
     {"send", ExecuteSend, "send [connectfd/acceptfd] [blocksize] [iops] [times] [nonblock/block]"},
     {"recv", ExecuteRecv, "recv [connectfd/acceptfd] [buflen] [iops] [times] [nonblock/block]"},
     {"rttc", ExecuteRttc, "rttc [connectfd/acceptfd] [blocksize] [iops] [times] [nonblock/block]"},
@@ -110,6 +114,8 @@ Command g_tcpCommands[] = {
     {"setstandby", ExecuteSetStandby, "setstandby [activefd] [standbyfd]"},
     {"getshmaddr", ExcuteGetShmAddr, "getshmaddr [shmname]"},
     {"switchwarmup", ExecuteSetWarmup, "switchwarmup [on/off]"},
+    {"read", ExecuteRead, "read [connectfd/acceptfd] [buflen] [iops] [times] [nonblock/block]"},
+    {"write", ExecuteWrite, "write [connectfd/acceptfd] [buflen] [iops] [times] [nonblock/block]"},
     {NULL, NULL, NULL} // 结束标记
 };
 
@@ -507,6 +513,46 @@ static void *DoTcpEpoll(void *arg)
     return NULL;
 }
 
+static void *DoTcpEpollPwait(void *arg)
+{
+    struct epoll_event events[FD_SETSIZE];
+
+    sigset_t mask;
+    sigemptyset(&mask);
+    sigaddset(&mask, SIGUSR1); // 在等待期间临时阻塞 SIGUSR1
+
+    while (1) {
+        int rdCnt = epoll_pwait(g_epfd, events, FD_SETSIZE, g_muxerTimeout, &mask);
+        if (rdCnt < 0) {
+            printf("epoll_pwait failed, errno=%d.\n", errno);
+            break;
+        }
+        int rc = HLC_OK;
+        for (int i = 0; i < rdCnt; ++i) {
+            int fd = events[i].data.fd;
+            if (IsListenFd(fd)) {
+                rc = EpollListenFdProcess(fd);
+            } else {
+                if (pthread_mutex_trylock(&g_commMutexs[fd]) != 0) {
+                    continue;
+                }
+                pthread_mutex_unlock(&g_commMutexs[fd]);
+                printf("[Server] ready to recv, commFd=%d. Please enter the recv command.\n", fd);
+                atomic_store(&g_readlineType, MUXER_READ);   // 改变状态，交由主线程处理
+                while (atomic_load(&g_readlineType) != MAIN_READ) {  // 等待处理完成
+                    sleep(1);
+                }
+            }
+            if (rc == HLC_ERR) {
+                printf("Commend failed.\n");
+                break;
+            }
+        }
+    }
+    printf("epoll pwait quit.");
+    return NULL;
+}
+
 static int SelectListenFdProcess(int listenFd)
 {
     printf("[Server] start accept. listenFd=%d\n", listenFd);
@@ -673,6 +719,60 @@ int CheckEpollParams(int argc, char *argv[])
     return HLC_OK;
 }
 
+int CheckEpoll1Params(int argc, char *argv[])
+{
+    int triggerIdx = 2;
+    int timeoutIdx = 3;
+    if (argc != ARGS_NUM_4) {
+        printf("Invalid arg num, the amount of parameters must be 3 in epoll mode.\n");
+        return HLC_ERR;
+    }
+    if (strcmp(argv[triggerIdx], "lt") == 0) {
+        g_muxerTrgMode = MUXER_TGR_LT;
+    } else if (strcmp(argv[triggerIdx], "et") == 0) {
+        g_muxerTrgMode = MUXER_TGR_ET;
+    } else {
+        printf("The trigger method for epoll mode must be \"lt\" or \"et\".\n");
+        return HLC_ERR;
+    }
+    char *endptr;
+    long value = strtol(argv[timeoutIdx], &endptr, 10);
+    if (endptr == argv[timeoutIdx] || *endptr != '\0' || value < -1 || value > INT32_MAX) {
+        printf("Invalid timeout value, must be greater than or equal to -1.\n");
+        return HLC_ERR;
+    }
+    g_muxerTimeout = (int)value;
+    g_muxerMode = MUXER_EPOLL1;
+    return HLC_OK;
+}
+
+int CheckEpollPwaitParams(int argc, char *argv[])
+{
+    int triggerIdx = 2;
+    int timeoutIdx = 3;
+    if (argc != ARGS_NUM_4) {
+        printf("Invalid arg num, the amount of parameters must be 3 in epoll mode.\n");
+        return HLC_ERR;
+    }
+    if (strcmp(argv[triggerIdx], "lt") == 0) {
+        g_muxerTrgMode = MUXER_TGR_LT;
+    } else if (strcmp(argv[triggerIdx], "et") == 0) {
+        g_muxerTrgMode = MUXER_TGR_ET;
+    } else {
+        printf("The trigger method for epoll mode must be \"lt\" or \"et\".\n");
+        return HLC_ERR;
+    }
+    char *endptr;
+    long value = strtol(argv[timeoutIdx], &endptr, 10);
+    if (endptr == argv[timeoutIdx] || *endptr != '\0' || value < -1 || value > INT32_MAX) {
+        printf("Invalid timeout value, must be greater than or equal to -1.\n");
+        return HLC_ERR;
+    }
+    g_muxerTimeout = (int)value;
+    g_muxerMode = MUXER_EPOLL_PWAIT;
+    return HLC_OK;
+}
+
 static void StartTcpSelectThread(void)
 {
     pthread_t selectTid;
@@ -701,10 +801,19 @@ void ExecuteSetMode(int argc, char *argv[])
         if (CheckEpollParams(argc, argv) != HLC_OK) {
             return;
         }
+    } else if (strcmp(argv[1], "epoll1") == 0) {
+        if (CheckEpoll1Params(argc, argv) != HLC_OK) {
+            return;
+        }
+    } else if (strcmp(argv[1], "epoll_pwait") == 0) {
+        if (CheckEpollPwaitParams(argc, argv) != HLC_OK) {
+            return;
+        }
     } else {
-        printf("The input muxer type is error, must be in [none/select/epoll].\n");
+        printf("The input muxer type is error, must be in [none/select/epoll/epoll1/epoll_pwait].\n");
         return;
     }
+    pthread_t epollTid;
     switch (g_muxerMode) {
         case MUXER_SELECT:
             StartTcpSelectThread();
@@ -715,7 +824,6 @@ void ExecuteSetMode(int argc, char *argv[])
                 printf("Create epoll failed, errno=%d.\n", errno);
                 return;
             }
-            pthread_t epollTid;
             int ret = pthread_create(&epollTid, NULL, DoTcpEpoll, NULL);
             if (ret != 0) {
                 printf("Create tcp epoll thread failed.\n");
@@ -723,6 +831,24 @@ void ExecuteSetMode(int argc, char *argv[])
                 g_epfd = -1;
                 return;
             }
+            pthread_detach(epollTid);
+            break;
+        case MUXER_EPOLL1:
+            g_epfd = epoll_create1(EPOLL_CLOEXEC);
+            if (g_epfd < 0) {
+                printf("Create epoll1 failed, errno=%d.\n", errno);
+                return;
+            }
+            pthread_create(&epollTid, NULL, DoTcpEpoll, NULL);
+            pthread_detach(epollTid);
+            break;
+        case MUXER_EPOLL_PWAIT:
+            g_epfd = epoll_create(1);
+            if (g_epfd < 0) {
+                printf("Create epoll pwait failed, errno=%d.\n", errno);
+                return;
+            }
+            pthread_create(&epollTid, NULL, DoTcpEpollPwait, NULL);
             pthread_detach(epollTid);
             break;
         default:
@@ -869,6 +995,79 @@ void ExecuteClose(int argc, char *argv[])
     fd = -1;
 }
 
+void ExecuteShutdown(int argc, char *argv[])
+{
+    if (argc != ARGS_NUM_3) {
+        printf("Usage: shutdown <fd> <how>\n");
+        return;
+    }
+
+    int fd = atoi(argv[1]);
+    int how = atoi(argv[2]);
+    int rc = 0;
+
+    if (g_muxerTimeout == -1) {
+        struct timespec timeout = { .tv_sec = 1, .tv_nsec = 0 };
+        int ret = pthread_mutex_timedlock(&g_selectMutex, &timeout);
+        rc = shutdown(fd, how);
+        if (ret == 0) {
+            pthread_mutex_unlock(&g_selectMutex);
+        }
+    } else {
+        LOCK_GUARD(g_selectMutex);
+        rc = shutdown(fd, how);
+    }
+
+    if (rc < 0) {
+        printf("Shutdown fd=%d fail, errno=%d.\n", fd, errno);
+    } else {
+        printf("Shutdown fd=%d success.\n", fd);
+    }
+}
+
+void DoWrite(DataExParam *p)
+{
+    // 构造数据：
+    uint8_t *buffer = (uint8_t*)calloc(1, p->buflen);
+    if (buffer == NULL) {
+        printf("Calloc Write buffer failed.\n");
+        return;
+    }
+
+    for (uint32_t i = 0; i < p->buflen; i++) {
+        buffer[i] = (uint8_t)(i & MAX_BYTE_NUM);
+    }
+
+    ssize_t rc = 0;
+    ssize_t sntBytes = 0;
+    uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
+    uint64_t startT = 0;
+    int isFail = 0;
+    struct timespec t;
+    for (uint64_t i = 0; i < p->times; i++) {
+        // 打点1
+        startT = LatencyStart();
+        rc = write(p->fd, buffer, p->buflen);
+        // 打点2
+        if (rc < 0) {
+            printf("Write to fd=%d fail, writeIdx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
+            isFail = 1;
+            break;
+        } else {
+            LatencyEnd(p->fd, SEND_LATENCY, startT);
+            sntBytes += rc;
+        }
+        if (i + 1 < p->times) {
+            SpinSleep(timeInterval, &t);
+        }
+    }
+
+    FREE_PTR(buffer);
+    if (!isFail) {
+        printf("Write to fd=%d, write cnt=%llu, write bytes=%zd.\n", p->fd, p->times, sntBytes);
+    }
+}
+
 void DoSend(DataExParam *p)
 {
     // 构造数据：
@@ -909,6 +1108,48 @@ void DoSend(DataExParam *p)
     FREE_PTR(buffer);
     if (!isFail) {
         printf("Send to fd=%d, send cnt=%llu, sent bytes=%zd.\n", p->fd, p->times, sntBytes);
+    }
+}
+
+void DoRead(DataExParam *p)
+{
+    // 构造数据：
+    uint8_t *buffer = (uint8_t*)calloc(1, p->buflen);
+    if (buffer == NULL) {
+        printf("Calloc read buffer failed.\n");
+        return;
+    }
+    ssize_t rc = 0;
+    ssize_t rcvBytes = 0;
+    uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
+    uint64_t startT = 0;
+    int isFail = 0;
+    struct timespec t;
+    for (uint64_t i = 0; i < p->times; i++) {
+        // 打点1
+        startT = LatencyStart();
+        rc = read(p->fd, buffer, p->buflen);
+        // 打点2
+        if (rc < 0) {
+            printf("read to fd=%d fail, readIdx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
+            isFail = 1;
+            break;
+        } else if (rc == 0) {
+            printf("ReadLen=0, the peer closed the link. Will close the local commfd=%d.\n", p->fd);
+            p->isNeedClose = 1;
+            break;
+        } else {
+            LatencyEnd(p->fd, RECV_LATENCY, startT);
+            rcvBytes += rc;
+        }
+        if (i + 1 < p->times) {
+            SpinSleep(timeInterval, &t);
+        }
+    }
+
+    FREE_PTR(buffer);
+    if (!isFail) {
+        printf("Read to fd=%d, recv cnt=%llu, recv bytes=%zd.\n", p->fd, p->times, rcvBytes);
     }
 }
 
@@ -1771,6 +2012,12 @@ void *ExecuteDataExchange(void *args)
         case RTTSS:
             DoRttsS(p);
             break;
+        case WRITE:
+            DoWrite(p);
+            break;
+        case READ:
+            DoRead(p);
+            break;
         default:
             printf("Unsupported operation.\n");
             break;
@@ -1807,6 +2054,26 @@ void ExecuteSend(int argc, char *argv[])
     pthread_detach(tid);
 }
 
+void ExecuteWrite(int argc, char *argv[])
+{
+    DataExParam *arg = (DataExParam*)malloc(sizeof(DataExParam));
+    if (arg == NULL) {
+        printf("malloc arg fail.\n");
+        return;
+    }
+
+    if (CheckDataExchangeParam(argc, argv, arg) != HLC_OK) {
+        // 内部已经添加了打印
+        FREE_PTR(arg);
+        return;
+    }
+    arg->operation = WRITE;
+
+    pthread_t tid;
+    pthread_create(&tid, NULL, ExecuteDataExchange, arg);
+    pthread_detach(tid);
+}
+
 void ExecuteRecv(int argc, char *argv[])
 {
     DataExParam *arg = (DataExParam*)malloc(sizeof(DataExParam));
@@ -1828,6 +2095,26 @@ void ExecuteRecv(int argc, char *argv[])
         FREE_PTR(arg);
         return;
     }
+    pthread_detach(tid);
+}
+
+void ExecuteRead(int argc, char *argv[])
+{
+    DataExParam *arg = (DataExParam*)malloc(sizeof(DataExParam));
+    if (arg == NULL) {
+        printf("malloc arg fail.\n");
+        return;
+    }
+
+    if (CheckDataExchangeParam(argc, argv, arg) != HLC_OK) {
+        // 内部已经添加了打印
+        FREE_PTR(arg);
+        return;
+    }
+    arg->operation = READ;
+
+    pthread_t tid;
+    pthread_create(&tid, NULL, ExecuteDataExchange, arg);
     pthread_detach(tid);
 }
 

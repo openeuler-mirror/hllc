@@ -825,7 +825,6 @@ RETURN_CODE UdpSetSockOpt(UdpSocket * const udpSocket, int level, int optionName
 void *UdpAsyncClearCallback(void *args)
 {
     UdpSocket* udpSocket = (UdpSocket *)args;
-
     // 删除UdpSocket内部资源: rdlist, trxTable, MulticastTable
     DestroyUdpSocket(udpSocket);
 

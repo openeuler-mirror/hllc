@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <pthread.h>
+#include <signal.h>
 #include <fcntl.h>
 #include "latency_mgr.h"
 #include "socket_def.h"
@@ -41,7 +42,10 @@ typedef enum {
     NORMAL_RTTC,
     NORMAL_RTTS,
     MULTI_RTTC,
-    MULTI_RTTS
+    MULTI_RTTS,
+    UDP_DUP,
+    UDP_WRITE,
+    UDP_READ
 } UDP_DATA_OPERATION;
 
 typedef struct {
@@ -84,11 +88,14 @@ void ExecuteMultiRtts(int argc, char *argv[]);
 void ExecutePrintShm(int argc, char *argv[]);
 void ExecuteUdpSetWarmup(int argc, char *argv[]);
 void ExecuteGetRecvFromIndex(int argc, char *argv[]);
+void ExecuteUdpWrite(int argc, char *argv[]);
+void ExecuteUdpRead(int argc, char *argv[]);
+
 
 static uint8_t *ConstructSendBuf(size_t size);
 
 Command g_udpCommands[] = {
-    {"setmode", ExecuteUdpSetMode, "setmode [none/select/epoll] [lt/et] [timeout]"},
+    {"setmode", ExecuteUdpSetMode, "setmode [none/select/epoll/epoll1] [lt/et] [timeout]"},
     {"setsockopt", ExecuteUdpSetSockOpt, "setsockopt [multi/normal] [multicast ip]"},
     {"bind", ExecuteBind, "bind [local_ip:port]"},
     {"send", ExecuteUdpSend,
@@ -105,6 +112,8 @@ Command g_udpCommands[] = {
     {"getshmaddr", ExcuteGetShmAddr, "getshmaddr [shmname]"},
     {"switchwarmup", ExecuteUdpSetWarmup, "switchwarmup [on/off]"},
     {"getrecvfromindex", ExecuteGetRecvFromIndex, "getrecvfromindex"},
+    {"write", ExecuteUdpWrite, "write [remote_ip:remote_port] [blocksize] [iops] [times]"},
+    {"read", ExecuteUdpRead, "read [remote_ip:remote_port] [blocksize] [iops] [times]"},
     {NULL, NULL, NULL} // 结束标记
 };
 
@@ -396,6 +405,49 @@ static void *DoUdpEpoll(void *arg)
     return NULL;
 }
 
+static void *DoUdpEpollPwait(void *arg)
+{
+    struct epoll_event ev;
+    if (g_muxerTrgMode == MUXER_TGR_ET) {
+        ev.events = EPOLLIN | EPOLLET; // 边缘触发模式
+        ev.data.fd = g_sockfd;
+    } else {
+        ev.events = EPOLLIN;           // 水平触发模式
+        ev.data.fd = g_sockfd;
+    }
+    if (epoll_ctl(g_epfd, EPOLL_CTL_ADD, g_sockfd, &ev) == -1) {
+        printf("[Server] epoll_ctl add client failed. epfd=%d, commFd=%d, errno=%d\n", g_epfd, g_sockfd, errno);
+        return NULL;
+    }
+
+    sigset_t mask;
+    sigemptyset(&mask);
+    sigaddset(&mask, SIGUSR1); // 在等待期间临时阻塞 SIGUSR1
+
+    struct epoll_event events[MAX_FD];
+    while (1) {
+        int rdCnt = epoll_pwait(g_epfd, events, MAX_FD, g_muxerTimeout, &mask);
+        if (rdCnt < 0) {
+            printf("epoll_wait failed, errno=%d.\n", errno);
+            break;
+        }
+        for (int i = 0; i < rdCnt; ++i) {
+            int fd = events[i].data.fd;
+            if (fd != g_sockfd) {
+                continue;
+            }
+            printf("[Server] ready to recvfrom, commFd=%d. Please enter the recvfrom command.\n", fd);
+            atomic_store(&g_readlineType, MUXER_READ);   // 改变状态，交由主线程处理
+            while (atomic_load(&g_readlineType) != MAIN_READ) {  // 等待处理完成
+                sleep(1);
+            }
+        }
+    }
+    printf("epoll wait quit.");
+    return NULL;
+}
+
+
 static void *DoUdpSelect(void *arg)
 {
     fd_set rdset;
@@ -473,10 +525,19 @@ void ExecuteUdpSetMode(int argc, char *argv[])
         if (CheckEpollParams(argc, argv) != HLC_OK) {
             return;
         }
+    } else if (strcmp(argv[1], "epoll1") == 0) {
+        if (CheckEpoll1Params(argc, argv) != HLC_OK) {
+            return;
+        }
+    } else if (strcmp(argv[1], "epoll_pwait") == 0) {
+        if (CheckEpollPwaitParams(argc, argv) != HLC_OK) {
+            return;
+        }
     } else {
-        printf("The input muxer type is error, must be in [none/select/epoll].\n");
+        printf("The input muxer type is error, must be in [none/select/epoll/epoll1/epoll_pwait].\n");
         return;
     }
+    pthread_t tid;
     switch (g_muxerMode) {
         case MUXER_SELECT:
             StartUdpSelectThread();
@@ -487,8 +548,25 @@ void ExecuteUdpSetMode(int argc, char *argv[])
                 printf("Create epoll failed, errno=%d.\n", errno);
                 return;
             }
-            pthread_t tid;
             pthread_create(&tid, NULL, DoUdpEpoll, NULL);
+            pthread_detach(tid);
+            break;
+        case MUXER_EPOLL1:
+            g_epfd = epoll_create1(EPOLL_CLOEXEC);
+            if (g_epfd < 0) {
+                printf("Create epoll failed, errno=%d.\n", errno);
+                return;
+            }
+            pthread_create(&tid, NULL, DoUdpEpoll, NULL);
+            pthread_detach(tid);
+            break;
+        case MUXER_EPOLL_PWAIT:
+            g_epfd = epoll_create(1);
+            if (g_epfd < 0) {
+                printf("Create epoll pwait failed, errno=%d.\n", errno);
+                return;
+            }
+            pthread_create(&tid, NULL, DoUdpEpollPwait, NULL);
             pthread_detach(tid);
             break;
         default:
@@ -648,6 +726,61 @@ void UdpDoSend(UdpDataExParam *p)
     }
 }
 
+void UdpDoWrite(UdpDataExParam *p)
+{
+    if (InitUdp() != HLC_OK) {
+        return;
+    }
+    
+    uint8_t *buffer = NULL;    // 构造数据
+    if (ConstructRttcData(&buffer, NULL, p->buflen, SEND) != HLC_OK) {
+        printf("Construct data failed.\n");
+        return;
+    }
+    
+    struct sockaddr_in serverAddr, clientAddr;
+    ConstructAddr(&serverAddr, p->remoteIp, p->remotePort);
+    ConstructAddr(&clientAddr, p->localIp, p->localPort);
+
+    RETURN_CODE ret = DoConnect(&clientAddr, &serverAddr);
+    if (ret != HLC_OK) {
+        FREE_PTR(buffer);
+        return;
+    }
+
+    // write
+    ssize_t sntBytes = 0;
+    uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
+    int isFail = 0;
+    struct timespec t;
+    for (uint64_t i = 0; i < p->times; i++) {
+        uint64_t startT = LatencyStart();        // 打点1
+        ssize_t rc = write(g_sockfd, buffer, p->buflen);
+        if (UNLIKELY(rc < 0)) {
+            if (errno == EAGAIN) {
+                continue;
+            }
+            printf("write by fd=%d fail, writeIdx=%d, ret=%ld, errno=%d.\n", g_sockfd, i, rc, errno);
+            isFail = 1;
+            break;
+        } else {
+            LatencyEnd(g_sockfd, SEND_LATENCY, startT);        // 打点2
+            sntBytes += rc;
+        }
+        if (i + 1 < p->times) {
+            SpinSleep(timeInterval, &t);
+        }
+    }
+
+    PrintfConnectDelay(g_sockfd, UBR_CONNECT_LATENCY);
+    FREE_PTR(buffer);
+    if (!isFail) {
+        double loss = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
+        printf("Write by fd=%d, loss rate = %.2f, sent bytes=%zd, write cnt=%llu.\n",
+            g_sockfd, loss, sntBytes, p->times);
+    }
+}
+
 void UdpDoSendTo(UdpDataExParam *p)
 {
     if (InitUdp() != HLC_OK) {
@@ -761,6 +894,59 @@ void UdpDoRecv(UdpDataExParam *p)
     FREE_PTR(buffer);
     if (!isFail) {
         printf("Recv from fd=%d, recv cnt=%llu, recv bytes=%zd.\n", g_sockfd, p->times, rcvBytes);
+    }
+}
+
+void UdpDoRead(UdpDataExParam *p)
+{
+    if (InitUdp() != HLC_OK) {
+        return;
+    }
+
+    // 构造数据：
+    uint8_t *buffer = NULL;
+    if (ConstructRttcData(NULL, &buffer, p->buflen, RECV) != HLC_OK) {
+        printf("Construct data failed.\n");
+        return;
+    }
+
+    struct sockaddr_in serverAddr;
+    ConstructAddr(&serverAddr, p->localIp, (uint16_t)p->localPort);
+    struct sockaddr_in clientAddr;
+    ConstructAddr(&clientAddr, p->remoteIp, (uint16_t)p->remotePort);
+
+    RETURN_CODE ret = DoConnect(&serverAddr, &clientAddr);
+    if (ret != HLC_OK) {
+        FREE_PTR(buffer);
+        return;
+    }
+
+    // recv
+    ssize_t rcvBytes = 0;
+    uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
+    int isFail = 0;
+    struct timespec t;
+    for (uint64_t i = 0; i < p->times; i++) {
+        // 打点1
+        uint64_t startT = LatencyStart();
+        ssize_t rc = read(g_sockfd, buffer, p->buflen);
+        // 打点2
+        if (UNLIKELY(rc < 0)) {
+            printf("Read to fd=%d fail, readIdx=%llu, ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
+            isFail = 1;
+            break;
+        } else {
+            LatencyEnd(g_sockfd, RECV_LATENCY, startT);
+            rcvBytes += rc;
+        }
+        if (i + 1 < p->times) {
+            SpinSleep(timeInterval, &t);
+        }
+    }
+
+    FREE_PTR(buffer);
+    if (!isFail) {
+        printf("Read from fd=%d, read cnt=%llu, read bytes=%zd.\n", g_sockfd, p->times, rcvBytes);
     }
 }
 
@@ -1061,6 +1247,13 @@ void *UdpExecuteDataExchange(void *args)
         case MULTI_RTTC:
             UdpDoMultRttc(p);
             break;
+        case UDP_WRITE:
+            UdpDoWrite(p);
+            FREE_PTR(p);
+            break;
+        case UDP_READ:
+            UdpDoRead(p);
+            break;
         default:
             printf("Unsupported operation.\n");
             break;
@@ -1083,6 +1276,25 @@ void ExecuteUdpSend(int argc, char *argv[])
         return;
     }
     arg->operation = UDP_SEND;
+    pthread_t thread;
+    pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
+    pthread_detach(thread);
+}
+
+void ExecuteUdpWrite(int argc, char *argv[])
+{
+    UdpDataExParam *arg = (UdpDataExParam*)malloc(sizeof(UdpDataExParam));
+    if (arg == NULL) {
+        printf("malloc arg fail.\n");
+        return;
+    }
+
+    if (CheckDataExchangeParam(argc, argv, arg) != HLC_OK) {
+        // 内部已经添加了打印
+        FREE_PTR(arg);
+        return;
+    }
+    arg->operation = UDP_WRITE;
     pthread_t thread;
     pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
     pthread_detach(thread);
@@ -1127,6 +1339,29 @@ void ExecuteUdpRecv(int argc, char *argv[])
         return;
     }
     arg->operation = UDP_RECV;
+    UdpExecuteDataExchange(arg);
+    FREE_PTR(arg);
+}
+
+void ExecuteUdpRead(int argc, char *argv[])
+{
+    if (argc != ARGS_NUM_5) {
+        printf("Invalid arg num.\n");
+        return;
+    }
+    
+    UdpDataExParam *arg = (UdpDataExParam*)malloc(sizeof(UdpDataExParam));
+    if (arg == NULL) {
+        printf("malloc arg fail.\n");
+        return;
+    }
+
+    if (CheckDataExchangeParam(argc, argv, arg) != HLC_OK) {
+        // 内部已经添加了打印
+        FREE_PTR(arg);
+        return;
+    }
+    arg->operation = UDP_READ;
     UdpExecuteDataExchange(arg);
     FREE_PTR(arg);
 }

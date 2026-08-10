@@ -14,7 +14,7 @@ extern "C" {
 #endif
 
 
-int Poll(struct pollfd *fds, nfds_t nfds, int timeout);
+int Poll(struct pollfd *fds, nfds_t nfds, int64_t timeout, uint32_t timeConvert, const sigset_t *sigmask);
 
 
 #ifdef __cplusplus

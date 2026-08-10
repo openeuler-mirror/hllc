@@ -390,3 +390,40 @@ TEST_F(StatisticsTest, HLC_FULL_DATA_PRINTF) {
     HlcPrintfLatencyFullData(TCP_RTT_LATENCY, 0, HLC_STATISTICS_PATH);
     DestroyFdStats(0);
 }
+
+int StatNotDirMock(const char *__restrict __file, struct stat *__restrict __buf)
+{
+    UNREFERENCE_PARAM(__file);
+    UNREFERENCE_PARAM(__buf);
+    errno = ENOENT;
+    return -1;
+}
+
+TEST_F(StatisticsTest, BACKUP_STAT_FILE_EXIST) {
+    Stub stub;
+    stub.set(stat, StatNotDirMock);
+    const char *fileBaseName = HLC_DELAY_FILE_BASE_NAME;
+    RETURN_CODE ret = BackupStatFile(fileBaseName, HLC_STAT_FILE_EXTENSION);
+    EXPECT_EQ(ret, HLC_OK);
+    stub.reset(stat);
+}
+
+TEST_F(StatisticsTest, HLC_PRINTF_FULL_DATA_SNPRINTF_FAIL) {
+    InitFdStats(0);
+    for (uint32_t i = 0; i < 10000; i++) {
+        uint64_t start = LatencyStart();
+        LatencyEnd(0, TCP_RTT_LATENCY, start);
+    }
+    Stub stub;
+    stub.set(snprintf_s, SnprintfMock);
+    FILE *filePtr = NULL;
+    OpenAndLockFile(HLC_DELAY_FILE_BASE_NAME, &filePtr, UNLOCK);
+    EXPECT_EQ(HlcPrintfDelayStatInfo(filePtr), HLC_ERR);
+    stub.reset(snprintf_s);
+    DestroyFdStats(0);
+}
+
+TEST_F(StatisticsTest, UNLOCK_AND_CLOSE_FILE_NULLPTR) {
+    FILE *filePtr = NULL;
+    EXPECT_EQ(UnlockAndCloseFile(&filePtr, LOCK), HLC_OK);
+}
