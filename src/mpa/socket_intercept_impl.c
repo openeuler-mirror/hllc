@@ -967,6 +967,43 @@ HLC_INTERCEPT(int, shutdown, (int fd, int how))
     return sys_shutdown(fd, how);
 }
 
+HLC_INTERCEPT(int, getsockopt, (int fd, int level, int optname, void *optval, socklen_t* optlen))
+{
+    ENSURE_HLC_INIT(sys_getsockopt, fd, level, optname, optval, optlen);
+ 
+    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
+        // debug: unsupported fd or socket is cleared.
+        return sys_getsockopt(fd, level, optname, optval, optlen);
+    }
+
+    if (optval == NULL || optlen == NULL) {
+        return sys_getsockopt(fd, level, optname, optval, optlen);
+    }
+    if (level == SOL_SOCKET && optname == SO_ERROR) {
+        Socket *sock = g_socketMgr.table[fd];
+        switch (sock->type) {
+            case SOCKET_TYPE_TCP_CLIENT:
+            case SOCKET_TYPE_TCP_SERVER:
+            case SOCKET_TYPE_TCP:
+                if (*optlen < sizeof(int)) {
+                    HLC_LOG_ERROR("getsockopt SO_ERROR failed, optlen too small.");
+                    return HLC_ERR;
+                }
+                *optlen = sizeof(int);
+                if (sock->status != SOCKET_STATUS_CONNECTED) {
+                    *(int *)optval = sock->bgErrno;
+                    return HLC_OK;
+                }
+                *(int *)optval = 0;
+                return HLC_OK;
+            default:
+                HLC_LOG_ERROR("Protocol not supported yet, fd=%d, type=%d", fd, sock->type);
+                return HLC_ERR;
+        }
+    }
+    return sys_getsockopt(fd, level, optname, optval, optlen);
+}
+
 HLC_INTERCEPT(ssize_t, writev, (int fd, const struct iovec *iov, int iovcnt))
 {
     ENSURE_HLC_INIT(sys_writev, fd, iov, iovcnt);

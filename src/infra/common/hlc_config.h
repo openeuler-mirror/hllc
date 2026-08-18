@@ -52,7 +52,7 @@
 #define SERVER_PORT_MAX_CONNECT_NUM 16
 #define MIN_LATENCY_STAT_NUM_CONFIG 1
 #define MAX_LATENCY_STAT_NUM_CONFIG 1048576
-#define TIMER_CPU_CORE_MAX INT32_MAX
+#define CPU_CORE_MAX INT32_MAX
 #define ALL_NODE_NUM 16
 #define UNDEFINE_NUM 0
 #define SHM_WR_DELAY_COMP_ON 1
@@ -78,13 +78,18 @@ typedef struct {
     struct in_addr addr;
 } IpAddr;
 
+typedef struct TagArrayConfig {
+    uint32_t *arrayList;
+    uint32_t arraySize;
+} ArrayConfig;
+
 typedef struct TagHlcConfig {
     uint32_t maxSystemFd;          // 系统最大fd
     uint32_t nodeLocation;          // 节点在集群中的位置
     uint32_t latencyStatNum;        // 每条任务统计的时延最大数
 
-    uint32_t *timerCpuCores;          // Timer模块绑核核心
-    uint32_t coreArraySize;         // Timer 使用核心的数组长度
+    ArrayConfig timerCpuCores;      // Timer模块绑核核心
+    ArrayConfig nonblockConnectCores;         // 非阻塞建链绑核位置
 
     uint32_t hlcLogLevel;
     uint32_t statPrintfSwitch;      // 统计信息打印开关;

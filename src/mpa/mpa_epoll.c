@@ -257,6 +257,8 @@ STATIC int EpOutEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket
             return TcpCommEpOutProcess(eventPoll, epItem, socket);
         case SOCKET_TYPE_TCP:
             return HLC_RETRY;
+        case SOCKET_TYPE_TCP_LISTEN:
+            return HLC_RETRY;
         default:
             HLC_LOG_ERROR("Invalid socket type. type=%d", socket->type);
             return HLC_ERR;
