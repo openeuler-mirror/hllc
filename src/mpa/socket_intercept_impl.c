@@ -1074,6 +1074,15 @@ HLC_INTERCEPT(int, fcntl, (int fd, int cmd, ...))
     return ret;
 }
 
+HLC_INTERCEPT(int, fcntl64, (int fd, int cmd, ...))
+{
+    va_list args;
+    va_start(args, cmd);
+    unsigned long arg = va_arg(args, unsigned long);
+    va_end(args);
+    return fcntl(fd, cmd, arg);
+}
+
 HLC_INTERCEPT(int, getsockname, (int fd, struct sockaddr *addr, socklen_t *__restrict addrLen))
 {
     ENSURE_HLC_INIT(getsockname, fd, addr, addrLen);
