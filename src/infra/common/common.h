@@ -58,7 +58,8 @@ typedef atomic_uint_fast8_t AtomicUintFast8;
 #define MAX_NODE_NUM 8
 #define IPV4_FIRST_BYTE_OFFSET 24
 #define COPY_ALIGNED_DATA_BYTES 64
-static inline int Copy64Byte(int8_t *dst, int8_t *src)
+#define SO_TRIGGER_MAX_SIZE 32
+static inline int Copy64Byte(int8_t *dst, const int8_t *src)
 {
 #ifdef LS64
     asm volatile (
@@ -83,6 +84,27 @@ static inline int Copy64Byte(int8_t *dst, int8_t *src)
     return EOK;
 #endif
 }
+
+static inline int Copy32Byte(int8_t *dst, const int8_t *src)
+{
+#ifdef LS64
+    int64_t vlen = 32; // 只复制32字节
+    asm volatile (
+        "mov x6, %2\n"              // vlen = 32 -> x6
+        "whilelo p0.b, xzr, x6\n"   // p0 = 0..32 (激活前32字节)
+        "ld1b z0.b, p0/z, [%1]\n"   // 从src加载最多32字节到z0
+        "st1b z0.b, p0, [%0]\n"     // 将z0的前32字节存储到dst
+        :
+        : "r" (dst), "r" (src), "r" (vlen)
+        : "memory", "x6", "p0", "z0"
+    );
+    return EOK;
+#else
+    memcpy(dst, src, SO_TRIGGER_MAX_SIZE); // 此处不使用安全函数，src与dst地址保证合法，提高性能
+    return EOK;
+#endif
+}
+
 
 #define SEC_TO_NSEC 1000000000
 #define MSEC_TO_NSEC 1000000

@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <sys/uio.h>
+#include <stdbool.h>
 #include "shm_def.h"
 #include "common.h"
 #include "thread_lock.h"
@@ -23,13 +24,22 @@ extern "C" {
    │  TxEventQ   │  RxEventQ   │ DataStatusQ │ zero(44Bytes) |     DataQ        │
    +-------------+-------------+-------------+---------------+------------------+ */
 
+
 #define UBR_EVENTQ_LEN sizeof(UbrEventQMsg)
 #define UBR_DATASTATUSQ_LEN sizeof(UbrDataStatusQMsg)
+#define UBR_METASTATUSQ_LEN sizeof(UbrDataStatusQMsg)
 
 #define TX_EVENTQ_ADDR_OFFSET 0
 #define RX_EVENTQ_ADDR_OFFSET UBR_EVENTQ_LEN
 #define DATASTATUSQ_ADDR_OFFSET ((UBR_EVENTQ_LEN) << 1)
 #define DATAQ_ADDR_OFFSET (DATASTATUSQ_ADDR_OFFSET + UBR_DATASTATUSQ_LEN)
+
+#define METASTATUSQ_ADDR_OFFSET 0
+#define METAQ_ADDR_OFFSET (METASTATUSQ_ADDR_OFFSET + UBR_METASTATUSQ_LEN)
+
+#define UBR_MULTI_BLOCK_MSG_LEN UBR_MULTI_BLOCK_CHUNK_SIZE
+#define UBR_MULTI_BLOCK_META_UPDATE_INTERVAL 128 // 每x次复制写入一次部分完成, 根据测试128性能最佳
+
 #define MB_TO_BYTE (1024 * 1024)
 #define MAX_CLOSE_COUNT 2
 #define SHM_ALLOC_SIZE (4 * 1024 * 1024) // 4MB 最小粒度
@@ -108,8 +118,12 @@ typedef struct TagUbrTx {
     UbrAddrInfo remoteRxEventQ;
     UbrAddrInfo localDataStatusQ;
     UbrAddrInfo localTxEventQ;
+    UbrAddrInfo remoteMetaQ;        // Meta共享内存(对端)
+    UbrAddrInfo localMetaStatusQ;   // Meta状态队列(本端)
     uint32_t writePos;
+    uint32_t metaWritePos;          // Meta写入位置
     uint32_t capacity;
+    uint32_t metaCapacity;          // Meta容量
     UbrMsgFormat localMsgSpace;
     uint32_t epLastCap;  // epoll ET模式下指向上一次可写的capacity大小
     uint32_t hbRetryCnt;
@@ -121,12 +135,19 @@ typedef struct TagUbrRx {
     UbrAddrInfo localRxEventQ;
     UbrAddrInfo remoteDataStatusQ;
     UbrAddrInfo remoteTxEventQ;
+    UbrAddrInfo localMetaQ;         // Meta共享内存(本端)
+    UbrAddrInfo remoteMetaStatusQ;  // Meta状态队列(对端)
     uint32_t readPos;
+    uint32_t metaReadPos;           // Meta读取位置
     uint32_t capacity;
+    uint32_t metaCapacity;          // Meta容量
     uint32_t dealMsgNum;
     uint32_t dealMsgMaxCnt;
     uint32_t epEofPos; // 记录对端发送数据的index，epoll et模式使用
     volatile EventQState trxState;   // 异常断链场景下不能访问共享内存（会触发新的故障），使用私有内存作为状态标志
+    bool hasPartialRead;
+    uint64_t partialReadOffset; // Chunk内已读偏移
+    uint64_t partialReadChunkOffset; // 已读Chunk偏移
 } UbrRx;
 
 typedef struct TagUbrTrx {
@@ -137,6 +158,8 @@ typedef struct TagUbrTrx {
     UbrTrxType type;
     SHM localShm;
     SHM remoteShm;
+    SHM localMetaShm;   // Meta本端共享内存
+    SHM remoteMetaShm;  // Meta对端共享内存
     int timerFd;
     int hbTimerFd;  // 心跳定时器fd
     int clearTimerFd;
@@ -191,6 +214,23 @@ void ListenerMutexListFree(void);
 RETURN_CODE UbrTrxMapShm(UbrTrx *trx, SHM *localShm, SHM *remoteShm);
 
 /**
+ * @description: 为trx映射Meta共享内存
+ * @param *trx [in/out] 待映射的trx
+ * @param *localMetaShm [in] 本端Meta共享内存
+ * @param *remoteMetaShm [in] 对端Meta共享内存
+ * @return
+ */
+RETURN_CODE UbrTrxMapMetaShm(UbrTrx *trx, SHM *localMetaShm, SHM *remoteMetaShm);
+
+RETURN_CODE UbrTrxMapLocalMetaShm(UbrTrx *trx, SHM *localMetaShm);
+
+RETURN_CODE UbrTrxMapRemoteMetaShm(UbrTrx *trx, SHM *remoteMetaShm);
+
+RETURN_CODE ApplyAndMapLocalMetaShm(UbrTrx *trx, SHM *localMetaShm, const char *localName);
+
+RETURN_CODE ApplyAndMapRemoteMetaShm(UbrTrx *trx, SHM *remoteMetaShm);
+
+/**
  * @description: 发起ubr建链，创建用于通信的trx
  * @param *remoteName [in] 映射listener端的共享内存信息
  * @param *localName [in] 创建并映射本端的共享内存
@@ -238,6 +278,9 @@ void *UbrAsynClearCallback(void *args);
  * @return int 成功返回发送了的字节数，失败返回-1
  */
 int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen);
+void ConstructMeta(uint32_t i, uint32_t chunkCnt, UbrMultiBlockMeta *meta, uint32_t bufLen, uint32_t writePos);
+int UbrTrxSendMultiBlock(UbrTrx *trx, const void *buf, uint32_t bufLen);
+int UbrTrxSendInline(UbrTrx *trx, const void *buf, uint32_t bufLen);
 
 /**
  * @description: 从rx的localDataQ中读取数据到buf中
@@ -255,7 +298,18 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen);
  * @param bufLen [in] buf长度
  * @return int 成功返回发送了的字节数，失败返回-1
  */
-int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *buf, uint32_t bufLen);
+int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen);
+int UbrTrxRecvBlockModeMultiBlock(UbrMultiBlockMeta *meta, uint32_t bufLen, UbrRx *ubrRx, uint8_t *dest,
+    UbrMultiBlockMeta *metaMsg, uint32_t *metaReadPos, UbrMultiBlockChunk *dataMsg, UbrTrx *trx,
+    bool needUpdateEpollEofPos);
+int UbrTrxRecvBlockModeInline(UbrTrx *trx, uint8_t *dest, uint32_t bufLen);
+
+RETURN_CODE InitializeMetaShm(SHM *localTrxShm, UbrTrx *trx, const char *localName);
+RETURN_CODE MapRemoteMetaShmAndComplete(SHM *localTrxShm, UbrTrx *trx, const char *localName);
+RETURN_CODE AcquireResourcesForConnect(const char *listenerName, const char *localName, uint32_t fd,
+    UbrTrxType type, UbrTrx **ubrTrxPtr, SHM *listenerQShm, SHM *localTrxShm);
+RETURN_CODE DoConnectionWithLock(UbrTrx *trx, const char *listenerName, const char *localName,
+    SHM *listenerQShm, SHM *localTrxShm);
 
 ssize_t UbrTrxWritev(UbrTrx *trx, const struct iovec *iov, int iovcnt);
 ssize_t UbrTrxReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt);
@@ -296,6 +350,8 @@ static inline void UbrSetSleepTask(UbrTaskStep taskType)
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
 RETURN_CODE UbrTrxFreeShm(UbrTrx *trx);
+
+RETURN_CODE UbrTrxFreeMetaShm(UbrTrx *trx);
 
 ssize_t UbrTrxSendmsg(UbrTrx *trx, const struct iovec *iov, int iovcnt);
 ssize_t UbrTrxRecvmsg(UbrTrx *trx, const struct iovec *iov, int iovcnt);

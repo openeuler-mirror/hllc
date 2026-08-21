@@ -206,6 +206,7 @@ RETURN_CODE ReleaseUbrTrxFromMgr(UbrTrx *trx)
     }
 
     trx->localShm.addr = NULL;
+    trx->localMetaShm.addr = NULL;
     trx->ubrTx.localTxEventQ.addr = NULL;
     trx->ubrTx.localDataStatusQ.addr = NULL;
     trx->ubrRx.localRxEventQ.addr = NULL;

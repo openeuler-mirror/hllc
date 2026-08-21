@@ -29,8 +29,8 @@ if(PMU_ENABLE)
 endif()
 
 if(LS64)
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -march=armv8.7-a")
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -march=armv8.7-a")
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -march=armv8.7-a+sve")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -march=armv8.7-a+sve")
     add_definitions(-DLS64)
 endif()
 

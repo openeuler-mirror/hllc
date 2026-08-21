@@ -29,7 +29,8 @@
         "ubr_max_managed_num": 1024,
         "ubr_max_listener_num": 16,
         "heartbeat_timer_interval_sec": 1,
-        "heartbeat_timer_retry": 3
+        "heartbeat_timer_retry": 3,
+        "multiblock_send_package_size": 2048
     },
     "shm": {
         "shm_type": 1,

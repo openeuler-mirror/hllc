@@ -120,8 +120,8 @@ static RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm, 
         return rc;
     }
 
-    uint32_t localDataMsgCap = (uint32_t)(trx->ubrRx.localDataQ.len / UBR_MSG_LEN);
-    uint32_t remoteDataMsgCap = (uint32_t)(trx->ubrTx.remoteDataQ.len / UBR_MSG_LEN);
+    uint32_t localDataMsgCap = (uint32_t)(trx->ubrRx.localDataQ.len / UBR_MULTI_BLOCK_MSG_LEN);
+    uint32_t remoteDataMsgCap = (uint32_t)(trx->ubrTx.remoteDataQ.len / UBR_MULTI_BLOCK_MSG_LEN);
     trx->ubrRx.capacity = localDataMsgCap;
     trx->ubrTx.capacity = remoteDataMsgCap;
     rc = GetHlcDealMsgMaxCnt(trx->ubrRx.capacity, &trx->ubrRx.dealMsgMaxCnt);
@@ -193,6 +193,34 @@ STATIC RETURN_CODE ApplyAcceptLocalShm(UbrListenerData *listenerData, SHM *local
     return HLC_OK;
 }
 
+static RETURN_CODE ApplyAcceptLocalMetaShm(UbrListenerData *listenerData, SHM *localMetaTrxShm)
+{
+    RETURN_CODE rc;
+    char clientName[SHM_MAX_NAME_BUFF_LEN];
+    rc = strncpy_s(clientName, SHM_MAX_NAME_BUFF_LEN, listenerData->name, SHM_MAX_NAME_BUFF_LEN - 1);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Copy client name failed, ret=%d.", rc);
+        return HLC_ERR;
+    }
+
+    char *clientIpPort = strrchr(clientName, '_');
+    if (clientIpPort != NULL) {
+        *clientIpPort = '\0';
+    }
+    int result = snprintf_s(localMetaTrxShm->name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s_META",
+        clientName, SERVER_SHM_NAME_SUFFIX);
+    if (UNLIKELY(result < 0)) {
+        HLC_LOG_ERROR("Copy client shared memory name failed, ret=%d.", result);
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY((rc = ShmLocalCalloc(localMetaTrxShm)) != HLC_OK)) {  // 本端共享内存
+        HLC_LOG_ERROR("Trx apply local meta shared memory failed.");
+        return rc;
+    }
+    return HLC_OK;
+}
+
 RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr, const UbrTrxType type)
 {
     if (UNLIKELY(listener == NULL || listener->listenerShm.addr == NULL)) {
@@ -204,6 +232,7 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
     if (UNLIKELY(rc != HLC_OK)) {
         return rc;
     }
+    HLC_LOG_INFO("Server accept: name=%s, len=%zu", listenerData.name, listenerData.len);
 
     SHM remoteTrxShm = {NULL, listenerData.len, 0, {0}, fd};
     int ret = strncpy_s(remoteTrxShm.name, SHM_MAX_NAME_BUFF_LEN, listenerData.name, SHM_MAX_NAME_BUFF_LEN - 1);
@@ -211,9 +240,31 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
         HLC_LOG_ERROR("Copy local shared memory name failed, ret=%d.", ret);
         return HLC_ERR;
     }
-    UbrSetSleepTask(UBR_TASK_ACCEPT_MAP_FRONT);  // 设置ACCEPT流程在map对端前超时
     if (UNLIKELY((rc = ShmRemoteMalloc(&remoteTrxShm)) != HLC_OK)) {  // 对端共享内存
         HLC_LOG_ERROR("Trx apply remote shared memory failed.");
+        return rc;
+    }
+
+    char remoteMetaName[SHM_MAX_NAME_BUFF_LEN] = {0};
+    ret = snprintf_s(remoteMetaName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_META",
+        listenerData.name);
+    if (UNLIKELY(ret < 0)) {
+        HLC_LOG_ERROR("Generate remote meta shm name failed, ret=%d.", ret);
+        ShmRemoteFree(&remoteTrxShm);
+        return HLC_ERR;
+    }
+    size_t remoteMetaLen = listenerData.len;
+    SHM remoteMetaShm = {NULL, remoteMetaLen, 0, {0}, fd};
+    ret = strncpy_s(remoteMetaShm.name, SHM_MAX_NAME_BUFF_LEN, remoteMetaName, SHM_MAX_NAME_BUFF_LEN - 1);
+    if (ret != 0) {
+        HLC_LOG_ERROR("Copy remote meta shared memory name failed, ret=%d.", ret);
+        ShmRemoteFree(&remoteTrxShm);
+        return HLC_ERR;
+    }
+    UbrSetSleepTask(UBR_TASK_ACCEPT_MAP_FRONT);  // 设置ACCEPT流程在map对端前超时
+    if (UNLIKELY((rc = ShmRemoteMalloc(&remoteMetaShm)) != HLC_OK)) {  // 对端Meta共享内存
+        HLC_LOG_ERROR("Trx apply remote meta shared memory failed.");
+        ShmRemoteFree(&remoteTrxShm);
         return rc;
     }
 
@@ -223,26 +274,59 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Apply accept local shm failed, local shm name=%s.", localTrxShm.name);
         ShmRemoteFree(&remoteTrxShm);
+        ShmRemoteFree(&remoteMetaShm);
+        return rc;
+    }
+
+    size_t localMetaShmLen = (size_t)(g_hlcConfig->dataQueueSize) * MB_TO_BYTE;
+    localMetaShmLen = (localMetaShmLen + SHM_ALLOC_SIZE - 1) / SHM_ALLOC_SIZE * SHM_ALLOC_SIZE;
+    SHM localMetaShm = {NULL, localMetaShmLen, 0, {0}, fd};
+    rc = ApplyAcceptLocalMetaShm(&listenerData, &localMetaShm);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Apply accept local meta shm failed, local meta shm name=%s.", localMetaShm.name);
+        ShmRemoteFree(&remoteTrxShm);
+        ShmRemoteFree(&remoteMetaShm);
+        ShmLocalFree(&localTrxShm);
         return rc;
     }
 
     if (UNLIKELY((rc = AcquireUbrTrxFromMgr(ubrTrxPtr)) != HLC_OK)) {
         HLC_LOG_ERROR("Acquire ubrtrx failed.");
         ShmRemoteFree(&remoteTrxShm);
+        ShmRemoteFree(&remoteMetaShm);
         ShmLocalFree(&localTrxShm);
+        ShmLocalFree(&localMetaShm);
         return rc;
     }
     UbrTrx *trx = *ubrTrxPtr;
     trx->type = type;
-    if (UNLIKELY((rc = UbrServerTrxInit(trx, &localTrxShm, &remoteTrxShm, &listenerData)) != HLC_OK)) {
-        HLC_LOG_ERROR("Server trx init failed.");
+
+    rc = UbrTrxMapMetaShm(trx, &localMetaShm, &remoteMetaShm);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Server trx map meta shm failed.");
+        ShmRemoteFree(&remoteMetaShm);
         ShmRemoteFree(&remoteTrxShm);
+        ShmLocalFree(&localTrxShm);
+        ShmLocalFree(&localMetaShm);
         UbrTrxFreeShm(trx);
         ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
 
-    HLC_LOG_INFO("Server listener accept a request, listener name=%s, fd=%d.", listener->listenerShm.name, fd);
+    if (UNLIKELY((rc = UbrServerTrxInit(trx, &localTrxShm, &remoteTrxShm, &listenerData)) != HLC_OK)) {
+        HLC_LOG_ERROR("Server trx init failed.");
+        ShmRemoteFree(&remoteTrxShm);
+        ShmRemoteFree(&remoteMetaShm);
+        ShmLocalFree(&localTrxShm);
+        ShmLocalFree(&localMetaShm);
+        UbrTrxFreeShm(trx);
+        ReleaseUbrTrxFromMgr(trx);
+        return rc;
+    }
+    ((UbrDataStatusQMsg *)(trx->ubrTx.localMetaStatusQ.addr))->tail = trx->ubrTx.metaCapacity - 1;
+    ((UbrDataStatusQMsg *)(trx->ubrRx.remoteMetaStatusQ.addr))->tail = trx->ubrRx.metaCapacity - 1;
+
+    HLC_LOG_INFO("Server listener accpet a request.");
     AcquireLinkInfoToMgr(listener->listenerShm.name, trx);
     return HLC_OK;
 }
