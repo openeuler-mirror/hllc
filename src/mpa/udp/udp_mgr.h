@@ -25,7 +25,6 @@ extern "C" {
 
 #define MULTICAST_STATUS_TABLE_NAME "MULTICAST_STATUS_TABLE"
 #define UDP_MAX_PACK_SIZE 65535
-#define MAX_SUPPORTED_IOVEC_LEN 1024
 #define MULTICAST_NOTIFY_FREQ 1000000 // 1 ms
 
 RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag);
@@ -53,6 +52,7 @@ void DestroyMulticastStatusTable(void);
 RETURN_CODE HlcUdpListen(UdpSocket *udpSocket);
 RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket);
 RETURN_CODE CloseUdpSocketListener(UdpSocket * const udpSocket);
+RETURN_CODE CloseUdpMultiListener(UdpSocket * const udpSocket);
 #ifdef __cplusplus
 }
 #endif

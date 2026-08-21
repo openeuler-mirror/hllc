@@ -49,7 +49,7 @@ public:
 };
 
 void HbClient(UbrTrx *&trx) {
-    RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, 0, &trx, UBR_TRX);
+    RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, 0, &trx, UBR_TRX, 0);
     if (rc != HLC_OK) {
         printf("UbrTrxConnect failed, rc=%d\n", rc);
     }

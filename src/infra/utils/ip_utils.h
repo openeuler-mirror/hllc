@@ -25,6 +25,11 @@ extern "C"
 #define MULTICAST_ADDRESS_MIN 0xE0000000
 #define MULTICAST_ADDRESS_MAX 0xEFFFFFFF
 
+typedef enum {
+    LIST_TYPE_WHITE,
+    LIST_TYPE_BLACK
+} LIST_TYPE;
+
 RETURN_CODE IpPortStr2SockAddr(const char *ipstr, struct sockaddr *addr);
 void SockAddr2IpStr(const struct sockaddr *addr, char *buffer, size_t bufLen);
 void SockAddr2IpHexStr(const struct sockaddr *addr, char *buffer, size_t bufLen);
@@ -36,6 +41,9 @@ int Ipv4AddrComparator(const struct sockaddr_in *ipv4Addr1, const struct sockadd
 RETURN_CODE Ipv4AddrStrComparator(const char *addr1, const char *addr2, int *res);
 ssize_t Ipv4AddrStrRangeSize(const char *addr1, const char *addr2);
 bool IsValidUdpRemoteMulticastSAddr(const in_addr_t multiSAddr);
+bool IsInList(const struct sockaddr *addr, LIST_TYPE type);
+bool IsPortInBlackList(uint16_t port);
+
 static inline int64_t IPV4Offset(in_addr_t baseAddr, in_addr_t endAddr)
 {
     return (int64_t)ntohl(endAddr) - (int64_t)ntohl(baseAddr);

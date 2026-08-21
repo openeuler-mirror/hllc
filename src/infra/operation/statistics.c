@@ -544,7 +544,7 @@ int HlcStatInit(void)
         return HLC_ERR;
     }
 
-    HLC_LOG_INFO("Hlc stat module init success");
+    HLC_LOG_INFO("Init hlc stat module success.");
     return HLC_OK;
 }
 

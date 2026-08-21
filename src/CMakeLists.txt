@@ -34,7 +34,6 @@ include_directories(${HEADER_DIRS})
 add_library(hlc SHARED ${src} ${third_party})
 
 target_link_directories(hlc PRIVATE
-    ${RACK_MEM_STUB_LIB_PATH}
     ${PROJECT_SOURCE_PATH}/third_party/securec/lib
 )
 

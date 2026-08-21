@@ -43,6 +43,10 @@ if [ "${rack_type}" = "new" ] ; then
     opt="${opt} -DNEW_RACK_SHM=1"
 fi
 
+if [ "${rpm}" = "rpm" ]; then
+    opt="${opt} -DHLC_SKIP_RPATH=1"
+fi
+
 rm -rf build
 rm -rf hlc/hlc_test.log
 mkdir -p build

@@ -15,8 +15,8 @@
 #include "ubr_trx.h"
 #include "mpa_epoll.h"
 #include "mpa_poll_util.h"
+#include "sock_dispatcher.h"
 #include "mpa_poll.h"
-
 
 STATIC int TcpCommPollInProcess(Socket *socket)
 {
@@ -29,6 +29,16 @@ STATIC int TcpCommPollInProcess(Socket *socket)
     }
     TcpComSocket *tcpComm = GET_TCP_COM_SOCKET(socket);
     return IsUbrTrxReadable(tcpComm->trx, 0);
+}
+
+STATIC int UdpPollInProcess(Socket *socket)
+{
+    if (socket->status == SOCKET_STATUS_CLOSING || socket->status == SOCKET_STATUS_CLOSED) {
+        HLC_LOG_WARN("Udp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
+        return HLC_ERR;
+    }
+    UdpSocket *udpSocket = GET_UDP_SOCKET(socket);
+    return UdpSocketInEventReady(udpSocket, 0);
 }
 
 STATIC int TcpListenPollInProcess(Socket *socket)
@@ -51,6 +61,8 @@ STATIC int PollInEventProcess(Socket *socket)
             return TcpCommPollInProcess(socket);
         case SOCKET_TYPE_TCP:
             return HLC_RETRY;
+        case SOCKET_TYPE_UDP:
+            return UdpPollInProcess(socket);
         default:
             HLC_LOG_ERROR("Invalid socket type. type=%d", socket->type);
             return HLC_ERR;
@@ -68,7 +80,7 @@ STATIC void PollEventProcess(struct pollfd *fds, nfds_t nfds, int *rdCnt, const 
         Socket *socket = g_socketMgr.table[fd];
         if (socket == NULL) {
             struct timespec timeout = {.tv_sec = 0, .tv_nsec = 0};
-            int ret = sys_ppoll(&fds[i], 1, &timeout, sigmask);
+            int ret = hlc_nic_ppoll(&fds[i], 1, &timeout, sigmask);
             if (UNLIKELY(ret < 0)) {
                 HLC_LOG_ERROR("Poll system call failed, ret=%d, errno=%d, fd=%d", ret, errno, fd);
                 *rdCnt = HLC_ERR;

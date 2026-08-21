@@ -22,6 +22,7 @@
 #include "ubr_listener.h"
 #include "statistics.h"
 #include "port_mgr.h"
+#include "sock_dispatcher.h"
 #include "tcp_mgr.h"
 
 #define PORT_MAX_LEN 6
@@ -148,6 +149,7 @@ RETURN_CODE TcpListenSocketCreate(TcpSocket *tcpSock)
         FREE_PTR(tcpListenSock);
         return rc;
     }
+    HLC_LOG_INFO("Listen success. fd = %d", tcpListenSock->sock.sock.fd);
     return HLC_OK;
 }
 
@@ -175,7 +177,9 @@ RETURN_CODE TcpComSocketCreate(TcpSocket *tcpSock, int fd, UbrTrx *ubrTrx, SOCKE
         FREE_PTR(tcpComSock);
         return rc;
     }
-    ubrTrx->callbackArgs = &tcpComSock->sock.sock;
+    if (ubrTrx != NULL) {
+        ubrTrx->callbackArgs = &tcpComSock->sock.sock;
+    }
     return HLC_OK;
 }
 
@@ -185,7 +189,7 @@ static int AllocateSocketFd(void)
     int type = SOCK_STREAM;
     int protocol = 0;
 
-    int fd = sys_socket(domain, type, protocol);
+    int fd = hlc_nic_socket(domain, type, protocol);
     if (fd < 0) {
         HLC_LOG_ERROR("socket() failed [domain=AF_INET type=SOCK_STREAM protocol=IPPROTO_TCP] "
             "(errno=%d %s)", errno, strerror(errno));
@@ -196,7 +200,7 @@ static int AllocateSocketFd(void)
             fd,
             g_socketMgr.capacity,
             g_socketMgr.capacity - 1);
-        sys_close(fd);
+        hlc_nic_close(fd);
         errno = EMFILE;
         return -1;
     }
@@ -282,7 +286,7 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
         if (status == HLC_RETRY) {
             if (tcpSock->sock.sflag & SOCK_NONBLOCK) {
                 errno = EAGAIN;
-                sys_close(fd);
+                hlc_nic_close(fd);
                 return -1;
             } else {
                 usleep(SLEEP_TIME);
@@ -293,52 +297,114 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
             errno = (status == HLC_ERR_TIMEOUT) ? ETIMEDOUT : ECONNABORTED;
             HLC_LOG_ERROR("Accept failed with status=%d (system_errno=%d %s)",
                 status, errno, strerror(errno));
-            sys_close(fd);
+            hlc_nic_close(fd);
             return -1;
         }
         if (TcpComSocketCreate(tcpSock, fd, ubrTrxPtr, SOCKET_TYPE_TCP_SERVER) != HLC_OK) {
             HLC_LOG_ERROR("Accept failed to create new socket (fd=%d, errno=%d %s)",
                 fd, errno, strerror(errno));
-            sys_close(fd);
+            hlc_nic_close(fd);
             return -1;
         }
         // 填充socket addr, 如果参数合法才填充
         // assert(ubrTrxPtr != NULL)
-        if (FillSockAddrByShmName(addr, addrLen, ubrTrxPtr->remoteShm.name + SHM_NAME_PREFIX_LENGTH) != HLC_OK) {
-            HLC_LOG_WARN("Fill Socket addr fail");
-            // 此处不返回错误，accept接口支持参数为空时正常返回
-        }
-        // Accept成功时需要获得正确的远端地址,并完成其填充
-        Socket *sock = g_socketMgr.table[fd];
-        errno_t err = memcpy_s(&sock->remoteAddr, sizeof(sock->remoteAddr), addr, *addrLen);
-        if (UNLIKELY(err != EOK)) {
-            HLC_LOG_ERROR("Failed to store addr to remote addr. errno=%d.", err);
+        if (FillSockAddrByShmName(&tcpSock->sock.remoteAddr, &tcpSock->sock.remoteAddrLen,
+            ubrTrxPtr->remoteShm.name + SHM_NAME_PREFIX_LENGTH) != HLC_OK) {
+            HLC_LOG_ERROR("Failed to store addr to remote addr.");
             return HLC_ERR;
         }
-        sock->remoteAddrLen = *addrLen;
+        // Accept成功时需要获得正确的远端地址,并完成其填充
+        if (addr != NULL && addrLen != NULL) { // 非空才需要填充，与内核实现不一致
+            (void)memcpy_s(addr, *addrLen, &tcpSock->sock.remoteAddr, sizeof(struct sockaddr)); // 不需要关系结果
+            *addrLen = sizeof(struct sockaddr);
+        }
+ 
+        if ((addr != NULL && addrLen != NULL) && memcmp(&((const struct sockaddr_in *)addr)->sin_addr,
+            &((const struct sockaddr_in *)&tcpSock->sock.localAddr)->sin_addr,
+            sizeof(((const struct sockaddr_in *)addr)->sin_addr)) == 0) {
+            ubrTrxPtr->isLocal = 1;
+        }
         g_socketMgr.table[fd]->status = SOCKET_STATUS_CONNECTED;
         return fd;
     }
 }
 
 typedef struct {
-    TcpSocket* tcpSock;
+    TcpComSocket* tcpComSock;
     struct sockaddr_storage addr;
     socklen_t addrLen;
     int fd;
 } ConnectThreadArg;
 
+static int InitThreadAffinity(pthread_attr_t *attr)
+{
+    if (attr == NULL) {
+        return HLC_ERR;
+    }
+    if (g_hlcConfig == NULL) {
+        HLC_LOG_ERROR("Config Module is not initialized.");
+        return HLC_ERR;
+    }
+
+    cpu_set_t cpuset;
+    CPU_ZERO(&cpuset);
+    for (uint32_t i = 0; i < g_hlcConfig->nonblockConnectCores.arraySize; i++) {
+        CPU_SET(g_hlcConfig->nonblockConnectCores.arrayList.intArray[i], &cpuset);
+    }
+
+    return pthread_attr_setaffinity_np(attr, sizeof(cpu_set_t), &cpuset);
+}
+
+static ConnectThreadArg* PrepareConnectThreadArg(TcpSocket *tcpSock, const struct sockaddr *addr, socklen_t addrLen)
+{
+    ConnectThreadArg* params = (ConnectThreadArg*)calloc(1, sizeof(ConnectThreadArg));
+    if (params == NULL) {
+        tcpSock->sock.bgErrno = EAGAIN;
+        HLC_LOG_ERROR("Failed to allocate memory for ConnectThreadArg (fd=%d), errno=%d, errmsg=%s",
+            tcpSock->sock.fd, errno, strerror(errno));
+        return NULL;
+    }
+    (void)memcpy_s(&params->addr, addrLen, addr, addrLen);
+    params->addrLen = addrLen;
+    params->tcpComSock = GET_TCP_COM_SOCKET(g_socketMgr.table[tcpSock->sock.fd]);
+    params->fd = tcpSock->sock.fd;
+    return params;
+}
+
+static RETURN_CODE InitThreadAttrWithAffinity(pthread_attr_t *attr, TcpSocket *tcpSock)
+{
+    int attrRet = pthread_attr_init(attr);
+    if (UNLIKELY(attrRet != 0)) {
+        tcpSock->sock.bgErrno = errno;
+        HLC_LOG_ERROR("Failed to init thread attr (fd=%d), errno=%d", tcpSock->sock.fd, errno);
+        return HLC_ERR;
+    }
+
+    int ret = InitThreadAffinity(attr);
+    if (UNLIKELY(ret != 0)) {
+        HLC_LOG_ERROR("Failed to init thread affinity (fd=%d), ret=%d", tcpSock->sock.fd, ret);
+        pthread_attr_destroy(attr);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
 static void *ConnectThreadFunc(void* arg)
 {
     ConnectThreadArg* params = (ConnectThreadArg*)arg;
-    TcpSocket* tcpSock = params->tcpSock;
+    TcpComSocket* tcpComSock = params->tcpComSock;
+    TcpSocket *tcpSock = &(tcpComSock->sock);
 
     UbrTrx *trx = NULL;
     char *listenerName = FormatIPv4Address((struct sockaddr*)&params->addr);
     char *localName = FormatIPv4Address((struct sockaddr*)&tcpSock->sock.localAddr);
-    int status = UbrTrxConnect(listenerName, localName, (uint32_t)params->fd, &trx, TCP_TRX);
-    FREE_PTR(listenerName);
-    FREE_PTR(localName);
+    uint32_t isLocal = 0;
+    if (memcmp(&((const struct sockaddr_in *)&params->addr)->sin_addr,
+        &((const struct sockaddr_in *)&tcpSock->sock.localAddr)->sin_addr,
+        sizeof(((const struct sockaddr_in *)&params->addr)->sin_addr)) == 0) {
+        isLocal = 1;
+    }
+    int status = UbrTrxConnect(listenerName, localName, (uint32_t)params->fd, &trx, TCP_TRX, isLocal);
     if (status == HLC_ERR_TIMEOUT) {
         // 超时
         tcpSock->sock.bgErrno = ETIMEDOUT;
@@ -355,83 +421,45 @@ static void *ConnectThreadFunc(void* arg)
     } else {
         tcpSock->sock.status = SOCKET_STATUS_CONNECTED;
         tcpSock->sock.bgErrno = 0;
-        if (TcpComSocketCreate(tcpSock, tcpSock->sock.fd, trx, SOCKET_TYPE_TCP_CLIENT) != HLC_OK) {
-            HLC_LOG_ERROR("Failed to create TcpComSocket (fd=%d, errno=%d %s)",
-                tcpSock->sock.fd, errno, strerror(errno));
-            tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
-            tcpSock->sock.bgErrno = errno;
-        } else {
-            // 创建成功时,拷贝
-            errno_t err = memcpy_s(&tcpSock->sock.remoteAddr,
-                                   sizeof(tcpSock->sock.remoteAddr),
-                                   (struct sockaddr*)&params->addr, params->addrLen);
-            if (UNLIKELY(err != EOK)) {
-                HLC_LOG_ERROR("Failed to store addr to remote addr. errno=%d. %s", errno, strerror(errno));
-                tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
-                tcpSock->sock.bgErrno = errno;
-            }
-            tcpSock->sock.remoteAddrLen = params->addrLen;
-            usleep(1);
-            FREE_PTR(tcpSock);
-        }
+        tcpComSock->trx = trx;
+        trx->callbackArgs = &tcpComSock->sock.sock;
     }
+    FREE_PTR(listenerName);
+    FREE_PTR(localName);
     FREE_PTR(params);
     return NULL;
 }
 
-static int InitThreadAffinity(pthread_attr_t *attr)
-{
-    if (attr == NULL) {
-        return HLC_ERR;
-    }
-    if (g_hlcConfig == NULL) {
-        HLC_LOG_ERROR("Config Module is not initialized.");
-        return HLC_ERR;
-    }
-
-    cpu_set_t cpuset;
-    CPU_ZERO(&cpuset);
-    for (uint32_t i = 0; i < g_hlcConfig->nonblockConnectCores.arraySize; i++) {
-        CPU_SET(g_hlcConfig->nonblockConnectCores.arrayList[i], &cpuset);
-    }
-
-    return pthread_attr_setaffinity_np(attr, sizeof(cpu_set_t), &cpuset);
-}
-
-static RETURN_CODE TcpSocketPthreadCreate(TcpSocket *tcpSock, const struct sockaddr *addr, socklen_t addrLen)
+static RETURN_CODE TcpSocketPthreadCreate(TcpSocket *tcpSockIn, const struct sockaddr *addr, socklen_t addrLen)
 {
     pthread_t tid;
     ConnectThreadArg* params = NULL;
+
+    int fd = tcpSockIn->sock.fd;
+    if (TcpComSocketCreate(tcpSockIn, tcpSockIn->sock.fd, NULL, SOCKET_TYPE_TCP_CLIENT) != HLC_OK) {
+            HLC_LOG_ERROR("Failed to create TcpComSocket (fd=%d, errno=%d %s)",
+                tcpSockIn->sock.fd, errno, strerror(errno));
+            tcpSockIn->sock.status = SOCKET_STATUS_CONNECTING;
+            errno = EFAULT;
+            return HLC_ERR;
+    }
+    FREE_PTR(tcpSockIn);
+    TcpSocket *tcpSock = GET_TCP_SOCKET(g_socketMgr.table[fd]);
+    if (addr != NULL) {
+        (void)memcpy_s(&tcpSock->sock.remoteAddr, sizeof(tcpSock->sock.remoteAddr), addr, addrLen);
+    }
+
     tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
     tcpSock->sock.bgErrno = EINPROGRESS;
     errno = EINPROGRESS;
     
-    params = (ConnectThreadArg*)calloc(1, sizeof(ConnectThreadArg));
+    params = PrepareConnectThreadArg(tcpSock, addr, addrLen);
     if (params == NULL) {
-        tcpSock->sock.bgErrno = EAGAIN;
-        HLC_LOG_ERROR("Failed to allocate memory for ConnectThreadArg (fd=%d), errno=%d, errmsg=%s",
-            tcpSock->sock.fd, errno, strerror(errno));
         return HLC_ERR;
     }
-    memset_s(params, sizeof(ConnectThreadArg), 0, sizeof(ConnectThreadArg));
-    memcpy_s(&params->addr, addrLen, addr, addrLen);
-    params->addrLen = addrLen;
-    params->tcpSock = tcpSock;
-    params->fd = tcpSock->sock.fd;
 
     pthread_attr_t attr;
-    int attrRet = pthread_attr_init(&attr);
-    if (UNLIKELY(attrRet != 0)) {
-        tcpSock->sock.bgErrno = errno;
-        HLC_LOG_ERROR("Failed to init thread attr (fd=%d), errno=%d", tcpSock->sock.fd, errno);
-        FREE_PTR(params);
-        return HLC_ERR;
-    }
-
-    int ret = InitThreadAffinity(&attr);
-    if (UNLIKELY(ret != 0)) {
-        HLC_LOG_ERROR("Failed to init thread affinity (fd=%d), ret=%d", tcpSock->sock.fd, ret);
-        pthread_attr_destroy(&attr);
+    if (InitThreadAttrWithAffinity(&attr, tcpSock) != HLC_OK) {
         FREE_PTR(params);
         return HLC_ERR;
     }
@@ -493,7 +521,13 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
         UbrTrx *trx = NULL;
         char *listenerName = FormatIPv4Address(addr);
         char *localName = FormatIPv4Address((const struct sockaddr*)&tcpSock->sock.localAddr);
-        int status = UbrTrxConnect(listenerName, localName, (uint32_t)tcpSock->sock.fd, &trx, TCP_TRX);
+        uint32_t isLocal = 0;
+        if (memcmp(&((const struct sockaddr_in *)addr)->sin_addr,
+            &((const struct sockaddr_in *)&tcpSock->sock.localAddr)->sin_addr,
+            sizeof(((const struct sockaddr_in *)addr)->sin_addr)) == 0) {
+            isLocal = 1;
+        }
+        int status = UbrTrxConnect(listenerName, localName, (uint32_t)tcpSock->sock.fd, &trx, TCP_TRX, isLocal);
         FREE_PTR(listenerName);
         FREE_PTR(localName);
         if (status == HLC_ERR_TIMEOUT) {
@@ -992,4 +1026,50 @@ ssize_t TcpReadv(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
         return HLC_ERR;
     }
     return rc; // 返回接收的字节数
+}
+
+ssize_t TcpSendmsg(TcpComSocket *sock, const struct msghdr *message, int flags)
+{
+    UNREFERENCE_PARAM(flags);
+
+    if (sock == NULL) {
+        errno = EBADF;
+        HLC_LOG_ERROR("Invalid socket.");
+        return -1;
+    }
+
+    if (UNLIKELY(1 + message->msg_iovlen > MAX_SUPPORTED_IOVEC_LEN)) {
+        HLC_LOG_ERROR("The iov len exceeds the max supported length. iovlen:%lu, MAX_SUPPORTED:%d",
+            1 + message->msg_iovlen, MAX_SUPPORTED_IOVEC_LEN);
+        return HLC_ERR;
+    }
+
+    struct iovec iov[MAX_SUPPORTED_IOVEC_LEN] = {0};
+    /* 目前该接口只适配了单一特殊场景，暂未考虑控制信息的存在
+     * 后续需考虑iov[iovIndex].iov_base = msg->msg_control 的传输方式
+     */
+    for (uint32_t iovIndex = 0; iovIndex < message->msg_iovlen; iovIndex++) {
+        iov[iovIndex].iov_base = message->msg_iov[iovIndex].iov_base;
+        iov[iovIndex].iov_len = message->msg_iov[iovIndex].iov_len;
+    }
+
+    return TcpWritev(sock, iov, (int)message->msg_iovlen);
+}
+
+ssize_t TcpRecvmsg(TcpComSocket *sock, struct msghdr *message, int flags)
+{
+    UNREFERENCE_PARAM(flags);
+    if (sock == NULL) {
+        errno = EBADF;
+        HLC_LOG_ERROR("Invalid socket.");
+        return -1;
+    }
+
+    struct iovec iov[MAX_SUPPORTED_IOVEC_LEN] = {0};
+    for (uint32_t iovIndex = 0; iovIndex < message->msg_iovlen; iovIndex++) {
+        iov[iovIndex].iov_len = message->msg_iov[iovIndex].iov_len;
+        iov[iovIndex].iov_base = message->msg_iov[iovIndex].iov_base;
+    }
+
+    return TcpReadv(sock, iov, (int)message->msg_iovlen);
 }

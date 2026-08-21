@@ -16,6 +16,7 @@
 #include "hlc_config.h"
 #include "statistics.h"
 #include "sock_unix.h"
+#include "sock_dispatcher.h"
 #include "hlc_startup.h"
 #include "hlc.h"
 

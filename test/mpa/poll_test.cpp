@@ -17,6 +17,7 @@
 #include "socket_mgr.h"
 #include "shm_mgr.h"
 #include "udp_mgr.h"
+#include "udp_utils.h"
 #include "latency_mgr.h"
 #include "tcp_socket_def.h"
 #include "mpa_poll.h"
@@ -231,6 +232,7 @@ TEST_F(PollTest, TEST_Poll) {
 }
 
 RETURN_CODE ReturnError();
+RETURN_CODE ReturnOk();
 TEST_F(PollTest, TEST_PollEventProcess) {
     Stub stub;
     struct pollfd fds[1];
@@ -254,13 +256,16 @@ TEST_F(PollTest, TEST_PollEventProcess) {
 }
 
 TEST_F(PollTest, TEST_PollInEventProcess) {
+    Stub stub;
     Socket socket;
     socket.type = SOCKET_TYPE_TCP;
     int ret = PollInEventProcess(&socket);
     EXPECT_EQ(ret, HLC_RETRY);
     socket.type = SOCKET_TYPE_UDP;
+    stub.set(UdpSocketInEventReady, ReturnOk);
     ret = PollInEventProcess(&socket);
-    EXPECT_EQ(ret, HLC_ERR);
+    EXPECT_EQ(ret, HLC_OK);
+    stub.reset(UdpSocketInEventReady);
 }
 
 TEST_F(PollTest, TEST_TcpListenPollInProcess) {

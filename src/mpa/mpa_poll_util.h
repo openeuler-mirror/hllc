@@ -14,6 +14,7 @@ extern "C" {
 #endif
 
 STATIC int TcpCommPollInProcess(Socket *socket);
+STATIC int UdpPollInProcess(Socket *socket);
 STATIC int TcpListenPollInProcess(Socket *socket);
 STATIC int PollInEventProcess(Socket *socket);
 STATIC void PollEventProcess(struct pollfd *fds, nfds_t nfds, int *rdCnt, const sigset_t *sigmask);

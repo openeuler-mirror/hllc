@@ -31,6 +31,7 @@
 #include "socket_mgr.h"
 #include "mpa_select.h"
 #include "port_mgr.h"
+#include "sock_dispatcher.h"
 
 #define strong_alias(name, aliasname) \
     extern typeof (name) aliasname __attribute__ ((alias (#name), visibility("default")))
@@ -90,6 +91,10 @@ static int IsIpv4TcpSocket(int domain, int type, int protocol)
         return 0;
     }
 
+    if ((g_hlcConfig->hlcProtocol & HLC_IPV4_TCP) == 0) {
+        return 0;
+    }
+
     if ((type & SOCK_STREAM) == 0) {
         return 0;
     }
@@ -104,6 +109,10 @@ static int IsIpv4TcpSocket(int domain, int type, int protocol)
 static int IsIpv4UdpSocket(int domain, int type, int protocol)
 {
     if (!IsIpv4Socket(domain)) {
+        return 0;
+    }
+
+    if ((g_hlcConfig->hlcProtocol & HLC_IPV4_UDP) == 0) {
         return 0;
     }
 
@@ -136,7 +145,9 @@ static int IsSupportedSocket(int domain, int type, int protocol)
 static RETURN_CODE DoBind(uint32_t fd, const struct sockaddr *addr, socklen_t len)
 {
     Socket *sock = g_socketMgr.table[fd];
-    if (SockAddrCmp(&sock->localAddr, addr) == 1 &&
+    uint32_t port = ntohs(((const struct sockaddr_in *)(&sock->localAddr))->sin_port);
+    if ((port >= g_hlcConfig->hlcMinPort && port <= g_hlcConfig->hlcMaxPort) &&
+        SockAddrCmp(&sock->localAddr, addr) == 1 &&
         ((struct sockaddr_in*)(&sock->localAddr))->sin_addr.s_addr != htonl(INADDR_ANY)) {
         sock->status = SOCKET_STATUS_BIND;
         sock->localAddrLen = len;
@@ -168,6 +179,7 @@ static void FreeRealSocketPtr(Socket **sockPtr)
     Socket *sock = *sockPtr;
     switch (sock->type) {
         case SOCKET_TYPE_TCP:
+            HLC_LOG_WARN("Switch from hlc_interface to sys_interface. fd = %d", sock->fd);
             free(GET_TCP_SOCKET(sock));
             break;
         default:
@@ -178,7 +190,7 @@ static void FreeRealSocketPtr(Socket **sockPtr)
     *sockPtr = NULL;
 }
 
-#define ENSURE_HLC_INIT(sys_call, ...)                                \
+#define ENSURE_HLC_INIT                                               \
 do {                                                                  \
     if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {                    \
         int rc = HlcInit();                                           \
@@ -263,16 +275,63 @@ static int GetHlcPeerSocketname(Socket *sock, struct sockaddr *addr, socklen_t *
     return HLC_OK;
 }
 
+static bool IsPortOutOfRange(uint16_t port, SOCKET_TYPE type)
+{
+    uint32_t minPort = g_hlcConfig->hlcTcpMinPort;
+    uint32_t maxPort = g_hlcConfig->hlcTcpMaxPort;
+    
+    if (type == SOCKET_TYPE_UDP) {
+        minPort = g_hlcConfig->hlcMinPort;
+        maxPort = g_hlcConfig->hlcMaxPort;
+    }
+    return ((port < minPort || port > maxPort) && port != 0) || IsPortInBlackList(port);
+}
+
+static int HandleEpollEvents(EpollSocket *epSocket, int epfd, int op, int fd, struct epoll_event *event)
+{
+    int ret = -1;
+    struct epoll_event oev = {0, {0}};
+    ATOMIC_ADD(epSocket->ep.cnt, 1);
+    if (IsExistInEpollList(epSocket->ep.waitList, fd, &oev) == HLC_OK) {
+        HLC_LOG_WARN("EpollListRemove. fd=%d, oev.data.u64=%lu, oev.events=%u", fd, oev.data.u64, oev.events);
+        EpollListRemove(epSocket->ep.waitList, fd);
+    }
+    ATOMIC_SUB(epSocket->ep.cnt, 1);
+            
+    bool isExist = (oev.events != 0 || oev.data.u64 != 0);
+    if (isExist) {
+        switch (op) {
+            case EPOLL_CTL_ADD:
+                hlc_nic_epoll_ctl(epfd, op, fd, &oev);
+                ret = hlc_nic_epoll_ctl(epfd, op, fd, event);
+                break;
+            case EPOLL_CTL_MOD:
+                ret = hlc_nic_epoll_ctl(epfd, EPOLL_CTL_ADD, fd, event);
+                break;
+            case EPOLL_CTL_DEL:
+                errno = 0;
+                ret = 0;
+                break;
+            default:
+                HLC_LOG_ERROR("The op is invalid. op=%d", op);
+                break;
+        }
+    } else {
+        ret = hlc_nic_epoll_ctl(epfd, op, fd, event);
+    }
+    return ret;
+}
+
 HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
 {
-    ENSURE_HLC_INIT(sys_socket, domain, type, protocol);
+    ENSURE_HLC_INIT;
     if (IsSupportedSocket(domain, type, protocol) == 0) {
-        // debug: unsupported socke
-        int fd = sys_socket(domain, type, protocol);
+        // debug: unsupported socket
+        int fd = hlc_nic_socket(domain, type, protocol);
         return fd;
     }
 
-    int fd = sys_socket(domain, type, protocol); // 创建占位符
+    int fd = hlc_nic_socket(domain, type, protocol); // 创建占位符
     if (IsFdOutOfCapacity(fd)) {
         // debug: unsupported fd num.
         return fd;
@@ -285,16 +344,20 @@ HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
         ret = TcpSocketCreate(&sock, fd, domain, type & ~SOCK_STREAM);
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Create tcp socket failed, ret=%d.", ret);
+        } else {
+            HLC_LOG_INFO("Create tcp socket, fd=%d, domain=%d, type=%d, protocol=%d.", fd, domain, type, protocol);
         }
     } else if (type & SOCK_DGRAM) {
         ret = UdpSocketCreate(&sock, fd, domain, 0); /* udp中flag暂时用不到 */
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Create udp socket failed, ret=%d.", ret);
+        } else {
+            HLC_LOG_INFO("Create udp socket, fd=%d, domain=%d, type=%d, protocol=%d.", fd, domain, type, protocol);
         }
     }
 
     if ((sock == NULL) || (ret != HLC_OK)) {
-        sys_close(fd);
+        hlc_nic_close(fd);
         return HLC_ERR;
     }
     sock->refCount = 1;
@@ -305,29 +368,28 @@ HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
 
 HLC_INTERCEPT(int, bind, (int fd, const struct sockaddr *addr, socklen_t len))
 {
-    ENSURE_HLC_INIT(sys_bind, fd, addr, len);
-
+    ENSURE_HLC_INIT;
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         // debug: unsupported fd or socket is clearified.
-        return sys_bind(fd, addr, len);
+        return hlc_nic_bind(fd, addr, len);
     }
 
     if (addr == NULL) {
-        return sys_bind(fd, addr, len);
+        return hlc_nic_bind(fd, addr, len);
     }
 
     const struct sockaddr_in *iaddr = (const struct sockaddr_in*)(addr);
     uint16_t port = ntohs(iaddr->sin_port);
-    if (port < g_hlcConfig->hlcMinPort || port > g_hlcConfig->hlcMaxPort) {
+    if (IsPortOutOfRange(port, g_socketMgr.table[fd]->type)) {
         // debug: unsupported port.
         FreeRealSocketPtr(&g_socketMgr.table[fd]);
         DestroyFdStats(fd);
-        return sys_bind(fd, addr, len);
+        return hlc_nic_bind(fd, addr, len);
     }
 
     if (iaddr->sin_family != AF_INET) {
         HLC_LOG_WARN("Unsupported addr family=%d.", iaddr->sin_family);
-        return sys_bind(fd, addr, len);
+        return hlc_nic_bind(fd, addr, len);
     }
     // 设置localaddr.
     if (UNLIKELY(g_socketMgr.table[fd]->status >= SOCKET_STATUS_BIND)) {
@@ -347,7 +409,7 @@ HLC_INTERCEPT(int, bind, (int fd, const struct sockaddr *addr, socklen_t len))
 
 HLC_INTERCEPT(int, connect, (int fd, const struct sockaddr *addr, socklen_t len))
 {
-    ENSURE_HLC_INIT(sys_connect, fd, addr, len);
+    ENSURE_HLC_INIT;
 
     if (UNLIKELY(addr == NULL)) {
         HLC_LOG_ERROR("The addr of connect is null, fd=%d", fd);
@@ -357,7 +419,7 @@ HLC_INTERCEPT(int, connect, (int fd, const struct sockaddr *addr, socklen_t len)
 
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         // debug: unsupported fd or socket is clearified.
-        return sys_connect(fd, addr, len);
+        return hlc_nic_connect(fd, addr, len);
     }
 
     if (UNLIKELY(g_socketMgr.table[fd]->status >= SOCKET_STATUS_CONNECTED)) {
@@ -369,11 +431,18 @@ HLC_INTERCEPT(int, connect, (int fd, const struct sockaddr *addr, socklen_t len)
 
     const struct sockaddr_in *iaddr = (const struct sockaddr_in*)(addr);
     uint16_t port = ntohs(iaddr->sin_port);
-    if (port < g_hlcConfig->hlcMinPort || port > g_hlcConfig->hlcMaxPort) {
+    if (IsPortOutOfRange(port, g_socketMgr.table[fd]->type)) {
         // debug: unsupported port.
         FreeRealSocketPtr(&g_socketMgr.table[fd]);
         DestroyFdStats(fd);
-        return sys_connect(fd, addr, len);
+        return hlc_nic_connect(fd, addr, len);
+    }
+
+    // white_list&black_list check
+    if (IsInList(addr, LIST_TYPE_BLACK) || !IsInList(addr, LIST_TYPE_WHITE)) {
+        FreeRealSocketPtr(&g_socketMgr.table[fd]);
+        DestroyFdStats(fd);
+        return hlc_nic_connect(fd, addr, len);
     }
 
     Socket *sock = g_socketMgr.table[fd];
@@ -393,11 +462,11 @@ HLC_INTERCEPT(int, connect, (int fd, const struct sockaddr *addr, socklen_t len)
 
 HLC_INTERCEPT(int, listen, (int fd, int n))
 {
-    ENSURE_HLC_INIT(sys_listen, fd, n);
+    ENSURE_HLC_INIT;
 
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         // debug: unsupported fd or socket is clearified.
-        return sys_listen(fd, n);
+        return hlc_nic_listen(fd, n);
     }
 
     return TcpListenSocketCreate(GET_TCP_SOCKET(g_socketMgr.table[fd]));
@@ -405,11 +474,14 @@ HLC_INTERCEPT(int, listen, (int fd, int n))
 
 HLC_INTERCEPT(int, accept, (int fd, struct sockaddr *addr, socklen_t * addrLen))
 {
-    ENSURE_HLC_INIT(sys_accept, fd, addr, addrLen);
-
+    ENSURE_HLC_INIT;
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         // debug: unsupported fd or socket is clearified.
-        return sys_accept(fd, addr, addrLen);
+        int ret = hlc_nic_accept(fd, addr, addrLen);
+        if (ret >= 0) { // 中科加速场景规避(preload顺序:hlc->yusur)
+            FreeRealSocketPtr(&g_socketMgr.table[ret]);
+        }
+        return ret;
     }
 
     if (g_socketMgr.table[fd]->type != SOCKET_TYPE_TCP_LISTEN) {
@@ -432,11 +504,10 @@ HLC_INTERCEPT(int, accept, (int fd, struct sockaddr *addr, socklen_t * addrLen))
 HLC_INTERCEPT(ssize_t, sendto,
     (int fd, const void *buf, size_t n, int flags, const struct sockaddr *addr, socklen_t addrLen))
 {
-    ENSURE_HLC_INIT(sys_sendto, fd, buf, n, flags, addr, addrLen);
-
+    ENSURE_HLC_INIT;
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         // debug: unsupported fd or socket is clearified.
-        return sys_sendto(fd, buf, n, flags, addr, addrLen);
+        return hlc_nic_sendto(fd, buf, n, flags, addr, addrLen);
     }
 
     // check param
@@ -445,7 +516,6 @@ HLC_INTERCEPT(ssize_t, sendto,
         errno = EFAULT;
         return HLC_ERR;
     }
-
     Socket *sock = g_socketMgr.table[fd];
     if (UNLIKELY(sock->type < SOCKET_TYPE_TCP_SERVER)) {
         HLC_LOG_ERROR("Send failed, socket type=%d, which is invalid.", sock->type);
@@ -475,11 +545,9 @@ HLC_INTERCEPT(ssize_t, sendto,
 
 HLC_INTERCEPT(ssize_t, send, (int fd, const void *buf, size_t n, int flags))
 {
-    ENSURE_HLC_INIT(sys_send, fd, buf, n, flags);
-
+    ENSURE_HLC_INIT;
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
-        // debug: unsupported fd or socket is clearified.
-        return sys_send(fd, buf, n, flags);
+        return hlc_nic_send(fd, buf, n, flags);
     }
 
     // check param
@@ -508,11 +576,10 @@ HLC_INTERCEPT(ssize_t, send, (int fd, const void *buf, size_t n, int flags))
 
 HLC_INTERCEPT(ssize_t, write, (int fd, const void *buf, size_t count))
 {
-    ENSURE_HLC_INIT(sys_write, fd, buf, count);
-
+    ENSURE_HLC_INIT;
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         // debug: unsupported fd or socket is clearified.
-        return sys_write(fd, buf, count);
+        return hlc_nic_write(fd, buf, count);
     }
 
     // check param
@@ -542,11 +609,9 @@ HLC_INTERCEPT(ssize_t, write, (int fd, const void *buf, size_t count))
 HLC_INTERCEPT(ssize_t, recvfrom,
     (int fd, void *buf, size_t n, int flags, struct sockaddr *addr, socklen_t *addrLen))
 {
-    ENSURE_HLC_INIT(sys_recvfrom, fd, buf, n, flags, addr, addrLen);
-
+    ENSURE_HLC_INIT;
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
-        // debug: unsupported fd or socket is clearified.
-        return sys_recvfrom(fd, buf, n, flags, addr, addrLen);
+        return hlc_nic_recvfrom(fd, buf, n, flags, addr, addrLen);
     }
 
     Socket *sock = g_socketMgr.table[fd];
@@ -581,11 +646,9 @@ HLC_INTERCEPT(ssize_t, recvfrom,
 
 HLC_INTERCEPT(ssize_t, recv, (int fd, void *buf, size_t n, int flags))
 {
-    ENSURE_HLC_INIT(sys_recv, fd, buf, n, flags);
-
+    ENSURE_HLC_INIT;
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
-        // debug: unsupported fd or socket is clearified.
-        return sys_recv(fd, buf, n, flags);
+        return hlc_nic_recv(fd, buf, n, flags);
     }
 
     Socket *sock = g_socketMgr.table[fd];
@@ -613,11 +676,10 @@ HLC_INTERCEPT(ssize_t, recv, (int fd, void *buf, size_t n, int flags))
 
 HLC_INTERCEPT(ssize_t, read, (int fd, void *buf, size_t count))
 {
-    ENSURE_HLC_INIT(sys_read, fd, buf, count);
-
+    ENSURE_HLC_INIT;
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         // debug: unsupported fd or socket is clearified.
-        return sys_read(fd, buf, count);
+        return hlc_nic_read(fd, buf, count);
     }
 
     Socket *sock = g_socketMgr.table[fd];
@@ -655,32 +717,32 @@ static inline void HlcDoDup(int oldfd, int newfd)
         g_socketMgr.table[newfd] = sock;
     }
 }
- 
+
 HLC_INTERCEPT(int, dup, (int oldfd))
 {
-    ENSURE_HLC_INIT(sys_dup, oldfd);
+    ENSURE_HLC_INIT;
     if (g_socketMgr.table == NULL) {
-        return sys_dup(oldfd);
+        return hlc_nic_dup(oldfd);
     }
-    int retfd = sys_dup(oldfd);
+    int retfd = hlc_nic_dup(oldfd);
     if (retfd >= 0 && g_socketMgr.table != NULL) {
         HlcDoDup(oldfd, retfd);
     }
     return retfd;
 }
- 
+
 HLC_INTERCEPT(int, dup2, (int oldfd, int newfd))
 {
-    ENSURE_HLC_INIT(sys_dup2, oldfd);
+    ENSURE_HLC_INIT;
     if (g_socketMgr.table == NULL) {
-        return sys_dup2(oldfd, newfd);
+        return hlc_nic_dup2(oldfd, newfd);
     }
     Socket *newFdOriSock = NULL;
     if (!IsFdOutOfCapacity(newfd) && oldfd != newfd) {
         newFdOriSock = g_socketMgr.table[newfd];
     }
- 
-    int retfd = sys_dup2(oldfd, newfd);
+
+    int retfd = hlc_nic_dup2(oldfd, newfd);
     if (retfd >= 0 && oldfd != newfd) {
         if (newFdOriSock != NULL) {
             MpaCloseFd(newfd);
@@ -689,19 +751,19 @@ HLC_INTERCEPT(int, dup2, (int oldfd, int newfd))
     }
     return retfd;
 }
- 
+
 HLC_INTERCEPT(int, dup3, (int oldfd, int newfd, int flags))
 {
-    ENSURE_HLC_INIT(sys_dup3, oldfd);
+    ENSURE_HLC_INIT;
     if (g_socketMgr.table == NULL) {
-        return sys_dup3(oldfd, newfd, flags);
+        return hlc_nic_dup3(oldfd, newfd, flags);
     }
     Socket *newFdOriSock = NULL;
     if (!IsFdOutOfCapacity(newfd) && oldfd != newfd) {
         newFdOriSock = g_socketMgr.table[newfd];
     }
- 
-    int retfd = sys_dup3(oldfd, newfd, flags);
+
+    int retfd = hlc_nic_dup3(oldfd, newfd, flags);
     if (retfd >= 0 && oldfd != newfd) {
         if (newFdOriSock != NULL) {
             MpaCloseFd(newfd);
@@ -713,20 +775,18 @@ HLC_INTERCEPT(int, dup3, (int oldfd, int newfd, int flags))
 
 HLC_INTERCEPT(int, close, (int fd))
 {
-    ENSURE_HLC_INIT(sys_close, fd);
-
+    ENSURE_HLC_INIT;
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) { // 需要添加epollMgr's check
         // debug: unsupported fd or socket is clearified.
-        return sys_close(fd);
+        return hlc_nic_close(fd);
     }
     return MpaCloseFd(fd);
 }
 
 HLC_INTERCEPT(int, epoll_create, (int size))
 {
-    ENSURE_HLC_INIT(sys_epoll_create, size);
-
-    int sysEpollFd = sys_epoll_create(size);
+    ENSURE_HLC_INIT;
+    int sysEpollFd = hlc_nic_epoll_create(size);
     if (UNLIKELY(sysEpollFd == -1)) {
         HLC_LOG_ERROR("Epoll create system call failed. errno=%d", errno);
         return HLC_ERR;
@@ -735,7 +795,7 @@ HLC_INTERCEPT(int, epoll_create, (int size))
     int rc = EpollCreate(sysEpollFd);
     if (UNLIKELY(rc == HLC_ERR)) {
         HLC_LOG_ERROR("Hlc epoll create failed.");
-        sys_close(sysEpollFd);
+        hlc_nic_close(sysEpollFd);
         return HLC_ERR;
     }
     return sysEpollFd;
@@ -744,9 +804,8 @@ HLC_INTERCEPT(int, epoll_create, (int size))
 // 当flags为EPOLL_CLOEXEC 时，新创建的epoll文件描述符在调用exec系列函数时会自动关闭
 HLC_INTERCEPT(int, epoll_create1, (int flags))
 {
-    ENSURE_HLC_INIT(sys_epoll_create1, flags);
-
-    int sysEpollFd = sys_epoll_create1(flags);
+    ENSURE_HLC_INIT;
+    int sysEpollFd = hlc_nic_epoll_create1(flags);
     if (UNLIKELY(sysEpollFd == -1)) {
         HLC_LOG_ERROR("Epoll create 1 system call failed. errno=%d", errno);
         return HLC_ERR;
@@ -755,7 +814,7 @@ HLC_INTERCEPT(int, epoll_create1, (int flags))
     int rc = EpollCreate(sysEpollFd);
     if (UNLIKELY(rc == HLC_ERR)) {
         HLC_LOG_ERROR("Hlc epoll create failed.");
-        sys_close(sysEpollFd);
+        hlc_nic_close(sysEpollFd);
         return HLC_ERR;
     }
     return sysEpollFd;
@@ -763,8 +822,7 @@ HLC_INTERCEPT(int, epoll_create1, (int flags))
 
 HLC_INTERCEPT(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *event))
 {
-    ENSURE_HLC_INIT(sys_epoll_ctl, epfd, op, fd, event);
-
+    ENSURE_HLC_INIT;
     if (UNLIKELY(epfd < 0 || (uint32_t)epfd >= g_socketMgr.capacity)) {
         HLC_LOG_ERROR("The input epfd is invalid. epfd=%d", epfd);
         errno = EBADF;
@@ -780,38 +838,48 @@ HLC_INTERCEPT(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *eve
         errno = EFAULT;
         return HLC_ERR;
     }
-    if (g_socketMgr.table[epfd] == NULL || g_socketMgr.table[fd] == NULL) {    // 需要操作的fd不是hlc管理的fd
-        int ret = sys_epoll_ctl(epfd, op, fd, event);
-        if (ret == -1 || g_socketMgr.table[epfd] == NULL) {
-            return ret;
-        }
-    }
+
+    int ret = -1;
     Socket *socket = g_socketMgr.table[epfd];
+    if (socket == NULL) {
+        HLC_LOG_ERROR("The input epfd is not exist. epfd=%d", epfd);
+        errno = EBADF;
+        return HLC_ERR;
+    }
+
     if (socket->type != SOCKET_TYPE_EPOLL) {
         HLC_LOG_ERROR("This epfd is not epoll fd. epfd=%d, type=%d", epfd, socket->type);
         errno = EPERM;
         return HLC_ERR;
     }
+
     EpollSocket *epSocket = GET_EPOLL_SOCKET(socket);
+    if (epSocket == NULL || g_socketMgr.table[fd] == NULL) {    // 需要操作的fd不是hlc管理的fd
+        if (epSocket != NULL) {
+            ret = HandleEpollEvents(epSocket, epfd, op, fd, event);
+        } else {
+            ret = hlc_nic_epoll_ctl(epfd, op, fd, event);
+            if (ret == -1 || g_socketMgr.table[epfd] == NULL) {
+                return ret;
+            }
+        }
+    }
+
     if (UNLIKELY(ATOMIC_LOAD(epSocket->ep.quit))) {
         HLC_LOG_ERROR("Epoll ctl must be quit. epfd=%d.", epfd);
         errno = EBADF;
         return HLC_ERR;
     }
-    int rc = 0;
+
     ATOMIC_ADD(epSocket->ep.cnt, 1);
-    if (g_socketMgr.table[fd] == NULL) {
-        rc = EpollCtlSysFd(epfd, op);
-    } else {
-        rc = EpollCtl(epfd, op, fd, event);
-    }
+    int rc = (g_socketMgr.table[fd] == NULL) ? EpollCtlSysFd(epfd, op) : EpollCtl(epfd, op, fd, event);
     ATOMIC_SUB(epSocket->ep.cnt, 1);
     return rc;
 }
 
 HLC_INTERCEPT(int, epoll_wait, (int epfd, struct epoll_event *events, int maxevents, int timeout))
 {
-    ENSURE_HLC_INIT(sys_epoll_wait, epfd, events, maxevents, timeout);
+    ENSURE_HLC_INIT;
 
     return epoll_pwait(epfd, events, maxevents, timeout, NULL);
 }
@@ -819,7 +887,7 @@ HLC_INTERCEPT(int, epoll_wait, (int epfd, struct epoll_event *events, int maxeve
 HLC_INTERCEPT(int, epoll_pwait,
     (int epfd, struct epoll_event*events, int maxevents, int timeout, const sigset_t *sigmask))
 {
-    ENSURE_HLC_INIT(sys_epoll_pwait, epfd, events, maxevents, timeout, sigmask);
+    ENSURE_HLC_INIT;
 
     if (UNLIKELY(epfd < 0 || (uint32_t)epfd >= g_socketMgr.capacity)) {
         HLC_LOG_ERROR("The input epfd is invalid. epfd=%d", epfd);
@@ -843,7 +911,8 @@ HLC_INTERCEPT(int, epoll_pwait,
     }
     // sigmask无需判断是否为NULL，当为NULL时，自动回退到epoll_wait的状态
     if (g_socketMgr.table[epfd] == NULL) {    // 需要操作的fd不是hlc管理的fd
-        return sys_epoll_pwait(epfd, events, maxevents, timeout, sigmask);
+        HLC_LOG_ERROR("Could not run here. epfd=%d", epfd);
+        return hlc_nic_epoll_pwait(epfd, events, maxevents, timeout, sigmask);
     }
     Socket *socket = g_socketMgr.table[epfd];
     if (socket->type != SOCKET_TYPE_EPOLL) {
@@ -865,7 +934,7 @@ HLC_INTERCEPT(int, epoll_pwait,
 
 HLC_INTERCEPT(int, select, (int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exset, struct timeval *timeout))
 {
-    ENSURE_HLC_INIT(sys_select, maxfd, rdset, wrset, exset, timeout);
+    ENSURE_HLC_INIT;
     if (ValidateSelectArgs(maxfd, timeout) != HLC_OK) {
         return HLC_ERR;
     }
@@ -888,7 +957,7 @@ HLC_INTERCEPT(int, select, (int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exs
 
 HLC_INTERCEPT(int, poll, (struct pollfd *fds, nfds_t nfds, int timeout))
 {
-    ENSURE_HLC_INIT(sys_poll, fds, nfds, timeout);
+    ENSURE_HLC_INIT;
     if (UNLIKELY(fds == NULL)) {
         HLC_LOG_ERROR("The input fds is NULL for hlc_poll.");
         errno = EFAULT;
@@ -900,7 +969,7 @@ HLC_INTERCEPT(int, poll, (struct pollfd *fds, nfds_t nfds, int timeout))
 
 HLC_INTERCEPT(int, ppoll, (struct pollfd *fds, nfds_t nfds, const struct timespec *timeout, const sigset_t *sigmask))
 {
-    ENSURE_HLC_INIT(sys_poll, fds, nfds, timeout);
+    ENSURE_HLC_INIT;
     if (UNLIKELY(fds == NULL)) {
         HLC_LOG_ERROR("The input fds is NULL for hlc_poll.");
         errno = EFAULT;
@@ -917,19 +986,19 @@ HLC_INTERCEPT(int, ppoll, (struct pollfd *fds, nfds_t nfds, const struct timespe
 HLC_INTERCEPT(int, setsockopt, (int socket, int level, int option_name,
     const void *option_value, socklen_t option_len))
 {
-    ENSURE_HLC_INIT(sys_setsockopt, socket, level, option_name, option_value, option_len);
-
+    ENSURE_HLC_INIT;
     if (UNLIKELY(IsFdOutOfCapacity(socket) || g_socketMgr.table[socket] == NULL)) {
         // debug: unsupported fd or socket is clearified.
-        return sys_setsockopt(socket, level, option_name, option_value, option_len);
+        return hlc_nic_setsockopt(socket, level, option_name, option_value, option_len);
     }
 
-    if (UNLIKELY(level != IPPROTO_IP)) {
-        return sys_setsockopt(socket, level, option_name, option_value, option_len);
+    if (UNLIKELY(level != IPPROTO_IP && level != SOL_SOCKET)) {
+        return hlc_nic_setsockopt(socket, level, option_name, option_value, option_len);
     }
 
-    if (UNLIKELY(option_name != IP_DROP_MEMBERSHIP && option_name != IP_ADD_MEMBERSHIP)) {
-        return sys_setsockopt(socket, level, option_name, option_value, option_len);
+    if (UNLIKELY(option_name != IP_DROP_MEMBERSHIP && option_name != IP_ADD_MEMBERSHIP &&
+        option_name != SO_REUSEADDR)) {
+        return hlc_nic_setsockopt(socket, level, option_name, option_value, option_len);
     }
 
     Socket *sock = g_socketMgr.table[socket];
@@ -941,13 +1010,16 @@ HLC_INTERCEPT(int, setsockopt, (int socket, int level, int option_name,
         }
         return HLC_OK;
     }
-    return sys_setsockopt(socket, level, option_name, option_value, option_len);
+
+    if (option_name != SO_REUSEADDR) {
+        return HLC_OK;
+    }
+    return hlc_nic_setsockopt(socket, level, option_name, option_value, option_len);
 }
 
 HLC_INTERCEPT(int, shutdown, (int fd, int how))
 {
-    ENSURE_HLC_INIT(sys_shutdown, fd, how);
-
+    ENSURE_HLC_INIT;
     if (UNLIKELY(how != SHUT_RD && how != SHUT_WR && how != SHUT_RDWR)) {
         HLC_LOG_ERROR("Shutdown failed, invalid how argument: %d.", how);
         errno = EINVAL;
@@ -955,7 +1027,7 @@ HLC_INTERCEPT(int, shutdown, (int fd, int how))
     }
 
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
-        return sys_shutdown(fd, how);
+        return hlc_nic_shutdown(fd, how);
     }
 
     Socket *sock = g_socketMgr.table[fd];
@@ -964,20 +1036,20 @@ HLC_INTERCEPT(int, shutdown, (int fd, int how))
         return TcpSocketShutdown(GET_TCP_SOCKET(sock), how);
     }
 
-    return sys_shutdown(fd, how);
+    return hlc_nic_shutdown(fd, how);
 }
 
 HLC_INTERCEPT(int, getsockopt, (int fd, int level, int optname, void *optval, socklen_t* optlen))
 {
-    ENSURE_HLC_INIT(sys_getsockopt, fd, level, optname, optval, optlen);
+    ENSURE_HLC_INIT;
  
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         // debug: unsupported fd or socket is cleared.
-        return sys_getsockopt(fd, level, optname, optval, optlen);
+        return hlc_nic_getsockopt(fd, level, optname, optval, optlen);
     }
 
     if (optval == NULL || optlen == NULL) {
-        return sys_getsockopt(fd, level, optname, optval, optlen);
+        return hlc_nic_getsockopt(fd, level, optname, optval, optlen);
     }
     if (level == SOL_SOCKET && optname == SO_ERROR) {
         Socket *sock = g_socketMgr.table[fd];
@@ -1001,14 +1073,14 @@ HLC_INTERCEPT(int, getsockopt, (int fd, int level, int optname, void *optval, so
                 return HLC_ERR;
         }
     }
-    return sys_getsockopt(fd, level, optname, optval, optlen);
+    return hlc_nic_getsockopt(fd, level, optname, optval, optlen);
 }
 
 HLC_INTERCEPT(ssize_t, writev, (int fd, const struct iovec *iov, int iovcnt))
 {
-    ENSURE_HLC_INIT(sys_writev, fd, iov, iovcnt);
+    ENSURE_HLC_INIT;
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL || iovcnt <= 0)) {
-        return sys_writev(fd, iov, iovcnt);
+        return hlc_nic_writev(fd, iov, iovcnt);
     }
     if (UNLIKELY(iov == NULL)) {
         HLC_LOG_ERROR("Tcp writev failed, input iovec is NULL.");
@@ -1032,9 +1104,9 @@ HLC_INTERCEPT(ssize_t, writev, (int fd, const struct iovec *iov, int iovcnt))
 
 HLC_INTERCEPT(ssize_t, readv, (int fd, const struct iovec *iov, int iovcnt))
 {
-    ENSURE_HLC_INIT(sys_readv, fd, iov, iovcnt);
+    ENSURE_HLC_INIT;
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL || iovcnt <= 0)) {
-        return sys_readv(fd, iov, iovcnt);
+        return hlc_nic_readv(fd, iov, iovcnt);
     }
     if (UNLIKELY(iov == NULL)) {
         HLC_LOG_ERROR("Tcp readv failed, input iovec is NULL.");
@@ -1061,8 +1133,8 @@ HLC_INTERCEPT(int, fcntl, (int fd, int cmd, ...))
     va_start(args, cmd);
     unsigned long arg = va_arg(args, unsigned long);
     va_end(args);
-    ENSURE_HLC_INIT(sys_fcntl, fd, cmd, arg);
-    int ret = sys_fcntl(fd, cmd, arg);
+    ENSURE_HLC_INIT;
+    int ret = hlc_nic_fcntl(fd, cmd, arg);
 
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         return ret;
@@ -1085,10 +1157,9 @@ HLC_INTERCEPT(int, fcntl64, (int fd, int cmd, ...))
 
 HLC_INTERCEPT(int, getsockname, (int fd, struct sockaddr *addr, socklen_t *__restrict addrLen))
 {
-    ENSURE_HLC_INIT(getsockname, fd, addr, addrLen);
-
+    ENSURE_HLC_INIT;
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
-        return sys_getsockname(fd, addr, addrLen);
+        return hlc_nic_getsockname(fd, addr, addrLen);
     }
 
     if (CheckGetsocknameArgsWithoutFd(addr, addrLen) != HLC_OK) {
@@ -1102,10 +1173,9 @@ HLC_INTERCEPT(int, getsockname, (int fd, struct sockaddr *addr, socklen_t *__res
 
 HLC_INTERCEPT(int, getpeername, (int fd, struct sockaddr *addr, socklen_t *__restrict addrLen))
 {
-    ENSURE_HLC_INIT(getpeername, fd, addr, addrLen);
-
+    ENSURE_HLC_INIT;
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
-        return sys_getpeername(fd, addr, addrLen);
+        return hlc_nic_getpeername(fd, addr, addrLen);
     }
 
     if (CheckGetsocknameArgsWithoutFd(addr, addrLen) != HLC_OK) {
@@ -1128,12 +1198,17 @@ HLC_INTERCEPT(int, ioctl, (int fd, unsigned long int op, ...))
     va_copy(argsCopy, args);
 
     void * param = va_arg(args, void *);
-    ENSURE_HLC_INIT(sys_ioctl, fd, op, param);
-    int ret = sys_ioctl(fd, op, param);
+    ENSURE_HLC_INIT;
+    int ret = hlc_nic_ioctl(fd, op, param);
     va_end(args);
     if (ret < 0) {
         return ret;
     }
+
+    if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
+        return ret;
+    }
+
     if (op == FIONBIO) {
         int *flag = va_arg(argsCopy, int *);
         if (*flag == 1) {
@@ -1146,9 +1221,9 @@ HLC_INTERCEPT(int, ioctl, (int fd, unsigned long int op, ...))
 
 HLC_INTERCEPT(ssize_t, sendmsg, (int socket, const struct msghdr *message, int flags))
 {
-    ENSURE_HLC_INIT(sendmsg, socket, message, flags);
+    ENSURE_HLC_INIT;
     if (UNLIKELY(IsFdOutOfCapacity(socket) || g_socketMgr.table[socket] == NULL)) {
-        return sys_sendmsg(socket, message, flags);
+        return hlc_nic_sendmsg(socket, message, flags);
     }
 
     if (UNLIKELY(message == NULL)) {
@@ -1164,6 +1239,7 @@ HLC_INTERCEPT(ssize_t, sendmsg, (int socket, const struct msghdr *message, int f
         return HLC_ERR;
     }
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
+        return TcpSendmsg(GET_TCP_COM_SOCKET(sock), message, flags);
     } else if (sock->type == SOCKET_TYPE_UDP) {
         return UdpSocketSendmsg(GET_UDP_SOCKET(sock), message, flags);
     }
@@ -1173,9 +1249,9 @@ HLC_INTERCEPT(ssize_t, sendmsg, (int socket, const struct msghdr *message, int f
 
 HLC_INTERCEPT(ssize_t, recvmsg, (int socket, struct msghdr *message, int flags))
 {
-    ENSURE_HLC_INIT(recvmsg, socket, message, flags);
+    ENSURE_HLC_INIT;
     if (UNLIKELY(IsFdOutOfCapacity(socket) || g_socketMgr.table[socket] == NULL)) {
-        return sys_recvmsg(socket, message, flags);
+        return hlc_nic_recvmsg(socket, message, flags);
     }
 
     if (UNLIKELY(message == NULL)) {
@@ -1191,6 +1267,7 @@ HLC_INTERCEPT(ssize_t, recvmsg, (int socket, struct msghdr *message, int flags))
         return HLC_ERR;
     }
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
+        return TcpRecvmsg(GET_TCP_COM_SOCKET(sock), message, flags);
     } else if (sock->type == SOCKET_TYPE_UDP) {
         return UdpSocketRecvmsg(GET_UDP_SOCKET(sock), message, flags);
     }
@@ -1200,9 +1277,9 @@ HLC_INTERCEPT(ssize_t, recvmsg, (int socket, struct msghdr *message, int flags))
 
 HLC_INTERCEPT(int, sendmmsg, (int socket, struct mmsghdr *msgvec, unsigned int vlen, int flags))
 {
-    ENSURE_HLC_INIT(sendmmsg, socket, msgvec, vlen, flags);
+    ENSURE_HLC_INIT;
     if (UNLIKELY(IsFdOutOfCapacity(socket) || g_socketMgr.table[socket] == NULL)) {
-        return sys_sendmmsg(socket, msgvec, vlen, flags);
+        return hlc_nic_sendmmsg(socket, msgvec, vlen, flags);
     }
 
     if (UNLIKELY(msgvec == NULL)) {
@@ -1228,9 +1305,9 @@ HLC_INTERCEPT(int, sendmmsg, (int socket, struct mmsghdr *msgvec, unsigned int v
 HLC_INTERCEPT(int, recvmmsg,
     (int socket, struct mmsghdr *msgvec, unsigned int vlen, int flags, struct timespec *timeout))
 {
-    ENSURE_HLC_INIT(recvmmsg, socket, msgvec, vlen, flags, timeout);
+    ENSURE_HLC_INIT;
     if (UNLIKELY(IsFdOutOfCapacity(socket) || g_socketMgr.table[socket] == NULL)) {
-        return sys_recvmmsg(socket, msgvec, vlen, flags, timeout);
+        return hlc_nic_recvmmsg(socket, msgvec, vlen, flags, timeout);
     }
 
     if (UNLIKELY(msgvec == NULL)) {

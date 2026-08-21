@@ -121,6 +121,8 @@ RETURN_CODE UbrMgrInit(void)
         return HLC_ERR;
     }
     LinkInfoInit();
+
+    HLC_LOG_INFO("Init ubr manager success.");
     return HLC_OK;
 }
 static void UbrListenerMgrFree(void)

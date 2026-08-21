@@ -83,7 +83,7 @@ RETURN_CODE ShmMgrInit(void)
 #endif
     }
 
-    HLC_LOG_INFO("shm mgr init success, shm type=%d.", g_shmType);
+    HLC_LOG_INFO("Init shm mgr success, shm type=%u.", g_shmType);
     return HLC_OK;
 }
 

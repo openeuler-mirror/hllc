@@ -17,6 +17,10 @@
 extern "C" {
 #endif
 
+STATIC int UnicastConstructShmName(const struct sockaddr_in *localAddr, const struct sockaddr_in *remoteAddr,
+    const char *remoteIpHex, const char *localIp, char *memName);
+STATIC RETURN_CODE UdpTrxConnect(UdpSocket * const udpSock, const char *remoteIpHex, const char *memName,
+    UbrTrx **sockTrx, int shmNameFlag);
 STATIC INLINE uint64_t GetMulticastAddrOffset(UdpSocket *sock, const struct sockaddr_in *addr, uint32_t nodeIndex);
 STATIC INLINE RETURN_CODE FindTrx(const UdpSocket *udpSock, const struct sockaddr *addr, UbrTrx **trxPtr);
 STATIC RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
@@ -34,7 +38,7 @@ static ssize_t UnicastSendto(UdpSocket *const sock, const uint8_t *buf, const si
 static ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t size, int flags,
     const struct sockaddr *destAddr, socklen_t addrLen);
 static RETURN_CODE JoinMulticastGroup(UdpSocket * const sock, const struct ip_mreq *mreq);
-static RETURN_CODE LeaveMulticastGroup(UdpSocket * const sock);
+static RETURN_CODE LeaveMulticastGroup(UdpSocket * const sock, const struct ip_mreq *mreq);
 static RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
     uint32_t maxTry, uint32_t multicastFlag);
 static RETURN_CODE MulticastNotifyNode(uint32_t nodeLocation, uint32_t mulRangeIndex, uint32_t portIndex);
@@ -47,6 +51,7 @@ static RETURN_CODE UdpAutoBind(UdpSocket *sock);
 STATIC RETURN_CODE InitUdpSocketRdList(UdpTrxRdlist *rdlist);
 STATIC void DestroyUdpSocketRdlist(UdpTrxRdlist *rdlist);
 STATIC RETURN_CODE InitUdpSocketTrxTable(UdpTrxTable *trxTable);
+STATIC RETURN_CODE UdpMultiListenerDestroy(MultiListener *multicastListener);
 static void CloseUdpTrxTableList(UbrTrx **trxList, size_t size);
 static void DestroyUdpTrxComponentsInner(UdpTrxComponent **components, size_t portRangeSize, size_t ipAddrRangeSize);
 static void DestroyUdpSocketTrxTable(UdpTrxTable *trxTable);
@@ -64,7 +69,7 @@ static size_t GetMulticastStatusTableShmSize(void);
  */
 static RETURN_CODE GetRemoteAddrFromMemName(const char *name, const struct sockaddr *localAddr, struct sockaddr *addr,
     UDP_TRX_TYPE type);
-static RETURN_CODE ConstructRdList(UdpSocket *sock, RdListType type);
+STATIC RETURN_CODE ConstructRdList(UdpSocket *sock, RdListType type);
 STATIC RETURN_CODE Index2Ip(uint32_t ipIndex, uint32_t portIndex, struct sockaddr *addr);
 static RETURN_CODE GetMulticastIpFromMemName(const char *name, struct sockaddr *addr);
 static inline void GetTrxComponent(const UdpSocket *sock, const struct sockaddr *addr, UdpTrxComponent **component);
@@ -74,9 +79,10 @@ STATIC RETURN_CODE FillRdList(uint32_t ipIndex, uint32_t portIndex, const UdpSoc
 static ssize_t MulticastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr,
     const struct iovec *iov, int iovcnt);
 void *MulticastNotifyProc(void *args);
-void MulticastNotifyFreeProc(void *args);
+void ParamFreeProc(void *args);
 void *MulticastConnect(void *args);
 void MulticastConnectFree(void *args);
+STATIC bool IsPortReuse(UdpSocket * const sock, const struct sockaddr_in *addr, bool isLocal);
 #ifdef __cplusplus
 }
 #endif

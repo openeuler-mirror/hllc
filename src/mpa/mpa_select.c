@@ -12,6 +12,7 @@
 #include "udp_mgr.h"
 #include "mpa_epoll.h"
 #include "mpa_select_util.h"
+#include "sock_dispatcher.h"
 #include "mpa_select.h"
 
 typedef enum {
@@ -196,8 +197,8 @@ STATIC void SelectEventProcess(HLC_FD_SET *sysSelectArgs, SYS_SELECT_PARAMS *hlc
     timeout.tv_sec = 0;
     timeout.tv_usec = 0;
 
-    int rc = sys_select(hlcselectArgs->maxfd, &sysSelectArgs->rdset, &sysSelectArgs->wrset,
-                        &sysSelectArgs->exset, &timeout);
+    int rc = hlc_nic_select(hlcselectArgs->maxfd, &sysSelectArgs->rdset, &sysSelectArgs->wrset,
+        &sysSelectArgs->exset, &timeout);
     if (rc < 0) {
         HLC_LOG_ERROR("Select wait system call failed. errno=%d", errno);
         *readyFd = rc;

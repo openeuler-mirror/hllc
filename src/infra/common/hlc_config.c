@@ -8,6 +8,19 @@
 
 HlcConfig* g_hlcConfig = NULL;
 
+static RETURN_CODE CheckNumaNum(const char *key, const void *value, const int minValue, const int maxValue)
+{
+    UNREFERENCE_PARAM(minValue);
+    UNREFERENCE_PARAM(maxValue);
+    int number = *(const int*)value;
+    int configuredNodes = numa_num_configured_nodes();
+    if (number > configuredNodes) {
+        HLC_LOG_ERROR("Config item %s error, values range from -1 to %d", key, configuredNodes);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
 static RETURN_CODE ValidateNumberRange(const char *key, const void *value, const int minValue, const int maxValue)
 {
     int number = *(const int*)value;
@@ -23,8 +36,8 @@ static RETURN_CODE ValidateLogLevel(const char *key, const void *value, const in
     UNREFERENCE_PARAM(minValue);
     UNREFERENCE_PARAM(maxValue);
     int logLevel = *(const int*)value;
-    if (logLevel < HLC_LOG_INFO_LEVEL || logLevel > HLC_LOG_ERROR_LEVEL) {
-        HLC_LOG_ERROR("Config item %s error, check log level %d to %d", key, HLC_LOG_INFO_LEVEL, HLC_LOG_ERROR_LEVEL);
+    if (logLevel < HLC_LOG_INFO_LEVEL || logLevel > HLC_LOG_NONE_LEVEL) {
+        HLC_LOG_ERROR("Config item %s error, check log level %d to %d", key, HLC_LOG_INFO_LEVEL, HLC_LOG_NONE_LEVEL);
         return HLC_ERR;
     }
     return HLC_OK;
@@ -75,6 +88,21 @@ static RETURN_CODE ValidateShmType(const char *key, const void *value, const int
     return HLC_OK;
 }
 
+static RETURN_CODE FillIpAddr(IpAddr *ipaddr)
+{
+    if (ipaddr == NULL) {
+        HLC_LOG_ERROR("Input ptr is NULL.");
+        return HLC_ERR;
+    }
+ 
+    if (inet_pton(AF_INET, ipaddr->ip, &ipaddr->addr) != 1) {
+        HLC_LOG_ERROR("Convert ip str to sockaddr failed.");
+        return HLC_ERR;
+    }
+ 
+    return HLC_OK;
+}
+
 static RETURN_CODE CheckArrayItem(ConfigItem *item, cJSON *jsonValue)
 {
     int arraySize = cJSON_GetArraySize(jsonValue);
@@ -111,58 +139,129 @@ static RETURN_CODE CheckArrayItem(ConfigItem *item, cJSON *jsonValue)
         }
     }
     arrayConfig->arraySize = (uint32_t)arraySize;
-    arrayConfig->arrayList = intArray;
+    arrayConfig->arrayList.intArray = intArray;
+    return HLC_OK;
+}
+
+static RETURN_CODE CheckStringArrayItem(ConfigItem *item, cJSON *jsonValue)
+{
+    int arraySize = cJSON_GetArraySize(jsonValue);
+    if (arraySize <= 0) {
+        HLC_LOG_INFO("Empty array for config item=%s", item->key);
+        return HLC_OK;
+    }
+
+    ArrayConfig *ipList = (ArrayConfig *)item->configValue;
+    ipList->arraySize = (uint32_t)arraySize;
+    ipList->arrayList.ipArray = (IpAddr*)malloc((size_t)arraySize * sizeof(IpAddr));
+    if (ipList->arrayList.ipArray == NULL) {
+        HLC_LOG_ERROR("Memory allocation failed for config item=%s", item->key);
+        return HLC_ERR;
+    }
+ 
+    for (int i = 0; i < arraySize; i++) {
+        cJSON *arrayItem = cJSON_GetArrayItem(jsonValue, i);
+        if (arrayItem == NULL || arrayItem->type != cJSON_String) {
+            HLC_LOG_ERROR("Failed to get array item for config item=%s", item->key);
+            FREE_PTR(ipList->arrayList.ipArray);
+            return HLC_ERR;
+        }
+ 
+        if ((arrayItem->valuestring != NULL) &&
+            (strncpy_s(ipList->arrayList.ipArray[i].ip, item->maxSize,
+                arrayItem->valuestring, item->maxSize - 1) != 0)) {
+            HLC_LOG_ERROR("HLC config item copy error=%s", item->key);
+            FREE_PTR(ipList->arrayList.ipArray);
+            return HLC_ERR;
+        }
+ 
+        if (FillIpAddr(&ipList->arrayList.ipArray[i]) != HLC_OK) {
+            HLC_LOG_ERROR("Fill IpAddr failed at idx=%d.", i);
+            FREE_PTR(ipList->arrayList.ipArray);
+            return HLC_ERR;
+        }
+    }
+
+    return HLC_OK;
+}
+
+static RETURN_CODE CheckUint32Type(ConfigItem *item, cJSON *jsonValue)
+{
+    if (jsonValue->type != cJSON_Number || jsonValue->valueint < 0) {
+        HLC_LOG_ERROR("HLC config item error=%s", item->key);
+        return HLC_ERR;
+    }
+    *(uint32_t*)item->configValue = (uint32_t)jsonValue->valueint;
+    return HLC_OK;
+}
+
+static RETURN_CODE CheckIntType(ConfigItem *item, cJSON *jsonValue)
+{
+    if (jsonValue->type != cJSON_Number) {
+        HLC_LOG_ERROR("HLC config item error=%s", item->key);
+        return HLC_ERR;
+    }
+    *(int*)item->configValue = jsonValue->valueint;
+    return HLC_OK;
+}
+
+static RETURN_CODE CheckStringType(ConfigItem *item, cJSON *jsonValue)
+{
+    if (jsonValue->type != cJSON_String) {
+        HLC_LOG_ERROR("HLC config item error=%s", item->key);
+        return HLC_ERR;
+    }
+    if (strncpy_s((char*)item->configValue, item->maxSize, jsonValue->valuestring, item->maxSize - 1) != 0) {
+        HLC_LOG_ERROR("HLC config item copy error=%s", item->key);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE CheckIntArrayType(ConfigItem *item, cJSON *jsonValue)
+{
+    if (jsonValue->type != cJSON_Array) {
+        HLC_LOG_ERROR("HLC config item error=%s", item->key);
+        return HLC_ERR;
+    }
+    if (CheckArrayItem(item, jsonValue) != HLC_OK) {
+        HLC_LOG_ERROR("HLC config item=%s array check error", item->key);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE CheckStringArrayType(ConfigItem *item, cJSON *jsonValue)
+{
+    if (jsonValue->type != cJSON_Array) {
+        HLC_LOG_ERROR("HLC config item error=%s", item->key);
+        return HLC_ERR;
+    }
+    if (CheckStringArrayItem(item, jsonValue) != HLC_OK) {
+        HLC_LOG_ERROR("HLC config item=%s array check error", item->key);
+        return HLC_ERR;
+    }
     return HLC_OK;
 }
 
 static RETURN_CODE CheckConfigType(ConfigItem *item, cJSON *jsonValue)
 {
     switch (item->type) {
-        case HLC_CONFIG_TYPE_UINT32: {
-            if (jsonValue->type != cJSON_Number || jsonValue->valueint < 0) {
-                HLC_LOG_ERROR("HLC config item error=%s", item->key);
-                return HLC_ERR;
-            }
-            *(uint32_t*)item->configValue = (uint32_t)jsonValue->valueint;
-            break;
-        }
-        case HLC_CONFIG_TYPE_INT: {
-            if (jsonValue->type != cJSON_Number) {
-                HLC_LOG_ERROR("HLC config item error=%s", item->key);
-                return HLC_ERR;
-            }
-            *(int*)item->configValue = jsonValue->valueint;
-            break;
-        }
-        case HLC_CONFIG_TYPE_STRING: {
-            if (jsonValue->type != cJSON_String) {
-                HLC_LOG_ERROR("HLC config item error=%s", item->key);
-                return HLC_ERR;
-            }
-            if (strncpy_s((char*)item->configValue, item->maxSize, jsonValue->valuestring, item->maxSize - 1) != 0) {
-                HLC_LOG_ERROR("HLC config item copy error=%s", item->key);
-                return HLC_ERR;
-            }
-            break;
-        }
-        case HLC_CONFIG_TYPE_INT_ARRAY: {
-            if (jsonValue->type != cJSON_Array) {
-                HLC_LOG_ERROR("HLC config item error=%s", item->key);
-                return HLC_ERR;
-            }
-            if (CheckArrayItem(item, jsonValue) != HLC_OK) {
-                HLC_LOG_ERROR("HLC config item=%s array check error", item->key);
-                return HLC_ERR;
-            }
-            break;
-        }
+        case HLC_CONFIG_TYPE_UINT32:
+            return CheckUint32Type(item, jsonValue);
+        case HLC_CONFIG_TYPE_INT:
+            return CheckIntType(item, jsonValue);
+        case HLC_CONFIG_TYPE_STRING:
+            return CheckStringType(item, jsonValue);
+        case HLC_CONFIG_TYPE_INT_ARRAY:
+            return CheckIntArrayType(item, jsonValue);
+        case HLC_CONFIG_TYPE_STRING_ARRAY:
+            return CheckStringArrayType(item, jsonValue);
         default: {
             HLC_LOG_ERROR("Unknown type for %s", item->key);
             return HLC_ERR;
         }
     }
-
-    return HLC_OK;
 }
 
 STATIC RETURN_CODE ProcessConfigItem(ConfigItem *item, cJSON **json)
@@ -191,18 +290,20 @@ STATIC RETURN_CODE ProcessConfigItem(ConfigItem *item, cJSON **json)
     return HLC_OK;
 }
 
-static RETURN_CODE FillIpAddr(IpAddr *ipaddr)
+static RETURN_CODE PortRelatedCheck(void)
 {
-    if (ipaddr == NULL) {
-        HLC_LOG_ERROR("Input ptr is NULL.");
-        return HLC_ERR;
+    if (g_hlcConfig->reusePorts.arraySize == 0) {
+        return HLC_OK;
     }
 
-    if (inet_pton(AF_INET, ipaddr->ip, &ipaddr->addr) != 1) {
-        HLC_LOG_ERROR("Convert ip str to sockaddr failed.");
-        return HLC_ERR;
+    for (uint32_t i = 0; i < g_hlcConfig->reusePorts.arraySize; i++) {
+        if (g_hlcConfig->reusePorts.arrayList.intArray[i] < g_hlcConfig->hlcMinPort ||
+            g_hlcConfig->reusePorts.arrayList.intArray[i] > g_hlcConfig->hlcMaxPort) {
+            HLC_LOG_ERROR("ReusePorts[%u]=%u is out of range[%u, %u]",
+                i, g_hlcConfig->reusePorts.arrayList.intArray[i], g_hlcConfig->hlcMinPort, g_hlcConfig->hlcMaxPort);
+            return HLC_ERR;
+        }
     }
-
     return HLC_OK;
 }
 
@@ -252,6 +353,71 @@ static RETURN_CODE HlcConfigRelatedCheck(void)
         return HLC_ERR;
     }
 
+    if (PortRelatedCheck() != HLC_OK) {
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
+
+static RETURN_CODE LoadNicType(void)
+{
+    g_hlcConfig->nicType = NIC_TYPE_DEFAULT;
+    char *nicTypeStr = getenv("HLC_NIC_TYPE");
+    if (nicTypeStr == NULL || strlen(nicTypeStr) == 0 || strcasecmp(nicTypeStr, "default") == 0) {
+        g_hlcConfig->nicType = NIC_TYPE_DEFAULT;
+    } else if (strcasecmp(nicTypeStr, "yusur") == 0) {
+        g_hlcConfig->nicType = NIC_TYPE_YUS;
+    } else {
+        HLC_LOG_ERROR("Unknown nic type: %s.", nicTypeStr);
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
+
+static RETURN_CODE LoadYusPath(void)
+{
+    if (g_hlcConfig->nicType != NIC_TYPE_YUS) {
+        return HLC_OK;
+    }
+
+    char *yusPath = getenv("HLC_LOAD_YUS_PATH");
+    int res = 0;
+    if (yusPath != NULL && strlen(yusPath) < MAX_FILE_PATH_LEN) {
+        res = strcpy_s(g_hlcConfig->yusLibPath, MAX_FILE_PATH_LEN, yusPath);
+    } else {
+        res = sprintf_s(g_hlcConfig->yusLibPath, MAX_FILE_PATH_LEN, "%s", "/usr/lib/libinstanta.so");
+    }
+
+    if (res < 0) {
+        HLC_LOG_ERROR("Set libinstanta.so path failed, res=%d, errno=%d.", res, errno);
+        return HLC_ERR;
+    }
+
+    HLC_LOG_INFO("Yus path is %s.", g_hlcConfig->yusLibPath);
+
+    if (access(g_hlcConfig->yusLibPath, F_OK) != 0) {
+        HLC_LOG_ERROR("Yus path is invalid.");
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE HlcLoadConfigFromEnv(void)
+{
+    // 加载可选参数
+    if (LoadNicType() != HLC_OK) {
+        HLC_LOG_ERROR("Load hlc nic type failed.");
+        return HLC_ERR;
+    }
+    HLC_LOG_INFO("Hlc Nic type is %d.", g_hlcConfig->nicType);
+
+    if (LoadYusPath() != HLC_OK) {
+        HLC_LOG_ERROR("Load yus path failed.");
+        return HLC_ERR;
+    }
+
     return HLC_OK;
 }
 
@@ -270,10 +436,31 @@ RETURN_CODE HlcConfigParse(cJSON **json)
             STAT_OFF, STAT_UP, 0, ValidateNumberRange},
         {"stat_printf_cycle", "infra", HLC_CONFIG_TYPE_INT, &g_hlcConfig->statPrintfCycle,
             STAT_MIN_CYCLE, STAT_MAX_CYCLE, 0, ValidateNumberRange},
+        {"bind_numa", "infra", HLC_CONFIG_TYPE_INT, &g_hlcConfig->bindNuma, 0, 0, 0, CheckNumaNum},
+        {"hlc_protocol", "mpa", HLC_CONFIG_TYPE_UINT32,
+            &g_hlcConfig->hlcProtocol, HLC_IPV4_NONE, HLC_IPV4_UDP_TCP, 0, ValidateNumberRange},
         {"hlc_min_port", "mpa", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->hlcMinPort, MIN_PORT, MAX_PORT, 0, ValidateNumberRange},
         {"hlc_max_port", "mpa", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->hlcMaxPort, MIN_PORT, MAX_PORT, 0, ValidateNumberRange},
+        {"hlc_tcp_min_port", "mpa", HLC_CONFIG_TYPE_UINT32,
+            &g_hlcConfig->hlcTcpMinPort, MIN_PORT, MAX_PORT, 0, ValidateNumberRange},
+        {"hlc_tcp_max_port", "mpa", HLC_CONFIG_TYPE_UINT32,
+            &g_hlcConfig->hlcTcpMaxPort, MIN_PORT, MAX_PORT, 0, ValidateNumberRange},
+        {"reuse_ports", "mpa", HLC_CONFIG_TYPE_INT_ARRAY, &g_hlcConfig->reusePorts, MIN_PORT, MAX_PORT, 0, NULL},
+        {"min_random_port", "mpa", HLC_CONFIG_TYPE_UINT32,
+            &g_hlcConfig->minRandomPort, MIN_PORT, MAX_PORT, 0, ValidateNumberRange},
+        {"max_random_port", "mpa", HLC_CONFIG_TYPE_UINT32,
+            &g_hlcConfig->maxRandomPort, MIN_PORT, MAX_PORT, 0, ValidateNumberRange},
+        {"max_reuse_times", "mpa", HLC_CONFIG_TYPE_UINT32,  &g_hlcConfig->reuseTimes, 1, 2, 0, ValidateNumberRange},
+        {"white_list", "mpa", HLC_CONFIG_TYPE_STRING_ARRAY, &g_hlcConfig->whiteList.ipList, 0, 0, IP_MAX_SIZE, NULL},
+        {"white_list_switch", "mpa", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->whiteList.listSwitch,
+            STAT_OFF, STAT_UP, 0, ValidateNumberRange},
+        {"black_list", "mpa", HLC_CONFIG_TYPE_STRING_ARRAY, &g_hlcConfig->blackList.ipList, 0, 0, IP_MAX_SIZE, NULL},
+        {"black_list_switch", "mpa", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->blackList.listSwitch,
+            STAT_OFF, STAT_UP, 0, ValidateNumberRange},
+        {"black_list_ports", "mpa", HLC_CONFIG_TYPE_INT_ARRAY, &g_hlcConfig->blackListPorts,
+            0, MAX_PORT, 0, NULL},
         {"ip", "mpa", HLC_CONFIG_TYPE_STRING, g_hlcConfig->ip, 0, 0, IP_MAX_SIZE, ValidateIpMask},
         {"min_remote_ip", "mpa", HLC_CONFIG_TYPE_STRING, g_hlcConfig->minRemoteIp.ip, 0, 0, IP_MAX_SIZE,
             ValidateIpMask},
@@ -322,6 +509,11 @@ RETURN_CODE HlcConfigParse(cJSON **json)
             return ret;
         }
     }
+
+    if (HlcLoadConfigFromEnv() != HLC_OK) {
+        return HLC_ERR;
+    }
+
     return HLC_OK;
 }
 
@@ -429,6 +621,7 @@ RETURN_CODE HlcConfigInit(void)
         return HLC_ERR;
     }
 
+    HLC_LOG_INFO("Init hlc config success");
     return HLC_OK;
 }
 
@@ -436,7 +629,11 @@ void HlcConfigFini(void)
 {
     if (g_hlcConfig != NULL) {
         g_hlcConfig->statPrintfSwitch = STAT_OFF;
-        FREE_PTR(g_hlcConfig->timerCpuCores.arrayList);
+        FREE_PTR(g_hlcConfig->timerCpuCores.arrayList.intArray);
+        FREE_PTR(g_hlcConfig->reusePorts.arrayList.intArray);
+        FREE_PTR(g_hlcConfig->blackListPorts.arrayList.intArray);
+        FREE_PTR(g_hlcConfig->blackList.ipList.arrayList.ipArray);
+        FREE_PTR(g_hlcConfig->whiteList.ipList.arrayList.ipArray);
         FREE_PTR(g_hlcConfig);
     }
 }

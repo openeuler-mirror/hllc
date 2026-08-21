@@ -104,6 +104,8 @@ int LatencyInit(void)
     for (uint32_t fd = 0; fd < maxFd; fd++) {
         pthread_mutex_init(&g_latencyStats[fd].fdLock, NULL);
     }
+
+    HLC_LOG_INFO("Init hlc latency module success.");
     return HLC_OK;
 }
 

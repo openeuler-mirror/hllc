@@ -85,6 +85,25 @@ static inline int Copy64Byte(int8_t *dst, const int8_t *src)
 #endif
 }
 
+static inline void Copy64ByteLocal3(uint8_t * __restrict dst, const uint8_t * __restrict src)
+{
+#ifdef LS64
+    asm volatile (
+        "ptrue p0.b\n"
+        "ld1b z0.b, p0/z, [%0]\n"
+        "ld1b z1.b, p0/z, [%0, #1, mul vl]\n"
+        "st1b z0.b, p0, [%1]\n"
+        "dmb ishst\n"
+        "st1b z1.b, p0, [%1, #1, mul vl]\n"
+        :
+        : "r" (src), "r" (dst)
+        :"p0", "z0", "z1", "memory"
+    );
+#else
+    memcpy(dst, src, COPY_ALIGNED_DATA_BYTES);
+#endif
+}
+
 static inline int Copy32Byte(int8_t *dst, const int8_t *src)
 {
 #ifdef LS64
@@ -112,6 +131,7 @@ static inline int Copy32Byte(int8_t *dst, const int8_t *src)
 #define MSEC_TO_SEC 1000
 #define MAX_IP_PORT_STR_LEN 23
 #define DECIMAL_BASE 10
+#define MAX_SUPPORTED_IOVEC_LEN 1024
 static inline uint64_t GetCurNanoSeconds(void)
 {
     struct timespec ts;

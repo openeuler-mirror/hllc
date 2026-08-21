@@ -109,7 +109,7 @@ RETURN_CODE EpollListReplace(EpList *epList, EpItem epItem);
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
 void EpollListModify(EpList *epList, int fd, uint32_t epEvent);
-RETURN_CODE IsExistInEpollList(EpList *epList, int fd);
+RETURN_CODE IsExistInEpollList(EpList *epList, int fd, struct epoll_event *event);
 
 #ifdef __cplusplus
 }

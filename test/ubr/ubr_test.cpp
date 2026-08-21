@@ -291,7 +291,7 @@ RETURN_CODE HasTimedOutMock(const uint64_t startTime, const uint32_t timeout)
 void Client(UbrTrx *trx, const char *buf) {
     char clientName[SHM_MAX_NAME_BUFF_LEN] = {0};
     snprintf_s(clientName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s", g_clientName);
-    RETURN_CODE rc = UbrTrxConnect(g_listenName, clientName, 0, &trx, UBR_TRX);
+    RETURN_CODE rc = UbrTrxConnect(g_listenName, clientName, 0, &trx, UBR_TRX, 0);
     if (rc != HLC_OK) {
         printf("UbrTrxConnect failed, rc=%d\n", rc);
     }
@@ -345,7 +345,7 @@ void Server(UbrTrx *trx, UbrListener *listener)
 void ClientLong(UbrTrx *trx, const char *buf) {
     char clientName[SHM_MAX_NAME_BUFF_LEN] = {0};
     snprintf_s(clientName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s", g_clientName);
-    RETURN_CODE rc = UbrTrxConnect(g_listenName, clientName, 0, &trx, UBR_TRX);
+    RETURN_CODE rc = UbrTrxConnect(g_listenName, clientName, 0, &trx, UBR_TRX, 0);
     if (rc != HLC_OK) {
         printf("UbrTrxConnect failed, rc=%d\n", rc);
     }
@@ -368,7 +368,7 @@ void ClientLong(UbrTrx *trx, const char *buf) {
 void ClientLongWrap(UbrTrx *trx, const char *buf) {
     char clientName[SHM_MAX_NAME_BUFF_LEN] = {0};
     snprintf_s(clientName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s", g_clientName);
-    RETURN_CODE rc = UbrTrxConnect(g_listenName, clientName, 0, &trx, UBR_TRX);
+    RETURN_CODE rc = UbrTrxConnect(g_listenName, clientName, 0, &trx, UBR_TRX, 0);
     if (rc != HLC_OK) {
         printf("UbrTrxConnect failed, rc=%d\n", rc);
     }
@@ -400,7 +400,7 @@ void ClientLongWrap(UbrTrx *trx, const char *buf) {
 void ClientLongSendShortRecv(UbrTrx *trx, const char *buf) {
     char clientName[SHM_MAX_NAME_BUFF_LEN] = {0};
     snprintf_s(clientName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s", g_clientName);
-    RETURN_CODE rc = UbrTrxConnect(g_listenName, clientName, 0, &trx, UBR_TRX);
+    RETURN_CODE rc = UbrTrxConnect(g_listenName, clientName, 0, &trx, UBR_TRX, 0);
     if (rc != HLC_OK) {
         printf("UbrTrxConnect failed, rc=%d\n", rc);
     }
@@ -670,7 +670,7 @@ TEST_F(UbrTest, TEST_UBR_CONNECT_SHORT_BUF_LONG_MSG) {
 }
 
 void ClientIO(UbrTrx *trx, const char *buf, int ioNum) {
-    RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, 0, &trx, UBR_TRX);
+    RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, 0, &trx, UBR_TRX, 0);
     if (rc != HLC_OK) {
         printf("UbrTrxConnect failed, rc=%d\n", rc);
     }
@@ -993,7 +993,7 @@ TEST_F(UbrTest, TEST_UBR_CLOSE_FAIL) {
 }
 
 void CreateLinkClient(UbrTrx *&trx, const char *buf, const char* clientName) {
-    RETURN_CODE rc = UbrTrxConnect(g_listenName, clientName, 0, &trx, UBR_TRX);
+    RETURN_CODE rc = UbrTrxConnect(g_listenName, clientName, 0, &trx, UBR_TRX, 0);
     if (rc != HLC_OK) {
         printf("UbrTrxConnect failed, rc=%d\n", rc);
     }
@@ -1083,7 +1083,7 @@ TEST_F(UbrTest, TEST_UBR_MULTILINK_SHORT_MSG) {
 }
 
 void DataCheckFailedClient(UbrTrx *&trx) {
-    RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, 0, &trx, UBR_TRX);
+    RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, 0, &trx, UBR_TRX, 0);
     ASSERT_EQ(rc, HLC_OK);
 }
 
@@ -1709,8 +1709,8 @@ TEST_F(UbrTest, TEST_UBR_CONNECT_REQ_FAIL) {
 }
 
 TEST_F(UbrTest, TEST_UBR_CONNECT_FAIL) {
-    EXPECT_EQ(UbrTrxConnect(NULL, NULL, 0, NULL, UBR_TRX), HLC_ERR);
-    EXPECT_EQ(UbrTrxConnect("test", NULL, 0, NULL, UBR_TRX), HLC_ERR);
+    EXPECT_EQ(UbrTrxConnect(NULL, NULL, 0, NULL, UBR_TRX, 0), HLC_ERR);
+    EXPECT_EQ(UbrTrxConnect("test", NULL, 0, NULL, UBR_TRX, 0), HLC_ERR);
 
     UbrListener *listener = UbrListenerCreate(g_listenName, 0);
     if (listener == NULL) {
@@ -1722,24 +1722,24 @@ TEST_F(UbrTest, TEST_UBR_CONNECT_FAIL) {
     snprintf_s(clientName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s", g_clientName);
     Stub stub;
     stub.set(snprintf_s, SnprintfMocks);
-    ASSERT_EQ(UbrTrxConnect(g_listenName, clientName, 0, &clientTrx, UBR_TRX), HLC_ERR);
+    ASSERT_EQ(UbrTrxConnect(g_listenName, clientName, 0, &clientTrx, UBR_TRX, 0), HLC_ERR);
     stub.reset(snprintf_s);
 
     stub.set(ShmRemoteMalloc, ShmRemoteMallocStub);
-    ASSERT_EQ(UbrTrxConnect(g_listenName, clientName, 0, &clientTrx, UBR_TRX), HLC_ERR);
+    ASSERT_EQ(UbrTrxConnect(g_listenName, clientName, 0, &clientTrx, UBR_TRX, 0), HLC_ERR);
     stub.reset(ShmRemoteMalloc);
 
     stub.set(AcquireUbrTrxFromMgr, AcquireUbrTrxFromMgrStub);
-    ASSERT_EQ(UbrTrxConnect(g_listenName, clientName, 0, &clientTrx, UBR_TRX), HLC_ERR);
+    ASSERT_EQ(UbrTrxConnect(g_listenName, clientName, 0, &clientTrx, UBR_TRX, 0), HLC_ERR);
     stub.reset(AcquireUbrTrxFromMgr);
 
     stub.set(ApplyAndMapLocalShm, ApplyAndMapLocalShmStub);
     stub.set(ApplyAndMapLocalMetaShm, ApplyAndMapLocalShmStub);
-    ASSERT_EQ(UbrTrxConnect(g_listenName, clientName, 0, &clientTrx, UBR_TRX), HLC_ERR);
+    ASSERT_EQ(UbrTrxConnect(g_listenName, clientName, 0, &clientTrx, UBR_TRX, 0), HLC_ERR);
     stub.reset(ApplyAndMapLocalShm);
 
     stub.set(AcquireFileLock, AcquireFileLockStub);
-    ASSERT_EQ(UbrTrxConnect(g_listenName, clientName, 0, &clientTrx, UBR_TRX), HLC_ERR);
+    ASSERT_EQ(UbrTrxConnect(g_listenName, clientName, 0, &clientTrx, UBR_TRX, 0), HLC_ERR);
     stub.reset(AcquireFileLock);
 
     UbrListenerDestroy(listener);
@@ -1838,7 +1838,7 @@ TEST_F(UbrTest, TEST_GET_LISTENER_MUTEX_DIFFERENT) {
 
 void CreateLinkClientWithListener(const char *listenerName, UbrTrx *&trx, const char *msg, const char *clientName)
 {
-    RETURN_CODE rc = UbrTrxConnect(listenerName, clientName, 0, &trx, UBR_TRX);
+    RETURN_CODE rc = UbrTrxConnect(listenerName, clientName, 0, &trx, UBR_TRX, 0);
     if (rc != HLC_OK) {
         printf("CreateLinkClientWithListener failed, rc=%d\n", rc);
         return;

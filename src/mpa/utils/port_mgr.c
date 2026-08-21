@@ -12,6 +12,7 @@
 #include "hlc_config.h"
 #include "socket_mgr.h"
 #include "udp_mgr.h"
+#include "sock_dispatcher.h"
 #include "port_mgr.h"
 
 RETURN_CODE MemcpyForAddr(Socket *sock, struct sockaddr_in *addrIn)
@@ -29,7 +30,7 @@ static RETURN_CODE BindTcpPort(int fd, Socket *sock, struct sockaddr_in *addrIn)
 {
     // 指定port
     if (addrIn->sin_port != htons(0)) {
-        int ret = sys_bind(fd, (struct sockaddr *)addrIn, sizeof(*addrIn));
+        int ret = hlc_nic_bind(fd, (struct sockaddr *)addrIn, sizeof(*addrIn));
         if (ret < 0) {
             HLC_LOG_ERROR("Port:%d has been taken (fd=%d).", ntohs(addrIn->sin_port), fd);
             return HLC_ERR;
@@ -37,9 +38,9 @@ static RETURN_CODE BindTcpPort(int fd, Socket *sock, struct sockaddr_in *addrIn)
         return MemcpyForAddr(sock, addrIn);
     }
     // 未指定port，自动分配
-    for (uint16_t port = (uint16_t)g_hlcConfig->hlcMinPort; port <= (uint16_t)g_hlcConfig->hlcMaxPort; port++) {
+    for (uint16_t port = (uint16_t)g_hlcConfig->minRandomPort; port <= (uint16_t)g_hlcConfig->maxRandomPort; port++) {
         addrIn->sin_port = htons(port);
-        int ret = sys_bind(fd, (struct sockaddr *)addrIn, sizeof(*addrIn));
+        int ret = hlc_nic_bind(fd, (struct sockaddr *)addrIn, sizeof(*addrIn));
         if (ret < 0) {
             continue;
         }
@@ -75,7 +76,7 @@ static RETURN_CODE BindUdpPort(int fd, Socket *sock, struct sockaddr_in *addrIn)
         if (PreUdpListen(sock, addrIn) != HLC_OK) {
             return HLC_ERR;
         }
-        ret = sys_bind(fd, (struct sockaddr *)addrIn, sizeof(*addrIn));
+        ret = hlc_nic_bind(fd, (struct sockaddr *)addrIn, sizeof(*addrIn));
         if (ret < 0) {
             HLC_LOG_ERROR("Port:%d has been taken (fd=%d).", ntohs(addrIn->sin_port), fd);
             DeleteTimerSafe((GET_UDP_SOCKET(sock))->listenerTimerFd);
@@ -87,12 +88,12 @@ static RETURN_CODE BindUdpPort(int fd, Socket *sock, struct sockaddr_in *addrIn)
         return HLC_OK;
     }
     // 未指定port，自动分配
-    for (uint16_t port = (uint16_t)g_hlcConfig->hlcMinPort; port <= (uint16_t)g_hlcConfig->hlcMaxPort; port++) {
+    for (uint16_t port = (uint16_t)g_hlcConfig->minRandomPort; port <= (uint16_t)g_hlcConfig->maxRandomPort; port++) {
         addrIn->sin_port = htons(port);
         if (PreUdpListen(sock, addrIn) != HLC_OK) {
             continue;
         }
-        ret = sys_bind(fd, (struct sockaddr *)addrIn, sizeof(*addrIn));
+        ret = hlc_nic_bind(fd, (struct sockaddr *)addrIn, sizeof(*addrIn));
         if (ret < 0) {
             DeleteTimerSafe((GET_UDP_SOCKET(sock))->listenerTimerFd);
             CloseUdpSocketListener(GET_UDP_SOCKET(sock));
