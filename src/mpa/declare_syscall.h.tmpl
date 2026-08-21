@@ -35,6 +35,7 @@ HLC_MK_DECL(int, getsockopt, (int fd, int level, int optname, void *optval, sock
 HLC_MK_DECL(ssize_t, readv, (int fd, const struct iovec *iov, int iovcnt));
 HLC_MK_DECL(ssize_t, writev, (int fd, const struct iovec *iov, int iovcnt));
 HLC_MK_DECL(int, fcntl, (int fd, int cmd, ...));
+HLC_MK_DECL(int, fcntl64, (int fd, int cmd, ...));
 HLC_MK_DECL(int, getsockname, (int fd, struct sockaddr *__restrict addr, socklen_t *__restrict addrLen));
 HLC_MK_DECL(ssize_t, sendmsg, (int socket, const struct msghdr *message, int flags));
 HLC_MK_DECL(ssize_t, recvmsg, (int socket, struct msghdr *message, int flags));
