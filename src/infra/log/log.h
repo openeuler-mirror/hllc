@@ -24,7 +24,8 @@ extern "C" {
 typedef enum TagHlcLogLevel {
     HLC_LOG_INFO_LEVEL = 0,
     HLC_LOG_WARN_LEVEL = 1,
-    HLC_LOG_ERROR_LEVEL = 2
+    HLC_LOG_ERROR_LEVEL = 2,
+    HLC_LOG_NONE_LEVEL = 3
 } HlcLogLevel;
 
 void SetLogLevel(const HlcLogLevel level);

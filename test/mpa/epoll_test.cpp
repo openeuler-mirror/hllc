@@ -372,7 +372,7 @@ void HlcClient(uint32_t times)
 {
     int cfd = socket(AF_INET, SOCK_STREAM, 0);
     UbrTrx *trx = nullptr;
-    RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, cfd, &trx, UBR_TRX);
+    RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, cfd, &trx, UBR_TRX, 0);
     if (rc != HLC_OK) {
         printf("Ubr connect failed, rc=%d\n", rc);
         ASSERT_NE(rc, HLC_OK);
@@ -619,8 +619,8 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_LIST_FAILED) {
     EpollListInsert(epList, epItem3);
     EpollListModify(epList, 2, 2);
 
-    IsExistInEpollList(nullptr, 1);
-    IsExistInEpollList(epList, 2);
+    IsExistInEpollList(nullptr, 1, nullptr);
+    IsExistInEpollList(epList, 2, nullptr);
 
     EpollListInsert(epList, epItem1);
     EpollListInsert(epList, epItem2);
@@ -767,8 +767,8 @@ TEST_F(EpollTest, TEST_SYS_EPOLL_UDP) {
 }
 
 TEST_F(EpollTest, TEST_HLC_EPOLL_UDP) {
-    uint16_t clientPort = 50500;
-    uint16_t serverPort = 50501;
+    uint16_t clientPort = 51500;
+    uint16_t serverPort = 51501;
 
     int cfd = socket(AF_INET, SOCK_DGRAM, 0);
     if (cfd < 0) {
@@ -979,6 +979,8 @@ TEST_F(EpollTest, TEST_EPOLL_BRANCH_COVER) {
 
     EpItem epItem;
     Socket socket;
+    TcpComSocket *tcpComm = GET_TCP_COM_SOCKET(&socket);
+    tcpComm->trx = &trx;
     socket.status = SOCKET_STATUS_CREATED;
     socket.closeType = UBR_SEND_CLOSE;
     EventPoll eventPoll;

@@ -271,13 +271,13 @@ RETURN_CODE UbrListenerAcceptSuccessStub(UbrListener *listener, uint32_t fd, Ubr
 }
 
 RETURN_CODE UbrTrxConnectStub(const char *listenerName, const char *localName, const uint32_t fd, UbrTrx **ubrTrxPtr,
-    const UbrTrxType type)
+    const UbrTrxType type, uint32_t isLocal)
 {
     return HLC_OK;
 }
 
 RETURN_CODE UbrTrxConnectFillStub(const char *listenerName, const char *localName, const uint32_t fd,
-    UbrTrx **ubrTrxPtr, const UbrTrxType type)
+    UbrTrx **ubrTrxPtr, const UbrTrxType type, uint32_t isLocal)
 {
     *ubrTrxPtr = (UbrTrx *)calloc(1, sizeof(UbrTrx));
     return HLC_OK;

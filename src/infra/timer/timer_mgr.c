@@ -15,6 +15,7 @@
 #include "log.h"
 #include "sock_unix.h"
 #include "timer_utils.h"
+#include "sock_dispatcher.h"
 #include "timer_mgr.h"
 
 int32_t g_epollFd = -1;
@@ -73,7 +74,7 @@ STATIC RETURN_CODE StartTimeEpoll(void)
 
     /* 将配置文件中的timer核心赋值到set中 */
     for (uint32_t i = 0; i < g_hlcConfig->timerCpuCores.arraySize; i++) {
-        CPU_SET(g_hlcConfig->timerCpuCores.arrayList[i], &cpuset);
+        CPU_SET(g_hlcConfig->timerCpuCores.arrayList.intArray[i], &cpuset);
     }
 
     int ret = pthread_attr_setaffinity_np(&attr, sizeof(cpu_set_t), &cpuset);
@@ -164,7 +165,7 @@ STATIC RETURN_CODE ExecuteCallback(int32_t timerFd)
     CPU_ZERO(&cpuset);
         /* 将配置文件中的timer核心赋值到set中 */
     for (uint32_t i = 0; i < g_hlcConfig->timerCpuCores.arraySize; i++) {
-        CPU_SET(g_hlcConfig->timerCpuCores.arrayList[i], &cpuset);
+        CPU_SET(g_hlcConfig->timerCpuCores.arrayList.intArray[i], &cpuset);
     }
 
     error_t err = pthread_attr_setaffinity_np(&attr, sizeof(cpu_set_t), &cpuset);
@@ -250,11 +251,14 @@ RETURN_CODE TimerInit(void)
         return HLC_ERR;
     }
     g_timerModuleInitialized = 1;
+
+    HLC_LOG_INFO("Init timer module success.");
     return HLC_OK;
 }
 
 void *UnifiedCallback(void *args)
 {
+    pthread_setname_np(pthread_self(), "HLC-UnifiedCallback");
     TimerFdCtx *ctx = (TimerFdCtx *)args;
     if (pthread_spin_trylock(&ctx->spinLock) == 0) {
         if (ctx->status == TIMER_CONTEXT_NOT_USING) {
@@ -277,6 +281,7 @@ void *UnifiedCallback(void *args)
 void *TimerEpoll(void *args)
 {
     UNREFERENCE_PARAM(args);
+    pthread_setname_np(pthread_self(), "HLC-TimerEpoll");
     struct epoll_event readyEvents[MAX_TIMER];
     while (1) {
         if (g_timerModuleInitialized <= 0) {

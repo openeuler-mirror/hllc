@@ -193,6 +193,10 @@ static void HlcDlopenUbseClient(void)
 
 static int GetAffinityNumaId(void)
 {
+    if (g_hlcConfig != NULL && g_hlcConfig->bindNuma >= 0) {
+        return g_hlcConfig->bindNuma;
+    }
+
     int mainCore = sched_getcpu();
     if (UNLIKELY(mainCore < 0)) {
         return -1;

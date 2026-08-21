@@ -66,6 +66,15 @@ typedef enum {
     UDP_MULTI_CONNECTED
 } UDP_MULTICAST_CONNECT;
 
+typedef enum {
+    UDP_SHM_LOCAL_REMOTE = 0,
+    UDP_SHM_REMOTE_LOCAL = 1,
+    UDP_SHM_LOCAL_REUSE = 1 << 1,
+    UDP_SHM_REMOTE_REUSE = 1 << 2,
+    UDP_SHM_MULTICAST = 1 << 3,
+    UDP_SHM_LOCAL_CONNECT = 1 << 4,
+} UDP_SHM_FLAG;
+
 typedef struct {
     UDP_TRX_TYPE type;
     uint8_t isMulticastJoined;
@@ -88,10 +97,17 @@ typedef struct {
 } MultitConnect;
 
 typedef struct {
+    UbrListener *listener;
+    uint32_t reuseIndex;
+    uint32_t timerFd;
+    uint32_t notifierFd;
+} MultiListener;
+
+typedef struct {
     Socket sock;
     UbrListener *listener;
-    UbrListener *multicastListener;
-    uint32_t notifierFd;
+    uint32_t reuseIndex;
+    MultiListener *multicastListener;
     MultitConnect *multitConnect;
     uint32_t listenerTimerFd;
     UdpTrxRdlist rdlist;
@@ -105,7 +121,13 @@ typedef struct {
     struct sockaddr *multicastAddr;
     uint32_t offset;
     uint32_t nodeIndex;
+    int shmNameFlag;
 } UdpConnect;
+
+typedef struct {
+    UdpSocket *sock;
+    uint32_t ipIndex;
+} MultitAccept;
 
 #define GET_UDP_SOCKET(sockPtr) \
     (UdpSocket *)((uint8_t *)(sockPtr) - __builtin_offsetof(UdpSocket, sock))

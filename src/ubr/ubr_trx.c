@@ -412,6 +412,15 @@ RETURN_CODE UbrMapRemoteShmAddTimer(SHM *localTrxShm, UbrTrx *trx, const char *l
     return HLC_OK;
 }
 
+static inline void CopyByte(UbrTrx *trx, int8_t *dst, int8_t *src)
+{
+    if (UNLIKELY(trx->isLocal == 1)) {
+        Copy64ByteLocal3((uint8_t *)dst, (uint8_t *)src);
+    } else {
+        Copy64Byte(dst, src);
+    }
+}
+
 RETURN_CODE ApplyAndMapLocalMetaShm(UbrTrx *trx, SHM *localMetaShm, const char *localName)
 {
     if (UNLIKELY(trx == NULL || localMetaShm == NULL)) {
@@ -532,8 +541,9 @@ STATIC RETURN_CODE UbrTrxWriteListenerQ(UbrTrx *trx, SHM *listenerQShm, SHM *loc
         HLC_LOG_ERROR("Copy local shared memory name failed, ret=%d.", ret);
         return HLC_ERR;
     }
-    Copy64Byte((int8_t *)writePosListenQ, (int8_t *)&writePosMsg);
 
+    CopyByte(trx, (int8_t *)writePosListenQ, (int8_t *)&writePosMsg);
+    
     RETURN_CODE rc = WaitForPeerAccept(localTrxShm, trx, connectTimeout);
     if (rc != HLC_OK) {
         return rc;
@@ -580,8 +590,9 @@ STATIC RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
     AcquireLinkInfoToMgr(listenerQShm->name, trx);
     return HLC_OK;
 }
+
 RETURN_CODE AcquireResourcesForConnect(const char *listenerName, const char *localName, uint32_t fd,
-    UbrTrxType type, UbrTrx **ubrTrxPtr, SHM *listenerQShm, SHM *localTrxShm)
+    UbrTrxType type, UbrTrx **ubrTrxPtr, SHM *listenerQShm, SHM *localTrxShm, uint32_t isLocal)
 {
     RETURN_CODE rc = CheckTrxConnectParam(listenerName, localName);
     if (UNLIKELY(rc != HLC_OK)) {
@@ -602,6 +613,7 @@ RETURN_CODE AcquireResourcesForConnect(const char *listenerName, const char *loc
 
     UbrTrx *trx = *ubrTrxPtr;
     trx->type = type;
+    trx->isLocal = isLocal;
     size_t localClientShmLen = (size_t)(g_hlcConfig->dataQueueSize) * MB_TO_BYTE;
     *localTrxShm = (SHM){NULL, localClientShmLen, 0, {0}, fd};
     if (UNLIKELY((rc = ApplyAndMapLocalShm(trx, localTrxShm, localName)) != HLC_OK)) {
@@ -651,14 +663,14 @@ RETURN_CODE DoConnectionWithLock(UbrTrx *trx, const char *listenerName, const ch
 }
 
 RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const uint32_t fd, UbrTrx **ubrTrxPtr,
-                          const UbrTrxType type)
+                          const UbrTrxType type, uint32_t isLocal)
 {
     uint64_t connectStart = LatencyStart();
     SHM listenerQShm = {NULL, SHM_ALLOC_SIZE, 0, {0}, fd};
     SHM localTrxShm = {NULL, 0, 0, {0}, fd};
 
     RETURN_CODE rc = AcquireResourcesForConnect(
-        listenerName, localName, fd, type, ubrTrxPtr, &listenerQShm, &localTrxShm);
+        listenerName, localName, fd, type, ubrTrxPtr, &listenerQShm, &localTrxShm, isLocal);
     if (rc != HLC_OK) {
         return rc;
     }
@@ -846,7 +858,7 @@ int UbrTrxSendInline(UbrTrx *trx, const void *buf, uint32_t bufLen)
         // 组装payload, 此处不使用安全函数，地址保证合法，提高性能（会被优化为ldp/sdp指令）
         memcpy(msg->payload.inner, (const uint8_t *)buf + totalSendLen, msg->header[UBR_MSG_LEN_INDEX]);
         // 2.2 发送数据包
-        Copy64Byte((int8_t *)&dataMsg[trx->ubrTx.metaWritePos], (int8_t *)msg);
+        CopyByte(trx, (int8_t *)&dataMsg[trx->ubrTx.metaWritePos], (int8_t *)msg);
 #ifdef UT
         DSB();
         curFlag = isLastPkt ? UBR_MSG_CHUNK_EOF : UBR_MSG_CHUNK_EXIST;
@@ -1262,7 +1274,8 @@ ssize_t UbrTrxWritev(UbrTrx *trx, const struct iovec *iov, int iovcnt)
             }
         }
 
-        Copy64Byte((int8_t *)&dataMsg[trx->ubrTx.metaWritePos], (int8_t *)msg);  // copy msg to shm
+        CopyByte(trx, (int8_t *)&dataMsg[trx->ubrTx.metaWritePos], (int8_t *)msg);
+
         trx->ubrTx.metaWritePos = (trx->ubrTx.metaWritePos + 1) % trx->ubrTx.capacity;
         totalSendLen += (ssize_t)curPktLen;
         bufLen -= (size_t)curPktLen;

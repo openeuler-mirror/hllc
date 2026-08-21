@@ -9,7 +9,11 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/my_pkg_root/bin)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/my_pkg_root/lib)
 set(CMAKE_INSTALL_PREFIX "/opt/hlc")
 set(RACK_MEM_INCLUDE_PATH ${PROJECT_SOURCE_PATH}/third_party/rack_mem)
-set(RACK_MEM_STUB_LIB_PATH ${CMAKE_BINARY_DIR}/my_pkg_root/stub)
+
+if (HLC_SKIP_RPATH)
+    set(CMAKE_SKIP_RPATH ON)
+endif()
+
 set(COMMON_LIBS
     -lsecurec
     -lpthread # pthead

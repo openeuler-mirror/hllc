@@ -17,8 +17,8 @@
 #include "ubr_listener.h"
 #include "ubr_trx.h"
 #include "mpa_epoll_util.h"
+#include "sock_dispatcher.h"
 #include "mpa_epoll.h"
-
 
 int EpollCreate(int epfd)
 {
@@ -84,7 +84,7 @@ int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
     switch (op) {
         case EPOLL_CTL_ADD: {
             EpItem epItem = {.fd = fd, .event = *event};
-            if (IsExistInEpollList(eventPoll->waitList, epItem.fd) == HLC_OK) {
+            if (IsExistInEpollList(eventPoll->waitList, epItem.fd, NULL) == HLC_OK) {
                 errno = EEXIST;
                 return HLC_ERR;
             }
@@ -107,7 +107,9 @@ int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
             Socket *socket = g_socketMgr.table[fd];
             if (socket != NULL && (socket->type == SOCKET_TYPE_TCP_CLIENT || socket->type == SOCKET_TYPE_TCP_SERVER)) {
                 TcpComSocket *tcpComm = GET_TCP_COM_SOCKET(socket);
-                tcpComm->trx->ubrTx.epLastCap = 0;
+                if (tcpComm->trx != NULL) {
+                    tcpComm->trx->ubrTx.epLastCap = 0;
+                }
             }
             return HLC_OK;
         }
@@ -121,7 +123,7 @@ int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
 
 STATIC RETURN_CODE AddEventIntoRdList(EpList *rdllist, EpItem epItem, uint32_t epEvent)
 {
-    if (IsExistInEpollList(rdllist, epItem.fd) == HLC_OK) {
+    if (IsExistInEpollList(rdllist, epItem.fd, NULL) == HLC_OK) {
         EpollListModify(rdllist, epItem.fd, epEvent);
         return HLC_OK;
     }
@@ -160,6 +162,10 @@ STATIC int TcpCommEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socke
     RETURN_CODE rc = HLC_OK;
     TcpComSocket *tcpComm = GET_TCP_COM_SOCKET(socket);
     do {
+        if (socket->status == SOCKET_STATUS_CONNECTING) {
+            return MPA_MUXER_NOT_READY;
+        }
+        
         if (socket->status >= SOCKET_STATUS_CLOSING && socket->closeType == UBR_CALL_BACK_CLOSE) { // 需补充shutdown状态判断
             if (!(epItem.event.events & EPOLLET)) {
                 break;
@@ -230,6 +236,11 @@ STATIC int EpInEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 
 STATIC int TcpCommEpOutProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
 {
+    if (socket->status == SOCKET_STATUS_CONNECTING) {
+        HLC_LOG_WARN("Tcp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
+        return MPA_MUXER_NOT_READY;
+    }
+    
     if (socket->status != SOCKET_STATUS_CONNECTED) {
         HLC_LOG_WARN("Tcp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
         if (socket->closeType == UBR_SEND_CLOSE) {
@@ -275,7 +286,13 @@ STATIC void HlcEpollProcess(EventPoll *eventPoll)
         int fd = curNode->epItem.fd;
         Socket *socket = g_socketMgr.table[fd];
         if (socket == NULL) {
-            HLC_LOG_WARN("Invalid fd in epoll wait list, epfd=%d, fd=%d.", eventPoll->epfd, fd);
+            HLC_LOG_WARN("Invalid fd in epoll wait list, epfd=%d, fd=%d, data=%016llx", eventPoll->epfd, fd,
+                curNode->epItem.event.data.u64);
+            struct epoll_event event = {0};
+            event.events = curNode->epItem.event.events;
+            event.data = curNode->epItem.event.data;
+            int rc = hlc_nic_epoll_ctl(eventPoll->epfd, EPOLL_CTL_ADD, fd, &event);
+            HLC_LOG_INFO("sys_epoll_ctl .fd = %d, rc = %d, event=%u", fd, rc, event.events);
             EpollListRemove(eventPoll->waitList, fd);
             continue;
         }
@@ -328,7 +345,7 @@ STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, 
         return;
     }
     if (ATOMIC_LOAD(eventPoll->sysFdCnt) > 0) {
-        int rc = sys_epoll_pwait(eventPoll->epfd, events + *rdCnt, maxevents - *rdCnt, 0, sigmask);
+        int rc = hlc_nic_epoll_pwait(eventPoll->epfd, events + *rdCnt, maxevents - *rdCnt, 0, sigmask);
         if (UNLIKELY(rc == HLC_ERR)) {
             HLC_LOG_ERROR("Epoll wait system call failed. errno=%d", errno);
             *rdCnt = HLC_ERR;
@@ -522,7 +539,7 @@ void EpollListModify(EpList *epList, int fd, uint32_t epEvent)
     }
 }
 
-RETURN_CODE IsExistInEpollList(EpList *epList, int fd)
+RETURN_CODE IsExistInEpollList(EpList *epList, int fd, struct epoll_event *event)
 {
     if (UNLIKELY(epList == NULL)) {
         HLC_LOG_ERROR("Epoll list is null.");
@@ -532,6 +549,10 @@ RETURN_CODE IsExistInEpollList(EpList *epList, int fd)
     EpListNode *curNode = epList->head->next;
     while (curNode != epList->tail) {
         if (curNode->epItem.fd == fd) {
+            if (event != NULL) {
+                event->data.u64 = curNode->epItem.event.data.u64;
+                event->events = curNode->epItem.event.events;
+            }
             return HLC_OK;
         }
         curNode = curNode->next;

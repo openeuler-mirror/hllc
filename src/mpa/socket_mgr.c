@@ -14,6 +14,7 @@
 #include "tcp_mgr.h"
 #include "udp_mgr.h"
 #include "ubr_trx.h"
+#include "sock_dispatcher.h"
 #include "socket_mgr.h"
 
 SocketMgr g_socketMgr = {NULL, 0};
@@ -110,7 +111,7 @@ int MpaCloseFd(int fd)
         EpollListDestroy(epSocket->ep.rdllist);
         EpollListDestroy(epSocket->ep.waitList);
         FREE_PTR(epSocket);
-        sys_close(fd);
+        hlc_nic_close(fd);
         return HLC_OK;
     }
 
@@ -119,13 +120,13 @@ int MpaCloseFd(int fd)
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Failed to close udp socket.");
         }
-        sys_close(fd);
+        hlc_nic_close(fd);
     } else {
         ret = TcpSocketClose(GET_TCP_SOCKET(sock));
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Failed to close tcp socket.");
         }
-        sys_close(fd);
+        hlc_nic_close(fd);
     }
     g_socketMgr.table[fd] = NULL;
     DestroyFdStats(fd);

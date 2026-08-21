@@ -70,6 +70,8 @@ RETURN_CODE HlcLogInit(void)
     }
     openlog("HLC", LOG_CONS | LOG_NDELAY | LOG_PID, LOG_USER);
     g_logInitialized = 1;
+
+    HLC_LOG_INFO("Init hlc log success.");
     return HLC_OK;
 }
 

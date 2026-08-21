@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
+#include <numa.h>
 #include <errno.h>
 #include <netinet/in.h>
 #include <sys/resource.h>
@@ -68,6 +69,12 @@
 #define MPA_MUXER_MAX_USLEEP_MIN 0
 #define MPA_MUXER_MAX_USLEEP_MAX INT32_MAX
 #define IPADDR_NEED_TO_FILL 4
+#define MIN_NIC_TYPE 0
+#define MAX_NIC_TYPE 3
+#define MAX_FILE_PATH_LEN 256
+#define NIC_TYPE_DEFAULT 0
+#define NIC_TYPE_YUS 2
+#define NUMA_ID_MAX 3
 #ifdef __cplusplus
 extern "C"
 {
@@ -79,9 +86,24 @@ typedef struct {
 } IpAddr;
 
 typedef struct TagArrayConfig {
-    uint32_t *arrayList;
+    union {
+        uint32_t *intArray;
+        IpAddr *ipArray;
+    } arrayList;
     uint32_t arraySize;
 } ArrayConfig;
+
+typedef struct {
+    ArrayConfig ipList;
+    uint32_t listSwitch;
+} IpList;
+
+typedef enum TagProtocolType {
+    HLC_IPV4_NONE = 0,
+    HLC_IPV4_TCP = 0x01,
+    HLC_IPV4_UDP = 0x02,
+    HLC_IPV4_UDP_TCP = 0x03,
+} ProtocolType;
 
 typedef struct TagHlcConfig {
     uint32_t maxSystemFd;          // 系统最大fd
@@ -94,8 +116,17 @@ typedef struct TagHlcConfig {
     uint32_t hlcLogLevel;
     uint32_t statPrintfSwitch;      // 统计信息打印开关;
     uint32_t statPrintfCycle;       // 统计信息打印周期;
+    int bindNuma;                  // 设置numa亲和
+    ProtocolType hlcProtocol;              // 加速协议类型
     uint32_t hlcMinPort;
     uint32_t hlcMaxPort;
+    uint32_t hlcTcpMinPort;
+    uint32_t hlcTcpMaxPort;
+    uint32_t minRandomPort;
+    uint32_t maxRandomPort;
+    ArrayConfig reusePorts;            // 复用端口
+    uint32_t reuseTimes;               // 复用端口次数
+    ArrayConfig blackListPorts;        // 端口黑名单
     uint32_t muxerSpinUsec;
     uint32_t muxerMaxUsleep;
     uint32_t dataQueueSize;
@@ -112,12 +143,16 @@ typedef struct TagHlcConfig {
     uint32_t hbRetryCnt;
     char ip[IP_MAX_SIZE];
     char hostname[MAX_HOST_NAME_DESC_LENGTH];
+    IpList whiteList;
+    IpList blackList;
     IpAddr minRemoteIp;
     IpAddr maxRemoteIp;
     IpAddr minMulticastIp;
     IpAddr maxMulticastIp;
     ssize_t udpRemoteIpRangeSize;
     ssize_t udpMulticastIpRangeSize;
+    uint32_t nicType;
+    char yusLibPath[MAX_FILE_PATH_LEN];
     uint32_t multiBlockModeThreshold; // 通过UbrTrxSendMultiBlock发送数据大小阈值
 } HlcConfig;
 
@@ -125,7 +160,8 @@ typedef enum TagHlcConfigType {
     HLC_CONFIG_TYPE_UINT32,
     HLC_CONFIG_TYPE_INT,
     HLC_CONFIG_TYPE_STRING,
-    HLC_CONFIG_TYPE_INT_ARRAY
+    HLC_CONFIG_TYPE_INT_ARRAY,
+    HLC_CONFIG_TYPE_STRING_ARRAY
 } HlcConfigType;
 
 typedef RETURN_CODE (*ConfigValidator)(const char *key, const void *value, const int minValue, const int maxValue);

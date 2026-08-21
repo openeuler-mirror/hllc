@@ -224,8 +224,44 @@ bool IsValidUdpRemoteMulticastSAddr(const in_addr_t multiSAddr)
     const int64_t ipRangeIndex = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, multiSAddr);
     if (ipRangeIndex < 0 || ipRangeIndex >= g_hlcConfig->udpMulticastIpRangeSize) {
         HLC_LOG_ERROR("Multicast addr needs to be in the range of min_remote_multicast_ip '%s' "
-            "and max_remote_multicast_ip '%s'.", g_hlcConfig->minMulticastIp.ip, g_hlcConfig->maxMulticastIp.ip);
+            "and max_remote_multicast_ip '%s'. ipIndex = %ld, min_addr = %d",
+            g_hlcConfig->minMulticastIp.ip, g_hlcConfig->maxMulticastIp.ip, ipRangeIndex,
+            (int64_t)ntohl(g_hlcConfig->minMulticastIp.addr.s_addr));
         return false;
     }
     return true;
+}
+
+bool IsInList(const struct sockaddr *addr, LIST_TYPE type)
+{
+    IpList *ipList = (type == LIST_TYPE_WHITE) ? &g_hlcConfig->whiteList : &g_hlcConfig->blackList;
+    if (ipList->listSwitch == 0) {
+        return (type == LIST_TYPE_WHITE);
+    }
+ 
+    for (uint32_t i = 0; i < ipList->ipList.arraySize; i++) {
+        struct sockaddr_in listAddr = {0};
+        listAddr.sin_addr = ipList->ipList.arrayList.ipArray[i].addr;
+        if (Ipv4AddrComparator((const struct sockaddr_in *)addr, &listAddr) == 0) {
+            HLC_LOG_INFO("Addr is in %s list, ip = %s",
+                (type == LIST_TYPE_WHITE) ? "white" : "black", ipList->ipList.arrayList.ipArray[i].ip);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool IsPortInBlackList(uint16_t port)
+{
+    if (g_hlcConfig->blackListPorts.arraySize == 0) {
+        return false;
+    }
+
+    for (uint32_t i = 0; i < g_hlcConfig->blackListPorts.arraySize; i++) {
+        if (g_hlcConfig->blackListPorts.arrayList.intArray[i] == port) {
+            HLC_LOG_INFO("port %u is in black list", port);
+            return true;
+        }
+    }
+    return false;
 }

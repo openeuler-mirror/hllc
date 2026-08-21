@@ -8,7 +8,8 @@
 #include <dlfcn.h>
 #include <unistd.h>
 #include <stdio.h>
-#include <stdint.h>
+#include <stdbool.h>
+#include "log.h"
 #include "common.h"
 #include "sock_unix.h"
 
@@ -16,7 +17,7 @@
 #define HLC_MK_DECL(ret, fn, args) ret (*sys_##fn) args = NULL
 #include "declare_syscall.h.tmpl"
 
-static uint32_t g_isSysApiLoaded = 0;
+static volatile bool g_isSysApiLoaded = false;
 static const char* g_commonPaths[] = {
     // Ubuntu/Debian x86_64
     "/usr/lib/x86_64-linux-gnu/libc.so.6",
@@ -38,7 +39,7 @@ static const char* g_commonPaths[] = {
 
 RETURN_CODE InitSyscall(void)
 {
-    if (g_isSysApiLoaded > 0) {
+    if (g_isSysApiLoaded) {
         return HLC_OK; // has been loaded
     }
 
@@ -70,6 +71,7 @@ RETURN_CODE InitSyscall(void)
     } while (0)
 #include "declare_syscall.h.tmpl"
 
-    g_isSysApiLoaded = 1;
+    dlclose(dlhandle);
+    g_isSysApiLoaded = true;
     return HLC_OK;
 }

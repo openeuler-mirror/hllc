@@ -348,7 +348,7 @@ void HlcSelectClient()
     int cfd = socket(AF_INET, SOCK_STREAM, 0);
     ASSERT_NE(cfd, -1);
     UbrTrx *trx = nullptr;
-    RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, cfd, &trx, UBR_TRX);
+    RETURN_CODE rc = UbrTrxConnect(g_listenName, g_clientName, cfd, &trx, UBR_TRX, 0);
     ASSERT_EQ(rc, HLC_OK);
 
     char sendBuf[BUFFER_SIZE] = {0};
@@ -740,4 +740,5 @@ TEST_F(SelectTest, TEST_CLEANUP_SOCKET_TABLE)
     for (uint32_t i = 0; i < g_socketMgr.capacity; i++) {
         g_socketMgr.table[i] = NULL;
     }
+    sleep(1);
 }

@@ -205,7 +205,7 @@ void ExcuteConnect(int argc, char *argv[])
         // 不退出
     }
     UbrTrx *clientTrx = NULL;
-    RETURN_CODE rc = UbrTrxConnect(argv[2], argv[1], 0, &clientTrx, UBR_TRX);
+    RETURN_CODE rc = UbrTrxConnect(argv[2], argv[1], 0, &clientTrx, UBR_TRX, 0);
     if (rc == HLC_OK) {
         PrintfConnectDelay(0, UBR_CONNECT_LATENCY);
         int connectFd = AddUbrTrxFdToMap(clientTrx, NULL, g_connectInitFd, 0);
@@ -982,7 +982,7 @@ RETURN_CODE TokenBucketInit(TokenBucket *tb, int capacity, ArrayConfig *coreArra
     if (ret != 0) {
         return HLC_ERR;
     }
-    uint32_t *cores = coreArrayConfig->arrayList;
+    uint32_t *cores = coreArrayConfig->arrayList.intArray;
     uint32_t coreNum = coreArrayConfig->arraySize;
     if (cores != NULL && coreNum != 0) { // 按需设置CPU亲和性
         cpu_set_t cpuset;

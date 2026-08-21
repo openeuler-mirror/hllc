@@ -24,6 +24,9 @@ ssize_t TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags);
 ssize_t TcpWritev(TcpComSocket *sock, const struct iovec *iov, int iovcnt);
 ssize_t TcpReadv(TcpComSocket *sock, const struct iovec *iov, int iovcnt);
 
+ssize_t TcpSendmsg(TcpComSocket *sock, const struct msghdr *message, int flags);
+ssize_t TcpRecvmsg(TcpComSocket *sock, struct msghdr *message, int flags);
+
 RETURN_CODE TcpSetsockopt(TcpSocket *sock, int level, int optname, const void *optval, socklen_t *optlen);
 RETURN_CODE TcpGetsockopt(TcpSocket *sock, int level, int optname, void *optval, socklen_t *optlen);
 RETURN_CODE TcpSocketClose(TcpSocket *tcpSock);

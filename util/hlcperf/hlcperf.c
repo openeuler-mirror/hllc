@@ -33,7 +33,7 @@ static void ReassignThread()
         return;
     }
 
-    if (g_hlcConfig == NULL || g_hlcConfig->timerCpuCores.arrayList == NULL) {
+    if (g_hlcConfig == NULL || g_hlcConfig->timerCpuCores.arrayList.intArray == NULL) {
         printf("Hlc config Module is not initialized.\n");
         closedir(dir);
         return;
@@ -42,7 +42,7 @@ static void ReassignThread()
     cpu_set_t newMask;
     CPU_ZERO(&newMask);
     for (uint32_t i = 0; i < g_hlcConfig->timerCpuCores.arraySize; i++) {
-        CPU_SET(g_hlcConfig->timerCpuCores.arrayList[i], &newMask);
+        CPU_SET(g_hlcConfig->timerCpuCores.arrayList.intArray[i], &newMask);
     }
 
     struct dirent *entry;

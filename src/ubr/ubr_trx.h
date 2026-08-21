@@ -166,6 +166,7 @@ typedef struct TagUbrTrx {
     void *callbackArgs;
     AtomicInt closeCnt;
     AtomicInt closeState;
+    uint32_t isLocal;
 } UbrTrx;
 
 typedef struct TagFileLock {
@@ -239,7 +240,7 @@ RETURN_CODE ApplyAndMapRemoteMetaShm(UbrTrx *trx, SHM *remoteMetaShm);
  * @return RETURN_CODE 成功返回0，失败返回对应错误码
  */
 RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const uint32_t fd, UbrTrx **ubrTrxPtr,
-    const UbrTrxType type);
+    const UbrTrxType type, uint32_t isLocal);
 
 RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t mode);
 
@@ -307,7 +308,7 @@ int UbrTrxRecvBlockModeInline(UbrTrx *trx, uint8_t *dest, uint32_t bufLen);
 RETURN_CODE InitializeMetaShm(SHM *localTrxShm, UbrTrx *trx, const char *localName);
 RETURN_CODE MapRemoteMetaShmAndComplete(SHM *localTrxShm, UbrTrx *trx, const char *localName);
 RETURN_CODE AcquireResourcesForConnect(const char *listenerName, const char *localName, uint32_t fd,
-    UbrTrxType type, UbrTrx **ubrTrxPtr, SHM *listenerQShm, SHM *localTrxShm);
+    UbrTrxType type, UbrTrx **ubrTrxPtr, SHM *listenerQShm, SHM *localTrxShm, uint32_t isLocal);
 RETURN_CODE DoConnectionWithLock(UbrTrx *trx, const char *listenerName, const char *localName,
     SHM *listenerQShm, SHM *localTrxShm);
 

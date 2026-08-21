@@ -230,6 +230,42 @@ void ExecuteBind(int argc, char *argv[])
     }
 }
 
+static RETURN_CODE ConstructMulticastAddr(const char *multiIp, uint16_t port, struct ip_mreq *mreq)
+{
+    char multiIpstr[MAX_IP_PORT_STR_LEN] = {0};
+    int ret = sprintf_s(multiIpstr, MAX_IP_PORT_STR_LEN, "%s:%u", multiIp, port);
+    if (ret < 0) {
+        printf("Failed to construct multicast ip, ret=%d\n", ret);
+        return HLC_ERR;
+    }
+    struct sockaddr addr = {0};
+    RETURN_CODE retCode = IpPortStr2SockAddr(multiIpstr, &addr);
+    if (retCode != HLC_OK) {
+        printf("Failed to construct multicast ip addr struct, ret=%d\n", retCode);
+        return HLC_ERR;
+    }
+    mreq->imr_multiaddr.s_addr = ((struct sockaddr_in *)&addr)->sin_addr.s_addr;
+    if (UNLIKELY(!IsValidUdpRemoteMulticastSAddr(mreq->imr_multiaddr.s_addr))) {
+        printf("Invalid remote multicast ip.\n");
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static void ApplyMulticastMembership(struct ip_mreq *mreq)
+{
+    UdpSocket *udpSocket = GET_UDP_SOCKET(g_socketMgr.table[g_sockfd]);
+    int ret = setsockopt(g_sockfd, IPPROTO_IP, IP_ADD_MEMBERSHIP, mreq, sizeof(*mreq));
+    if (ret != 0 || udpSocket == NULL || udpSocket->multicastListener == NULL) {
+        printf("Failed to set sockopt as multicast.\n");
+        return;
+    }
+    int64_t ipRangeIndex = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, mreq->imr_multiaddr.s_addr);
+    MultiListener *multicastListener = &udpSocket->multicastListener[ipRangeIndex];
+    printf("Multicast listener addr: %p, shmname: %s.\n", multicastListener->listener->listenerShm.addr,
+        multicastListener->listener->listenerShm.name);
+}
+
 void ExecuteUdpSetSockOpt(int argc, char *argv[])
 {
     if (GetSocketStatus() < SOCKET_STATUS_BIND) {
@@ -243,44 +279,28 @@ void ExecuteUdpSetSockOpt(int argc, char *argv[])
     }
 
     if (strcmp(argv[1], "multi") == 0) {
+        if (GetSocketStatus() < SOCKET_STATUS_BIND) {
+            printf("Please explicitly bind the socket first.\n");
+            return;
+        }
         g_udpSockMode = SOCK_MODE_MULIT;
         struct ip_mreq mreq;
         struct sockaddr_in *addrIn = (struct sockaddr_in *)&(((UdpSocket *)g_socketMgr.table[g_sockfd])
             ->sock.localAddr);
         uint16_t port = ntohs(addrIn->sin_port);
-
-        char multiIpstr[MAX_IP_PORT_STR_LEN] = {0};
-        int ret = sprintf_s(multiIpstr, MAX_IP_PORT_STR_LEN, "%s:%u", argv[2], port);
-        if (ret < 0) {
-            printf("Failed to construct multicast ip, ret=%d\n", ret);
+        if (ConstructMulticastAddr(argv[2], port, &mreq) != HLC_OK) { // argv[2]为组播ip
             return;
         }
-        struct sockaddr addr = {0};
-        RETURN_CODE retCode = IpPortStr2SockAddr(multiIpstr, &addr);
-        if (retCode != HLC_OK) {
-            printf("Failed to construct multicast ip addr struct, ret=%d\n", retCode);
+        ApplyMulticastMembership(&mreq);
+    } else if (strcmp(argv[1], "reuse") == 0) {
+        int reuse = 1;
+        int ret = setsockopt(g_sockfd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+        if (ret != 0) {
+            printf("Failed to set portreuse.\n");
             return;
         }
-
-        mreq.imr_multiaddr.s_addr = ((struct sockaddr_in *)&addr)->sin_addr.s_addr;
-        if (UNLIKELY(!IsValidUdpRemoteMulticastSAddr(mreq.imr_multiaddr.s_addr))) {
-            printf("Invalid remote multicast ip.\n");
-            return;
-        }
-
-        UdpSocket *udpSocket =  GET_UDP_SOCKET(g_socketMgr.table[g_sockfd]);
-        if (UNLIKELY(udpSocket != NULL && udpSocket->multicastListener != NULL)) {
-            printf("Already joined a multicast group.\n");
-            return;
-        }
-
-        ret = setsockopt(g_sockfd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq));
-        if (ret != 0 || udpSocket == NULL || udpSocket->multicastListener == NULL) {
-            printf("Failed to set sockopt as multicast.\n");
-            return;
-        }
-        printf("Multicast listener addr: %p, shmname: %s.\n", udpSocket->multicastListener->listenerShm.addr,
-            udpSocket->multicastListener->listenerShm.name);
+        printf("Set portreuse success.\n");
+        return;
     } else {
         printf("Invalid sock mode, \"multi\" or \"normal\" are needed.\n");
         return;
