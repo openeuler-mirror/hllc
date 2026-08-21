@@ -118,6 +118,7 @@ typedef struct TagHlcConfig {
     IpAddr maxMulticastIp;
     ssize_t udpRemoteIpRangeSize;
     ssize_t udpMulticastIpRangeSize;
+    uint32_t multiBlockModeThreshold; // 通过UbrTrxSendMultiBlock发送数据大小阈值
 } HlcConfig;
 
 typedef enum TagHlcConfigType {

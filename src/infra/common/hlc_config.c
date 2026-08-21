@@ -312,6 +312,8 @@ RETURN_CODE HlcConfigParse(cJSON **json)
             HEARTBEAT_INTERVAL_MIN, HEARTBEAT_INTERVAL_MAX, 0, ValidateNumberRange},
         {"heartbeat_timer_retry", "ubr", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->hbRetryCnt,
             HEARTBEAT_RETRY_MIN, HEARTBEAT_RETRY_MAX, 0, ValidateNumberRange},
+        {"multiblock_send_package_size", "ubr", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->multiBlockModeThreshold,
+            0, INT32_MAX, 0, ValidateNumberRange},
         {NULL}
     };
     for (ConfigItem* item = configItems; item->key != NULL; item++) {

@@ -143,7 +143,7 @@ RETURN_CODE ShmLocalCalloc(SHM *shm)
     errno_t ret = memset_s(shm->addr, shm->len, 0, shm->len);
     if (UNLIKELY(ret != EOK)) {
         (void)ShmLocalFree(shm);
-        HLC_LOG_ERROR("Failed to memset_s, ret=%d.", ret);
+        HLC_LOG_ERROR("Failed to memset_s, ret=%d errno=%d.", ret, errno);
         return HLC_ERR;
     }
     return HLC_OK;

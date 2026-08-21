@@ -25,9 +25,9 @@ pthread_mutex_t g_listenerMutexListLock = PTHREAD_MUTEX_INITIALIZER;
 static ListenerMutexNode *g_listenerMutexList = NULL;
 uint32_t g_sleepTime[UBR_TASK_STEP_NUM] = {0};
 AtomicInt g_ubrAsyncClearNum = ATOMIC_VAR_INIT(0);
-extern RETURN_CODE(*g_beforeSocketClose)(Socket*);
-extern RETURN_CODE(*g_afterSocketClose)(Socket*);
-extern RETURN_CODE(*g_afterUdpClose)(const char *, Socket*);
+extern RETURN_CODE (*g_beforeSocketClose)(Socket *);
+extern RETURN_CODE (*g_afterSocketClose)(Socket *);
+extern RETURN_CODE (*g_afterUdpClose)(const char *, Socket *);
 
 pthread_mutex_t *GetListenerMutex(const char *listenerMutexName)
 {
@@ -104,7 +104,7 @@ STATIC RETURN_CODE UbrTrxMapLocalShm(UbrTrx *trx, SHM *localShm)
     trx->ubrRx.localRxEventQ.len = UBR_EVENTQ_LEN;
     trx->ubrTx.localDataStatusQ.addr = localShm->addr + DATASTATUSQ_ADDR_OFFSET;
     trx->ubrTx.localDataStatusQ.len = UBR_DATASTATUSQ_LEN;
-    size_t addrAlignedOffset = Aligned64Offset(localShm->addr + DATAQ_ADDR_OFFSET); // assert offset+base < len
+    size_t addrAlignedOffset = Aligned64Offset(localShm->addr + DATAQ_ADDR_OFFSET);  // assert offset+base < len
     HLC_DEBUG_LOG("UbrRx's localDataQ address will aligned with offset=%zu.", addrAlignedOffset);
     trx->ubrRx.localDataQ.addr = localShm->addr + DATAQ_ADDR_OFFSET + addrAlignedOffset;
     trx->ubrRx.localDataQ.len = localShm->len - DATAQ_ADDR_OFFSET - addrAlignedOffset;
@@ -129,7 +129,7 @@ STATIC RETURN_CODE UbrTrxMapRemoteShm(UbrTrx *trx, SHM *remoteShm)
     trx->ubrTx.remoteRxEventQ.len = UBR_EVENTQ_LEN;
     trx->ubrRx.remoteDataStatusQ.addr = remoteShm->addr + DATASTATUSQ_ADDR_OFFSET;
     trx->ubrRx.remoteDataStatusQ.len = UBR_DATASTATUSQ_LEN;
-    size_t addrAlignedOffset = Aligned64Offset(remoteShm->addr + DATAQ_ADDR_OFFSET); // assert offset+base < len
+    size_t addrAlignedOffset = Aligned64Offset(remoteShm->addr + DATAQ_ADDR_OFFSET);  // assert offset+base < len
     HLC_DEBUG_LOG("UbrTx's remoteDataQ will aligned with offset=%zu.", addrAlignedOffset);
     trx->ubrTx.remoteDataQ.addr = remoteShm->addr + DATAQ_ADDR_OFFSET + addrAlignedOffset;
     trx->ubrTx.remoteDataQ.len = remoteShm->len - DATAQ_ADDR_OFFSET - addrAlignedOffset;
@@ -151,6 +151,63 @@ RETURN_CODE UbrTrxMapShm(UbrTrx *trx, SHM *localShm, SHM *remoteShm)
     return HLC_OK;
 }
 
+RETURN_CODE UbrTrxMapLocalMetaShm(UbrTrx *trx, SHM *localMetaShm)
+{
+    if (UNLIKELY(trx == NULL)) {
+        HLC_LOG_ERROR("Trx map local meta shared memory failed, trx is null.");
+        return HLC_ERR;
+    }
+    if (UNLIKELY(localMetaShm == NULL)) {
+        HLC_LOG_ERROR("Trx map local meta shared memory failed, localMetaShm is null.");
+        return HLC_ERR;
+    }
+    trx->localMetaShm = *localMetaShm;
+    trx->ubrTx.localMetaStatusQ.addr = localMetaShm->addr + METASTATUSQ_ADDR_OFFSET;
+    trx->ubrTx.localMetaStatusQ.len = UBR_METASTATUSQ_LEN;
+    size_t addrAlignedOffset = Aligned64Offset(localMetaShm->addr + METAQ_ADDR_OFFSET);
+    trx->ubrRx.localMetaQ.addr = localMetaShm->addr + METAQ_ADDR_OFFSET + addrAlignedOffset;
+    trx->ubrRx.localMetaQ.len = localMetaShm->len - METAQ_ADDR_OFFSET - addrAlignedOffset;
+    trx->ubrRx.metaCapacity = (uint32_t)(trx->ubrRx.localMetaQ.len / UBR_MULTI_BLOCK_META_LEN);
+    trx->ubrRx.metaReadPos = 0;
+    return HLC_OK;
+}
+
+RETURN_CODE UbrTrxMapRemoteMetaShm(UbrTrx *trx, SHM *remoteMetaShm)
+{
+    if (UNLIKELY(trx == NULL)) {
+        HLC_LOG_ERROR("Trx map remote meta shared memory failed, trx is null.");
+        return HLC_ERR;
+    }
+    if (UNLIKELY(remoteMetaShm == NULL)) {
+        HLC_LOG_ERROR("Trx map remote meta shared memory failed, remoteMetaShm is null.");
+        return HLC_ERR;
+    }
+    trx->remoteMetaShm = *remoteMetaShm;
+    trx->ubrRx.remoteMetaStatusQ.addr = remoteMetaShm->addr + METASTATUSQ_ADDR_OFFSET;
+    trx->ubrRx.remoteMetaStatusQ.len = UBR_METASTATUSQ_LEN;
+    size_t addrAlignedOffset = Aligned64Offset(remoteMetaShm->addr + METAQ_ADDR_OFFSET);
+    trx->ubrTx.remoteMetaQ.addr = remoteMetaShm->addr + METAQ_ADDR_OFFSET + addrAlignedOffset;
+    trx->ubrTx.remoteMetaQ.len = remoteMetaShm->len - METAQ_ADDR_OFFSET - addrAlignedOffset;
+    trx->ubrTx.metaCapacity = (uint32_t)(trx->ubrTx.remoteMetaQ.len / UBR_MULTI_BLOCK_META_LEN);
+    trx->ubrTx.metaWritePos = 0;
+    return HLC_OK;
+}
+
+RETURN_CODE UbrTrxMapMetaShm(UbrTrx *trx, SHM *localMetaShm, SHM *remoteMetaShm)
+{
+    RETURN_CODE rc = UbrTrxMapLocalMetaShm(trx, localMetaShm);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Trx map local meta shared memory failed.");
+        return rc;
+    }
+    rc = UbrTrxMapRemoteMetaShm(trx, remoteMetaShm);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Trx map remote meta shared memory failed.");
+        return rc;
+    }
+    return HLC_OK;
+}
+
 STATIC RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm, const char *localName)
 {
     if (UNLIKELY(trx == NULL || localTrxShm == NULL)) {
@@ -158,7 +215,7 @@ STATIC RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm, const char
         return HLC_ERR;
     }
     int result = snprintf_s(localTrxShm->name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s_%s",
-        SHM_NAME_PREFIX, localName, CLIENT_SHM_NAME_SUFFIX);
+                            SHM_NAME_PREFIX, localName, CLIENT_SHM_NAME_SUFFIX);
     if (UNLIKELY(result < 0)) {
         HLC_LOG_ERROR("Copy client localTrx shared memory name failed, localName=%s, ret=%d.", localName, result);
         return HLC_ERR;
@@ -181,7 +238,7 @@ STATIC RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm, const char
         return rc;
     }
     ((UbrDataStatusQMsg *)trx->ubrTx.localDataStatusQ.addr)->timeout = g_hlcConfig->connectTimeout;
-    trx->ubrRx.capacity = (uint32_t)(trx->ubrRx.localDataQ.len / UBR_MSG_LEN);
+    trx->ubrRx.capacity = (uint32_t)(trx->ubrRx.localDataQ.len / UBR_MULTI_BLOCK_MSG_LEN);
     rc = GetHlcDealMsgMaxCnt(trx->ubrRx.capacity, &trx->ubrRx.dealMsgMaxCnt);
     if (rc != HLC_OK) {
         HLC_LOG_ERROR("Get hlc deal msg max cnt, local shm name=%s.", localTrxShm->name);
@@ -205,7 +262,7 @@ STATIC RETURN_CODE ApplyAndMapRemoteShm(UbrTrx *trx, SHM *remoteTrxShm)
         ShmRemoteFree(remoteTrxShm);
         return rc;
     }
-    trx->ubrTx.capacity = (uint32_t)(trx->ubrTx.remoteDataQ.len / UBR_MSG_LEN);
+    trx->ubrTx.capacity = (uint32_t)(trx->ubrTx.remoteDataQ.len / UBR_MULTI_BLOCK_MSG_LEN);
     return HLC_OK;
 }
 
@@ -222,7 +279,7 @@ static RETURN_CODE CheckTrxConnectParam(const char *listenerName, const char *lo
     return HLC_OK;
 }
 
-RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t mode)
+RETURN_CODE AcquireFileLock(const char *listenerName, int *lockFd, mode_t mode)
 {
     struct stat st;
     if (stat(LOCK_FILE_DIR_PATH, &st) != 0 || !S_ISDIR(st.st_mode)) {
@@ -233,8 +290,8 @@ RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t mode)
     }
 
     char lockFilePath[LOCK_FILE_PATH_LEN] = {0};
-    int result = snprintf_s(lockFilePath, LOCK_FILE_PATH_LEN, LOCK_FILE_PATH_LEN - 1, "%s/%s%s",
-        LOCK_FILE_DIR_PATH, listenerName, LOCK_FILE_NAME_SUFFIX);
+    int result = snprintf_s(lockFilePath, LOCK_FILE_PATH_LEN, LOCK_FILE_PATH_LEN - 1, "%s/%s%s", LOCK_FILE_DIR_PATH,
+                            listenerName, LOCK_FILE_NAME_SUFFIX);
     if (UNLIKELY(result < 0)) {
         HLC_LOG_ERROR("Failed to generate lock file path. Path: %s, Ret: %d", lockFilePath, result);
         return HLC_ERR;
@@ -311,16 +368,17 @@ RETURN_CODE UbrMapRemoteShmAddTimer(SHM *localTrxShm, UbrTrx *trx, const char *l
 {
     uint64_t startTime = GetCurNanoSeconds();
 
-    size_t remoteServerLen = UBR_MSG_LEN * (((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->tail + 1) +
-        UBR_MSG_LEN * ((DATAQ_ADDR_OFFSET / UBR_MSG_LEN) + 1);
+    size_t remoteServerLen =
+        UBR_MULTI_BLOCK_MSG_LEN * (((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->tail + 1) +
+        UBR_MULTI_BLOCK_MSG_LEN * ((DATAQ_ADDR_OFFSET / UBR_MULTI_BLOCK_MSG_LEN) + 1);
     SHM remoteTrxShm = {NULL, remoteServerLen, 0, {0}, localTrxShm->fd};
     int result = snprintf_s(remoteTrxShm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s_%s",
-        SHM_NAME_PREFIX, localName, SERVER_SHM_NAME_SUFFIX);
+                            SHM_NAME_PREFIX, localName, SERVER_SHM_NAME_SUFFIX);
     if (UNLIKELY(result < 0)) {
         HLC_LOG_ERROR("Copy server shared memory name failed, localName=%s, ret=%d.", localName, result);
         return HLC_ERR;
     }
-    UbrSetSleepTask(UBR_TASK_CONNECT_MAP_FRONT); // 设置connect流程在map对端前超时
+    UbrSetSleepTask(UBR_TASK_CONNECT_MAP_FRONT);                // 设置connect流程在map对端前超时
     RETURN_CODE rc = ApplyAndMapRemoteShm(trx, &remoteTrxShm);  // 映射对端共享内存
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Connect Trx map shared memory failed, remote shm=%s.", remoteTrxShm.name);
@@ -333,7 +391,13 @@ RETURN_CODE UbrMapRemoteShmAddTimer(SHM *localTrxShm, UbrTrx *trx, const char *l
         return HLC_ERR;
     }
 
-    UbrSetSleepTask(UBR_TASK_CONNECT_MAP_AFTER); // 设置connect流程在map对端后超时
+    rc = MapRemoteMetaShmAndComplete(localTrxShm, trx, localName);
+    if (rc != HLC_OK) {
+        ShmRemoteFree(&remoteTrxShm);
+        return HLC_ERR;
+    }
+
+    UbrSetSleepTask(UBR_TASK_CONNECT_MAP_AFTER);  // 设置connect流程在map对端后超时
 
     uint32_t timeout = ((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->timeout;
     if (HasTimedOut(startTime, timeout) != HLC_OK) {
@@ -341,10 +405,121 @@ RETURN_CODE UbrMapRemoteShmAddTimer(SHM *localTrxShm, UbrTrx *trx, const char *l
         DeleteTimerSafe((uint32_t)trx->hbTimerFd);
         DeleteTimerSafe((uint32_t)trx->timerFd);
         ShmRemoteFree(&remoteTrxShm);
+        ShmRemoteFree(&trx->remoteMetaShm);
         return HLC_ERR_TIMEOUT;
     }
 
     return HLC_OK;
+}
+
+RETURN_CODE ApplyAndMapLocalMetaShm(UbrTrx *trx, SHM *localMetaShm, const char *localName)
+{
+    if (UNLIKELY(trx == NULL || localMetaShm == NULL)) {
+        HLC_LOG_ERROR("Trx map local meta shared memory failed, trx is null, localName=%s.", localName);
+        return HLC_ERR;
+    }
+
+    RETURN_CODE rc = ShmLocalCalloc(localMetaShm);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Trx apply local meta shared memory failed, local meta shm name=%s.", localMetaShm->name);
+        return rc;
+    }
+    rc = UbrTrxMapLocalMetaShm(trx, localMetaShm);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Trx map local meta shared memory failed, local meta shm name=%s.", localMetaShm->name);
+        ShmLocalFree(localMetaShm);
+        return rc;
+    }
+    return HLC_OK;
+}
+
+RETURN_CODE ApplyAndMapRemoteMetaShm(UbrTrx *trx, SHM *remoteMetaShm)
+{
+    RETURN_CODE rc = ShmRemoteMalloc(remoteMetaShm);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Trx apply remote meta shared memory failed.");
+        return rc;
+    }
+    rc = UbrTrxMapRemoteMetaShm(trx, remoteMetaShm);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Trx map remote meta shared memory failed.");
+        ShmRemoteFree(remoteMetaShm);
+        return rc;
+    }
+    return HLC_OK;
+}
+
+static inline void InitTrxStates(UbrTrx *trx)
+{
+    PrewriteUbrRx(&trx->ubrRx);  // 预写本端共享内存
+    PrewriteUbrTx(&trx->ubrTx);  // 预写对端共享内存
+    ((UbrDataStatusQMsg *)(trx->ubrTx.localMetaStatusQ.addr))->tail = trx->ubrTx.metaCapacity - 1;
+    ((UbrDataStatusQMsg *)(trx->ubrRx.remoteMetaStatusQ.addr))->tail = trx->ubrRx.metaCapacity - 1;
+
+    ((UbrEventQMsg *)trx->ubrRx.remoteTxEventQ.addr)->flag = UBR_STATE_CONNECTED;  // 通知对端本端已经准备好
+    ((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag = UBR_STATE_CONNECTED;
+    trx->ubrTx.trxState = UBR_STATE_CONNECTED;  //  设置ubrtrx状态为已连接
+    trx->ubrRx.trxState = UBR_STATE_CONNECTED;
+}
+
+RETURN_CODE InitializeMetaShm(SHM *localTrxShm, UbrTrx *trx, const char *localName)
+{
+    size_t localMetaShmLen = (size_t)(g_hlcConfig->dataQueueSize) * MB_TO_BYTE;
+    localMetaShmLen = (localMetaShmLen + SHM_ALLOC_SIZE - 1) / SHM_ALLOC_SIZE * SHM_ALLOC_SIZE;
+    SHM localMetaTrxShm = {NULL, localMetaShmLen, 0, {0}, localTrxShm->fd};
+    int nameRet = snprintf_s(localMetaTrxShm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_META",
+                             localTrxShm->name);
+    if (UNLIKELY(nameRet < 0)) {
+        HLC_LOG_ERROR("Generate local meta shm name failed, ret=%d.", nameRet);
+        return HLC_ERR;
+    }
+    RETURN_CODE rc = ApplyAndMapLocalMetaShm(trx, &localMetaTrxShm, localName);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Trx apply or map local meta shared memory failed, localName=%s.", localName);
+        return rc;
+    }
+
+    return HLC_OK;
+}
+
+static inline RETURN_CODE WaitForPeerAccept(SHM *localTrxShm, UbrTrx *trx, uint32_t connectTimeout)
+{
+    uint64_t startTime = GetCurNanoSeconds();
+    while (((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED) {
+        if (HasTimedOut(startTime, connectTimeout) != HLC_OK) {
+            HLC_LOG_WARN("%s wait for the peer to accept timeout.\n", localTrxShm->name);
+            return HLC_ERR_TIMEOUT;
+        }
+        usleep(1);
+    }
+    return HLC_OK;
+}
+
+RETURN_CODE MapRemoteMetaShmAndComplete(SHM *localTrxShm, UbrTrx *trx, const char *localName)
+{
+    SHM remoteMetaShm = {NULL, localTrxShm->len, 0, {0}, localTrxShm->fd};
+    int result = snprintf_s(remoteMetaShm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1,
+                            "%s_%s_" SERVER_SHM_NAME_SUFFIX "_META", SHM_NAME_PREFIX, localName);
+    if (UNLIKELY(result < 0)) {
+        HLC_LOG_ERROR("Copy server meta shared memory name failed, localName=%s, ret=%d.", localName, result);
+        return HLC_ERR;
+    }
+    RETURN_CODE rc = ApplyAndMapRemoteMetaShm(trx, &remoteMetaShm);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Connect Trx map meta shared memory failed, remote meta shm=%s.", remoteMetaShm.name);
+        return rc;
+    }
+    return HLC_OK;
+}
+
+static inline uint32_t GetTimeout(UbrTrx *trx)
+{
+    uint32_t connectTimeout = g_hlcConfig->connectTimeout;
+    if (trx->type == UDP_QUICK_TRX) {
+        connectTimeout = 1;
+        trx->type = UDP_TRX;
+    }
+    return connectTimeout;
 }
 
 STATIC RETURN_CODE UbrTrxWriteListenerQ(UbrTrx *trx, SHM *listenerQShm, SHM *localTrxShm,
@@ -359,16 +534,9 @@ STATIC RETURN_CODE UbrTrxWriteListenerQ(UbrTrx *trx, SHM *listenerQShm, SHM *loc
     }
     Copy64Byte((int8_t *)writePosListenQ, (int8_t *)&writePosMsg);
 
-    uint64_t startTime = GetCurNanoSeconds();
-    while (((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED) {
-        if (HasTimedOut(startTime, connectTimeout) != HLC_OK) {
-            HLC_LOG_ERROR("%s wait for the peer to accept timeout.", localTrxShm->name);
-            if (memset_s(writePosListenQ, sizeof(UbrListenerData), 0, sizeof(UbrListenerData)) != EOK) {
-                HLC_LOG_ERROR("Connect trx %s memset_s failed.", localName);
-            }
-            return HLC_ERR_TIMEOUT;
-        }
-        usleep(1);
+    RETURN_CODE rc = WaitForPeerAccept(localTrxShm, trx, connectTimeout);
+    if (rc != HLC_OK) {
+        return rc;
     }
 
     errno_t err = memset_s(writePosListenQ, sizeof(UbrListenerData), 0, sizeof(UbrListenerData));
@@ -376,6 +544,7 @@ STATIC RETURN_CODE UbrTrxWriteListenerQ(UbrTrx *trx, SHM *listenerQShm, SHM *loc
         HLC_LOG_ERROR("Connect trx %s memset_s failed, err = %d.", localName, err);
         return HLC_ERR;
     }
+
     return HLC_OK;
 }
 
@@ -404,36 +573,29 @@ STATIC RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
         HLC_LOG_ERROR("Connect Trx failed, local shm name=%s", localTrxShm->name);
         return rc;
     }
-    PrewriteUbrRx(&trx->ubrRx); // 预写本端共享内存
-    PrewriteUbrTx(&trx->ubrTx); // 预写对端共享内存
-    ((UbrEventQMsg *)trx->ubrRx.remoteTxEventQ.addr)->flag = UBR_STATE_CONNECTED; // 通知对端本端已经准备好
-    ((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag = UBR_STATE_CONNECTED;
-    trx->ubrTx.trxState = UBR_STATE_CONNECTED; // 设置ubrtrx状态为已连接
-    trx->ubrRx.trxState = UBR_STATE_CONNECTED;
+
+    InitTrxStates(trx);
 
     ShmRemoteFree(listenerQShm); // 解除映射listenerQ
     AcquireLinkInfoToMgr(listenerQShm->name, trx);
     return HLC_OK;
 }
-
-RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const uint32_t fd, UbrTrx **ubrTrxPtr,
-    const UbrTrxType type)
+RETURN_CODE AcquireResourcesForConnect(const char *listenerName, const char *localName, uint32_t fd,
+    UbrTrxType type, UbrTrx **ubrTrxPtr, SHM *listenerQShm, SHM *localTrxShm)
 {
-    uint64_t connectStart = LatencyStart();
     RETURN_CODE rc = CheckTrxConnectParam(listenerName, localName);
     if (UNLIKELY(rc != HLC_OK)) {
         return rc;
     }
 
-    SHM listenerQShm = {NULL, SHM_ALLOC_SIZE, 0, {0}, fd};    // 获取listenerQ共享内存name
-    int result = snprintf_s(listenerQShm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s_%s",
-        SHM_NAME_PREFIX, listenerName, SERVER_LISTENER_NAME_SUFFIX);
+    int result = snprintf_s(listenerQShm->name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s_%s",
+                            SHM_NAME_PREFIX, listenerName, SERVER_LISTENER_NAME_SUFFIX);
     if (UNLIKELY(result < 0)) {
         HLC_LOG_ERROR("Copy listener shared memory name failed, name=%s, ret=%d.", listenerName, result);
         return HLC_ERR;
     }
 
-    if (UNLIKELY((rc = AcquireUbrTrxFromMgr(ubrTrxPtr)) != HLC_OK)) {   // 申请ubrtrx
+    if (UNLIKELY((rc = AcquireUbrTrxFromMgr(ubrTrxPtr)) != HLC_OK)) {
         HLC_LOG_ERROR("Acquire ubrtrx failed, localName=%s.", localName);
         return rc;
     }
@@ -441,30 +603,43 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const
     UbrTrx *trx = *ubrTrxPtr;
     trx->type = type;
     size_t localClientShmLen = (size_t)(g_hlcConfig->dataQueueSize) * MB_TO_BYTE;
-    SHM localTrxShm = {NULL, localClientShmLen, 0, {0}, fd};  // 申请本端共享内存
-    if (UNLIKELY((rc = ApplyAndMapLocalShm(trx, &localTrxShm, localName)) != HLC_OK)) {    // 本端共享内存
+    *localTrxShm = (SHM){NULL, localClientShmLen, 0, {0}, fd};
+    if (UNLIKELY((rc = ApplyAndMapLocalShm(trx, localTrxShm, localName)) != HLC_OK)) {
         HLC_LOG_ERROR("Trx apply or map local shared memory failed, localName=%s.", localName);
         return rc;
     }
 
-    int lockfd = -1;
-    if (UNLIKELY((rc = AcquireFileLock(listenerName, &lockfd, LOCK_FILE_MODE)) != HLC_OK)) {
-        HLC_LOG_ERROR("Acquire file lock failed, localName=%s, rc=%d.", localName, rc);
-        ShmLocalFree(&localTrxShm);
+    rc = InitializeMetaShm(localTrxShm, trx, localName);
+    if (rc != HLC_OK) {
+        ShmLocalFree(localTrxShm);
         ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
 
-    if (UNLIKELY((rc = ShmRemoteMalloc(&listenerQShm)) != HLC_OK)) {
-        HLC_LOG_ERROR("Trx apply listenerQ shm %s failed, local shm name=%s", listenerQShm.name, localName);
-        ShmLocalFree(&localTrxShm);
+    return HLC_OK;
+}
+
+RETURN_CODE DoConnectionWithLock(UbrTrx *trx, const char *listenerName, const char *localName,
+    SHM *listenerQShm, SHM *localTrxShm)
+{
+    int lockfd = -1;
+    RETURN_CODE rc = AcquireFileLock(listenerName, &lockfd, LOCK_FILE_MODE);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Acquire file lock failed, localName=%s, rc=%d.", localName, rc);
+        ReleaseUbrTrxFromMgr(trx);
+        return rc;
+    }
+
+    if (UNLIKELY((rc = ShmRemoteMalloc(listenerQShm)) != HLC_OK)) {
+        HLC_LOG_ERROR("Trx apply listenerQ shm %s failed, local shm name=%s", listenerQShm->name, localName);
         ReleaseUbrTrxFromMgr(trx);
         ReleaseFileLock(lockfd);
         return rc;
     }
 
-    if (UNLIKELY((rc = UbrTrxConnectReq(&listenerQShm, &localTrxShm, trx, localName)) != HLC_OK)) {
-        ShmRemoteFree(&listenerQShm);
+    if (UNLIKELY((rc = UbrTrxConnectReq(listenerQShm, localTrxShm, trx, localName)) != HLC_OK)) {
+        HLC_LOG_ERROR("Connect Trx failed, local shm name=%s rc=%d\n", localName, rc);
+        ShmRemoteFree(listenerQShm);
         UbrTrxFreeShm(trx);
         ReleaseUbrTrxFromMgr(trx);
         ReleaseFileLock(lockfd);
@@ -472,6 +647,30 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const
     }
 
     ReleaseFileLock(lockfd);
+    return HLC_OK;
+}
+
+RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const uint32_t fd, UbrTrx **ubrTrxPtr,
+                          const UbrTrxType type)
+{
+    uint64_t connectStart = LatencyStart();
+    SHM listenerQShm = {NULL, SHM_ALLOC_SIZE, 0, {0}, fd};
+    SHM localTrxShm = {NULL, 0, 0, {0}, fd};
+
+    RETURN_CODE rc = AcquireResourcesForConnect(
+        listenerName, localName, fd, type, ubrTrxPtr, &listenerQShm, &localTrxShm);
+    if (rc != HLC_OK) {
+        return rc;
+    }
+
+    UbrTrx *trx = *ubrTrxPtr;
+    rc = DoConnectionWithLock(trx, listenerName, localName, &listenerQShm, &localTrxShm);
+    if (rc != HLC_OK) {
+        ShmLocalFree(&localTrxShm);
+        ShmLocalFree(&trx->localMetaShm);
+        return rc;
+    }
+
     LatencyEnd(fd, UBR_CONNECT_LATENCY, connectStart);
     return HLC_OK;
 }
@@ -500,25 +699,135 @@ static inline __attribute__((always_inline)) uint64_t UbrMsgHdrConstor(uint64_t 
 
 int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
 {
+#if defined(ENABLE_MULTI_BLOCK_SEND) || defined(UT)
+    // 根据 bufLen 自动选择发送模式
+    if (bufLen >= g_hlcConfig->multiBlockModeThreshold) {
+        return UbrTrxSendMultiBlock(trx, buf, bufLen);
+    }
+#endif
+    return UbrTrxSendInline(trx, buf, bufLen);
+}
+
+void ConstructMeta(uint32_t i, uint32_t chunkCnt, UbrMultiBlockMeta *meta, uint32_t bufLen, uint32_t writePos)
+{
+    uint32_t completedChunks = (i == chunkCnt - 1) ? chunkCnt : (i + 1);
+    uint8_t isLast = (i == chunkCnt - 1) ? UBR_MULTI_BLOCK_EOF : UBR_MULTI_BLOCK_FLAG;
+    meta->flag = isLast;
+    meta->totalLen = bufLen;
+    meta->payloadStartPos = writePos;
+    meta->completedChunks = completedChunks;
+}
+
+static inline bool CheckAndComputePayloadSpace(UbrTrx *trx, uint32_t bufLen, uint32_t *remainChunkNum)
+{
+    UbrDataStatusQMsg *dataStatusMsg = (UbrDataStatusQMsg *)trx->ubrTx.localDataStatusQ.addr;
+    uint32_t cap = trx->ubrTx.capacity;
+    uint32_t tail = dataStatusMsg->tail;
+    *remainChunkNum = (trx->ubrTx.writePos > tail) ? (tail + cap - trx->ubrTx.writePos) :
+                                                     (tail + 1 - trx->ubrTx.writePos);
+
+    uint32_t chunkCnt = CalcUbrMultiBlockChunkCnt(bufLen);
+    uint32_t needMsgChunkNum = chunkCnt;
+
+    return *remainChunkNum >= needMsgChunkNum;
+}
+
+static inline bool CheckAndComputeMetaSpace(UbrTrx *trx, uint32_t chunkCnt,
+    uint32_t *metaRemainNum, uint32_t *metaBlockCnt)
+{
+    UbrDataStatusQMsg *metaStatusMsg = (UbrDataStatusQMsg *)trx->ubrTx.localMetaStatusQ.addr;
+    uint32_t metaCap = trx->ubrTx.metaCapacity;
+    uint32_t metaTail = metaStatusMsg->tail;
+    *metaRemainNum = (trx->ubrTx.metaWritePos > metaTail) ? (metaTail + metaCap - trx->ubrTx.metaWritePos) :
+                                                          (metaTail + 1 - trx->ubrTx.metaWritePos);
+
+    *metaBlockCnt = (chunkCnt + UBR_MULTI_BLOCK_META_UPDATE_INTERVAL - 1) / UBR_MULTI_BLOCK_META_UPDATE_INTERVAL;
+
+    return *metaRemainNum >= 1 && *metaRemainNum >= *metaBlockCnt;
+}
+
+static inline void CopyDataChunk(const void *buf, UbrMultiBlockChunk *dataMsg,
+    uint32_t idx, uint32_t copyOffset, uint32_t thisCopyLen, UbrMultiBlockChunk *tmpChunk)
+{
+    if (LIKELY(thisCopyLen == UBR_MULTI_BLOCK_CHUNK_SIZE)) {
+        Copy64Byte((int8_t *)&dataMsg[idx], (const int8_t *)buf + copyOffset);
+    } else {
+        (void)memcpy(tmpChunk->data, (const uint8_t *)buf + copyOffset, thisCopyLen);
+        Copy64Byte((int8_t *)&dataMsg[idx], (int8_t *)tmpChunk);
+    }
+}
+
+int UbrTrxSendMultiBlock(UbrTrx *trx, const void *buf, uint32_t bufLen)
+{
+    if (UNLIKELY(CheckTrxSendPreCheck(trx) != HLC_OK)) {
+        return HLC_ERR;
+    }
+
+    uint32_t remainChunkNum;
+    if (!CheckAndComputePayloadSpace(trx, bufLen, &remainChunkNum)) {
+        return HLC_RETRY;
+    }
+
+    uint32_t chunkCnt = CalcUbrMultiBlockChunkCnt(bufLen);
+    uint32_t metaRemainNum, metaBlockCnt;
+    if (!CheckAndComputeMetaSpace(trx, chunkCnt, &metaRemainNum, &metaBlockCnt)) {
+        return HLC_RETRY;
+    }
+
+    UbrMultiBlockChunk *dataMsg = (UbrMultiBlockChunk *)trx->ubrTx.remoteDataQ.addr;
+    UbrMultiBlockMeta *metaMsg = (UbrMultiBlockMeta *)trx->ubrTx.remoteMetaQ.addr;
+    uint32_t cap = trx->ubrTx.capacity;
+    uint32_t metaCap = trx->ubrTx.metaCapacity;
+    uint32_t metaWritePos = trx->ubrTx.metaWritePos;
+    uint32_t writePos = trx->ubrTx.writePos;
+    uint32_t copyOffset = 0;
+    uint32_t curMetaPos = metaWritePos;
+    uint32_t curWritePos = writePos;
+
+    UbrMultiBlockMeta meta = {0};
+    UbrMultiBlockChunk tmpChunk = {0};
+    for (uint32_t i = 0; i < chunkCnt; i++) {
+        uint32_t idx = curWritePos % cap;
+        uint32_t thisCopyLen = (bufLen - copyOffset >= UBR_MULTI_BLOCK_CHUNK_SIZE) ? UBR_MULTI_BLOCK_CHUNK_SIZE :
+                                                                                     (bufLen - copyOffset);
+        CopyDataChunk(buf, dataMsg, idx, copyOffset, thisCopyLen, &tmpChunk);
+        copyOffset += thisCopyLen;
+        curWritePos++;
+
+        if ((i + 1) % UBR_MULTI_BLOCK_META_UPDATE_INTERVAL == 0 || i == chunkCnt - 1) {
+            __asm__ volatile("dmb ishst" ::: "memory");
+            ConstructMeta(i, chunkCnt, &meta, bufLen, writePos);
+            Copy32Byte((int8_t *)&metaMsg[curMetaPos], (int8_t *)&meta);
+            curMetaPos = (curMetaPos + 1) % metaCap;
+        }
+    }
+
+    trx->ubrTx.writePos = (writePos + chunkCnt) % cap;
+    trx->ubrTx.metaWritePos = (metaWritePos + metaBlockCnt) % metaCap;
+    return (int)bufLen;
+}
+
+int UbrTrxSendInline(UbrTrx *trx, const void *buf, uint32_t bufLen)
+{
     // 1. 计算并等待空间
     // 1.1 校验状态
     if (UNLIKELY(CheckTrxSendPreCheck(trx) != HLC_OK)) {
         return HLC_ERR;
     }
     // 1.2 计算空间
-    UbrDataStatusQMsg *dataStatusMsg = (UbrDataStatusQMsg *)trx->ubrTx.localDataStatusQ.addr; // 状态共享内存地址
-    UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrTx.remoteDataQ.addr; // 数据共享内存地址
-    uint32_t cap = trx->ubrTx.capacity;
+    UbrDataStatusQMsg *dataStatusMsg = (UbrDataStatusQMsg *)trx->ubrTx.localMetaStatusQ.addr;  // 状态共享内存地址
+    UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrTx.remoteMetaQ.addr;  // 数据共享内存地址
+    uint32_t cap = trx->ubrTx.metaCapacity;
     uint32_t tail = dataStatusMsg->tail;
-    uint32_t remainChunkNum = (trx->ubrTx.writePos > tail) ? (tail + cap - trx->ubrTx.writePos) :
-        (tail - trx->ubrTx.writePos);
+    uint32_t remainChunkNum = (trx->ubrTx.metaWritePos > tail) ? (tail + cap - trx->ubrTx.metaWritePos) :
+                                                                 (tail - trx->ubrTx.metaWritePos);
     uint32_t needMsgChunkNum = CalcUbrMsgChunkCnt(bufLen);
     // 1.3 重试
     if (remainChunkNum < needMsgChunkNum) {
         return HLC_RETRY;
     }
     // 2. 数据拷贝：从用户buffer拷贝向共享内存
-    UbrMsgFormat *msg = &(trx->ubrTx.localMsgSpace); // 使用堆内存，提前申请并预取
+    UbrMsgFormat *msg = &(trx->ubrTx.localMsgSpace);  // 使用堆内存，提前申请并预取
     uint32_t totalSendLen = 0;
     uint32_t remainBufLen = bufLen;
     uint64_t isLastPkt = 0;
@@ -533,18 +842,18 @@ int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
 #endif
         curPktLen = isLastPkt ? (uint64_t)remainBufLen : UBR_MSG_PAYLOAD_LEN;
         curChunkNum = needMsgChunkNum--;
-        *((uint64_t*)msg->header) = UbrMsgHdrConstor(curFlag, curPktLen, curChunkNum);
+        *((uint64_t *)msg->header) = UbrMsgHdrConstor(curFlag, curPktLen, curChunkNum);
         // 组装payload, 此处不使用安全函数，地址保证合法，提高性能（会被优化为ldp/sdp指令）
         memcpy(msg->payload.inner, (const uint8_t *)buf + totalSendLen, msg->header[UBR_MSG_LEN_INDEX]);
         // 2.2 发送数据包
-        Copy64Byte((int8_t *)&dataMsg[trx->ubrTx.writePos], (int8_t *)msg);
+        Copy64Byte((int8_t *)&dataMsg[trx->ubrTx.metaWritePos], (int8_t *)msg);
 #ifdef UT
         DSB();
         curFlag = isLastPkt ? UBR_MSG_CHUNK_EOF : UBR_MSG_CHUNK_EXIST;
-        dataMsg[trx->ubrTx.writePos].header[UBR_MSG_FLAG_INDEX] = (uint8_t)curFlag;
+        dataMsg[trx->ubrTx.metaWritePos].header[UBR_MSG_FLAG_INDEX] = (uint8_t)curFlag;
 #endif
         // 2.3 更新标志位与发送数据量
-        trx->ubrTx.writePos = (trx->ubrTx.writePos + 1) % cap;
+        trx->ubrTx.metaWritePos = (trx->ubrTx.metaWritePos + 1) % cap;
         totalSendLen += (uint32_t)curPktLen;
         remainBufLen -= (uint32_t)curPktLen;
     }
@@ -595,20 +904,243 @@ static inline void UpdateDataQTail(UbrTrx *trx)
     }
 }
 
+static inline void UpdateDataQTailInline(UbrTrx *trx)
+{
+    if (++trx->ubrRx.dealMsgNum >= trx->ubrRx.dealMsgMaxCnt) {
+        ((UbrDataStatusQMsg *)trx->ubrRx.remoteMetaStatusQ.addr)->tail = trx->ubrRx.metaReadPos;
+        trx->ubrRx.dealMsgNum = 0;
+    }
+}
+
+static inline void UpdateDataQTailMulti(UbrTrx *trx, uint32_t num)
+{
+    trx->ubrRx.dealMsgNum += num;
+    if (trx->ubrRx.dealMsgNum >= trx->ubrRx.dealMsgMaxCnt) {
+        ((UbrDataStatusQMsg *)trx->ubrRx.remoteDataStatusQ.addr)->tail = trx->ubrRx.readPos;
+        trx->ubrRx.dealMsgNum = 0;
+    }
+}
+
+static inline bool WaitForFlagChangeWithResult(UbrMultiBlockMeta *metaMsg, uint32_t metaReadPos, volatile uint8_t *flag)
+{
+    _Atomic uint8_t *pFlag = (_Atomic uint8_t *)&metaMsg[metaReadPos].flag;
+    uint8_t currentVal;
+    currentVal = atomic_load_explicit(pFlag, memory_order_acquire);
+    *flag = currentVal;
+    return currentVal != UBR_MSG_CHUNK_NONE;
+}
+
+static inline RETURN_CODE WaitForFlagChange(UbrMultiBlockMeta *metaMsg, uint32_t metaReadPos, UbrTrx *trx)
+{
+    _Atomic uint8_t *pFlag = (_Atomic uint8_t *)&metaMsg[metaReadPos].flag;
+    while (1) {
+        if (UNLIKELY(CheckTrxRecvPreCheck(trx) != HLC_OK)) {
+            return HLC_ERR;
+        }
+        if (atomic_load_explicit(pFlag, memory_order_acquire) != UBR_MSG_CHUNK_NONE) {
+            return HLC_OK;
+        }
+        asm volatile("yield");
+    }
+}
+
+typedef struct {
+    uint64_t remainingLen;
+    uint32_t payloadStartPos;
+    uint64_t totalChunkCnt;
+    uint32_t cap;
+    uint8_t *curDest;
+    UbrMultiBlockChunk *dataMsg;
+    UbrRx *ubrRx;
+    uint64_t totalCopied;
+    uint64_t actualCopiedLen;
+    uint64_t actualChunksConsumed;
+} UbrTrxRecvMultiBlockCtx;
+
+static inline void ProcessPartialReadStatus(UbrTrxRecvMultiBlockCtx *ctx,
+    const UbrMultiBlockMeta *meta, uint32_t bufLen)
+{
+    if (ctx->ubrRx->hasPartialRead) {
+        ctx->totalCopied = ctx->ubrRx->partialReadOffset +
+                ctx->ubrRx->partialReadChunkOffset * UBR_MULTI_BLOCK_CHUNK_SIZE;
+        ctx->totalChunkCnt = ctx->ubrRx->partialReadChunkOffset;
+        ctx->remainingLen = (meta->totalLen - ctx->totalCopied > bufLen) ? bufLen : meta->totalLen - ctx->totalCopied;
+        ctx->ubrRx->hasPartialRead = false;
+    }
+
+    if (meta->totalLen - ctx->totalCopied > bufLen) {
+        ctx->ubrRx->hasPartialRead = true;
+    }
+}
+
+static inline void UpdateMultiBlockRead(UbrTrxRecvMultiBlockCtx *ctx, uint64_t copyLen)
+{
+    ctx->totalCopied += copyLen;
+    ctx->remainingLen -= copyLen;
+    ctx->curDest += copyLen;
+    ctx->actualCopiedLen += copyLen;
+
+    ctx->actualChunksConsumed = copyLen / UBR_MULTI_BLOCK_CHUNK_SIZE;
+    ctx->totalChunkCnt += ctx->actualChunksConsumed;
+    if ((copyLen - ctx->ubrRx->partialReadOffset) % UBR_MULTI_BLOCK_CHUNK_SIZE > 0) {
+        ctx->totalChunkCnt++;
+    }
+}
+
+static uint64_t DoMultiblockRead(UbrTrxRecvMultiBlockCtx *ctx, uint64_t newChunkCnt)
+{
+    uint64_t partialReadOffset = ctx->ubrRx->partialReadOffset;
+    uint64_t copyLen = (ctx->remainingLen > newChunkCnt * UBR_MULTI_BLOCK_CHUNK_SIZE - partialReadOffset)
+                           ? (newChunkCnt * UBR_MULTI_BLOCK_CHUNK_SIZE - partialReadOffset)
+                           : ctx->remainingLen;
+
+    uint64_t copyStartPos = ctx->payloadStartPos + ctx->totalChunkCnt;
+
+    if (copyStartPos >= ctx->cap) {
+        copyStartPos -= ctx->cap;
+    }
+
+    if (copyStartPos + newChunkCnt <= ctx->cap) {
+        memcpy(ctx->curDest, ((UbrMultiBlockChunk *)&ctx->dataMsg[copyStartPos])->data +
+            partialReadOffset, copyLen);
+    } else {
+        uint64_t firstCopyCnt = ctx->cap - copyStartPos;
+        uint64_t firstCopyLen = firstCopyCnt * UBR_MULTI_BLOCK_CHUNK_SIZE - partialReadOffset;
+        uint64_t firstLen = (firstCopyLen > copyLen) ? copyLen : firstCopyLen;
+        memcpy(ctx->curDest, ((UbrMultiBlockChunk *)&ctx->dataMsg[copyStartPos])->data +
+            partialReadOffset, firstLen);
+        if (copyLen > firstLen) {
+            memcpy(ctx->curDest + firstLen, ((UbrMultiBlockChunk *)&ctx->dataMsg[0])->data, copyLen - firstLen);
+        }
+    }
+    return copyLen;
+}
+
+static inline void InitUbrTrxRecvMultiBlockCtx(UbrTrxRecvMultiBlockCtx *ctx, UbrMultiBlockMeta *meta,
+    uint32_t bufLen, UbrRx *ubrRx, uint8_t *dest, UbrMultiBlockChunk *dataMsg)
+{
+    ctx->remainingLen = (meta->totalLen > bufLen) ? bufLen : meta->totalLen;
+    ctx->cap = ubrRx->capacity;
+    ctx->curDest = dest;
+    ctx->payloadStartPos = meta->payloadStartPos;
+    ctx->dataMsg = dataMsg;
+    ctx->ubrRx = ubrRx;
+}
+
+int UbrTrxRecvBlockModeMultiBlock(UbrMultiBlockMeta *meta, uint32_t bufLen, UbrRx *ubrRx, uint8_t *dest,
+    UbrMultiBlockMeta *metaMsg, uint32_t *metaReadPos, UbrMultiBlockChunk *dataMsg, UbrTrx *trx,
+    bool needUpdateEpollEofPos)
+{
+    UbrTrxRecvMultiBlockCtx ctx = {0};
+
+    InitUbrTrxRecvMultiBlockCtx(&ctx, meta, bufLen, ubrRx, dest, dataMsg);
+
+    ProcessPartialReadStatus(&ctx, meta, bufLen);
+
+    while (1) {
+        if (WaitForFlagChange(metaMsg, *metaReadPos, trx) != HLC_OK) {
+            return HLC_ERR;
+        }
+
+        uint64_t completedChunks = meta->completedChunks;
+        uint64_t newChunkCnt = completedChunks - ctx.totalChunkCnt;
+        if (newChunkCnt == 0) {
+            meta->flag = UBR_MSG_CHUNK_NONE;
+            ubrRx->metaReadPos = (ubrRx->metaReadPos + 1) % ubrRx->metaCapacity;
+            meta = &metaMsg[ubrRx->metaReadPos];
+            *metaReadPos = ubrRx->metaReadPos;
+            continue;
+        }
+
+        uint64_t copyLen = DoMultiblockRead(&ctx, newChunkCnt);
+        UpdateMultiBlockRead(&ctx, copyLen);
+
+        ubrRx->partialReadOffset = 0;
+        if (ubrRx->hasPartialRead &&
+            (ctx.remainingLen == 0 || meta->completedChunks == ctx.totalChunkCnt) && // Buffer耗尽 或 已到达块耗尽
+            ctx.totalCopied < meta->totalLen) {
+            ubrRx->partialReadChunkOffset = ctx.totalCopied / UBR_MULTI_BLOCK_CHUNK_SIZE;
+            ubrRx->partialReadOffset = ctx.totalCopied % UBR_MULTI_BLOCK_CHUNK_SIZE;
+            break;
+        }
+
+        bool isLastMeta = (meta->flag == UBR_MULTI_BLOCK_EOF && meta->completedChunks == ctx.totalChunkCnt);
+
+        meta->flag = UBR_MSG_CHUNK_NONE;
+        ubrRx->metaReadPos = (ubrRx->metaReadPos + 1) % ubrRx->metaCapacity;
+
+        if (isLastMeta) {
+            ubrRx->hasPartialRead = false;
+            UpdateDataQTailMulti(trx, ubrRx->readPos + meta->totalLen / UBR_MULTI_BLOCK_CHUNK_SIZE);
+            ubrRx->readPos = (ubrRx->readPos + meta->totalLen / UBR_MULTI_BLOCK_CHUNK_SIZE) % ubrRx->capacity;
+            break;
+        }
+
+        meta = &metaMsg[ubrRx->metaReadPos];
+        *metaReadPos = ubrRx->metaReadPos;
+    }
+
+    uint32_t newTail = (ubrRx->metaReadPos == 0) ? (ubrRx->metaCapacity - 1) : (ubrRx->metaReadPos - 1);
+    ((UbrDataStatusQMsg *)trx->ubrRx.remoteMetaStatusQ.addr)->tail = newTail;
+
+    if (needUpdateEpollEofPos) {
+        ubrRx->epEofPos = ubrRx->metaReadPos;
+    }
+    return (int)ctx.actualCopiedLen;
+}
+
 int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
 {
-    // 1. ubr状态判断
+        // 1. ubr状态判断
     if (UNLIKELY(CheckTrxRecvParam(trx, dest, bufLen) != HLC_OK)) {
         return HLC_ERR;
     }
+#if defined(ENABLE_MULTI_BLOCK_SEND) || defined(UT)
+    UbrRx *ubrRx = &trx->ubrRx;
+    UbrMultiBlockMeta *metaMsg = (UbrMultiBlockMeta *)ubrRx->localMetaQ.addr;
+    UbrMultiBlockChunk *dataMsg = (UbrMultiBlockChunk *)ubrRx->localDataQ.addr;
+    bool needUpdateEpollEofPos = ubrRx->metaReadPos == ubrRx->epEofPos;
 
+    // 2. 从Meta队列读取Meta块，判断模式
+    uint32_t metaReadPos = ubrRx->metaReadPos;
+    UbrMultiBlockMeta *meta = &metaMsg[metaReadPos];
+    volatile uint8_t flag = meta->flag;
+
+    while (1) {
+        if (UNLIKELY(CheckTrxRecvParam(trx, dest, bufLen) != HLC_OK)) {
+            return HLC_ERR;
+        }
+        if (WaitForFlagChangeWithResult(metaMsg, metaReadPos, &flag)) {
+            break;
+        }
+        asm volatile("yield");
+    }
+
+    // 如果最高位是 1（MultiBlock 模式），循环读取多个Meta块
+    if (flag & UBR_MSG_TYPE_MULTIBLOCK) {
+        int actualCopiedLen =
+            (int)UbrTrxRecvBlockModeMultiBlock(meta, bufLen, ubrRx, dest, metaMsg,
+                &metaReadPos, dataMsg, trx, needUpdateEpollEofPos);
+        return (int)actualCopiedLen;
+    } else {
+        // 最高位是 0（Inline 模式）
+        return UbrTrxRecvBlockModeInline(trx, dest, bufLen);
+    }
+#else
+    return UbrTrxRecvBlockModeInline(trx, dest, bufLen);
+#endif
+}
+
+int UbrTrxRecvBlockModeInline(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
+{
     int32_t totalCopied = 0;
     int32_t remainingLen = (int32_t)bufLen;
     bool notEofEncountered = true;
 
-    UbrRx* ubrRx = &trx->ubrRx;
-    UbrMsgFormat *dataMsg = (UbrMsgFormat *)ubrRx->localDataQ.addr;
-    bool needUpdateEpollEofPos = ubrRx->readPos == ubrRx->epEofPos;
+    UbrRx *ubrRx = &trx->ubrRx;
+    UbrMsgFormat *dataMsg = (UbrMsgFormat *)ubrRx->localMetaQ.addr;
+    bool needUpdateEpollEofPos = ubrRx->metaReadPos == ubrRx->epEofPos;
+
     // 2.主循环：持续读取直到缓冲区满或遇到EOF
     while (notEofEncountered && remainingLen > 0) {
         // 2.1 状态判断
@@ -619,7 +1151,7 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
             }
             return HLC_ERR;
         }
-        UbrMsgFormat *currentChunk = &dataMsg[ubrRx->readPos];
+        UbrMsgFormat *currentChunk = &dataMsg[ubrRx->metaReadPos];
         uint8_t flag = currentChunk->header[UBR_MSG_FLAG_INDEX];
         if (flag == UBR_MSG_CHUNK_NONE) {
             continue;
@@ -634,7 +1166,7 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
 
         // 计算本次可拷贝的数据量
         int32_t copyLen = (remainingLen < availableData) ? remainingLen : availableData;
-        memcpy(dest + totalCopied, dataMsg[ubrRx->readPos].payload.inner + curIndex, (size_t)copyLen);
+        memcpy(dest + totalCopied, dataMsg[ubrRx->metaReadPos].payload.inner + curIndex, (size_t)copyLen);
         // 更新状态
         totalCopied += copyLen;
         remainingLen -= copyLen;
@@ -644,13 +1176,13 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
         if (LIKELY(currentChunk->header[UBR_MSG_CUR_INDEX] == chunkMsgLen)) {
             // 标记当前块为空
             currentChunk->header[UBR_MSG_FLAG_INDEX] = UBR_MSG_CHUNK_NONE;
-            UpdateDataQTail(trx);
-            ubrRx->readPos = (ubrRx->readPos + 1) % ubrRx->capacity;
+            UpdateDataQTailInline(trx);
+            ubrRx->metaReadPos = (ubrRx->metaReadPos + 1) % ubrRx->capacity;
         }
     }
 
     if (needUpdateEpollEofPos) {
-        ubrRx->epEofPos = ubrRx->readPos;
+        ubrRx->epEofPos = ubrRx->metaReadPos;
     }
 
     return (int)totalCopied;
@@ -661,9 +1193,9 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
     if (UNLIKELY(CheckTrxRecvParam(trx, buf, bufLen) != HLC_OK)) {
         return HLC_ERR;
     }
-    UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localDataQ.addr;
-    uint32_t readPosEnd = trx->ubrRx.readPos;
-    uint8_t flag = dataMsg[readPosEnd].header[UBR_MSG_FLAG_INDEX];
+    UbrMultiBlockMeta *dataMsg = (UbrMultiBlockMeta *)trx->ubrRx.localMetaQ.addr;
+    uint32_t readPosEnd = trx->ubrRx.metaReadPos;
+    uint8_t flag = dataMsg[readPosEnd].flag;
     if (flag == UBR_MSG_CHUNK_NONE) {
         return HLC_RETRY;
     }
@@ -672,11 +1204,11 @@ int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
 
 static RETURN_CODE WritevHasEnoughSpace(UbrTrx *trx, size_t bufLen)
 {
-    UbrDataStatusQMsg *dataStatusMsg = (UbrDataStatusQMsg *)trx->ubrTx.localDataStatusQ.addr;
-    uint32_t cap = trx->ubrTx.capacity;
+    UbrDataStatusQMsg *dataStatusMsg = (UbrDataStatusQMsg *)trx->ubrTx.localMetaStatusQ.addr;
+    uint32_t cap = trx->ubrTx.metaCapacity;
     uint32_t tail = dataStatusMsg->tail;
-    uint32_t remainChunkNum = (trx->ubrTx.writePos > tail) ? (tail + cap - trx->ubrTx.writePos) :
-        (tail - trx->ubrTx.writePos);
+    uint32_t remainChunkNum = (trx->ubrTx.metaWritePos > tail) ? (tail + cap - trx->ubrTx.metaWritePos) :
+                                                             (tail - trx->ubrTx.metaWritePos);
     uint32_t needMsgChunkNum = CalcUbrMsgChunkCnt((uint32_t)bufLen);
     if (remainChunkNum < needMsgChunkNum) {
         return HLC_RETRY;
@@ -699,7 +1231,7 @@ ssize_t UbrTrxWritev(UbrTrx *trx, const struct iovec *iov, int iovcnt)
         return rc;
     }
 
-    UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrTx.remoteDataQ.addr;
+    UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrTx.remoteMetaQ.addr;
     UbrMsgFormat *msg = &(trx->ubrTx.localMsgSpace);
     uint32_t needMsgChunkNum = CalcUbrMsgChunkCnt((uint32_t)bufLen);
     int curIov = 0;
@@ -715,13 +1247,13 @@ ssize_t UbrTrxWritev(UbrTrx *trx, const struct iovec *iov, int iovcnt)
         curPktLen = isLastPkt ? (uint8_t)bufLen : UBR_MSG_PAYLOAD_LEN;
         curFlag = isLastPkt ? UBR_MSG_CHUNK_EOF : UBR_MSG_CHUNK_EXIST;
         curChunkNum = needMsgChunkNum--;
-        *((uint64_t*)msg->header) = UbrMsgHdrConstor(curFlag, curPktLen, curChunkNum);
+        *((uint64_t *)msg->header) = UbrMsgHdrConstor(curFlag, curPktLen, curChunkNum);
         pktRemainN = curPktLen;
         while (curIov < iovcnt && pktRemainN > 0) {
             iovRemain = (iov[curIov].iov_len - curIovPos);
             fulled = iovRemain > pktRemainN ? pktRemainN : iovRemain;
             memcpy((msg->payload.inner + (curPktLen - (uint8_t)pktRemainN)),
-                (uint8_t*)(iov[curIov].iov_base) + curIovPos, fulled);
+                   (uint8_t *)(iov[curIov].iov_base) + curIovPos, fulled);
             pktRemainN -= fulled;
             curIovPos += fulled;
             if (curIovPos == iov[curIov].iov_len) {
@@ -730,8 +1262,8 @@ ssize_t UbrTrxWritev(UbrTrx *trx, const struct iovec *iov, int iovcnt)
             }
         }
 
-        Copy64Byte((int8_t *)&dataMsg[trx->ubrTx.writePos], (int8_t *)msg); // copy msg to shm
-        trx->ubrTx.writePos = (trx->ubrTx.writePos + 1) % trx->ubrTx.capacity;
+        Copy64Byte((int8_t *)&dataMsg[trx->ubrTx.metaWritePos], (int8_t *)msg);  // copy msg to shm
+        trx->ubrTx.metaWritePos = (trx->ubrTx.metaWritePos + 1) % trx->ubrTx.capacity;
         totalSendLen += (ssize_t)curPktLen;
         bufLen -= (size_t)curPktLen;
     }
@@ -752,8 +1284,8 @@ ssize_t UbrTrxReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt)
     if (UNLIKELY(CheckTrxRecvParam(trx, iov, (uint32_t)iovcnt) != HLC_OK)) {
         return HLC_ERR;
     }
-    UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localDataQ.addr;
-    uint32_t readPosEnd = trx->ubrRx.readPos;
+    UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localMetaQ.addr;
+    uint32_t readPosEnd = trx->ubrRx.metaReadPos;
     uint8_t flag = dataMsg[readPosEnd].header[UBR_MSG_FLAG_INDEX];
     if (flag == UBR_MSG_CHUNK_NONE) {
         return HLC_RETRY;
@@ -766,7 +1298,7 @@ static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size
     ssize_t totalRecvLen = 0;
     int iovIndex = 0;
     size_t iovPos = 0;
-    UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localDataQ.addr;
+    UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localMetaQ.addr;
     bool notEofEncountered = true;
     size_t localRemainBufLen = remainBufLen;
     while (notEofEncountered && localRemainBufLen > 0) {
@@ -777,7 +1309,7 @@ static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size
             }
             return HLC_ERR;
         }
-        UbrMsgFormat *currentChunk = &dataMsg[trx->ubrRx.readPos];
+        UbrMsgFormat *currentChunk = &dataMsg[trx->ubrRx.metaReadPos];
         uint8_t flag = currentChunk->header[UBR_MSG_FLAG_INDEX];
         if (flag == UBR_MSG_CHUNK_NONE) {
             continue;
@@ -787,12 +1319,12 @@ static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size
         }
         uint8_t chunkMsgLen = currentChunk->header[UBR_MSG_LEN_INDEX];
         uint8_t curIndex = currentChunk->header[UBR_MSG_CUR_INDEX];
-        uint8_t recvLen = localRemainBufLen > (size_t)(chunkMsgLen - curIndex) ?
-            (chunkMsgLen - curIndex) : (uint8_t)localRemainBufLen;
+        uint8_t recvLen = localRemainBufLen > (size_t)(chunkMsgLen - curIndex) ? (chunkMsgLen - curIndex) :
+                                                                                 (uint8_t)localRemainBufLen;
         while (iovIndex < iovcnt && recvLen > 0) {
-            size_t copyLen = recvLen > (iov[iovIndex].iov_len - iovPos) ?
-                iov[iovIndex].iov_len - iovPos : (size_t)recvLen;
-            memcpy((uint8_t*)iov[iovIndex].iov_base + iovPos, currentChunk->payload.inner + curIndex, copyLen);
+            size_t copyLen = recvLen > (iov[iovIndex].iov_len - iovPos) ? iov[iovIndex].iov_len - iovPos :
+                                                                          (size_t)recvLen;
+            memcpy((uint8_t *)iov[iovIndex].iov_base + iovPos, currentChunk->payload.inner + curIndex, copyLen);
             recvLen -= (uint8_t)copyLen;
             iovPos += copyLen;
             curIndex += (uint8_t)copyLen;
@@ -807,7 +1339,7 @@ static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size
         if (currentChunk->header[UBR_MSG_CUR_INDEX] == chunkMsgLen) {
             currentChunk->header[UBR_MSG_FLAG_INDEX] = UBR_MSG_CHUNK_NONE;
             UpdateDataQTail(trx);
-            trx->ubrRx.readPos = (trx->ubrRx.readPos + 1) % trx->ubrRx.capacity;
+            trx->ubrRx.metaReadPos = (trx->ubrRx.metaReadPos + 1) % trx->ubrRx.metaCapacity;
         }
     }
     return totalRecvLen;
@@ -820,16 +1352,16 @@ ssize_t UbrTrxReadvBlockMode(UbrTrx *trx, const struct iovec *iov, int iovcnt)
     }
 
     size_t remainBufLen = 0;
-    for (int i = 0; i< iovcnt; i++) {
+    for (int i = 0; i < iovcnt; i++) {
         remainBufLen += iov[i].iov_len;
     }
 
-    bool needUpdateEpollEofPos = trx->ubrRx.readPos == trx->ubrRx.epEofPos;
+    bool needUpdateEpollEofPos = trx->ubrRx.metaReadPos == trx->ubrRx.epEofPos;
     ssize_t totalRecvLen = StartReadv(trx, iov, iovcnt, remainBufLen);
 
     // 更新EOF位置
     if (needUpdateEpollEofPos) {
-        trx->ubrRx.epEofPos = trx->ubrRx.readPos;
+        trx->ubrRx.epEofPos = trx->ubrRx.metaReadPos;
     }
     return totalRecvLen;
 }
@@ -841,7 +1373,7 @@ static RETURN_CODE UbrClearResourceCheck(UbrTrx *trx, uint64_t startTime, UbrClo
         return HLC_ERR;
     }
 
-    UbrEventQMsg* localTxEventQ = (UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr;
+    UbrEventQMsg *localTxEventQ = (UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr;
     while (ATOMIC_LOAD(trx->closeCnt) == 1 && localTxEventQ->flag == UBR_STATE_CLOSING) {
         if (HasTimedOut(startTime, g_hlcConfig->disconnectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("Trx close failed, wait close time out.");
@@ -884,6 +1416,10 @@ void *UbrAsynClearCallback(void *args)
         HLC_LOG_ERROR("Trx close, remote shm %s free failed.", trx->remoteShm.name);
     }
 
+    if (UNLIKELY(ShmRemoteFree(&trx->remoteMetaShm) != HLC_OK)) {
+        HLC_LOG_ERROR("Trx close, remote Meta shm %s free failed.", trx->remoteMetaShm.name);
+    }
+
     if (UNLIKELY(UbrTrxFreeShm(trx) != HLC_OK)) {
         HLC_LOG_ERROR("Trx close, wait for local shm %s free fail.", trx->localShm.name);
     }
@@ -917,14 +1453,12 @@ RETURN_CODE UbrAddAsynClearTimer(UbrTrx *trx)
 
 #ifdef UT
     usleep(g_hlcConfig->flyingIoTimeOut);
-    UbrAsynClearCallback((void*)trx);
+    UbrAsynClearCallback((void *)trx);
 #else
-    struct itimerspec timeSpec = {
-        .it_interval = {.tv_sec = 0, .tv_nsec = 0},
-        .it_value = {.tv_sec = g_hlcConfig->flyingIoTimeOut, .tv_nsec = 0}
-    };
+    struct itimerspec timeSpec = {.it_interval = {.tv_sec = 0, .tv_nsec = 0},
+                                  .it_value = {.tv_sec = g_hlcConfig->flyingIoTimeOut, .tv_nsec = 0}};
 
-    int timerFd = TimerStart(&timeSpec, UbrAsynClearCallback, (void*)trx, NULL);
+    int timerFd = TimerStart(&timeSpec, UbrAsynClearCallback, (void *)trx, NULL);
     if (UNLIKELY(timerFd == -1)) {
         HLC_LOG_ERROR("Start ubr close timer failed, trx name=%s.", trx->localShm.name);
         return HLC_ERR;
@@ -934,7 +1468,7 @@ RETURN_CODE UbrAddAsynClearTimer(UbrTrx *trx)
 #endif
     return HLC_OK;
 }
- 
+
 static RETURN_CODE ClearTrxResource(UbrTrx *trx, uint64_t startTime, UbrCloseType closeType)
 {
     RETURN_CODE rc = UbrClearResourceCheck(trx, startTime, closeType);
@@ -1066,11 +1600,9 @@ RETURN_CODE UbrAddCloseTimer(UbrTrx *trx)
     }
 
     uint32_t eventQTimerInterval = g_hlcConfig->eventQTimerInterval * MSEC_TO_NSEC;
-    struct itimerspec timeSpec = {
-        .it_interval = {.tv_sec = 0, .tv_nsec = eventQTimerInterval},
-        .it_value = {.tv_sec = 0, .tv_nsec = 1}
-    };
-    int timerFd = TimerStart(&timeSpec, UbrTrxCloseCallback, (void*)trx, NULL);
+    struct itimerspec timeSpec = {.it_interval = {.tv_sec = 0, .tv_nsec = eventQTimerInterval},
+                                  .it_value = {.tv_sec = 0, .tv_nsec = 1}};
+    int timerFd = TimerStart(&timeSpec, UbrTrxCloseCallback, (void *)trx, NULL);
     if (UNLIKELY(timerFd == -1)) {
         HLC_LOG_ERROR("Start ubr close timer failed, trx local name=%s", trx->localShm.name);
         return HLC_ERR;
@@ -1111,8 +1643,8 @@ void *UbrTrxCloseCallback(void *args)
         return NULL;
     }
 
-    UbrEventQMsg* localRxEventQ = (UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr;
-    UbrEventQMsg* localTxEventQ = (UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr;
+    UbrEventQMsg *localRxEventQ = (UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr;
+    UbrEventQMsg *localTxEventQ = (UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr;
     if (localRxEventQ->flag != UBR_STATE_CLOSED || localTxEventQ->flag == UBR_STATE_CLOSED) {
         return NULL;
     }
@@ -1130,10 +1662,10 @@ void *UbrTrxCloseCallback(void *args)
         uint64_t startTime = GetCurNanoSeconds();
 
         if (localTxEventQ->flag == UBR_STATE_CONNECTED || ATOMIC_LOAD(trx->closeCnt) == 1) {
-            localTxEventQ->flag = UBR_STATE_CLOSED;   // 本端要关闭了，停止send，但是可以继续接收
+            localTxEventQ->flag = UBR_STATE_CLOSED;  // 本端要关闭了，停止send，但是可以继续接收
             trx->ubrTx.trxState = UBR_STATE_CLOSED;
         }
-        UbrEventQMsg* remoteRxEventQ = (UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr;
+        UbrEventQMsg *remoteRxEventQ = (UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr;
         if (remoteRxEventQ == NULL) {
             HLC_LOG_ERROR("Trx close callback failed, %s remoteRxEventQ is NULL.", trx->localShm.name);
             break;
@@ -1167,11 +1699,9 @@ RETURN_CODE UbrAddHBTimer(UbrTrx *trx)
         return HLC_ERR;
     }
 
-    struct itimerspec timeSpec = {
-        .it_interval = {.tv_sec = g_hlcConfig->hbTimerIntervalSec, .tv_nsec = 0},
-        .it_value = {.tv_sec = 0, .tv_nsec = 1}
-    };
-    int timerFd = TimerStart(&timeSpec, UbrTrxHBCallback, (void*)trx, NULL);
+    struct itimerspec timeSpec = {.it_interval = {.tv_sec = g_hlcConfig->hbTimerIntervalSec, .tv_nsec = 0},
+                                  .it_value = {.tv_sec = 0, .tv_nsec = 1}};
+    int timerFd = TimerStart(&timeSpec, UbrTrxHBCallback, (void *)trx, NULL);
     if (UNLIKELY(timerFd == -1)) {
         HLC_LOG_ERROR("Start ubr heartbeat timer failed.");
         return HLC_ERR;
@@ -1181,14 +1711,15 @@ RETURN_CODE UbrAddHBTimer(UbrTrx *trx)
     pid_t pid = getpid();
     char *hbFilePath = GetTimerFdCtxStatFilePath(timerFd);
     int result = snprintf_s(hbFilePath, MAX_FILE_PATH_SIZE, MAX_FILE_PATH_SIZE - 1, "%s/%s_%d_%d%s",
-        HLC_STATISTICS_PATH, HLC_HEARTBEAT_FILE_BASE_NAME, pid, trx->localShm.fd, HLC_STAT_FILE_EXTENSION);
+                            HLC_STATISTICS_PATH, HLC_HEARTBEAT_FILE_BASE_NAME, pid, trx->localShm.fd,
+                            HLC_STAT_FILE_EXTENSION);
     if (UNLIKELY(result < 0)) {
         HLC_LOG_ERROR("Failed to format file path. Buffer overflow.");
         DeleteTimerSafe((uint32_t)trx->hbTimerFd);
         return HLC_ERR;
     }
 
-    FILE* fp = fopen(hbFilePath, "w");
+    FILE *fp = fopen(hbFilePath, "w");
     if (UNLIKELY(fp == NULL)) {
         HLC_LOG_ERROR("Failed to open file %s.", hbFilePath);
         DeleteTimerSafe((uint32_t)trx->hbTimerFd);
@@ -1217,6 +1748,14 @@ static void UbrCleanupTrxResources(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
         HLC_LOG_ERROR("%s, delete remote shm failed. ret=%d, fd=%d", typeName, rc, fd);
     }
     rc = ShmLocalFree(&trx->localShm);
+    if (rc != HLC_OK) {
+        HLC_LOG_ERROR("%s, delete local shm failed. ret=%d, fd=%d", typeName, rc, fd);
+    }
+    rc = ShmLocalFree(&trx->remoteMetaShm);
+    if (rc != HLC_OK) {
+        HLC_LOG_ERROR("%s, delete remote shm failed. ret=%d, fd=%d", typeName, rc, fd);
+    }
+    rc = ShmLocalFree(&trx->localMetaShm);
     if (rc != HLC_OK) {
         HLC_LOG_ERROR("%s, delete local shm failed. ret=%d, fd=%d", typeName, rc, fd);
     }
@@ -1263,8 +1802,8 @@ void *UbrTrxHBCallback(void *args)
         return NULL;
     }
 
-    UbrDataStatusQMsg* localDataStatus = (UbrDataStatusQMsg *)trx->ubrTx.localDataStatusQ.addr;
-    UbrDataStatusQMsg* remoteDataStatus = (UbrDataStatusQMsg *)trx->ubrRx.remoteDataStatusQ.addr;
+    UbrDataStatusQMsg *localDataStatus = (UbrDataStatusQMsg *)trx->ubrTx.localDataStatusQ.addr;
+    UbrDataStatusQMsg *remoteDataStatus = (UbrDataStatusQMsg *)trx->ubrRx.remoteDataStatusQ.addr;
     if (UNLIKELY(localDataStatus == NULL || remoteDataStatus == NULL)) {
         HLC_LOG_ERROR("Heartbeat error, datastatus is NULL.");
         return NULL;
@@ -1279,12 +1818,13 @@ void *UbrTrxHBCallback(void *args)
     int fd = (int)trx->localShm.fd;
     char *hbFilePath = GetTimerFdCtxStatFilePath(trx->hbTimerFd);
     uint8_t localHbFlag = localDataStatus->heartBeat;
-    PrintHeartbeatInfo(hbFilePath, "Hlc heartbeat, send heartbeat flag over. "\
-        "localHbFlag=%u, fd=%d, hbTimerFd=%d, shmName=%s",
-        localHbFlag, fd, trx->hbTimerFd, trx->localShm.name);
-    if (localHbFlag == 1) {  // 感知对端存活状态
+    PrintHeartbeatInfo(hbFilePath,
+                       "Hlc heartbeat, send heartbeat flag over. "
+                       "localHbFlag=%u, fd=%d, hbTimerFd=%d, shmName=%s",
+                       localHbFlag, fd, trx->hbTimerFd, trx->localShm.name);
+    if (localHbFlag == 1) {              // 感知对端存活状态
         localDataStatus->heartBeat = 0;  // 重置本端心跳状态
-        trx->ubrTx.hbRetryCnt = 0;  // 重置本端重试次数
+        trx->ubrTx.hbRetryCnt = 0;       // 重置本端重试次数
         return NULL;
     }
 
@@ -1293,8 +1833,8 @@ void *UbrTrxHBCallback(void *args)
         return NULL;
     }
 
-    HLC_LOG_INFO("Hlc heartbeat, start to clear trx resource. fd=%d, hbTimerFd=%d, shmName=%s",
-        fd, trx->hbTimerFd, trx->localShm.name);
+    HLC_LOG_INFO("Hlc heartbeat, start to clear trx resource. fd=%d, hbTimerFd=%d, shmName=%s", fd, trx->hbTimerFd,
+                 trx->localShm.name);
     UbrPassiveClearTrx(trx, fd, UBR_HEARTBEAT);
     HLC_LOG_INFO("Hlc heartbeat clear trx resource finish. fd=%d.", fd);
     return NULL;
@@ -1311,22 +1851,22 @@ RETURN_CODE IsUbrTrxReadable(UbrTrx *trx, uint32_t epEvent)
         HLC_LOG_ERROR("The trx to be checked is NULL.");
         return HLC_ERR;
     }
-    if (UNLIKELY(trx->localShm.addr == NULL)) {
-        HLC_LOG_ERROR("The trx localShm to be checked is NULL.");
+    if (UNLIKELY(trx->localMetaShm.addr == NULL)) {
+        HLC_LOG_ERROR("The trx localMetaShm to be checked is NULL.");
         return HLC_ERR;
     }
 
-    UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localDataQ.addr;
+    UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localMetaQ.addr;
     // ET模式
     if (epEvent & EPOLLET) {
         uint32_t epEofPos = trx->ubrRx.epEofPos;
         bool readable = false;
         while (IsUbrMsgExist(&dataMsg[epEofPos])) {
-            uint32_t chunkNum = *((uint32_t*)(&dataMsg[epEofPos].header[UBR_MSG_CHUNK_NUM_INDEX]));
+            uint32_t chunkNum = *((uint32_t *)(&dataMsg[epEofPos].header[UBR_MSG_CHUNK_NUM_INDEX]));
             if (chunkNum == 0) {
                 break;
             }
-            epEofPos = (epEofPos + chunkNum) % trx->ubrRx.capacity;
+            epEofPos = (epEofPos + chunkNum) % trx->ubrRx.metaCapacity;
             /**
              * 由于ringbuffer设计时使用“牺牲单元”方法判断满，即tail指针单独占用一个块，再加上tail指针每1/8长度由recv端更新一次
              * ringbuffer不可能被写满，因此不存在epEofPos指针与readPos指针相撞的回环现象，故此处不考虑“回环”场景。
@@ -1339,7 +1879,7 @@ RETURN_CODE IsUbrTrxReadable(UbrTrx *trx, uint32_t epEvent)
     }
 
     // LT模式
-    uint32_t readPosEnd = trx->ubrRx.readPos;
+    uint32_t readPosEnd = trx->ubrRx.metaReadPos;
     uint8_t flag = dataMsg[readPosEnd].header[UBR_MSG_FLAG_INDEX];
     return flag == UBR_MSG_CHUNK_NONE ? MPA_MUXER_NOT_READY : HLC_OK;
 }
@@ -1368,11 +1908,11 @@ RETURN_CODE IsUbrTrxWriteable(UbrTrx *trx, uint32_t epEvent)
         return HLC_ERR;
     }
 
-    UbrDataStatusQMsg *dataStatusMsg = (UbrDataStatusQMsg *)trx->ubrTx.localDataStatusQ.addr;
-    uint32_t cap = trx->ubrTx.capacity;
+    UbrDataStatusQMsg *dataStatusMsg = (UbrDataStatusQMsg *)trx->ubrTx.localMetaStatusQ.addr;
+    uint32_t cap = trx->ubrTx.metaCapacity;
     uint32_t tail = dataStatusMsg->tail;
-    uint32_t remainChunkNum = (trx->ubrTx.writePos > tail) ? (tail + cap - trx->ubrTx.writePos) :
-        (tail - trx->ubrTx.writePos);
+    uint32_t remainChunkNum = (trx->ubrTx.metaWritePos > tail) ? (tail + cap - trx->ubrTx.metaWritePos) :
+                                                             (tail - trx->ubrTx.metaWritePos);
     if (remainChunkNum == 0) {
         trx->ubrTx.epLastCap = remainChunkNum;
         return MPA_MUXER_NOT_READY;
@@ -1398,8 +1938,43 @@ RETURN_CODE UbrSetTimeout(UbrTaskStep taskType, int timeout)
     return HLC_OK;
 }
 
+RETURN_CODE UbrTrxFreeMetaShm(UbrTrx *trx)
+{
+    RETURN_CODE rc = HLC_OK;
+    rc = ShmMunmap(&trx->localMetaShm);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Trx close, local meta unmap %s shm fail.", trx->localMetaShm.name);
+        return HLC_ERR;
+    }
+
+    rc = ShmFree(&trx->localMetaShm);
+    if (UNLIKELY(rc != HLC_OK)) {
+        if (UNLIKELY(rc == SHM_ERR_RESOURCE_ATTACHED || rc == SHM_ERR_NOT_FOUND)) {
+            HLC_LOG_INFO("Wait for %s remote free meta shm.", trx->remoteMetaShm.name);
+            return HLC_OK;
+        }
+        HLC_LOG_ERROR("Wait for %s local meta shm free fail.", trx->localMetaShm.name);
+        return HLC_ERR;
+    }
+
+    size_t nameLen = strlen(trx->remoteMetaShm.name);
+    if (!(nameLen <= 0 || nameLen > SHM_MAX_NAME_LEN || trx->remoteMetaShm.len <= 0)) {
+        rc = ShmFree(&trx->remoteMetaShm);
+    }
+    if (rc != HLC_OK) {
+        if (rc == SHM_ERR_RESOURCE_ATTACHED || rc == SHM_ERR_NOT_FOUND) {
+            HLC_LOG_INFO("Wait for %s remote free meta shm.", trx->remoteMetaShm.name);
+            return HLC_OK;
+        }
+        HLC_LOG_ERROR("Wait for %s remote meta shm free fail.", trx->remoteMetaShm.name);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
 RETURN_CODE UbrTrxFreeShm(UbrTrx *trx)
 {
+    UbrTrxFreeMetaShm(trx);
     if (trx == NULL) {
         HLC_LOG_ERROR("Trx is NULL.");
         return HLC_ERR;
@@ -1452,13 +2027,13 @@ static void PreWriteAddr(uint8_t *addr, size_t len)
     size_t i = 0;
     while (i < len) {
         if (i + sizeof(uint64_t) <= len) {
-            *(uint64_t*)(addr + i) = (uint64_t)0;
+            *(uint64_t *)(addr + i) = (uint64_t)0;
             i += sizeof(uint64_t);
         } else if (i + sizeof(uint32_t) < len) {
-            *(uint32_t*)(addr + i) = (uint32_t)0;
+            *(uint32_t *)(addr + i) = (uint32_t)0;
             i += sizeof(uint32_t);
         } else if (i + sizeof(uint16_t) < len) {
-            *(uint16_t*)(addr + i) = (uint16_t)0;
+            *(uint16_t *)(addr + i) = (uint16_t)0;
             i += sizeof(uint16_t);
         } else {
             *(addr + i) = (uint8_t)0;
