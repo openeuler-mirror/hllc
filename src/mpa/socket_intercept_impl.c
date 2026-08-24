@@ -570,9 +570,6 @@ HLC_INTERCEPT(ssize_t, sendto,
 
     ret = SendToHlcSocket(sock, fd, buf, n, flags, addr, addrLen);
 
-    HLC_LOG_ERROR("Protocal not supported yet");
-    ret = HLC_ERR;
-
 out:
     HlcRuntimeLeave();
     return ret;
