@@ -712,6 +712,10 @@ static inline __attribute__((always_inline)) uint64_t UbrMsgHdrConstor(uint64_t 
 int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
 {
 #if defined(ENABLE_MULTI_BLOCK_SEND) || defined(UT)
+    // 同节点始终数控分离
+    if (trx->isLocal == 1) {
+        return UbrTrxSendMultiBlock(trx, buf, bufLen);
+    }
     // 根据 bufLen 自动选择发送模式
     if (bufLen >= g_hlcConfig->multiBlockModeThreshold) {
         return UbrTrxSendMultiBlock(trx, buf, bufLen);
@@ -758,9 +762,13 @@ static inline bool CheckAndComputeMetaSpace(UbrTrx *trx, uint32_t chunkCnt,
     return *metaRemainNum >= 1 && *metaRemainNum >= *metaBlockCnt;
 }
 
-static inline void CopyDataChunk(const void *buf, UbrMultiBlockChunk *dataMsg,
+static inline void CopyDataChunk(const UbrTrx *trx, const void *buf, UbrMultiBlockChunk *dataMsg,
     uint32_t idx, uint32_t copyOffset, uint32_t thisCopyLen, UbrMultiBlockChunk *tmpChunk)
 {
+    if (UNLIKELY(trx->isLocal == 1)) {
+        (void)memcpy(dataMsg[idx].data, (const uint8_t *)buf + copyOffset, thisCopyLen);
+        return;
+    }
     if (LIKELY(thisCopyLen == UBR_MULTI_BLOCK_CHUNK_SIZE)) {
         Copy64Byte((int8_t *)&dataMsg[idx], (const int8_t *)buf + copyOffset);
     } else {
@@ -802,7 +810,7 @@ int UbrTrxSendMultiBlock(UbrTrx *trx, const void *buf, uint32_t bufLen)
         uint32_t idx = curWritePos % cap;
         uint32_t thisCopyLen = (bufLen - copyOffset >= UBR_MULTI_BLOCK_CHUNK_SIZE) ? UBR_MULTI_BLOCK_CHUNK_SIZE :
                                                                                      (bufLen - copyOffset);
-        CopyDataChunk(buf, dataMsg, idx, copyOffset, thisCopyLen, &tmpChunk);
+        CopyDataChunk(trx, buf, dataMsg, idx, copyOffset, thisCopyLen, &tmpChunk);
         copyOffset += thisCopyLen;
         curWritePos++;
 
