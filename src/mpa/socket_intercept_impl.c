@@ -506,7 +506,7 @@ HLC_INTERCEPT(ssize_t, sendto,
     (int fd, const void *buf, size_t n, int flags, const struct sockaddr *addr, socklen_t addrLen))
 {
     ssize_t ret = HLC_ERR;
-    Socket *sock = NULL; 
+    Socket *sock = NULL;
     /*
      * HlcFini will wait until this active reference is released before
      * destroying shm/timer/UBR resources.
@@ -542,10 +542,12 @@ HLC_INTERCEPT(ssize_t, sendto,
     }
 
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
-        return TcpSend(GET_TCP_COM_SOCKET(sock), buf, n, flags);
+        ret = TcpSend(GET_TCP_COM_SOCKET(sock), buf, n, flags);
+        goto out;
     } else if (sock->type == SOCKET_TYPE_UDP) {
         if (sock->remoteAddrLen == 0 && addr == NULL) {
-            return sys_sendto(fd, buf, n, flags, addr, addrLen);
+            ret = sys_sendto(fd, buf, n, flags, addr, addrLen);
+            goto out;
         }
 
         const struct sockaddr_in *iaddr =

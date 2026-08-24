@@ -493,17 +493,27 @@ RETURN_CODE InitializeMetaShm(SHM *localTrxShm, UbrTrx *trx, const char *localNa
     return HLC_OK;
 }
 
+static inline RETURN_CODE CheckPeerAcceptWaitState(SHM *localTrxShm, uint64_t startTime, uint32_t connectTimeout)
+{
+    if (UNLIKELY(HlcRuntimeIsExiting())) {
+        HLC_LOG_WARN("Hlc is exiting, stop waiting peer accept, local shm=%s.", localTrxShm->name);
+        return HLC_ERR;
+    }
+
+    if (HasTimedOut(startTime, connectTimeout) != HLC_OK) {
+        HLC_LOG_WARN("%s wait for the peer to accept timeout.", localTrxShm->name);
+        return HLC_ERR_TIMEOUT;
+    }
+    return HLC_OK;
+}
+
 static inline RETURN_CODE WaitForPeerAccept(SHM *localTrxShm, UbrTrx *trx, uint32_t connectTimeout)
 {
     uint64_t startTime = GetCurNanoSeconds();
     while (((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED) {
-        if (UNLIKELY(HlcRuntimeIsExiting())) {
-            HLC_LOG_WARN("Hlc is exiting, stop waiting peer accept, local shm=%s.", localTrxShm->name);
-            return HLC_ERR;
-        }
-        if (HasTimedOut(startTime, connectTimeout) != HLC_OK) {
-            HLC_LOG_WARN("%s wait for the peer to accept timeout.\n", localTrxShm->name);
-            return HLC_ERR_TIMEOUT;
+        RETURN_CODE rc = CheckPeerAcceptWaitState(localTrxShm, startTime, connectTimeout);
+        if (UNLIKELY(rc != HLC_OK)) {
+            return rc;
         }
         usleep(1);
     }
