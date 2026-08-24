@@ -15,6 +15,8 @@
 #include "ubr_mgr.h"
 #include "timer_mgr.h"
 #include "hlc_config.h"
+#include "hlc_runtime.h"
+#include "hlc.h"
 #include "statistics.h"
 #include "validation_utils.h"
 #include "udp_mgr.h"
@@ -495,6 +497,10 @@ static inline RETURN_CODE WaitForPeerAccept(SHM *localTrxShm, UbrTrx *trx, uint3
 {
     uint64_t startTime = GetCurNanoSeconds();
     while (((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED) {
+        if (UNLIKELY(HlcRuntimeIsExiting())) {
+            HLC_LOG_WARN("Hlc is exiting, stop waiting peer accept, local shm=%s.", localTrxShm->name);
+            return HLC_ERR;
+        }
         if (HasTimedOut(startTime, connectTimeout) != HLC_OK) {
             HLC_LOG_WARN("%s wait for the peer to accept timeout.\n", localTrxShm->name);
             return HLC_ERR_TIMEOUT;

@@ -6,6 +6,8 @@
 #include <sysexits.h>
 #include <pthread.h>
 #include <stdbool.h>
+#include <stdatomic.h>
+#include <errno.h>
 #include "common.h"
 #include "log.h"
 #include "socket_mgr.h"
@@ -38,12 +40,68 @@ HlcFunc g_hlcFunc[] = {
 HLC_INIT_LEVEL g_hlcInitLevel = HLC_INIT_NONE;
 bool g_isHlcInitFailed = false; // 由于hlcInit已加互斥锁，此处无需volatile
 pthread_mutex_t g_hlcInitLock = PTHREAD_MUTEX_INITIALIZER;
+typedef enum {
+    HLC_LIFE_UNINIT = 0,
+    HLC_LIFE_RUNNING,
+    HLC_LIFE_EXITING,
+    HLC_LIFE_FINI
+} HlcLifeState;
+ 
+static atomic_int g_hlcLifeState = ATOMIC_VAR_INIT(HLC_LIFE_UNINIT);
+static atomic_uint g_hlcActiveCalls = ATOMIC_VAR_INIT(0);
+static pthread_mutex_t g_hlcLifeWaitLock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_hlcLifeWaitCond = PTHREAD_COND_INITIALIZER;
+ 
+void HlcRuntimeLeave(void)
+{
+    uint32_t old = atomic_load_explicit(&g_hlcActiveCalls, memory_order_acquire);
+    while (old != 0) {
+        if (atomic_compare_exchange_weak_explicit(&g_hlcActiveCalls, &old, old - 1,
+            memory_order_acq_rel, memory_order_acquire)) {
+            if (old == 1 &&
+                atomic_load_explicit(&g_hlcLifeState, memory_order_acquire) == HLC_LIFE_EXITING) {
+                LOCK_GUARD(g_hlcLifeWaitLock);
+                pthread_cond_broadcast(&g_hlcLifeWaitCond);
+            }
+            return;
+        }
+    }
+ 
+    HLC_LOG_ERROR("HlcRuntimeLeave called with zero active calls.");
+}
+ 
+RETURN_CODE HlcRuntimeEnter(void)
+{
+    int state = atomic_load_explicit(&g_hlcLifeState, memory_order_acquire);
+    if (state == HLC_LIFE_EXITING) {
+        errno = ECANCELED;
+        return HLC_ERR;
+    }
+ 
+    atomic_fetch_add_explicit(&g_hlcActiveCalls, 1, memory_order_acq_rel);
+ 
+    state = atomic_load_explicit(&g_hlcLifeState, memory_order_acquire);
+    if (state == HLC_LIFE_EXITING) {
+        HlcRuntimeLeave();
+        errno = ECANCELED;
+        return HLC_ERR;
+    }
+ 
+    return HLC_OK;
+}
+ 
+bool HlcRuntimeIsExiting(void)
+{
+    int state = atomic_load_explicit(&g_hlcLifeState, memory_order_acquire);
+    return state == HLC_LIFE_EXITING;
+}
 
 int HlcInit(void)
 {
     LOCK_GUARD(g_hlcInitLock);
 
     if (g_hlcInitLevel >= HLC_INIT_ALL) {
+        atomic_store_explicit(&g_hlcLifeState, HLC_LIFE_RUNNING, memory_order_release);
         HLC_LOG_INFO("Hlc has been inited.");
         return HLC_OK;
     }
@@ -82,6 +140,7 @@ int HlcInit(void)
     }
 
     g_isHlcInitFailed = false; // 初始化成功
+    atomic_store_explicit(&g_hlcLifeState, HLC_LIFE_RUNNING, memory_order_release);
     int ret = atexit(HlcFini);
     if (ret != 0) {
         HLC_LOG_WARN("Hlc atexit failed, ret=%d", ret);
@@ -111,4 +170,5 @@ void HlcFini(void)
     }
 
     g_hlcInitLevel = HLC_INIT_NONE;
+    atomic_store_explicit(&g_hlcLifeState, HLC_LIFE_FINI, memory_order_release);
 }
