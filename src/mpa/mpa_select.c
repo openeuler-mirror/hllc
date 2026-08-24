@@ -163,10 +163,32 @@ static inline void CopyFdSet(HLC_FD_SET *dest, HLC_FD_SET *src, int maxFd)
     }
 }
 
+static bool IsClosedHlcFdInSelect(int fd, const HLC_FD_SET *sysSelectArgs, const SYS_SELECT_PARAMS *hlcselectArgs)
+{
+    bool inRdSet = hlcselectArgs->rdset != NULL && FD_ISSET(fd, hlcselectArgs->rdset);
+    bool inWrSet = hlcselectArgs->wrset != NULL && FD_ISSET(fd, hlcselectArgs->wrset);
+    bool inExSet = hlcselectArgs->exset != NULL && FD_ISSET(fd, hlcselectArgs->exset);
+ 
+    bool isHlcFd = (inRdSet && !FD_ISSET(fd, &sysSelectArgs->rdset)) ||
+                   (inWrSet && !FD_ISSET(fd, &sysSelectArgs->wrset)) ||
+                   (inExSet && !FD_ISSET(fd, &sysSelectArgs->exset));
+    if (!isHlcFd) {
+        return false;
+    }
+ 
+    return g_socketMgr.table == NULL || (uint32_t)fd >= g_socketMgr.capacity || g_socketMgr.table[fd] == NULL;
+}
+
 STATIC void SelectEventProcess(HLC_FD_SET *sysSelectArgs, SYS_SELECT_PARAMS *hlcselectArgs,
                                HLC_FD_SET *hlcFdset, int *readyFd)
 {
     for (int fd = 0; fd < hlcselectArgs->maxfd; fd++) {
+        if (IsClosedHlcFdInSelect(fd, sysSelectArgs, hlcselectArgs)) {
+            errno = EBADF;
+            *readyFd = HLC_ERR;
+            HLC_LOG_INFO("HLC fd was closed while selecting, fd=%d.", fd);
+            return;
+        }
         if (hlcselectArgs->rdset != NULL && FD_ISSET(fd, hlcselectArgs->rdset)) {
             if (IsFdReadable(fd) == HLC_OK) {
                 FD_SET(fd, &hlcFdset->rdset);
@@ -284,6 +306,9 @@ int HlcSelect(SYS_SELECT_PARAMS *hlcselectArgs, HLC_FD_SET *hlcFdset)
             CopyFdSet(&tmpSysSelectArgs, &sysSelectArgs, hlcselectArgs->maxfd);
             SelectEventProcess(&tmpSysSelectArgs, hlcselectArgs, hlcFdset, &readyFd);
         } while (readyFd == 0 && timeoutStamp > GetCurNanoSeconds());
+    }
+    if (readyFd == HLC_ERR) {
+        return HLC_ERR;
     }
     CopyFdSet(&sysSelectArgs, &tmpSysSelectArgs, hlcselectArgs->maxfd);
     MergeFdSets(&sysSelectArgs, hlcselectArgs, hlcFdset);
