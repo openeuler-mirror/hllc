@@ -202,6 +202,21 @@ do {                                                                  \
     }                                                                 \
 } while (0)
 
+#define ENSURE_HLC_INIT_RUNTIME                                      \
+do {                                                                 \
+    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {                   \
+        if (HlcRuntimeEnter() != HLC_OK) {                           \
+            return HLC_ERR;                                          \
+        }                                                            \
+        int rc = HlcInit();                                          \
+        HlcRuntimeLeave();                                           \
+        if (rc != HLC_OK) {                                          \
+            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);   \
+            return HLC_ERR;                                          \
+        }                                                            \
+    }                                                                \
+} while (0)
+
 static RETURN_CODE CheckGetsocknameArgsWithoutFd(struct sockaddr *addr, socklen_t *addrLen)
 {
     if (addr == NULL || addrLen == NULL) {
@@ -502,77 +517,46 @@ HLC_INTERCEPT(int, accept, (int fd, struct sockaddr *addr, socklen_t * addrLen))
     return acceptFd;
 }
 
-static ssize_t SendToHlcSocket(Socket *sock, int fd, const uint8_t *buf, size_t n, int flags,
-                               const struct sockaddr *addr, socklen_t addrLen)
-{
-    if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
-        return TcpSend(GET_TCP_COM_SOCKET(sock), buf, n, flags);
-    }
-
-    if (sock->type != SOCKET_TYPE_UDP) {
-        HLC_LOG_ERROR("Protocol not supported, socket type=%d.", sock->type);
-        return HLC_ERR;
-    }
-
-    if (sock->remoteAddrLen == 0 && addr == NULL) {
-        return sys_sendto(fd, buf, n, flags, addr, addrLen);
-    }
-
-    const struct sockaddr_in *iaddr = (addr == NULL) ? (const struct sockaddr_in *)&sock->remoteAddr :
-                                                       (const struct sockaddr_in *)addr;
-
-    uint16_t port = ntohs(iaddr->sin_port);
-    if (port < g_hlcConfig->hlcMinPort || port > g_hlcConfig->hlcMaxPort) {
-        return sys_sendto(fd, buf, n, flags, addr, addrLen);
-    }
-
-    return UdpSocketSendTo(GET_UDP_SOCKET(sock), (const uint8_t *)buf, n, flags, addr, addrLen);
-}
-
 HLC_INTERCEPT(ssize_t, sendto,
     (int fd, const void *buf, size_t n, int flags, const struct sockaddr *addr, socklen_t addrLen))
 {
-    ssize_t ret = HLC_ERR;
-    Socket *sock = NULL;
-    /*
-     * HlcFini will wait until this active reference is released before
-     * destroying shm/timer/UBR resources.
-     */
-    if (HlcRuntimeEnter() != HLC_OK) {
-        return sys_sendto(fd, buf, n, flags, addr, addrLen);
-    }
- 
-    if (HlcInit() != HLC_OK) {
-        ret = sys_sendto(fd, buf, n, flags, addr, addrLen);
-        goto out;
-    }
-
+    ENSURE_HLC_INIT_RUNTIME;
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         // debug: unsupported fd or socket is clearified.
-        ret = hlc_nic_sendto(fd, buf, n, flags, addr, addrLen);
-        goto out;
+        return hlc_nic_sendto(fd, buf, n, flags, addr, addrLen);
     }
 
     // check param
     if (UNLIKELY(buf == NULL)) {
         HLC_LOG_ERROR("Sendto failed, input buf is invalid. fd = %d", fd);
         errno = EFAULT;
-        ret = HLC_ERR;
-        goto out;
+        return HLC_ERR;
     }
-    sock = g_socketMgr.table[fd];
+    Socket *sock = g_socketMgr.table[fd];
     if (UNLIKELY(sock->type < SOCKET_TYPE_TCP_SERVER)) {
         HLC_LOG_ERROR("Send failed, socket type=%d, which is invalid.", sock->type);
         errno = EFAULT;
-        ret = HLC_ERR;
-        goto out;
+        return HLC_ERR;
     }
 
-    ret = SendToHlcSocket(sock, fd, (const uint8_t *)buf, n, flags, addr, addrLen);
+    if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
+        return TcpSend(GET_TCP_COM_SOCKET(sock), buf, n, flags);
+    } else if (sock->type == SOCKET_TYPE_UDP) {
+        if (sock->remoteAddrLen == 0 && addr == NULL) {
+            return sys_sendto(fd, buf, n, flags, addr, addrLen);
+        }
 
-out:
-    HlcRuntimeLeave();
-    return ret;
+        const struct sockaddr_in *iaddr =
+            (addr == NULL ? (const struct sockaddr_in*)&sock->remoteAddr : (const struct sockaddr_in*)(addr));
+        uint16_t port = ntohs(iaddr->sin_port);
+        if (port < g_hlcConfig->hlcMinPort || port > g_hlcConfig->hlcMaxPort) {
+            return sys_sendto(fd, buf, n, flags, addr, addrLen);
+        }
+        return UdpSocketSendTo(GET_UDP_SOCKET(sock), (const uint8_t *)buf, n, flags, addr, addrLen);
+    }
+
+    HLC_LOG_ERROR("Protocal not supported yet");
+    return HLC_ERR;
 }
 
 HLC_INTERCEPT(ssize_t, send, (int fd, const void *buf, size_t n, int flags))
