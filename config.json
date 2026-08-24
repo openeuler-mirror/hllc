@@ -47,7 +47,7 @@
         "multiblock_send_package_size": 2048
     },
     "shm": {
-        "shm_type": 1,
-        "shm_wr_delay_comp_switch": 1
+        "shm_type": 2,
+        "shm_wr_delay_comp_switch": 0
     }
 }

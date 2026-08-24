@@ -25,7 +25,7 @@ do
     fi
 done
 hlc_dir=$curd/../..
-VERSION="1.0.0"
+VERSION="1.1.RC1"
 packagename=$(cat ./hlc.spec | grep '%define name' | awk -F ' ' '{print $3}')
 hlcperfpackagename=$(cat ./hlcperf.spec | grep '%define name' | awk -F ' ' '{print $3}')
 rpm_build_tmp="${hlc_dir}/build/rpm_build_tmp"

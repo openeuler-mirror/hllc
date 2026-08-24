@@ -569,10 +569,8 @@ RETURN_CODE HlcConfigLoad(const char *hlcConfigPath, cJSON **json)
     return HLC_OK;
 }
 
-RETURN_CODE HlcConfigInit(void)
+static RETURN_CODE HlcConfigInitMalloc(void)
 {
-    HLC_LOG_INFO("HLC config init start");
-    cJSON *json = NULL;
     g_hlcConfig = (HlcConfig *)malloc(sizeof(HlcConfig));
     if (g_hlcConfig == NULL) {
         HLC_LOG_ERROR("g_hlcConfig is not initialized");
@@ -584,6 +582,18 @@ RETURN_CODE HlcConfigInit(void)
         HlcConfigFini();
         return HLC_ERR;
     }
+    return HLC_OK;
+}
+
+RETURN_CODE HlcConfigInit(void)
+{
+    HLC_LOG_INFO("HLC config init start");
+    cJSON *json = NULL;
+
+    RETURN_CODE ret = HlcConfigInitMalloc();
+    if (ret != HLC_OK) {
+        return ret;
+    }
 
     struct rlimit rlim;
     if (getrlimit(RLIMIT_NOFILE, &rlim) != HLC_OK) {
@@ -593,7 +603,7 @@ RETURN_CODE HlcConfigInit(void)
     }
     g_hlcConfig->maxSystemFd = (uint32_t)rlim.rlim_cur;
 
-    RETURN_CODE ret = HlcConfigLoad(HLC_CONFIG_PATH, &json);
+    ret = HlcConfigLoad(HLC_CONFIG_PATH, &json);
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("HLC config load failed");
         HlcConfigFini();
@@ -606,6 +616,12 @@ RETURN_CODE HlcConfigInit(void)
         HlcConfigFini();
         return HLC_ERR;
     }
+
+#ifdef UT
+    // UT uses shm_type=1 (IPC) and shm_wr_delay_comp_switch=1 for testing
+    g_hlcConfig->shmType = 1;
+    g_hlcConfig->shmWrDelayComp = 1;
+#endif
 
     cJSON_Delete(json);
 
