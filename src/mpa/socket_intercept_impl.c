@@ -502,8 +502,8 @@ HLC_INTERCEPT(int, accept, (int fd, struct sockaddr *addr, socklen_t * addrLen))
     return acceptFd;
 }
 
-static ssize_t SendToHlcSocket(Socket *sock, int fd, const void *buf, size_t n, int flags, const struct sockaddr *addr,
-                               socklen_t addrLen)
+static ssize_t SendToHlcSocket(Socket *sock, int fd, const uint8_t *buf, size_t n, int flags,
+                               const struct sockaddr *addr, socklen_t addrLen)
 {
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
         return TcpSend(GET_TCP_COM_SOCKET(sock), buf, n, flags);
@@ -568,7 +568,7 @@ HLC_INTERCEPT(ssize_t, sendto,
         goto out;
     }
 
-    ret = SendToHlcSocket(sock, fd, buf, n, flags, addr, addrLen);
+    ret = SendToHlcSocket(sock, fd, (const uint8_t *)buf, n, flags, addr, addrLen);
 
 out:
     HlcRuntimeLeave();
