@@ -9,6 +9,7 @@
 #include <stdatomic.h>
 #include <errno.h>
 #include "common.h"
+#include "hlc_runtime.h"
 #include "log.h"
 #include "socket_mgr.h"
 #include "shm_mgr.h"
