@@ -505,7 +505,8 @@ HLC_INTERCEPT(int, accept, (int fd, struct sockaddr *addr, socklen_t * addrLen))
 HLC_INTERCEPT(ssize_t, sendto,
     (int fd, const void *buf, size_t n, int flags, const struct sockaddr *addr, socklen_t addrLen))
 {
-    ssize_t ret = HLC_ERR; 
+    ssize_t ret = HLC_ERR;
+    Socket *sock = NULL; 
     /*
      * HlcFini will wait until this active reference is released before
      * destroying shm/timer/UBR resources.
@@ -532,7 +533,7 @@ HLC_INTERCEPT(ssize_t, sendto,
         ret = HLC_ERR;
         goto out;
     }
-    Socket *sock = g_socketMgr.table[fd];
+    sock = g_socketMgr.table[fd];
     if (UNLIKELY(sock->type < SOCKET_TYPE_TCP_SERVER)) {
         HLC_LOG_ERROR("Send failed, socket type=%d, which is invalid.", sock->type);
         errno = EFAULT;
