@@ -26,11 +26,14 @@
 #include "ubr_listener.h"
 #include "timer_mgr.h"
 #include "udp_utils.h"
+#include "udp_mcast.h"
 #include "port_mgr.h"
 #include "udp_mgr.h"
 
 MulticastStatusTable *g_statusTable = NULL;
 uint32_t *g_reuseports = NULL;
+SHM g_multicastShms[MAX_NODE_NUM];
+
 static pthread_mutex_t g_mapLock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_rePortLock = PTHREAD_MUTEX_INITIALIZER;
 STATIC RETURN_CODE InitUdpSocketRdList(UdpTrxRdlist *rdlist)
@@ -994,12 +997,11 @@ static RETURN_CODE AddTrxMulticast(UdpTrxComponent *component, UbrTrx *trx, UDP_
     component->isMulticastJoined = multicastFlag == MP_NOT_JOINED ? 0 : 1;
     if (component->trxlist[remoteNodeLocation - 1] != NULL) {
         HLC_LOG_WARN("Node conflict. Cannot accept a trx from same node and having same ip addr.");
+        trx->isLocal = (remoteNodeLocation == g_hlcConfig->nodeLocation) ? 1 : 0;
         component->trxlist[remoteNodeLocation - 1 + 4] = trx; // 支持组播2:1, 当前客户场景组网 < 4节点
         return HLC_OK;
     }
-    if (remoteNodeLocation == g_hlcConfig->nodeLocation) {
-        trx->isLocal = 1;
-    }
+    trx->isLocal = (remoteNodeLocation == g_hlcConfig->nodeLocation) ? 1 : 0;
     component->trxlist[remoteNodeLocation - 1] = trx;
     return HLC_OK;
 }
@@ -1635,7 +1637,7 @@ void *MulticastNotifyProc(void *args)
 {
     struct sockaddr_in *targetAddr = args;
     uint16_t portIndex = ntohs(targetAddr->sin_port) - (uint16_t)g_hlcConfig->hlcMinPort;
-    for (uint32_t nodeLocation = 1; nodeLocation <= MAX_NODE_NUM; nodeLocation++) {
+    for (uint32_t nodeLocation = 1; nodeLocation <= g_hlcConfig->nodeNum; nodeLocation++) {
         if (nodeLocation == g_hlcConfig->nodeLocation) {
             continue;
         }
@@ -2077,14 +2079,6 @@ RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent)
     return MPA_MUXER_NOT_READY;
 }
 
-static inline size_t GetMulticastStatusTableShmSize(void)
-{
-    size_t requiredMemory = (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1) * MAX_NODE_NUM *
-        (size_t)g_hlcConfig->udpMulticastIpRangeSize * (sizeof(MulticastStatus));
-    size_t requiredBlock = (requiredMemory + SHM_ALLOC_UNIT_SIZE - 1) / SHM_ALLOC_UNIT_SIZE;
-    return requiredBlock * SHM_ALLOC_UNIT_SIZE;
-}
-
 RETURN_CODE CreateMulticastStatusTable(void)
 {
     int lockFd = -1;
@@ -2145,6 +2139,15 @@ RETURN_CODE CreateMulticastStatusTable(void)
 void DestroyMulticastStatusTable(void)
 {
     FREE_PTR(g_reuseports);
+
+    for (int i = 0; i < MAX_NODE_NUM; i++) {
+        if (g_multicastShms[i].addr != NULL) {
+            RETURN_CODE retCode = ShmLocalFree(g_multicastShms + i);
+            if (retCode != HLC_OK) {
+                HLC_LOG_ERROR("Failed to free g_multicastShms shm at index %d. ret=%d", i, retCode);
+            }
+        }
+    }
     
     if (g_statusTable == NULL) {
         HLC_LOG_WARN("The multicast status table is not inited yet");
@@ -2177,25 +2180,25 @@ static RETURN_CODE MulticastNotifyNode(uint32_t nodeLocation, uint32_t mulRangeI
         return HLC_ERR;
     }
     LOCK_GUARD(g_mapLock);
-    RETURN_CODE retCode = ShmRemoteMalloc(&shm);
-    if (retCode == SHM_RETRY) {
-        HLC_LOG_WARN_LIMIT("Failed to map remote status table. ret=%d", retCode);
-        return HLC_RETRY;
-    }
-    if (retCode != HLC_OK) {
-        HLC_LOG_ERROR("Failed to map remote status table. ret=%d", retCode);
-        return HLC_ERR;
+    if (g_multicastShms[nodeLocation - 1].addr != NULL) {
+        memcpy_s(&shm, sizeof(SHM), g_multicastShms + (nodeLocation - 1), sizeof(SHM));
+    } else {
+        RETURN_CODE retCode = ShmRemoteMalloc(&shm);
+        if (retCode == SHM_RETRY) {
+            HLC_LOG_WARN_LIMIT("Failed to map remote status table. ret=%d", retCode);
+            return HLC_RETRY;
+        }
+        if (retCode != HLC_OK) {
+            HLC_LOG_ERROR("Failed to map remote status table. ret=%d", retCode);
+            return HLC_ERR;
+        }
+        memcpy_s(g_multicastShms + (nodeLocation - 1), sizeof(SHM), &shm, sizeof(SHM));
     }
 
     MulticastStatus *mem = (MulticastStatus *)shm.addr;
     uint64_t offset = (mulRangeIndex * (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1) * MAX_NODE_NUM) +
         portIndex * MAX_NODE_NUM + g_hlcConfig->nodeLocation - 1;
     mem[offset].joinedStatus = 1;
-    retCode = ShmRemoteFree(&shm);
-    if (retCode != HLC_OK) {
-        HLC_LOG_ERROR("Failed to free remote status table. ret = %d.", retCode);
-        return HLC_ERR;
-    }
 
     return HLC_OK;
 }
@@ -2214,44 +2217,6 @@ STATIC INLINE RETURN_CODE CheckConnectedStatus(const UdpSocket *sock, uint32_t n
         return MPA_UDP_STATUS_NOT_CONNECTED;
     }
     return sock->multitConnect[offset].connectedStatus == UDP_MULTI_CONNECTED ? HLC_OK : MPA_UDP_STATUS_NOT_CONNECTED;
-}
-
-static UDP_TRX_TYPE ShmType(const char *name)
-{
-    /*
-    Unicast:
-    HLC_IP:PORT_IP:PORT_S/C                          total 3'_', 2'_' before second':'
-    HLC_IP:PORT_IP:PORT_IDX_IDX_S/C                  total 5'_', 2'_' before second':'
-    Multicast：
-    HLC_IP:PORT_NODE_IP:PORT_NODE_S/C                total 5'_', 3'_' before second':'
-    HLC_IP:PORT_NODE_IP:PORT_NODE_IDX_IDX_S/C        total 7'_', 3'_' before second':'
-    */
-    int count = 0;
-    int colonCount = 0;
-    while (*name != '\0' && colonCount <= 1) {
-        if (*name == ':') {
-            colonCount++;
-        }
-        if (*name == '_') {
-            count++;
-        }
-        name++;
-    }
-
-    if (count > 2) { // 大于2则为组播共享内存
-        return UDP_TRX_TYPE_MULTICAST;
-    }
-
-    return UDP_TRX_TYPE_NORMAL;
-}
-
-STATIC INLINE uint64_t GetMulticastAddrOffset(UdpSocket *sock, const struct sockaddr_in *addr, uint32_t nodeIndex)
-{
-    // 上层确保sock, addr非空
-    uint16_t realPort = ntohs(addr->sin_port);
-    uint32_t portIndex = realPort - g_hlcConfig->hlcMinPort;
-    uint32_t ipRangeIndex = (uint32_t)IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, addr->sin_addr.s_addr);
-    return (ipRangeIndex * sock->trxTable.portRangeSize * MAX_NODE_NUM) + portIndex * MAX_NODE_NUM + nodeIndex;
 }
 
 RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket)

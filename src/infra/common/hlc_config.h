@@ -108,6 +108,7 @@ typedef enum TagProtocolType {
 typedef struct TagHlcConfig {
     uint32_t maxSystemFd;          // 系统最大fd
     uint32_t nodeLocation;          // 节点在集群中的位置
+    uint32_t nodeNum;               // 集群节点数
     uint32_t latencyStatNum;        // 每条任务统计的时延最大数
 
     ArrayConfig timerCpuCores;      // Timer模块绑核核心
