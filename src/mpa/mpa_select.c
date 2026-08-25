@@ -14,6 +14,7 @@
 #include "mpa_select_util.h"
 #include "sock_dispatcher.h"
 #include "mpa_select.h"
+#include "hlc_runtime.h"
 
 typedef enum {
     POLL_READ,
@@ -163,32 +164,10 @@ static inline void CopyFdSet(HLC_FD_SET *dest, HLC_FD_SET *src, int maxFd)
     }
 }
 
-static bool IsClosedHlcFdInSelect(int fd, const HLC_FD_SET *sysSelectArgs, const SYS_SELECT_PARAMS *hlcselectArgs)
-{
-    bool inRdSet = hlcselectArgs->rdset != NULL && FD_ISSET(fd, hlcselectArgs->rdset);
-    bool inWrSet = hlcselectArgs->wrset != NULL && FD_ISSET(fd, hlcselectArgs->wrset);
-    bool inExSet = hlcselectArgs->exset != NULL && FD_ISSET(fd, hlcselectArgs->exset);
- 
-    bool isHlcFd = (inRdSet && !FD_ISSET(fd, &sysSelectArgs->rdset)) ||
-                   (inWrSet && !FD_ISSET(fd, &sysSelectArgs->wrset)) ||
-                   (inExSet && !FD_ISSET(fd, &sysSelectArgs->exset));
-    if (!isHlcFd) {
-        return false;
-    }
- 
-    return g_socketMgr.table == NULL || (uint32_t)fd >= g_socketMgr.capacity || g_socketMgr.table[fd] == NULL;
-}
-
 STATIC void SelectEventProcess(HLC_FD_SET *sysSelectArgs, SYS_SELECT_PARAMS *hlcselectArgs,
                                HLC_FD_SET *hlcFdset, int *readyFd)
 {
     for (int fd = 0; fd < hlcselectArgs->maxfd; fd++) {
-        if (IsClosedHlcFdInSelect(fd, sysSelectArgs, hlcselectArgs)) {
-            errno = EBADF;
-            *readyFd = HLC_ERR;
-            HLC_LOG_INFO("HLC fd was closed while selecting, fd=%d.", fd);
-            return;
-        }
         if (hlcselectArgs->rdset != NULL && FD_ISSET(fd, hlcselectArgs->rdset)) {
             if (IsFdReadable(fd) == HLC_OK) {
                 FD_SET(fd, &hlcFdset->rdset);
@@ -258,56 +237,6 @@ static void MergeFdSets(HLC_FD_SET *sysSelectArgs, SYS_SELECT_PARAMS *hlcselectA
     }
 }
 
-STATIC int HlcSelectBlockMode(SYS_SELECT_PARAMS *hlcselectArgs, HLC_FD_SET *hlcFdset,
-    HLC_FD_SET *sysSelectArgs, HLC_FD_SET *tmpSysSelectArgs)
-{
-    int readyFd = 0;
-    MUXER_BLOCK_STATE state = GetMuxerBlockState();
-    uint64_t spinEndTime = GetCurNanoSeconds() + (uint64_t)g_hlcConfig->muxerSpinUsec * USEC_TO_NSEC;
-    uint32_t sleepTime = 1;
-
-    while (1) {
-        CopyFdSet(tmpSysSelectArgs, sysSelectArgs, hlcselectArgs->maxfd);
-        switch (state) {
-            case MUXER_POLLING:
-                SelectEventProcess(tmpSysSelectArgs, hlcselectArgs, hlcFdset, &readyFd);
-                break;
-            case MUXER_SPINNING:
-                SelectEventProcess(tmpSysSelectArgs, hlcselectArgs, hlcFdset, &readyFd);
-                state = spinEndTime < GetCurNanoSeconds() ? MUXER_SLEEPING : state;
-                break;
-            case MUXER_SLEEPING:
-                usleep(sleepTime);
-                sleepTime = (sleepTime << 1) > g_hlcConfig->muxerMaxUsleep ?
-                    g_hlcConfig->muxerMaxUsleep : (sleepTime << 1);
-                state = MUXER_SPINNING;
-                break;
-            default:
-                HLC_LOG_ERROR("Block mode select state is error.");
-                return HLC_ERR;
-        }
-
-        if (readyFd != 0) {
-            return readyFd;
-        }
-    }
-}
-
-STATIC int HlcSelectTimeoutMode(SYS_SELECT_PARAMS *hlcselectArgs, HLC_FD_SET *hlcFdset,
-    HLC_FD_SET *sysSelectArgs, HLC_FD_SET *tmpSysSelectArgs)
-{
-    int readyFd = 0;
-    uint64_t timeoutStamp = GetCurNanoSeconds() + (uint64_t)(hlcselectArgs->timeout->tv_sec * SEC_TO_NSEC +
-        hlcselectArgs->timeout->tv_usec * USEC_TO_NSEC);
-
-    do {
-        CopyFdSet(tmpSysSelectArgs, sysSelectArgs, hlcselectArgs->maxfd);
-        SelectEventProcess(tmpSysSelectArgs, hlcselectArgs, hlcFdset, &readyFd);
-    } while (readyFd == 0 && timeoutStamp > GetCurNanoSeconds());
-
-    return readyFd;
-}
-
 int HlcSelect(SYS_SELECT_PARAMS *hlcselectArgs, HLC_FD_SET *hlcFdset)
 {
     // maxfd为0且三个fdset都为空，直接返回0，是否为空在入参校验已经做了检查
@@ -315,14 +244,51 @@ int HlcSelect(SYS_SELECT_PARAMS *hlcselectArgs, HLC_FD_SET *hlcFdset)
         return 0;
     }
     // 复制一份参数供sys_select调用
+    int readyFd = 0;
     HLC_FD_SET sysSelectArgs;
     CopySysArgs(&sysSelectArgs, hlcselectArgs);
     HLC_FD_SET tmpSysSelectArgs;
-    int readyFd = (hlcselectArgs->timeout == NULL) ?
-        HlcSelectBlockMode(hlcselectArgs, hlcFdset, &sysSelectArgs, &tmpSysSelectArgs) :
-        HlcSelectTimeoutMode(hlcselectArgs, hlcFdset, &sysSelectArgs, &tmpSysSelectArgs);
-    if (readyFd == HLC_ERR) {
-        return HLC_ERR;
+    if (hlcselectArgs->timeout == NULL) {
+        // 阻塞模式
+        MUXER_BLOCK_STATE state = GetMuxerBlockState();
+        uint64_t spinEndTime = GetCurNanoSeconds() + (uint64_t)g_hlcConfig->muxerSpinUsec * USEC_TO_NSEC;
+        uint32_t sleepTime = 1;
+        while (1) {
+            if (HlcRuntimeIsExiting()) {
+                errno = EINTR;
+                return HLC_ERR;
+            }
+            CopyFdSet(&tmpSysSelectArgs, &sysSelectArgs, hlcselectArgs->maxfd);
+            switch (state) {
+                case MUXER_POLLING:
+                    SelectEventProcess(&tmpSysSelectArgs, hlcselectArgs, hlcFdset, &readyFd);
+                    break;
+                case MUXER_SPINNING:
+                    SelectEventProcess(&tmpSysSelectArgs, hlcselectArgs, hlcFdset, &readyFd);
+                    state = spinEndTime < GetCurNanoSeconds() ? MUXER_SLEEPING : state;
+                    break;
+                case MUXER_SLEEPING:
+                    usleep(sleepTime);
+                    sleepTime = (sleepTime << 1) > g_hlcConfig->muxerMaxUsleep ?
+                        g_hlcConfig->muxerMaxUsleep : (sleepTime << 1);
+                    state = MUXER_SPINNING;
+                    break;
+                default:
+                    HLC_LOG_ERROR("Block mode select state is error.");
+                    return HLC_ERR;
+            }
+            if (readyFd != 0) {
+                break;
+            }
+        }
+    } else {
+        // 非阻塞模式
+        uint64_t timeoutStamp = GetCurNanoSeconds() + (uint64_t)(hlcselectArgs->timeout->tv_sec * SEC_TO_NSEC +
+                                hlcselectArgs->timeout->tv_usec * USEC_TO_NSEC);
+        do {
+            CopyFdSet(&tmpSysSelectArgs, &sysSelectArgs, hlcselectArgs->maxfd);
+            SelectEventProcess(&tmpSysSelectArgs, hlcselectArgs, hlcFdset, &readyFd);
+        } while (readyFd == 0 && timeoutStamp > GetCurNanoSeconds());
     }
     CopyFdSet(&sysSelectArgs, &tmpSysSelectArgs, hlcselectArgs->maxfd);
     MergeFdSets(&sysSelectArgs, hlcselectArgs, hlcFdset);

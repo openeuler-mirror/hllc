@@ -193,17 +193,6 @@ static void FreeRealSocketPtr(Socket **sockPtr)
 
 #define ENSURE_HLC_INIT                                               \
 do {                                                                  \
-    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {                    \
-        int rc = HlcInit();                                           \
-        if (rc != HLC_OK) {                                           \
-            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);    \
-            return HLC_ERR;                                           \
-        }                                                             \
-    }                                                                 \
-} while (0)
-
-#define ENSURE_HLC_INIT_RUNTIME                                      \
-do {                                                                 \
     if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {                   \
         if (HlcRuntimeEnter() != HLC_OK) {                           \
             return HLC_ERR;                                          \
@@ -214,7 +203,7 @@ do {                                                                 \
             HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);   \
             return HLC_ERR;                                          \
         }                                                            \
-    }                                                                \
+    }                                                                               \
 } while (0)
 
 static RETURN_CODE CheckGetsocknameArgsWithoutFd(struct sockaddr *addr, socklen_t *addrLen)
@@ -520,7 +509,7 @@ HLC_INTERCEPT(int, accept, (int fd, struct sockaddr *addr, socklen_t * addrLen))
 HLC_INTERCEPT(ssize_t, sendto,
     (int fd, const void *buf, size_t n, int flags, const struct sockaddr *addr, socklen_t addrLen))
 {
-    ENSURE_HLC_INIT_RUNTIME;
+    ENSURE_HLC_INIT;
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         // debug: unsupported fd or socket is clearified.
         return hlc_nic_sendto(fd, buf, n, flags, addr, addrLen);
@@ -951,7 +940,11 @@ HLC_INTERCEPT(int, epoll_pwait,
 HLC_INTERCEPT(int, select, (int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exset, struct timeval *timeout))
 {
     ENSURE_HLC_INIT;
+    if (HlcRuntimeEnter() != HLC_OK) {
+        return HLC_ERR;
+    }
     if (ValidateSelectArgs(maxfd, timeout) != HLC_OK) {
+        HlcRuntimeLeave();
         return HLC_ERR;
     }
     HLC_FD_SET hlcFdset = {0};
@@ -963,12 +956,13 @@ HLC_INTERCEPT(int, select, (int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exs
     int rc = HlcSelect(&selectArgs, &hlcFdset);
     if (rc >= 0) {
         readyFd += rc;
-    } else {
-        HLC_LOG_ERROR("select() error, ret=%d.", rc);
-        return rc;
+        HlcRuntimeLeave();
+        return readyFd;
     }
 
-    return readyFd;
+    HLC_LOG_ERROR("select() error, ret=%d.", rc);
+    HlcRuntimeLeave();
+    return rc;
 }
 
 HLC_INTERCEPT(int, poll, (struct pollfd *fds, nfds_t nfds, int timeout))
