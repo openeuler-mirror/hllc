@@ -151,9 +151,26 @@ int HlcInit(void)
 
 void HlcFini(void)
 {
+    int expected = HLC_LIFE_RUNNING;
+    if (!atomic_compare_exchange_strong_explicit(&g_hlcLifeState, &expected, HLC_LIFE_EXITING,
+        memory_order_acq_rel, memory_order_acquire)) {
+        if (expected == HLC_LIFE_EXITING) {
+            HLC_LOG_INFO("Hlc is exiting.");
+            return;
+        }
+ 
+        atomic_store_explicit(&g_hlcLifeState, HLC_LIFE_EXITING, memory_order_release);
+    }
+ 
+    pthread_mutex_lock(&g_hlcLifeWaitLock);
+    while (atomic_load_explicit(&g_hlcActiveCalls, memory_order_acquire) != 0) {
+        pthread_cond_wait(&g_hlcLifeWaitCond, &g_hlcLifeWaitLock);
+    }
+    pthread_mutex_unlock(&g_hlcLifeWaitLock);
     LOCK_GUARD(g_hlcInitLock);
 
     if (g_hlcInitLevel <= HLC_INIT_NONE) {
+        atomic_store_explicit(&g_hlcLifeState, HLC_LIFE_FINI, memory_order_release);
         HLC_LOG_INFO("Hlc has been de-inited.");
         return;
     }
