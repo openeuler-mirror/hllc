@@ -21,7 +21,6 @@ STATIC int UnicastConstructShmName(const struct sockaddr_in *localAddr, const st
     const char *remoteIpHex, const char *localIp, char *memName);
 STATIC RETURN_CODE UdpTrxConnect(UdpSocket * const udpSock, const char *remoteIpHex, const char *memName,
     UbrTrx **sockTrx, int shmNameFlag);
-STATIC INLINE uint64_t GetMulticastAddrOffset(UdpSocket *sock, const struct sockaddr_in *addr, uint32_t nodeIndex);
 STATIC INLINE RETURN_CODE FindTrx(const UdpSocket *udpSock, const struct sockaddr *addr, UbrTrx **trxPtr);
 STATIC RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
     UbrTrx * const trx, UDP_MULTICAST_PARAM multicastFlag);
@@ -58,7 +57,7 @@ static void DestroyUdpSocketTrxTable(UdpTrxTable *trxTable);
 static RETURN_CODE InitUdpSocket(UdpSocket *sock, int fd, int domain, int sflag);
 static void DestroyUdpSocket(UdpSocket *sock);
 STATIC RETURN_CODE InitUdpSocketConnectStatusTable(MultitConnect **multicastConnectStatusTable);
-static size_t GetMulticastStatusTableShmSize(void);
+
 /**
  * 从trx共享内存名字中解析出对端的ip addr。
  * 会解析出两个地址，并返回不是自己地址的地址
