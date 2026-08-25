@@ -1,6 +1,7 @@
 {
     "infra": {
         "node_location": 1,
+        "node_num": 2,
         "latency_stat_num": 1024,
         "hlc_log_level": 0,
         "stat_printf_switch": 0,

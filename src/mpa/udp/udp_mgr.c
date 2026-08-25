@@ -31,6 +31,8 @@
 
 MulticastStatusTable *g_statusTable = NULL;
 uint32_t *g_reuseports = NULL;
+SHM g_multicastShms[MAX_NODE_NUM];
+
 static pthread_mutex_t g_mapLock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_rePortLock = PTHREAD_MUTEX_INITIALIZER;
 STATIC RETURN_CODE InitUdpSocketRdList(UdpTrxRdlist *rdlist)
@@ -994,12 +996,11 @@ static RETURN_CODE AddTrxMulticast(UdpTrxComponent *component, UbrTrx *trx, UDP_
     component->isMulticastJoined = multicastFlag == MP_NOT_JOINED ? 0 : 1;
     if (component->trxlist[remoteNodeLocation - 1] != NULL) {
         HLC_LOG_WARN("Node conflict. Cannot accept a trx from same node and having same ip addr.");
+        trx->isLocal = (remoteNodeLocation == g_hlcConfig->nodeLocation) ? 1 : 0;
         component->trxlist[remoteNodeLocation - 1 + 4] = trx; // 支持组播2:1, 当前客户场景组网 < 4节点
         return HLC_OK;
     }
-    if (remoteNodeLocation == g_hlcConfig->nodeLocation) {
-        trx->isLocal = 1;
-    }
+    trx->isLocal = (remoteNodeLocation == g_hlcConfig->nodeLocation) ? 1 : 0;
     component->trxlist[remoteNodeLocation - 1] = trx;
     return HLC_OK;
 }
@@ -1635,7 +1636,7 @@ void *MulticastNotifyProc(void *args)
 {
     struct sockaddr_in *targetAddr = args;
     uint16_t portIndex = ntohs(targetAddr->sin_port) - (uint16_t)g_hlcConfig->hlcMinPort;
-    for (uint32_t nodeLocation = 1; nodeLocation <= MAX_NODE_NUM; nodeLocation++) {
+    for (uint32_t nodeLocation = 1; nodeLocation <= g_hlcConfig->nodeNum; nodeLocation++) {
         if (nodeLocation == g_hlcConfig->nodeLocation) {
             continue;
         }
@@ -2145,6 +2146,15 @@ RETURN_CODE CreateMulticastStatusTable(void)
 void DestroyMulticastStatusTable(void)
 {
     FREE_PTR(g_reuseports);
+
+    for (int i = 0; i < MAX_NODE_NUM; i++) {
+        if (g_multicastShms[i].addr != NULL) {
+            RETURN_CODE retCode = ShmLocalFree(g_multicastShms + i);
+            if (retCode != HLC_OK) {
+                HLC_LOG_ERROR("Failed to free g_multicastShms shm at index %d. ret=%d", i, retCode);
+            }
+        }
+    }
     
     if (g_statusTable == NULL) {
         HLC_LOG_WARN("The multicast status table is not inited yet");
@@ -2177,25 +2187,25 @@ static RETURN_CODE MulticastNotifyNode(uint32_t nodeLocation, uint32_t mulRangeI
         return HLC_ERR;
     }
     LOCK_GUARD(g_mapLock);
-    RETURN_CODE retCode = ShmRemoteMalloc(&shm);
-    if (retCode == SHM_RETRY) {
-        HLC_LOG_WARN_LIMIT("Failed to map remote status table. ret=%d", retCode);
-        return HLC_RETRY;
-    }
-    if (retCode != HLC_OK) {
-        HLC_LOG_ERROR("Failed to map remote status table. ret=%d", retCode);
-        return HLC_ERR;
+    if (g_multicastShms[nodeLocation - 1].addr != NULL) {
+        memcpy_s(&shm, sizeof(SHM), g_multicastShms + (nodeLocation - 1), sizeof(SHM));
+    } else {
+        RETURN_CODE retCode = ShmRemoteMalloc(&shm);
+        if (retCode == SHM_RETRY) {
+            HLC_LOG_WARN_LIMIT("Failed to map remote status table. ret=%d", retCode);
+            return HLC_RETRY;
+        }
+        if (retCode != HLC_OK) {
+            HLC_LOG_ERROR("Failed to map remote status table. ret=%d", retCode);
+            return HLC_ERR;
+        }
+        memcpy_s(g_multicastShms + (nodeLocation - 1), sizeof(SHM), &shm, sizeof(SHM));
     }
 
     MulticastStatus *mem = (MulticastStatus *)shm.addr;
     uint64_t offset = (mulRangeIndex * (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1) * MAX_NODE_NUM) +
         portIndex * MAX_NODE_NUM + g_hlcConfig->nodeLocation - 1;
     mem[offset].joinedStatus = 1;
-    retCode = ShmRemoteFree(&shm);
-    if (retCode != HLC_OK) {
-        HLC_LOG_ERROR("Failed to free remote status table. ret = %d.", retCode);
-        return HLC_ERR;
-    }
 
     return HLC_OK;
 }
