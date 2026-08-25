@@ -4,9 +4,11 @@
 #include <thread>
 #include <fcntl.h>
 #include <arpa/inet.h>
+#include <errno.h>
 #include "gtest/gtest.h"
 #include "stub.h"
 #include "hlc.h"
+#include "hlc_runtime.h"
 #include "latency_mgr.h"
 #include "shm_mgr.h"
 #include "ubr_listener.h"
@@ -741,4 +743,26 @@ TEST_F(SelectTest, TEST_CLEANUP_SOCKET_TABLE)
         g_socketMgr.table[i] = NULL;
     }
     sleep(1);
+}
+static bool RuntimeIsExitingStub()
+{
+    return true;
+}
+
+TEST_F(SelectTest, TEST_SELECT_EXITING_BLOCK_MODE)
+{
+    fd_set rdSet;
+    FD_ZERO(&rdSet);
+    FD_SET(STDIN_FILENO, &rdSet);
+
+    Stub stub;
+    stub.set(HlcRuntimeIsExiting, RuntimeIsExitingStub);
+
+    errno = 0;
+    int rc = select(STDIN_FILENO + 1, &rdSet, NULL, NULL, NULL);
+
+    EXPECT_EQ(rc, HLC_ERR);
+    EXPECT_EQ(errno, EINTR);
+
+    stub.reset(HlcRuntimeIsExiting);
 }

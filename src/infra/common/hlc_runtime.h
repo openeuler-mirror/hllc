@@ -8,8 +8,14 @@
 #include <stdbool.h>
 #include "common.h"
  
+#ifdef __cplusplus
+extern "C" {
+#endif
 RETURN_CODE HlcRuntimeEnter(void);
 void HlcRuntimeLeave(void);
 bool HlcRuntimeIsExiting(void);
+#ifdef __cplusplus
+}
+#endif
  
 #endif

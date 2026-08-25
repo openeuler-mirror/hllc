@@ -191,19 +191,31 @@ static void FreeRealSocketPtr(Socket **sockPtr)
     *sockPtr = NULL;
 }
 
-#define ENSURE_HLC_INIT                                               \
-do {                                                                  \
-    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {                   \
-        if (HlcRuntimeEnter() != HLC_OK) {                           \
-            return HLC_ERR;                                          \
-        }                                                            \
-        int rc = HlcInit();                                          \
-        HlcRuntimeLeave();                                           \
-        if (rc != HLC_OK) {                                          \
-            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);   \
-            return HLC_ERR;                                          \
-        }                                                            \
-    }                                                                               \
+static RETURN_CODE EnsureHlcInit(void)
+{
+    if (g_hlcInitLevel >= HLC_INIT_ALL) {
+        return HLC_OK;
+    }
+
+    if (HlcRuntimeEnter() != HLC_OK) {
+        return HLC_ERR;
+    }
+
+    int rc = HlcInit();
+    HlcRuntimeLeave();
+    if (rc != HLC_OK) {
+        HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
+
+#define ENSURE_HLC_INIT                 \
+do {                                    \
+    if (EnsureHlcInit() != HLC_OK) {    \
+        return HLC_ERR;                 \
+    }                                   \
 } while (0)
 
 static RETURN_CODE CheckGetsocknameArgsWithoutFd(struct sockaddr *addr, socklen_t *addrLen)
