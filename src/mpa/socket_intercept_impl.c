@@ -17,6 +17,7 @@
 #include <stdarg.h>
 #include <linux/sockios.h>
 #include "common.h"
+#include "hlc_runtime.h"
 #include "log.h"
 #include "thread_lock.h"
 #include "hlc_startup.h"
@@ -190,15 +191,31 @@ static void FreeRealSocketPtr(Socket **sockPtr)
     *sockPtr = NULL;
 }
 
-#define ENSURE_HLC_INIT                                               \
-do {                                                                  \
-    if (UNLIKELY(g_hlcInitLevel < HLC_INIT_ALL)) {                    \
-        int rc = HlcInit();                                           \
-        if (rc != HLC_OK) {                                           \
-            HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);    \
-            return HLC_ERR;                                           \
-        }                                                             \
-    }                                                                 \
+static RETURN_CODE EnsureHlcInit(void)
+{
+    if (g_hlcInitLevel >= HLC_INIT_ALL) {
+        return HLC_OK;
+    }
+
+    if (HlcRuntimeEnter() != HLC_OK) {
+        return HLC_ERR;
+    }
+
+    int rc = HlcInit();
+    HlcRuntimeLeave();
+    if (rc != HLC_OK) {
+        HLC_LOG_ERROR("Init hlc modules failed, ret=%d.", rc);
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
+
+#define ENSURE_HLC_INIT                 \
+do {                                    \
+    if (EnsureHlcInit() != HLC_OK) {    \
+        return HLC_ERR;                 \
+    }                                   \
 } while (0)
 
 static RETURN_CODE CheckGetsocknameArgsWithoutFd(struct sockaddr *addr, socklen_t *addrLen)
@@ -935,7 +952,11 @@ HLC_INTERCEPT(int, epoll_pwait,
 HLC_INTERCEPT(int, select, (int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exset, struct timeval *timeout))
 {
     ENSURE_HLC_INIT;
+    if (HlcRuntimeEnter() != HLC_OK) {
+        return HLC_ERR;
+    }
     if (ValidateSelectArgs(maxfd, timeout) != HLC_OK) {
+        HlcRuntimeLeave();
         return HLC_ERR;
     }
     HLC_FD_SET hlcFdset = {0};
@@ -947,12 +968,13 @@ HLC_INTERCEPT(int, select, (int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exs
     int rc = HlcSelect(&selectArgs, &hlcFdset);
     if (rc >= 0) {
         readyFd += rc;
-    } else {
-        HLC_LOG_ERROR("select() error, ret=%d.", rc);
-        return rc;
+        HlcRuntimeLeave();
+        return readyFd;
     }
 
-    return readyFd;
+    HLC_LOG_ERROR("select() error, ret=%d.", rc);
+    HlcRuntimeLeave();
+    return rc;
 }
 
 HLC_INTERCEPT(int, poll, (struct pollfd *fds, nfds_t nfds, int timeout))

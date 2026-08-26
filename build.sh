@@ -335,6 +335,7 @@ do_ut() {
     make -j $(nproc)
 
     cd ${root_dir}
+    rm -f /dev/shm/HLC_*
     ./build/my_pkg_root/bin/hlc_test --gtest_output=xml:test_detail.xml
     lcov -c -d . -o hlc.info --rc lcov_branch_coverage=1
     lcov --remove hlc.info "/usr/include/*" -o hlc.info --rc lcov_branch_coverage=1
