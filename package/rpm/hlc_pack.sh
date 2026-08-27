@@ -89,7 +89,14 @@ initialize_hlcperf()
 pack_binary()
 {
     cd $rpm_build_tmp/rpmbuild/SPECS
+
+    if [ "${type}" = "debug" ] || [ "${type}" = "asan" ] ;then
+        sed -i '1i %global __strip /bin/true' $rpm_build_tmp/rpmbuild/SPECS/hlc.spec
+        sed -i '1i %global _enable_debug_package 0' $rpm_build_tmp/rpmbuild/SPECS/hlc.spec
+        sed -i '1i %global debug_package %{nil}' $rpm_build_tmp/rpmbuild/SPECS/hlc.spec
+    fi
     sed -e "s/%define version .*/%define version $VERSION/" $rpm_build_tmp/rpmbuild/SPECS/hlc.spec > "$rpm_build_tmp/rpmbuild/SPECS/${packagename}-${VERSION}.spec"
+
     rpmbuild -bb ${packagename}-${VERSION}.spec
     if [ $? -ne $execsuccess ]; then
         echo "failed"
@@ -97,6 +104,9 @@ pack_binary()
     fi
 
     cp -R $rpm_build_tmp/rpmbuild/RPMS/aarch64/${packagename}-${VERSION}*.aarch64.rpm $target_dir
+    if [ "${type}" = "release" ] || [ "${type}" = "nolat" ] ;then
+        cp -R $rpm_build_tmp/rpmbuild/RPMS/aarch64/${packagename}-debuginfo-${VERSION}*.aarch64.rpm $target_dir
+    fi
 }
 
 pack_binary_perf()

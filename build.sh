@@ -60,11 +60,11 @@ securec_dir=${root_dir}/third_party/securec/
 cjson_dir=${root_dir}/third_party/cJSON/
 fuzz_dir=${root_dir}/third_party/secodefuzz/
 
-debug_secure_c_flags="-fstack-protector-strong -fPIE -fPIC -ftrapv"
-debug_secure_cxx_flags="-fstack-protector-strong -fPIE -fPIC -ftrapv"
+debug_secure_c_flags="-g -ggdb -fstack-protector-strong -fPIE -fPIC -ftrapv"
+debug_secure_cxx_flags="-g -ggdb -fstack-protector-strong -fPIE -fPIC -ftrapv"
 debug_secure_link_flags="-pie -Wl,-z,now -Wl,-z,relro -Wl,-z,noexecstack"
-release_secure_c_flags="-O3 -fPIE -fPIC"
-release_secure_cxx_flags="-O3 -fPIE -fPIC"
+release_secure_c_flags="-O3 -g -fPIE -fPIC"
+release_secure_cxx_flags="-O3 -g -fPIE -fPIC"
 release_secure_link_flags="-pie -Wl,-z,now -Wl,-z,relro -Wl,-z,noexecstack -Wl,--disable-new-dtags"
 strip_cmd="strip --strip-all"
 
@@ -166,15 +166,16 @@ do_build_release() {
 
     make_env
     make -j $(nproc)
-    find ./my_pkg_root/lib/ -maxdepth 1 -type f -name "*.so*" -exec ${strip_cmd} {} \;
-    ${strip_cmd} ./my_pkg_root/bin/*
-    ${strip_cmd} ../third_party/securec/lib/libsecurec.so
+    # Do not strip here; keep -g debug info for rpmbuild to extract into the debuginfo subpackage
     if [ "${rpm}" = "rpm" ] ; then
         cd ../package/rpm
         sh hlc_pack.sh ${pack_dir_name}
         cd -
     fi
     if [ "${deb}" = "deb" ] ; then
+        find ./my_pkg_root/lib/ -maxdepth 1 -type f -name "*.so*" -exec ${strip_cmd} {} \;
+        ${strip_cmd} ./my_pkg_root/bin/*
+        ${strip_cmd} ../third_party/securec/lib/libsecurec.so
         cd ../package/deb
         sh hlc_pack_deb.sh ${pack_dir_name}
         cd -
@@ -204,15 +205,16 @@ do_build_nolat() {
 
     make_env
     make -j $(nproc)
-    find ./my_pkg_root/lib/ -maxdepth 1 -type f -name "*.so*" -exec ${strip_cmd} {} \;
-    ${strip_cmd} ./my_pkg_root/bin/*
-    ${strip_cmd} ../third_party/securec/lib/libsecurec.so
+    # Do not strip here; keep -g debug info for rpmbuild to extract into the debuginfo subpackage
     if [ "${rpm}" = "rpm" ] ; then
         cd ../package/rpm
         sh hlc_pack.sh nolat ${pack_dir_name}
         cd -
     fi
     if [ "${deb}" = "deb" ] ; then
+        find ./my_pkg_root/lib/ -maxdepth 1 -type f -name "*.so*" -exec ${strip_cmd} {} \;
+        ${strip_cmd} ./my_pkg_root/bin/*
+        ${strip_cmd} ../third_party/securec/lib/libsecurec.so
         cd ../package/deb
         sh hlc_pack_deb.sh nolat ${pack_dir_name}
         cd -
