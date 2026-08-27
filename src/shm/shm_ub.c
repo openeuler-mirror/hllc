@@ -229,9 +229,9 @@ RETURN_CODE UbShmInterfacesLoad(void)
 {
 #ifndef UT
     const char *memfabricLocation = "/usr/local/softbus/ctrlbus/lib/libmemfabric_client.so";
-    void *dlhandler = dlopen(memfabricLocation, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE | RTLD_DEEPBIND);
+    void *dlhandler = dlmopen(LM_ID_NEWLM, memfabricLocation, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE | RTLD_DEEPBIND);
     if (dlhandler == NULL) {
-        HLC_LOG_ERROR("Dlopen libmemfabric_client.so in \"%s\" failed, error:%s.", memfabricLocation, dlerror());
+        HLC_LOG_ERROR("Dlmopen libmemfabric_client.so in \"%s\" failed, error:%s.", memfabricLocation, dlerror());
         return HLC_ERR;
     }
 
