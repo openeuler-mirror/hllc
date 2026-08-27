@@ -1,4 +1,4 @@
-%define name hlcperf
+%define name BoostKit-HLCperf
 %define version 1.0.0
 %define _topdir %(echo $PWD)/..
 %define hlcperfbuilddir %{_builddir}/%{name}-%{version}
@@ -6,7 +6,7 @@
 
 Name:           %{name}
 Version:        %{version}
-Release:        1%{?dist}
+Release:        1
 Summary:        HLC funtion
 Autoreq:        no
 License:        GPL

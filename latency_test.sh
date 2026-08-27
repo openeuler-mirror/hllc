@@ -5,8 +5,8 @@
 set -e
 
 # 定义变量
-RPM1="./output/ub-sim/release/hlc-1.0.0-1.aarch64.rpm"
-RPM2="./output/ub-sim/release/hlcperf-1.0.0-1.aarch64.rpm"
+RPM1="./output/ub-sim/release/BoostKit-HLC-1.1.RC1-1.aarch64.rpm"
+RPM2="./output/ub-sim/release/BoostKit-HLCperf-1.1.RC1-1.aarch64.rpm"
 LIB_PATH="/opt/hlc/lib"
 SERVER_CORE=4
 CLIENT_CORE=5
@@ -79,6 +79,10 @@ if [ -f "$CONFIG_FILE" ]; then
     sed -i 's/"stat_printf_switch": *[0-9]/"stat_printf_switch": 1/' "$CONFIG_FILE"
     sed -i "s/\"latency_stat_num\": [0-9]\+/\"latency_stat_num\": $TIMES/g" "$CONFIG_FILE"
     echo "Configuration file updated: stat_printf_switch set to 1"
+    # 修改 shm_type to 1 and shm_wr_delay_comp_switch 为 1
+    sed -i 's/"shm_type": [0-9]*/"shm_type": 1/' "$CONFIG_FILE"
+    sed -i 's/"shm_wr_delay_comp_switch": [0-9]*/"shm_wr_delay_comp_switch": 1/' "$CONFIG_FILE"
+    echo "Configuration file updated: shm_type set to 1, shm_wr_delay_comp_switch set to 1"
 else
     echo "Warning: Configuration file not found: $CONFIG_FILE"
 fi
