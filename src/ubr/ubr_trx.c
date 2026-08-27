@@ -1512,6 +1512,12 @@ static RETURN_CODE ClearTrxResource(UbrTrx *trx, uint64_t startTime, UbrCloseTyp
     if (rc != HLC_OK) {
         return rc;
     }
+    // CALL_BACK_CLOSE修改为同步处理，避免业务主动触发CLOSE时、CALL_BACK也同时触发并发争用资源，导致业务主动CLOSE失败
+    if (closeType == UBR_CALL_BACK_CLOSE) {
+        usleep(g_hlcConfig->flyingIoTimeOut);
+        UbrAsynClearCallback((void *)trx);
+        return HLC_OK;
+    }
 
     rc = UbrAddAsynClearTimer(trx);
     if (rc != HLC_OK) {
