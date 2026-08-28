@@ -1,0 +1,3 @@
+name: lingqu_general_computing_hlc_mr   #流水线的名称
+
+uses: LingquGeneralComputing/PLATFORM/GeneralComputing_CI:lingqu_general_computing_hlc_mr@new  # 跨仓格式说明--代码仓名称：跨仓workflow名称@分支
