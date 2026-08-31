@@ -727,7 +727,6 @@ static inline __attribute__((always_inline)) uint64_t UbrMsgHdrConstor(uint64_t 
 
 int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
 {
-#if defined(ENABLE_MULTI_BLOCK_SEND) || defined(UT)
     // 同节点始终数控分离
     if (trx->isLocal == 1) {
         return UbrTrxSendMultiBlock(trx, buf, bufLen);
@@ -736,7 +735,6 @@ int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
     if (bufLen >= g_hlcConfig->multiBlockModeThreshold) {
         return UbrTrxSendMultiBlock(trx, buf, bufLen);
     }
-#endif
     return UbrTrxSendInline(trx, buf, bufLen);
 }
 
@@ -1131,7 +1129,6 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
     if (UNLIKELY(CheckTrxRecvParam(trx, dest, bufLen) != HLC_OK)) {
         return HLC_ERR;
     }
-#if defined(ENABLE_MULTI_BLOCK_SEND) || defined(UT)
     UbrRx *ubrRx = &trx->ubrRx;
     UbrMultiBlockMeta *metaMsg = (UbrMultiBlockMeta *)ubrRx->localMetaQ.addr;
     UbrMultiBlockChunk *dataMsg = (UbrMultiBlockChunk *)ubrRx->localDataQ.addr;
@@ -1162,9 +1159,6 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
         // 最高位是 0（Inline 模式）
         return UbrTrxRecvBlockModeInline(trx, dest, bufLen);
     }
-#else
-    return UbrTrxRecvBlockModeInline(trx, dest, bufLen);
-#endif
 }
 
 int UbrTrxRecvBlockModeInline(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
