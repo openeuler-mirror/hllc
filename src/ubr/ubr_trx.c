@@ -1872,7 +1872,9 @@ void *UbrTrxHBCallback(void *args)
 
     HLC_LOG_INFO("Hlc heartbeat, start to clear trx resource. fd=%d, hbTimerFd=%d, shmName=%s", fd, trx->hbTimerFd,
                  trx->localShm.name);
+    ATOMIC_ADD(g_ubrAsyncClearNum, 1);
     UbrPassiveClearTrx(trx, fd, UBR_HEARTBEAT);
+    ATOMIC_SUB(g_ubrAsyncClearNum, 1);
     HLC_LOG_INFO("Hlc heartbeat clear trx resource finish. fd=%d.", fd);
     return NULL;
 }
