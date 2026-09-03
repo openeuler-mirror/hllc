@@ -30,6 +30,15 @@ typedef struct {
     const char *stepName; // 当前处理的流程名称
 } HlcFunc;
 
+static RETURN_CODE HlcAtexitRegister(void)
+{
+    int ret = atexit(HlcFini);
+    if (ret != 0) {
+        HLC_LOG_WARN("Hlc atexit failed, ret=%d", ret);
+    }
+    return HLC_OK;
+}
+
 /* 当前系统初始化、退出时，会按照g_hlcFunc的注册流程顺序遍历完成
     请注意后续注册流程与前后继流程的配合关系 */
 HlcFunc g_hlcFunc[] = {
@@ -111,7 +120,6 @@ int HlcInit(void)
         HLC_LOG_ERROR("Hlc init has been failed.");
         return HLC_ERR;
     }
-
     for (; g_hlcInitLevel < HLC_INIT_ALL; g_hlcInitLevel++) {
         int32_t step = (int32_t)g_hlcInitLevel;
         if (g_hlcFunc[step].init == NULL) {
@@ -142,10 +150,6 @@ int HlcInit(void)
 
     g_isHlcInitFailed = false; // 初始化成功
     atomic_store_explicit(&g_hlcLifeState, HLC_LIFE_RUNNING, memory_order_release);
-    int ret = atexit(HlcFini);
-    if (ret != 0) {
-        HLC_LOG_WARN("Hlc atexit failed, ret=%d", ret);
-    }
     return HLC_OK;
 }
 
