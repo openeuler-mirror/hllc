@@ -22,6 +22,8 @@
 #include "ub_event_cb.h"
 #include "shm_ubs.h"
 
+#define UBSE_CLIENT_SONAME  "libubse-client.so.1"
+#define UBSE_CLIENT_FALLBACK "/usr/lib64/libubse-client.so.1"
 #define SHM_RIGHT_MODE 0666
 #define HLC_REGION_NAME_PREFIX "HlcONE2ALLRegion"
 char g_regionName[MAX_REGION_NAME_DESC_LENGTH] = {0};
@@ -39,11 +41,11 @@ static RETURN_CODE UbsShmInterfacesLoad(void);
 RETURN_CODE UbsShmInterfacesLoad(void)
 {
 #ifndef UT
-    // 使用dlmopen在新的命名空间加载ubs_mem相关的接口指针
+    // dlmopen存在问题，使用dlopen在主命名空间加载ubs_mem相关的接口指针，隔离HCOM
     const char *ubsmSdkLocation = "/usr/local/ubs_mem/lib/libubsm_sdk.so";
-    void* dlhandler = dlmopen(LM_ID_NEWLM, ubsmSdkLocation, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE | RTLD_DEEPBIND);
+    void* dlhandler = dlopen(ubsmSdkLocation, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE | RTLD_DEEPBIND);
     if (dlhandler == NULL) {
-        HLC_LOG_ERROR("Dlmopen libubsm_sdk.so in \"%s\" failed, error:%s.", ubsmSdkLocation, dlerror());
+        HLC_LOG_ERROR("Dlopen libubsm_sdk.so in \"%s\" failed, error:%s.", ubsmSdkLocation, dlerror());
         return HLC_ERR;
     }
 
@@ -174,6 +176,19 @@ static uint64_t AquireFlagIfWrDelayComp(const uint64_t flag)
         return flag;
     }
     return flag | UBSM_FLAG_WR_DELAY_COMP;
+}
+
+static void HlcDlopenUbseClient(void)
+{
+    void *dlhandler = dlopen(UBSE_CLIENT_SONAME, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE | RTLD_DEEPBIND);
+    if (dlhandler == NULL) {
+        const char *soPath = getenv("HLC_UBSE_CLIENT_PATH");
+        dlhandler = dlopen(soPath ? soPath : UBSE_CLIENT_FALLBACK,
+                           RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE | RTLD_DEEPBIND);
+    }
+    if (dlhandler == NULL) {
+        HLC_LOG_ERROR("preload libubse-client failed: %s", dlerror());
+    }
 }
 
 static int GetAffinityNumaId(void)
@@ -447,6 +462,7 @@ void UbsMemLoggerPrint(int level, const char *msg)
 
 RETURN_CODE UbsShmInit(void)
 {
+    HlcDlopenUbseClient();
     // 加载libubsm_sdk.so函数指针
     RETURN_CODE retCode = UbsShmInterfacesLoad();
     if (retCode != HLC_OK) {
