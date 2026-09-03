@@ -40,6 +40,8 @@ target_compile_options(hlctool PRIVATE
     -ggdb
 )
 
+target_link_options(hlctool PRIVATE -Wl,--build-id)
+
 # 增加asan编译选项
 if (${USE_ASAN})
     message(STATUS "hlctool USE_ASAN")

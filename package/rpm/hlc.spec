@@ -1,3 +1,7 @@
+# Restore old style debuginfo creation for rpm >= 4.14.
+%undefine _debugsource_packages
+%undefine _debuginfo_subpackages
+
 %define name BoostKit-HLC
 %define version 1.0.0
 %define _topdir %(echo $PWD)/..
@@ -14,10 +18,6 @@ Source0:        hlc_rpm.tar.gz
 
 %description
 HLC interface functions hlc rpm
-
-%global __strip /bin/true
-%global _enable_debug_package 0
-%global debug_package %{nil}
 
 %prep
 %setup -a 0 -c -q

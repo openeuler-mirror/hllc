@@ -116,16 +116,12 @@ if(ENABLE_WARNING)
     list(APPEND HLC_COMPILE_OPTIONS "-Wtype-limits")                                # 警告超过类型限制的操作
     list(APPEND HLC_COMPILE_OPTIONS "-Wfloat-conversion")                           # 警告浮点数和整数之间的隐式转换
 endif()
- 
+
+target_link_options(hlc PRIVATE -Wl,--build-id=sha1)
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_definitions(-DDEBUG)
-    list(APPEND HLC_COMPILE_OPTIONS "-g")
-    list(APPEND HLC_COMPILE_OPTIONS "-ggdb")
-else()
-    list(APPEND HLC_COMPILE_OPTIONS "-O3")
-    list(APPEND HLC_COMPILE_OPTIONS "-s")
 endif()
- 
+
 string(JOIN ";" HLC_COMPILE_OPTIONS_STRING "${HLC_COMPILE_OPTIONS}")
 set_source_files_properties(${src} PROPERTIES COMPILE_OPTIONS "${HLC_COMPILE_OPTIONS_STRING}")
 
