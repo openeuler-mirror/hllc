@@ -33,6 +33,8 @@
 MulticastStatusTable *g_statusTable = NULL;
 uint32_t *g_reuseports = NULL;
 SHM g_multicastShms[MAX_NODE_NUM];
+uint32_t g_nodeStatus = UINT32_MAX;
+int g_mapTimerFd = -1;
 
 static pthread_mutex_t g_mapLock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_rePortLock = PTHREAD_MUTEX_INITIALIZER;
@@ -255,6 +257,11 @@ static RETURN_CODE InitUdpSocket(UdpSocket *sock, int fd, int domain, int sflag)
     }
     if ((ret = CreateMulticastStatusTable()) != HLC_OK) {
         HLC_LOG_ERROR("Failed to create multicast status table. ret=%d", ret);
+        return ret;
+    }
+
+    if ((ret = StartMulticastMapTimer()) != HLC_OK) {
+        HLC_LOG_ERROR("Failed to create multicast map timer. ret=%d", ret);
         return ret;
     }
 
@@ -1269,8 +1276,8 @@ static RETURN_CODE StartMulticastNotifyTimer(UdpSocket *sock, uint32_t ipIndex, 
     uint32_t portIndex = realPort - g_hlcConfig->hlcMinPort;
     uint32_t offset = ((uint32_t)ipIndex * (uint32_t)sock->trxTable.portRangeSize * MAX_NODE_NUM) +
         portIndex * MAX_NODE_NUM + g_hlcConfig->nodeLocation - 1;
-    MulticastStatus *status = g_statusTable->statusTableAddr + offset;
-    status->joinedStatus = 1;
+    MulticastStatus *status = g_statusTable->statusTableAddr;
+    status->joinedStatus[offset] = 1;
 
     int32_t notifierFd = TimerStart(&time, MulticastNotifyProc, addrIn, ParamFreeProc);
     if (notifierFd < 0) {
@@ -1637,8 +1644,8 @@ void *MulticastNotifyProc(void *args)
 {
     struct sockaddr_in *targetAddr = args;
     uint16_t portIndex = ntohs(targetAddr->sin_port) - (uint16_t)g_hlcConfig->hlcMinPort;
-    for (uint32_t nodeLocation = 1; nodeLocation <= g_hlcConfig->nodeNum; nodeLocation++) {
-        if (nodeLocation == g_hlcConfig->nodeLocation) {
+    for (uint32_t nodeLocation = 1; nodeLocation <= MAX_NODE_NUM; nodeLocation++) {
+        if (nodeLocation == g_hlcConfig->nodeLocation || g_multicastShms[nodeLocation - 1].addr == NULL) {
             continue;
         }
         int64_t rangeIndex = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, targetAddr->sin_addr.s_addr);
@@ -1649,6 +1656,60 @@ void *MulticastNotifyProc(void *args)
         }
     }
     return NULL;
+}
+
+static void *MulticastMapProc(void *args)
+{
+    UNREFERENCE_PARAM(args);
+    MulticastStatus *status = (MulticastStatus *)g_statusTable->statusTableAddr;
+    if (g_nodeStatus == status->nodeStatus) { // 启用HLC_UDP的节点未发生变化
+        return NULL;
+    }
+
+    g_nodeStatus = status->nodeStatus;
+    for (uint32_t nodeLocation = 1; nodeLocation <= MAX_NODE_NUM; nodeLocation++) { // 对集群内所有节点进行一次广播
+        if (nodeLocation == g_hlcConfig->nodeLocation) {
+            continue;
+        }
+        if (g_multicastShms[nodeLocation - 1].addr == NULL) {
+            SHM shm = {NULL, GetMulticastStatusTableShmSize(), 0, "", 0};
+            int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%u", SHM_NAME_PREFIX,
+                MULTICAST_STATUS_TABLE_NAME, nodeLocation);
+            if (ret < 0) {
+                HLC_LOG_ERROR("Failed to construct the remote status table's shm name. ret = %d", ret);
+                continue;
+            }
+            RETURN_CODE retCode = ShmRemoteMalloc(&shm);
+            if (retCode != HLC_OK) {
+                HLC_LOG_WARN_LIMIT("Failed to map remote status table for node %u. ret=%d", nodeLocation, retCode);
+                continue;
+            }
+            g_multicastShms[nodeLocation - 1] = shm;
+        }
+
+        MulticastStatus *mem = (MulticastStatus *)g_multicastShms[nodeLocation - 1].addr;
+        mem->nodeStatus |= (1 << (g_hlcConfig->nodeLocation - 1));
+    }
+    return NULL;
+}
+
+RETURN_CODE StartMulticastMapTimer(void)
+{
+    LOCK_GUARD(g_mapLock);
+    if (g_mapTimerFd > 0) {
+        return HLC_OK;
+    }
+    
+    struct itimerspec mapTime = {
+        .it_interval = {.tv_sec = 0, .tv_nsec = MULTICAST_MAP_FREQ},
+        .it_value = {.tv_sec = 0, .tv_nsec = MULTICAST_MAP_FREQ}
+    };
+    int32_t mapTimerFd = TimerStart(&mapTime, MulticastMapProc, NULL, NULL);
+    if (mapTimerFd < 0) {
+        return HLC_ERR;
+    }
+    g_mapTimerFd = mapTimerFd;
+    return HLC_OK;
 }
 
 void ParamFreeProc(void *args)
@@ -2000,45 +2061,6 @@ RETURN_CODE CloseUdpSocketListener(UdpSocket * const udpSocket)
     return HLC_OK;
 }
 
-STATIC RETURN_CODE UdpMultiListenerDestroy(MultiListener *multicastListener)
-{
-    RETURN_CODE ret = HLC_OK;
-
-    if (multicastListener == NULL || multicastListener->listener == NULL) {
-        return ret;
-    }
-
-    DeleteTimerSafe(multicastListener->notifierFd);
-    DeleteTimerSafe(multicastListener->timerFd);
-    /* 尝试删除socket中的listener */
-    ret = UbrListenerDestroy(multicastListener->listener);
-    while (ret == SHM_ERR_RESOURCE_ATTACHED) {
-        HLC_LOG_WARN_LIMIT("Attempt to destroy listener. Some resources are still attached.");
-        ret = UbrListenerDestroy(multicastListener->listener);
-        usleep(LISTENER_DESTROY_RETRY_INTERVAL);
-    }
-
-    if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Failed to destroy listener. ret=%d.", ret);
-    }
-    multicastListener->listener = NULL;
-    return ret;
-}
-
-RETURN_CODE CloseUdpMultiListener(UdpSocket * const udpSocket)
-{
-    if (udpSocket->multicastListener == NULL) {
-        return HLC_OK;
-    }
-    
-    RETURN_CODE ret = HLC_OK;
-    for (uint32_t index = 0;index < g_hlcConfig->udpMulticastIpRangeSize; index++) {
-        UdpMultiListenerDestroy(&udpSocket->multicastListener[index]);
-    }
-    udpSocket->multicastListener = NULL;
-    return ret;
-}
-
 RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent)
 {
     if (udpSocket->listener == NULL) {
@@ -2139,6 +2161,7 @@ RETURN_CODE CreateMulticastStatusTable(void)
 void DestroyMulticastStatusTable(void)
 {
     FREE_PTR(g_reuseports);
+    DeleteTimerSafe((uint32_t)g_mapTimerFd);
 
     for (int i = 0; i < MAX_NODE_NUM; i++) {
         if (g_multicastShms[i].addr != NULL) {
@@ -2172,33 +2195,14 @@ void DestroyMulticastStatusTable(void)
 
 static RETURN_CODE MulticastNotifyNode(uint32_t nodeLocation, uint32_t mulRangeIndex, uint32_t portIndex)
 {
-    SHM shm = {NULL, GetMulticastStatusTableShmSize(), 0, "", 0};
-    int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%u", SHM_NAME_PREFIX,
-        MULTICAST_STATUS_TABLE_NAME, nodeLocation);
-    if (ret < 0) {
-        HLC_LOG_ERROR("Failed to construct the remote status table's shm name. ret = %d", ret);
+    if (g_multicastShms[nodeLocation - 1].addr == NULL) {
         return HLC_ERR;
     }
-    LOCK_GUARD(g_mapLock);
-    if (g_multicastShms[nodeLocation - 1].addr != NULL) {
-        memcpy_s(&shm, sizeof(SHM), g_multicastShms + (nodeLocation - 1), sizeof(SHM));
-    } else {
-        RETURN_CODE retCode = ShmRemoteMalloc(&shm);
-        if (retCode == SHM_RETRY) {
-            HLC_LOG_WARN_LIMIT("Failed to map remote status table. ret=%d", retCode);
-            return HLC_RETRY;
-        }
-        if (retCode != HLC_OK) {
-            HLC_LOG_ERROR("Failed to map remote status table. ret=%d", retCode);
-            return HLC_ERR;
-        }
-        memcpy_s(g_multicastShms + (nodeLocation - 1), sizeof(SHM), &shm, sizeof(SHM));
-    }
 
-    MulticastStatus *mem = (MulticastStatus *)shm.addr;
+    MulticastStatus *mem = (MulticastStatus *)g_multicastShms[nodeLocation - 1].addr;
     uint64_t offset = (mulRangeIndex * (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1) * MAX_NODE_NUM) +
         portIndex * MAX_NODE_NUM + g_hlcConfig->nodeLocation - 1;
-    mem[offset].joinedStatus = 1;
+    mem->joinedStatus[offset] = 1;
 
     return HLC_OK;
 }
@@ -2207,8 +2211,8 @@ STATIC INLINE RETURN_CODE CheckJoinedStatus(const UdpSocket *sock, uint32_t node
 {
     UNREFERENCE_PARAM(sock);
     UNREFERENCE_PARAM(nodeIndex);
-    MulticastStatus *status = g_statusTable->statusTableAddr + offset;
-    return status->joinedStatus == 0 ? MPA_UDP_STATUS_NOT_JOINED : HLC_OK;
+    MulticastStatus *status = g_statusTable->statusTableAddr;
+    return status->joinedStatus[offset] == 0 ? MPA_UDP_STATUS_NOT_JOINED : HLC_OK;
 }
 
 STATIC INLINE RETURN_CODE CheckConnectedStatus(const UdpSocket *sock, uint32_t nodeIndex, uint32_t offset)

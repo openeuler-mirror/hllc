@@ -19,8 +19,8 @@ typedef struct UbrTrxLinkNode {
 } UbrTrxLinkNode;
 
 typedef struct {
-    uint8_t joinedStatus;
-    uint8_t connectedStatus;
+    uint32_t nodeStatus;
+    uint8_t joinedStatus[];
 } MulticastStatus;
 
 #define MULTICAST_STATUS_CAP (8 * 1024 * 256 * 2)
