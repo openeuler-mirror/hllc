@@ -426,7 +426,6 @@ RETURN_CODE HlcConfigParse(cJSON **json)
     ConfigItem configItems[] = {
         {"node_location", "infra", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->nodeLocation,
             SERVER_PORT_MIN_CONNECT_NUM - 1, SERVER_PORT_MAX_CONNECT_NUM - 1, 0, ValidateNumberRange},
-        {"node_num", "infra", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->nodeNum, 1, MAX_NODE_NUM, 0, ValidateNumberRange},
         {"latency_stat_num", "infra", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->latencyStatNum, MIN_LATENCY_STAT_NUM_CONFIG,
             MAX_LATENCY_STAT_NUM_CONFIG, 0, ValidateNumberRange},

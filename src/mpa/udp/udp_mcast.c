@@ -72,3 +72,42 @@ uint64_t GetMulticastAddrOffset(const UdpSocket *sock, const struct sockaddr_in 
     uint32_t ipRangeIndex = (uint32_t)IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, addr->sin_addr.s_addr);
     return (ipRangeIndex * sock->trxTable.portRangeSize * MAX_NODE_NUM) + portIndex * MAX_NODE_NUM + nodeIndex;
 }
+
+RETURN_CODE UdpMultiListenerDestroy(MultiListener *multicastListener)
+{
+    RETURN_CODE ret = HLC_OK;
+
+    if (multicastListener == NULL || multicastListener->listener == NULL) {
+        return ret;
+    }
+
+    DeleteTimerSafe(multicastListener->notifierFd);
+    DeleteTimerSafe(multicastListener->timerFd);
+    /* 尝试删除socket中的listener */
+    ret = UbrListenerDestroy(multicastListener->listener);
+    while (ret == SHM_ERR_RESOURCE_ATTACHED) {
+        HLC_LOG_WARN_LIMIT("Attempt to destroy listener. Some resources are still attached.");
+        ret = UbrListenerDestroy(multicastListener->listener);
+        usleep(LISTENER_DESTROY_RETRY_INTERVAL);
+    }
+
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Failed to destroy listener. ret=%d.", ret);
+    }
+    multicastListener->listener = NULL;
+    return ret;
+}
+
+RETURN_CODE CloseUdpMultiListener(UdpSocket * const udpSocket)
+{
+    if (udpSocket->multicastListener == NULL) {
+        return HLC_OK;
+    }
+    
+    RETURN_CODE ret = HLC_OK;
+    for (uint32_t index = 0;index < g_hlcConfig->udpMulticastIpRangeSize; index++) {
+        UdpMultiListenerDestroy(&udpSocket->multicastListener[index]);
+    }
+    udpSocket->multicastListener = NULL;
+    return ret;
+}

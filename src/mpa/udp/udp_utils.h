@@ -50,7 +50,6 @@ static RETURN_CODE UdpAutoBind(UdpSocket *sock);
 STATIC RETURN_CODE InitUdpSocketRdList(UdpTrxRdlist *rdlist);
 STATIC void DestroyUdpSocketRdlist(UdpTrxRdlist *rdlist);
 STATIC RETURN_CODE InitUdpSocketTrxTable(UdpTrxTable *trxTable);
-STATIC RETURN_CODE UdpMultiListenerDestroy(MultiListener *multicastListener);
 static void CloseUdpTrxTableList(UbrTrx **trxList, size_t size);
 static void DestroyUdpTrxComponentsInner(UdpTrxComponent **components, size_t portRangeSize, size_t ipAddrRangeSize);
 static void DestroyUdpSocketTrxTable(UdpTrxTable *trxTable);
