@@ -42,10 +42,26 @@ RETURN_CODE UbsShmInterfacesLoad(void)
 {
 #ifndef UT
     // dlmopen存在问题，使用dlopen在主命名空间加载ubs_mem相关的接口指针，隔离HCOM
-    const char *ubsmSdkLocation = "/usr/local/ubs_mem/lib/libubsm_sdk.so";
-    void* dlhandler = dlopen(ubsmSdkLocation, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE | RTLD_DEEPBIND);
+    const char *ubsmSdkLocations[] = {
+        "/usr/lib64/libubsm_sdk.so",
+        "/usr/lib/aarch64-linux-gnu/libubsm_sdk.so",
+        "/usr/local/ubs_mem/lib/libubsm_sdk.so",   /* 保留原路径兜底，不需要可删掉 */
+    };
+    void *dlhandler = NULL;
+    const char *loadErr = NULL;
+
+    for (size_t i = 0; i < sizeof(ubsmSdkLocations) / sizeof(ubsmSdkLocations[0]); i++) {
+        dlhandler = dlopen(ubsmSdkLocations[i], RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE | RTLD_DEEPBIND);
+        if (dlhandler != NULL) {
+            HLC_LOG_INFO("Dlopen libubsm_sdk.so in \"%s\" success.", ubsmSdkLocations[i]);
+            break;
+        }
+        loadErr = dlerror();
+    }
+
     if (dlhandler == NULL) {
-        HLC_LOG_ERROR("Dlopen libubsm_sdk.so in \"%s\" failed, error:%s.", ubsmSdkLocation, dlerror());
+        HLC_LOG_ERROR("Dlopen libubsm_sdk.so failed in all candidate paths, last error:%s.",
+                      loadErr ? loadErr : "unknown");
         return HLC_ERR;
     }
 
