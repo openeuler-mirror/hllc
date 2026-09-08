@@ -1030,7 +1030,6 @@ HLC_INTERCEPT(int, setsockopt, (int socket, int level, int option_name,
             HLC_LOG_ERROR("Failed to set udp sock opt");
             return HLC_ERR;
         }
-        return HLC_OK;
     }
 
     if (option_name != SO_REUSEADDR) {
