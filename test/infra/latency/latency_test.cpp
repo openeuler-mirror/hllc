@@ -181,3 +181,38 @@ TEST_F(LatencyTest, HLC_DESTROY_TEST) {
     ASSERT_EQ(ret, HLC_OK);
     EXPECT_TRUE(g_latencyStats != NULL);
 }
+
+/* 异常分支与边界覆盖 */
+TEST_F(LatencyTest, LATENCY_INVALID_PARAM_TEST) {
+    // InitFdStats 非法 fd
+    EXPECT_EQ(InitFdStats(-1), HLC_ERR);
+    EXPECT_EQ(InitFdStats((int32_t)g_hlcConfig->maxSystemFd), HLC_ERR);
+
+    // DestroyFdStats 非法 fd
+    EXPECT_EQ(DestroyFdStats(-1), HLC_ERR);
+
+    // 已初始化再次初始化
+    EXPECT_EQ(LatencyInit(), HLC_OK);
+
+    // EnlargeFdStats 不支持扩表的类型
+    EXPECT_EQ(EnlargeFdStats(0, TCP_RTT_LATENCY, 10), HLC_ERR);
+
+    // 获取类接口空指针
+    LatencyPercentileData data = {0};
+    EXPECT_EQ(LatencyFetchByPercentile(NULL, 0, &data), HLC_ERR);
+    EXPECT_EQ(LatencyFetchAvg(NULL, 0), 0);
+    EXPECT_EQ(LatencyPeek(NULL), 0);
+
+    // fd 超过系统上限
+    uint32_t bigFd = g_hlcConfig->maxSystemFd + 1;
+    EXPECT_EQ(LatencyPeekByType(TCP_RTT_LATENCY, bigFd), 0);
+    uint32_t size = 100;
+    EXPECT_EQ(LatencyPopFullData(TCP_RTT_LATENCY, bigFd, &size), (LatencyStatSlot *)NULL);
+    EXPECT_EQ(size, 0);
+
+    // 未初始化 fd（tasks 为空）
+    EXPECT_EQ(LatencyPeekByType(TCP_RTT_LATENCY, 7), 0);
+    size = 100;
+    EXPECT_EQ(LatencyPopFullData(TCP_RTT_LATENCY, 7, &size), (LatencyStatSlot *)NULL);
+    EXPECT_EQ(size, 0);
+}

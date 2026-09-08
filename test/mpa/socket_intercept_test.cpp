@@ -13,12 +13,15 @@
 #include <sys/socket.h>
 #include <pthread.h>
 #include <unistd.h>
+#include <sys/ioctl.h>
+#include <netinet/tcp.h>
 #include "gtest/gtest.h"
 #include "securec.h"
 #include "log.h"
 #include "hlc.h"
 #include "common.h"
 #include "stub.h"
+#include "common_stub.h"
 #include "hlc_config.h"
 #include "latency_mgr.h"
 #include "socket_mgr.h"
@@ -602,8 +605,523 @@ TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_getpeername) {
 
     Socket socket;
     g_socketMgr.table[fd] = &socket;
-    
+
     ret = getpeername(fd, &addr, &addrLen);
-    
+
     g_socketMgr.table[fd] = nullptr;
+}
+
+/* ---------- dup / dup2 / dup3 增加覆盖 ---------- */
+static int g_stubRetFd = -1;
+static int ReturnStubFd()
+{
+    return g_stubRetFd;
+}
+
+static int ReturnFd100()
+{
+    return 100;
+}
+
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_dup)
+{
+    int oldfd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GT(oldfd, 0);
+    Socket *sock = g_socketMgr.table[oldfd];
+    ASSERT_NE(sock, nullptr);
+
+    // sys_dup 失败，不进入 HlcDoDup
+    Stub stubFail;
+    stubFail.set(sys_dup, ReturnHlcError);
+    EXPECT_EQ(dup(oldfd), -1);
+    stubFail.reset(sys_dup);
+    EXPECT_EQ(g_socketMgr.table[oldfd], sock);
+
+    // sys_dup 成功，retfd 有效，进入 HlcDoDup
+    g_stubRetFd = 100;
+    Stub stub;
+    stub.set(sys_dup, ReturnStubFd);
+    int ret = dup(oldfd);
+    stub.reset(sys_dup);
+    EXPECT_EQ(ret, 100);
+    EXPECT_EQ(g_socketMgr.table[100], sock);
+    EXPECT_EQ(sock->refCount, 2);
+
+    // 清理
+    g_socketMgr.table[100] = NULL;
+    sock->refCount--;
+    CloseSocketFd(oldfd);
+}
+
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_dup2)
+{
+    int oldfd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GT(oldfd, 0);
+    Socket *sock = g_socketMgr.table[oldfd];
+    ASSERT_NE(sock, nullptr);
+
+    // sys_dup2 失败
+    Stub stubFail;
+    stubFail.set(sys_dup2, ReturnHlcError);
+    EXPECT_EQ(dup2(oldfd, 100), -1);
+    stubFail.reset(sys_dup2);
+
+    // table[newfd] 为 NULL，只做 HlcDoDup
+    g_stubRetFd = 100;
+    Stub stub;
+    stub.set(sys_dup2, ReturnStubFd);
+    int ret = dup2(oldfd, 100);
+    stub.reset(sys_dup2);
+    EXPECT_EQ(ret, 100);
+    EXPECT_EQ(g_socketMgr.table[100], sock);
+
+    g_socketMgr.table[100] = NULL;
+    sock->refCount--;
+
+    // table[newfd] 非空，先 MpaCloseFd(newfd) 再 HlcDoDup
+    TcpComSocket *fakeCom = (TcpComSocket *)calloc(1, sizeof(TcpComSocket));
+    ASSERT_NE(fakeCom, nullptr);
+    fakeCom->sock.sock.type = SOCKET_TYPE_TCP_CLIENT;
+    fakeCom->sock.sock.refCount = 2; // 使 MpaCloseFd 仅递减引用计数，不释放
+    g_socketMgr.table[100] = &fakeCom->sock.sock;
+
+    Stub stub2;
+    stub2.set(sys_dup2, ReturnStubFd);
+    ret = dup2(oldfd, 100);
+    stub2.reset(sys_dup2);
+    EXPECT_EQ(ret, 100);
+    EXPECT_EQ(g_socketMgr.table[100], sock);
+    EXPECT_EQ(sock->refCount, 2);
+
+    free(fakeCom);
+    g_socketMgr.table[100] = NULL;
+    sock->refCount--;
+    CloseSocketFd(oldfd);
+}
+
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_dup3)
+{
+    int oldfd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GT(oldfd, 0);
+    Socket *sock = g_socketMgr.table[oldfd];
+    ASSERT_NE(sock, nullptr);
+
+    // sys_dup3 失败
+    Stub stubFail;
+    stubFail.set(sys_dup3, ReturnHlcError);
+    EXPECT_EQ(dup3(oldfd, 100, 0), -1);
+    stubFail.reset(sys_dup3);
+
+    // table[newfd] 非空，先 MpaCloseFd(newfd) 再 HlcDoDup
+    TcpComSocket *fakeCom = (TcpComSocket *)calloc(1, sizeof(TcpComSocket));
+    ASSERT_NE(fakeCom, nullptr);
+    fakeCom->sock.sock.type = SOCKET_TYPE_TCP_CLIENT;
+    fakeCom->sock.sock.refCount = 2;
+    g_socketMgr.table[100] = &fakeCom->sock.sock;
+
+    g_stubRetFd = 100;
+    Stub stub;
+    stub.set(sys_dup3, ReturnStubFd);
+    int ret = dup3(oldfd, 100, O_CLOEXEC);
+    stub.reset(sys_dup3);
+    EXPECT_EQ(ret, 100);
+    EXPECT_EQ(g_socketMgr.table[100], sock);
+    EXPECT_EQ(sock->refCount, 2);
+
+    free(fakeCom);
+    g_socketMgr.table[100] = NULL;
+    sock->refCount--;
+    CloseSocketFd(oldfd);
+}
+
+/* ---------- getsockopt SO_ERROR 增加覆盖 ---------- */
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_getsockopt_so_error)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GT(fd, 0);
+    Socket *sock = g_socketMgr.table[fd];
+    ASSERT_NE(sock, nullptr);
+    sock->type = SOCKET_TYPE_TCP_CLIENT;
+    sock->status = SOCKET_STATUS_CREATED;
+    sock->bgErrno = ECONNREFUSED;
+
+    int optval = 0;
+    socklen_t optlen = 0;
+
+    // optval 为空，透传 sys
+    Stub stubSys;
+    stubSys.set(sys_getsockopt, ReturnHlcOk);
+    optlen = sizeof(int);
+    EXPECT_EQ(getsockopt(fd, SOL_SOCKET, SO_ERROR, NULL, &optlen), 0);
+    stubSys.reset(sys_getsockopt);
+
+    // *optlen 过小
+    optlen = 1;
+    EXPECT_EQ(getsockopt(fd, SOL_SOCKET, SO_ERROR, &optval, &optlen), -1);
+
+    // status != CONNECTED，返回 bgErrno
+    optlen = sizeof(int);
+    optval = 0;
+    EXPECT_EQ(getsockopt(fd, SOL_SOCKET, SO_ERROR, &optval, &optlen), 0);
+    EXPECT_EQ(optlen, sizeof(int));
+    EXPECT_EQ(optval, ECONNREFUSED);
+
+    // status == CONNECTED，返回 0
+    sock->status = SOCKET_STATUS_CONNECTED;
+    optlen = sizeof(int);
+    optval = 123;
+    EXPECT_EQ(getsockopt(fd, SOL_SOCKET, SO_ERROR, &optval, &optlen), 0);
+    EXPECT_EQ(optval, 0);
+
+    // 不支持的 socket 类型，default 分支
+    sock->type = SOCKET_TYPE_UDP;
+    optlen = sizeof(int);
+    EXPECT_EQ(getsockopt(fd, SOL_SOCKET, SO_ERROR, &optval, &optlen), -1);
+
+    // 非 SO_ERROR 选项，透传 sys
+    Stub stubSys2;
+    stubSys2.set(sys_getsockopt, ReturnHlcOk);
+    sock->type = SOCKET_TYPE_TCP_CLIENT;
+    optlen = sizeof(int);
+    EXPECT_EQ(getsockopt(fd, SOL_SOCKET, SO_RCVBUF, &optval, &optlen), 0);
+    stubSys2.reset(sys_getsockopt);
+
+    CloseSocketFd(fd);
+}
+
+/* ---------- ioctl FIONBIO 增加覆盖 ---------- */
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_ioctl)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GT(fd, 0);
+    Socket *sock = g_socketMgr.table[fd];
+    ASSERT_NE(sock, nullptr);
+    sock->sflag = 0;
+
+    // sys_ioctl 失败
+    Stub stubFail;
+    stubFail.set(sys_ioctl, ReturnHlcError);
+    EXPECT_EQ(ioctl(fd, FIONBIO, NULL), -1);
+    stubFail.reset(sys_ioctl);
+
+    Stub stub;
+    stub.set(sys_ioctl, ReturnHlcOk);
+
+    // 无 socket 对应关系，仅透传
+    g_socketMgr.table[fd] = NULL;
+    int flag = 1;
+    EXPECT_EQ(ioctl(fd, FIONBIO, &flag), 0);
+    g_socketMgr.table[fd] = sock;
+
+    // FIONBIO flag=1，置 O_NONBLOCK
+    flag = 1;
+    EXPECT_EQ(ioctl(fd, FIONBIO, &flag), 0);
+    EXPECT_TRUE(g_socketMgr.table[fd]->sflag & O_NONBLOCK);
+
+    // FIONBIO flag=0，不修改
+    flag = 0;
+    EXPECT_EQ(ioctl(fd, FIONBIO, &flag), 0);
+    EXPECT_TRUE(g_socketMgr.table[fd]->sflag & O_NONBLOCK);
+
+    // 非 FIONBIO 操作，仅透传
+    unsigned long param = 0;
+    EXPECT_EQ(ioctl(fd, FIONREAD, &param), 0);
+
+    stub.reset(sys_ioctl);
+    CloseSocketFd(fd);
+}
+
+/* ---------- setsockopt 增加覆盖 ---------- */
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_setsockopt)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GT(fd, 0);
+    Socket *sock = g_socketMgr.table[fd];
+    ASSERT_NE(sock, nullptr);
+    int val = 1;
+
+    // fd 非法，透传 sys
+    EXPECT_EQ(setsockopt(-1, SOL_SOCKET, SO_REUSEADDR, &val, sizeof(val)), -1);
+
+    Stub stub;
+    stub.set(sys_setsockopt, ReturnHlcOk);
+
+    // level 非法，透传 sys
+    EXPECT_EQ(setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &val, sizeof(val)), 0);
+
+    // option 非法（不受支持），透传 sys
+    EXPECT_EQ(setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &val, sizeof(val)), 0);
+
+    // TCP socket + SO_REUSEADDR，透传 sys
+    EXPECT_EQ(setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &val, sizeof(val)), 0);
+
+    // TCP socket + 非 SO_REUSEADDR，返回 HLC_OK
+    struct ip_mreq mreq;
+    memset(&mreq, 0, sizeof(mreq));
+    EXPECT_EQ(setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq)), 0);
+
+    stub.reset(sys_setsockopt);
+
+    // UDP socket，UdpSetSockOpt 失败
+    Socket fakeSock;
+    memset(&fakeSock, 0, sizeof(fakeSock));
+    fakeSock.type = SOCKET_TYPE_UDP;
+    g_socketMgr.table[100] = &fakeSock;
+    Stub stubUdpFail;
+    stubUdpFail.set(UdpSetSockOpt, ReturnHlcError);
+    EXPECT_EQ(setsockopt(100, SOL_SOCKET, SO_REUSEADDR, &val, sizeof(val)), -1);
+    stubUdpFail.reset(UdpSetSockOpt);
+
+    // UDP socket，UdpSetSockOpt 成功
+    Stub stubUdpOk;
+    stubUdpOk.set(UdpSetSockOpt, ReturnHlcOk);
+    EXPECT_EQ(setsockopt(100, SOL_SOCKET, SO_REUSEADDR, &val, sizeof(val)), 0);
+    stubUdpOk.reset(UdpSetSockOpt);
+
+    g_socketMgr.table[100] = NULL;
+    CloseSocketFd(fd);
+}
+
+/* ---------- shutdown 增加覆盖 ---------- */
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_shutdown_invalid_how)
+{
+    errno = 0;
+    EXPECT_EQ(shutdown(-1, 999), -1);
+    EXPECT_EQ(errno, EINVAL);
+}
+
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_shutdown_path)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GT(fd, 0);
+    Socket *sock = g_socketMgr.table[fd];
+    ASSERT_NE(sock, nullptr);
+
+    // 无 socket 对应关系，透传 sys
+    Stub stubSys;
+    stubSys.set(sys_shutdown, ReturnHlcOk);
+    g_socketMgr.table[fd] = NULL;
+    EXPECT_EQ(shutdown(fd, SHUT_RD), 0);
+    g_socketMgr.table[fd] = sock;
+    stubSys.reset(sys_shutdown);
+
+    // TCP 客户端走 TcpSocketShutdown
+    sock->type = SOCKET_TYPE_TCP_CLIENT;
+    Stub stubTcp;
+    stubTcp.set(TcpSocketShutdown, ReturnHlcOk);
+    EXPECT_EQ(shutdown(fd, SHUT_RDWR), 0);
+    stubTcp.reset(TcpSocketShutdown);
+
+    // 非 TCP 类型，透传 sys
+    sock->type = SOCKET_TYPE_UDP;
+    Stub stubSys2;
+    stubSys2.set(sys_shutdown, ReturnHlcOk);
+    EXPECT_EQ(shutdown(fd, SHUT_RD), 0);
+    stubSys2.reset(sys_shutdown);
+
+    CloseSocketFd(fd);
+}
+
+/* ---------- epoll_create 增加覆盖 ---------- */
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_epoll_create)
+{
+    // sys_epoll_create 失败
+    Stub stubFail;
+    stubFail.set(sys_epoll_create, ReturnHlcError);
+    EXPECT_EQ(epoll_create(10), -1);
+    stubFail.reset(sys_epoll_create);
+
+    // EpollCreate 失败
+    Stub stubSys;
+    stubSys.set(sys_epoll_create, ReturnFd100);
+    Stub stubEp;
+    stubEp.set(EpollCreate, ReturnHlcError);
+    EXPECT_EQ(epoll_create(10), -1);
+    stubSys.reset(sys_epoll_create);
+    stubEp.reset(EpollCreate);
+
+    // 成功路径
+    Stub stubSys2;
+    stubSys2.set(sys_epoll_create, ReturnFd100);
+    Stub stubEp2;
+    stubEp2.set(EpollCreate, ReturnHlcOk);
+    int ret = epoll_create(10);
+    stubSys2.reset(sys_epoll_create);
+    stubEp2.reset(EpollCreate);
+    EXPECT_EQ(ret, 100);
+}
+
+/* ---------- getpeername ENOTCONN 增加覆盖 ---------- */
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_getpeername_not_conn)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GT(fd, 0);
+    struct sockaddr addr;
+    socklen_t addrLen = sizeof(addr);
+    errno = 0;
+    int ret = getpeername(fd, &addr, &addrLen);
+    EXPECT_EQ(ret, -1);
+    EXPECT_EQ(errno, ENOTCONN);
+    CloseSocketFd(fd);
+}
+
+/* ---------- sendmsg / recvmsg / sendmmsg / recvmmsg 增加覆盖 ---------- */
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_sendmsg)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GT(fd, 0);
+    Socket *sock = g_socketMgr.table[fd];
+    ASSERT_NE(sock, nullptr);
+    struct msghdr msg;
+    memset(&msg, 0, sizeof(msg));
+
+    // message 为空
+    EXPECT_EQ(sendmsg(fd, NULL, 0), -1);
+    EXPECT_EQ(errno, EFAULT);
+
+    // 非法 socket 类型
+    sock->type = SOCKET_TYPE_TCP;
+    errno = 0;
+    EXPECT_EQ(sendmsg(fd, &msg, 0), -1);
+    EXPECT_EQ(errno, EFAULT);
+
+    // TCP 路径
+    sock->type = SOCKET_TYPE_TCP_CLIENT;
+    Stub stubTcp;
+    stubTcp.set(TcpSendmsg, ReturnHlcOk);
+    EXPECT_EQ(sendmsg(fd, &msg, 0), 0);
+    stubTcp.reset(TcpSendmsg);
+
+    // UDP 路径
+    Socket fakeUdp;
+    memset(&fakeUdp, 0, sizeof(fakeUdp));
+    fakeUdp.type = SOCKET_TYPE_UDP;
+    g_socketMgr.table[100] = &fakeUdp;
+    Stub stubUdp;
+    stubUdp.set(UdpSocketSendmsg, ReturnHlcOk);
+    EXPECT_EQ(sendmsg(100, &msg, 0), 0);
+    stubUdp.reset(UdpSocketSendmsg);
+
+    // 不支持的协议
+    fakeUdp.type = (SOCKET_TYPE)999;
+    EXPECT_EQ(sendmsg(100, &msg, 0), -1);
+
+    g_socketMgr.table[100] = NULL;
+    CloseSocketFd(fd);
+}
+
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_recvmsg)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GT(fd, 0);
+    Socket *sock = g_socketMgr.table[fd];
+    ASSERT_NE(sock, nullptr);
+    struct msghdr msg;
+    memset(&msg, 0, sizeof(msg));
+
+    EXPECT_EQ(recvmsg(fd, NULL, 0), -1);
+    EXPECT_EQ(errno, EFAULT);
+
+    sock->type = SOCKET_TYPE_EPOLL;
+    errno = 0;
+    EXPECT_EQ(recvmsg(fd, &msg, 0), -1);
+    EXPECT_EQ(errno, EFAULT);
+
+    sock->type = SOCKET_TYPE_TCP_SERVER;
+    Stub stubTcp;
+    stubTcp.set(TcpRecvmsg, ReturnHlcOk);
+    EXPECT_EQ(recvmsg(fd, &msg, 0), 0);
+    stubTcp.reset(TcpRecvmsg);
+
+    Socket fakeUdp;
+    memset(&fakeUdp, 0, sizeof(fakeUdp));
+    fakeUdp.type = SOCKET_TYPE_UDP;
+    g_socketMgr.table[100] = &fakeUdp;
+    Stub stubUdp;
+    stubUdp.set(UdpSocketRecvmsg, ReturnHlcOk);
+    EXPECT_EQ(recvmsg(100, &msg, 0), 0);
+    stubUdp.reset(UdpSocketRecvmsg);
+
+    fakeUdp.type = (SOCKET_TYPE)999;
+    EXPECT_EQ(recvmsg(100, &msg, 0), -1);
+
+    g_socketMgr.table[100] = NULL;
+    CloseSocketFd(fd);
+}
+
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_sendmmsg)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GT(fd, 0);
+    Socket *sock = g_socketMgr.table[fd];
+    ASSERT_NE(sock, nullptr);
+    struct mmsghdr msgvec[1];
+    memset(msgvec, 0, sizeof(msgvec));
+
+    // msgvec 为空
+    EXPECT_EQ(sendmmsg(fd, NULL, 0, 0), -1);
+    EXPECT_EQ(errno, EFAULT);
+
+    // 非法 socket 类型
+    sock->type = SOCKET_TYPE_TCP;
+    errno = 0;
+    EXPECT_EQ(sendmmsg(fd, msgvec, 1, 0), -1);
+    EXPECT_EQ(errno, EFAULT);
+
+    // TCP 路径（空分支，最终返回不支持）
+    sock->type = SOCKET_TYPE_TCP_CLIENT;
+    EXPECT_EQ(sendmmsg(fd, msgvec, 1, 0), -1);
+
+    // UDP 路径
+    Socket fakeUdp;
+    memset(&fakeUdp, 0, sizeof(fakeUdp));
+    fakeUdp.type = SOCKET_TYPE_UDP;
+    g_socketMgr.table[100] = &fakeUdp;
+    Stub stubUdp;
+    stubUdp.set(UdpSocketSendmmsg, ReturnHlcOk);
+    EXPECT_EQ(sendmmsg(100, msgvec, 1, 0), 0);
+    stubUdp.reset(UdpSocketSendmmsg);
+
+    fakeUdp.type = (SOCKET_TYPE)999;
+    EXPECT_EQ(sendmmsg(100, msgvec, 1, 0), -1);
+
+    g_socketMgr.table[100] = NULL;
+    CloseSocketFd(fd);
+}
+
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_recvmmsg)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GT(fd, 0);
+    Socket *sock = g_socketMgr.table[fd];
+    ASSERT_NE(sock, nullptr);
+    struct mmsghdr msgvec[1];
+    memset(msgvec, 0, sizeof(msgvec));
+    struct timespec timeout = {0, 0};
+
+    EXPECT_EQ(recvmmsg(fd, NULL, 0, 0, &timeout), -1);
+    EXPECT_EQ(errno, EFAULT);
+
+    sock->type = SOCKET_TYPE_TCP;
+    errno = 0;
+    EXPECT_EQ(recvmmsg(fd, msgvec, 1, 0, &timeout), -1);
+    EXPECT_EQ(errno, EFAULT);
+
+    sock->type = SOCKET_TYPE_TCP_CLIENT;
+    EXPECT_EQ(recvmmsg(fd, msgvec, 1, 0, &timeout), -1);
+
+    Socket fakeUdp;
+    memset(&fakeUdp, 0, sizeof(fakeUdp));
+    fakeUdp.type = SOCKET_TYPE_UDP;
+    g_socketMgr.table[100] = &fakeUdp;
+    Stub stubUdp;
+    stubUdp.set(UdpSocketRecvmmsg, ReturnHlcOk);
+    EXPECT_EQ(recvmmsg(100, msgvec, 1, 0, &timeout), 0);
+    stubUdp.reset(UdpSocketRecvmmsg);
+
+    fakeUdp.type = (SOCKET_TYPE)999;
+    EXPECT_EQ(recvmmsg(100, msgvec, 1, 0, &timeout), -1);
+
+    g_socketMgr.table[100] = NULL;
+    CloseSocketFd(fd);
 }
