@@ -10,6 +10,7 @@
 #include <dlfcn.h>
 #include <unistd.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <stdbool.h>
 #include "log.h"
 #include "common.h"
@@ -31,8 +32,13 @@ RETURN_CODE InitYuscall(void)
         HLC_LOG_INFO("Nic type is %d, will skip yusur's api loading", g_hlcConfig->nicType);
         return HLC_OK;
     }
-
-    void* dlhandle = dlopen(g_hlcConfig->yusLibPath, RTLD_NOW | RTLD_GLOBAL | RTLD_DEEPBIND);
+    char *canonicalPath = realpath(g_hlcConfig->yusLibPath, NULL);
+    if (canonicalPath == NULL) {
+        HLC_LOG_WARN("libinstanta.so realpath failed");
+        return HLC_OK;
+    }
+    void* dlhandle = dlopen(canonicalPath, RTLD_NOW | RTLD_GLOBAL | RTLD_DEEPBIND);
+    free(canonicalPath);
     if (dlhandle == 0) {
         HLC_LOG_WARN("dlopen libinstanta.so failed");
         return HLC_OK;
