@@ -613,3 +613,100 @@ TEST_F(TcpMgrTest, TEST_TcpReadv) {
     TcpReadv(&tcpComSock, nullptr, 0);
     stub.reset(UbrTrxReadvBlockMode);
 }
+
+TEST_F(TcpMgrTest, TCP_MGR_TEST_LISTEN_SOCKET_CREATE_FAIL) {
+    // tcpSock 为空
+    EXPECT_EQ(TcpListenSocketCreate(NULL), HLC_ERR);
+
+    // status > BIND
+    TcpSocket tcpSock;
+    memset(&tcpSock, 0, sizeof(tcpSock));
+    tcpSock.sock.status = SOCKET_STATUS_LISTENED;
+    tcpSock.sock.fd = 1;
+    EXPECT_EQ(TcpListenSocketCreate(&tcpSock), HLC_ERR);
+
+    tcpSock.sock.status = SOCKET_STATUS_CONNECTED;
+    tcpSock.sock.fd = 1;
+    EXPECT_EQ(TcpListenSocketCreate(&tcpSock), HLC_ERR);
+
+    // status == BIND，但 localAddr family 非法，FormatIPv4Address 返回 NULL
+    TcpSocket tcpSockBadAddr;
+    memset(&tcpSockBadAddr, 0, sizeof(tcpSockBadAddr));
+    tcpSockBadAddr.sock.status = SOCKET_STATUS_BIND;
+    tcpSockBadAddr.sock.fd = 2;
+    tcpSockBadAddr.sock.localAddr.sa_family = AF_UNSPEC;
+    EXPECT_EQ(TcpListenSocketCreate(&tcpSockBadAddr), HLC_ERR);
+
+    tcpSockBadAddr.sock.localAddr.sa_family = AF_INET6;
+    EXPECT_EQ(TcpListenSocketCreate(&tcpSockBadAddr), HLC_ERR);
+}
+
+TEST_F(TcpMgrTest, TCP_MGR_TEST_SOCKET_SHUTDOWN_FAIL) {
+    // tcpSock 为空
+    EXPECT_EQ(TcpSocketShutdown(NULL, SHUT_RDWR), HLC_ERR);
+
+    // 状态 >= CLOSING
+    TcpComSocket comSock;
+    memset(&comSock, 0, sizeof(comSock));
+    comSock.sock.sock.status = SOCKET_STATUS_CLOSING;
+    errno = 0;
+    EXPECT_EQ(TcpSocketShutdown(&comSock.sock, SHUT_RDWR), HLC_ERR);
+    EXPECT_EQ(errno, EBADF);
+
+    // trx 为空
+    comSock.sock.sock.status = SOCKET_STATUS_CONNECTED;
+    comSock.trx = NULL;
+    errno = 0;
+    EXPECT_EQ(TcpSocketShutdown(&comSock.sock, SHUT_RDWR), HLC_ERR);
+    EXPECT_EQ(errno, ENOTCONN);
+}
+
+TEST_F(TcpMgrTest, TCP_MGR_TEST_SENDMSG) {
+    TcpComSocket comSock;
+    memset(&comSock, 0, sizeof(comSock));
+
+    // sock 为空
+    errno = 0;
+    EXPECT_EQ(TcpSendmsg(NULL, NULL, 0), -1);
+    EXPECT_EQ(errno, EBADF);
+
+    // iovlen 超限
+    struct msghdr msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.msg_iovlen = MAX_SUPPORTED_IOVEC_LEN; // 1 + 1024 > 1024
+    EXPECT_EQ(TcpSendmsg(&comSock, &msg, 0), -1);
+
+    // 正常路径，stub TcpWritev
+    Stub stub;
+    stub.set(TcpWritev, ReturnOK);
+    struct iovec iov[1];
+    iov[0].iov_base = NULL;
+    iov[0].iov_len = 0;
+    msg.msg_iovlen = 1;
+    msg.msg_iov = iov;
+    EXPECT_EQ(TcpSendmsg(&comSock, &msg, 0), 0);
+    stub.reset(TcpWritev);
+}
+
+TEST_F(TcpMgrTest, TCP_MGR_TEST_RECVMSG) {
+    TcpComSocket comSock;
+    memset(&comSock, 0, sizeof(comSock));
+
+    // sock 为空
+    errno = 0;
+    EXPECT_EQ(TcpRecvmsg(NULL, NULL, 0), -1);
+    EXPECT_EQ(errno, EBADF);
+
+    // 正常路径，stub TcpReadv
+    Stub stub;
+    stub.set(TcpReadv, ReturnOK);
+    struct msghdr msg;
+    memset(&msg, 0, sizeof(msg));
+    struct iovec iov[1];
+    iov[0].iov_base = NULL;
+    iov[0].iov_len = 0;
+    msg.msg_iovlen = 1;
+    msg.msg_iov = iov;
+    EXPECT_EQ(TcpRecvmsg(&comSock, &msg, 0), 0);
+    stub.reset(TcpReadv);
+}

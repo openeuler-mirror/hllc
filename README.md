@@ -1,3 +1,3 @@
-# HydraLightCore
+# HLC
 
-低时延项目
+证券低时延通信库

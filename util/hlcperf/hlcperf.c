@@ -60,7 +60,7 @@ static void ReassignThread()
             continue;
         }
 
-        if (CPU_ISSET(mainCore, &curCpuMask)) {
+        if (CPU_ISSET((size_t)mainCore, &curCpuMask)) {
             if (sched_setaffinity(tid, sizeof(cpu_set_t), &newMask) == 0) {
                 ++pthNum;
             }

@@ -184,6 +184,156 @@ TEST_F(HlcConfigTest, TEST_ARRAY_ITEM_VALIDATE_FAIL) {
     cJSON_Delete(json);
 }
 
+/* ****************************************************************************
+以下用例用于覆盖 HlcConfigRelatedCheck / PortRelatedCheck / LoadNicType / LoadYusPath
+的失败分支。这些函数为静态函数，只能通过 HlcConfigInit 触发，
+故需临时修改配置文件 config.json 或设置环境变量，测试后恢复现场。
+**************************************************************************** */
+static std::string HlcReadFileContent(const char *path)
+{
+    FILE *f = fopen(path, "r");
+    if (f == NULL) {
+        return "";
+    }
+    fseek(f, 0, SEEK_END);
+    long len = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    std::string content;
+    if (len > 0) {
+        content.resize((size_t)len);
+        (void)fread(&content[0], 1, (size_t)len, f);
+    }
+    fclose(f);
+    return content;
+}
+
+static void HlcWriteFileContent(const char *path, const std::string &content)
+{
+    FILE *f = fopen(path, "w");
+    if (f == NULL) {
+        return;
+    }
+    fwrite(content.c_str(), 1, content.size(), f);
+    fclose(f);
+}
+
+TEST_F(HlcConfigTest, TEST_REUSE_PORTS_OUT_OF_RANGE) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    ASSERT_NE(json, (void *)NULL);
+    cJSON *mpa = cJSON_GetObjectItem(json, "mpa");
+    ASSERT_NE(mpa, (void *)NULL);
+    int portArr[1] = {20000}; // 在[MIN_PORT, MAX_PORT]内，但不在[hlcMinPort, hlcMaxPort]内
+    cJSON_DeleteItemFromObject(mpa, "reuse_ports");
+    cJSON_AddItemToObject(mpa, "reuse_ports", cJSON_CreateIntArray(portArr, 1));
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    EXPECT_EQ(HlcConfigInit(), HLC_ERR);
+    EXPECT_EQ(g_hlcConfig, (void *)NULL);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    EXPECT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+TEST_F(HlcConfigTest, TEST_MIN_IP_GT_MAX_IP) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    ASSERT_NE(json, (void *)NULL);
+    cJSON *mpa = cJSON_GetObjectItem(json, "mpa");
+    ASSERT_NE(mpa, (void *)NULL);
+    cJSON_DeleteItemFromObject(mpa, "min_remote_ip");
+    cJSON_AddStringToObject(mpa, "min_remote_ip", "192.168.1.1");
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    EXPECT_EQ(HlcConfigInit(), HLC_ERR);
+    EXPECT_EQ(g_hlcConfig, (void *)NULL);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    EXPECT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+TEST_F(HlcConfigTest, TEST_MIN_MULTICAST_IP_GT_MAX) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    ASSERT_NE(json, (void *)NULL);
+    cJSON *mpa = cJSON_GetObjectItem(json, "mpa");
+    ASSERT_NE(mpa, (void *)NULL);
+    cJSON_DeleteItemFromObject(mpa, "min_remote_multicast_ip");
+    cJSON_AddStringToObject(mpa, "min_remote_multicast_ip", "239.0.0.1");
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    EXPECT_EQ(HlcConfigInit(), HLC_ERR);
+    EXPECT_EQ(g_hlcConfig, (void *)NULL);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    EXPECT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+TEST_F(HlcConfigTest, TEST_IP_NOT_IN_REMOTE_RANGE) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    ASSERT_NE(json, (void *)NULL);
+    cJSON *mpa = cJSON_GetObjectItem(json, "mpa");
+    ASSERT_NE(mpa, (void *)NULL);
+    cJSON_DeleteItemFromObject(mpa, "ip");
+    cJSON_AddStringToObject(mpa, "ip", "192.168.1.1");
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    EXPECT_EQ(HlcConfigInit(), HLC_ERR);
+    EXPECT_EQ(g_hlcConfig, (void *)NULL);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    EXPECT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+TEST_F(HlcConfigTest, TEST_UNKNOWN_NIC_TYPE) {
+    EXPECT_EQ(setenv("HLC_NIC_TYPE", "unknown_type", 1), 0);
+    HlcConfigFini();
+    EXPECT_EQ(HlcConfigInit(), HLC_ERR);
+    EXPECT_EQ(g_hlcConfig, (void *)NULL);
+    EXPECT_EQ(unsetenv("HLC_NIC_TYPE"), 0);
+    EXPECT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+TEST_F(HlcConfigTest, TEST_INVALID_YUS_PATH) {
+    EXPECT_EQ(setenv("HLC_NIC_TYPE", "yusur", 1), 0);
+    EXPECT_EQ(setenv("HLC_LOAD_YUS_PATH", "/nonexistent/hlc/libinstanta.so", 1), 0);
+    HlcConfigFini();
+    EXPECT_EQ(HlcConfigInit(), HLC_ERR);
+    EXPECT_EQ(g_hlcConfig, (void *)NULL);
+    EXPECT_EQ(unsetenv("HLC_LOAD_YUS_PATH"), 0);
+    EXPECT_EQ(unsetenv("HLC_NIC_TYPE"), 0);
+    EXPECT_EQ(HlcConfigInit(), HLC_OK);
+}
+
 TEST_F(HlcConfigTest, TEST_CONFIG_TYPE_ERROR) {
     int *intArray = NULL;
     ConfigItem configItem = {"test_array", "infra", HLC_CONFIG_TYPE_UINT32, &intArray, 0, 128, 0, NULL};
