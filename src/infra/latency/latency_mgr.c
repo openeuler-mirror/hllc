@@ -52,7 +52,7 @@ STATIC uint32_t SortSlots(LatencyStatSlot *slots, uint32_t cap)
 
 STATIC void FreeFdStats(uint32_t fd)
 {
-    if (UNLIKELY(fd > g_hlcConfig->maxSystemFd)) {
+    if (UNLIKELY(fd >= g_hlcConfig->maxSystemFd)) {
         HLC_LOG_ERROR("Invalid fd num.");
         return;
     }
