@@ -1,0 +1,19 @@
+#!/bin/bash
+set -e
+
+INSTALL_DIR=/opt/hlc
+echo "========================================"
+
+chmod 750 $INSTALL_DIR
+chmod 550 $INSTALL_DIR/lib
+chmod 550 $INSTALL_DIR/bin
+chmod 750 $INSTALL_DIR/conf
+
+chmod 550 $INSTALL_DIR/lib/libhlc.so
+chmod 550 $INSTALL_DIR/bin/hlc
+chmod 550 $INSTALL_DIR/bin/hlctool
+chmod 640 $INSTALL_DIR/conf/hlc_config.json
+
+echo "install success..."
+echo "========================================"
+echo "install path: $INSTALL_DIR"

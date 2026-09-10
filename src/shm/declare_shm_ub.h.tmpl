@@ -1,0 +1,32 @@
+#ifndef HLC_MK_UB
+#error Do not include this file unless you know what you are doing.
+#endif
+
+#ifndef HLC_MK_UB_OPTIONAL
+#define HLC_MK_UB_OPTIONAL HLC_MK_UB
+#endif
+
+HLC_MK_UB(int, RackMemShmLookupShareRegions, (const char* baseNid, ShmRegionType type, SHMRegions* regions));
+
+HLC_MK_UB(int, RackMemShmLookupRegionInfo, (const SHMRegionDesc* region, SHMRegionInfo* info));
+
+#ifdef NEW_RACK_SHM
+HLC_MK_UB(int, RackMemShmCreate, (const char* name, uint64_t size, const char* baseNid, const SHMRegionDesc* shmRegion,
+    int affinity[MEM_TOPOLOGY_MAX_HOSTS]));
+#else
+HLC_MK_UB(int, RackMemShmCreate, (const char* name, uint64_t size, const char* baseNid, const SHMRegionDesc* shmRegion));
+#endif
+
+#ifdef NEW_RACK_SHM
+HLC_MK_UB(void*, RackMemShmMmap, (void* start, size_t length, int prot, int flags, int open_flag, const char* name,
+    off_t offset));
+#else
+HLC_MK_UB(void*, RackMemShmMmap, (void* start, size_t length, int prot, int flags, const char* name, off_t offset));
+#endif
+
+HLC_MK_UB(int, RackMemShmUnmmap, (void* start, size_t length));
+
+HLC_MK_UB(int, RackMemShmDelete, (const char* name));
+
+#undef HLC_MK_UB_OPTIONAL
+#undef HLC_MK_UB

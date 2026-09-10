@@ -1,0 +1,52 @@
+{
+    "infra": {
+        "node_location": 1,
+        "latency_stat_num": 1024,
+        "hlc_log_level": 0,
+        "stat_printf_switch": 0,
+        "stat_printf_cycle": 5,
+        "timer_cpu_cores": [1,2,3],
+        "bind_numa": -1
+    },
+    "mpa": {
+        "hlc_protocol": 3,
+        "hlc_min_port": 50000,
+        "hlc_max_port": 51023,
+        "hlc_tcp_min_port": 50000,
+        "hlc_tcp_max_port": 51023,
+        "reuse_ports": [],
+        "min_random_port": 50000,
+        "max_random_port": 51023,
+        "max_reuse_times": 1,
+        "white_list": [],
+        "white_list_switch": 0,
+        "black_list": [],
+        "black_list_switch": 0,
+        "black_list_ports": [],
+        "ip": "127.0.0.1",
+        "min_remote_ip": "127.0.0.1",
+        "max_remote_ip": "127.0.0.100",
+        "min_remote_multicast_ip": "225.0.0.1",
+        "max_remote_multicast_ip": "225.0.0.100",
+        "muxer_spin_usec": 32,
+        "muxer_max_usleep": 0,
+        "nonblock_connect_cpu_cores": [1,2,3] 
+    },
+    "ubr": {
+        "data_queue_size": 4,
+        "tail_update_after_read": 8,
+        "flying_io_timeout": 1,
+        "event_queue_timer_interval": 10,
+        "connect_timeout": 1,
+        "disconnect_timeout": 1,
+        "ubr_max_managed_num": 1024,
+        "ubr_max_listener_num": 16,
+        "heartbeat_timer_interval_sec": 1,
+        "heartbeat_timer_retry": 3,
+        "multiblock_send_package_size": 2048
+    },
+    "shm": {
+        "shm_type": 2,
+        "shm_wr_delay_comp_switch": 0
+    }
+}

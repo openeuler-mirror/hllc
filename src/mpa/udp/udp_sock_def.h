@@ -1,0 +1,135 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+* Description: udp 结构体定义头文件
+* Created: 2025/08/16
+ */
+
+#ifndef UDP_SOCK_DEF_H_
+#define UDP_SOCK_DEF_H_
+#include <pthread.h>
+#include "socket_def.h"
+#include "ubr_trx.h"
+#include "ubr_listener.h"
+#include "common.h"
+typedef struct UbrTrxLinkNode {
+    struct sockaddr remoteAddr;
+    uint32_t multicastFlag;
+    UbrTrx *ubr;
+    struct UbrTrxLinkNode *next;
+} UbrTrxLinkNode;
+
+typedef struct {
+    uint32_t nodeStatus;
+    uint8_t joinedStatus[];
+} MulticastStatus;
+
+#define MULTICAST_STATUS_CAP (8 * 1024 * 256 * 2)
+#define MAX_MULTICAST_STATUS_TABLE_SIZE (sizeof(MulticastStatus) * MULTICAST_STATUS_CAP)
+
+typedef struct {
+    MulticastStatus *statusTableAddr;   // shm addr
+    size_t len; // MULTICAST_STATUS_CAP
+} MulticastStatusTable;
+
+#define UDP_TRX_READLIST_CAP 1024 // 依据连接数，超过暂时drop
+
+typedef struct {
+    struct sockaddr remoteAddr;
+    UbrTrx *trx;
+} UdpRdListComponent;
+
+typedef struct {
+    UdpRdListComponent *components;
+    size_t statIdx;
+    size_t size;
+} UdpTrxRdlist;
+
+typedef enum {
+    UDP_TRX_TYPE_NORMAL = 0,
+    UDP_TRX_TYPE_MULTICAST,
+} UDP_TRX_TYPE;
+
+typedef enum {
+    RD_NORMAL,
+    RD_EPOLL
+} RdListType;
+
+typedef enum {
+    MP_IS_NOT_MULTICAST_TRX = 0,
+    MP_NOT_JOINED,
+    MP_JOINED
+} UDP_MULTICAST_PARAM;
+
+typedef enum {
+    UDP_MULTI_NOT_CONNECTED = 0,
+    UDP_MULTI_CONNECTING,
+    UDP_MULTI_CONNECTED
+} UDP_MULTICAST_CONNECT;
+
+typedef enum {
+    UDP_SHM_LOCAL_REMOTE = 0,
+    UDP_SHM_REMOTE_LOCAL = 1,
+    UDP_SHM_LOCAL_REUSE = 1 << 1,
+    UDP_SHM_REMOTE_REUSE = 1 << 2,
+    UDP_SHM_MULTICAST = 1 << 3,
+    UDP_SHM_LOCAL_CONNECT = 1 << 4,
+} UDP_SHM_FLAG;
+
+typedef struct {
+    UDP_TRX_TYPE type;
+    uint8_t isMulticastJoined;
+    UbrTrx **trxlist; // type为UDP_TRX_TYPE_NORMAL, size为1否则为8
+} UdpTrxComponent;
+
+typedef struct {
+    UdpTrxComponent **components;
+    size_t portRangeSize;
+    size_t ipAddrRangeSize;
+    AtomicUintFast64 version; // 最新的版本号
+    uint64_t lastVersion; // 上次同步的版本号
+    uint64_t epollLastVersion; // 上次同步epollrdlist 时的版本
+    AtomicUintFast8 *portAccessBitMap; // 依据port范围确定，range/8
+} UdpTrxTable;
+
+typedef struct {
+    uint8_t connectedStatus;
+    uint32_t timerFd;
+} MultitConnect;
+
+typedef struct {
+    UbrListener *listener;
+    uint32_t reuseIndex;
+    uint32_t timerFd;
+    uint32_t notifierFd;
+} MultiListener;
+
+typedef struct {
+    Socket sock;
+    UbrListener *listener;
+    uint32_t reuseIndex;
+    MultiListener *multicastListener;
+    MultitConnect *multitConnect;
+    uint32_t listenerTimerFd;
+    UdpTrxRdlist rdlist;
+    UdpTrxRdlist epollRdList;
+    UdpTrxTable trxTable;
+    uint8_t connectedAddrSet;
+} UdpSocket;
+
+typedef struct {
+    UdpSocket *sock;
+    struct sockaddr *multicastAddr;
+    uint32_t offset;
+    uint32_t nodeIndex;
+    int shmNameFlag;
+} UdpConnect;
+
+typedef struct {
+    UdpSocket *sock;
+    uint32_t ipIndex;
+} MultitAccept;
+
+#define GET_UDP_SOCKET(sockPtr) \
+    (UdpSocket *)((uint8_t *)(sockPtr) - __builtin_offsetof(UdpSocket, sock))
+
+#endif // UDP_SOCK_DEF_H_

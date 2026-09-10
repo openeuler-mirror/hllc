@@ -1,0 +1,218 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+ */
+
+#ifndef HLC_CONFIG_H
+#define HLC_CONFIG_H
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <limits.h>
+#include <stddef.h>
+#include <numa.h>
+#include <errno.h>
+#include <netinet/in.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include "validation_utils.h"
+#include "common.h"
+#include "log.h"
+#include "cJSON.h"
+#include "shm_def.h"
+#include "ubs_mem_def.h"
+
+#ifdef UT
+#define HLC_CONFIG_PATH ROOT_PATH "/config.json"
+#else
+#define HLC_CONFIG_PATH "/opt/hlc/conf/hlc_config.json"
+#endif
+
+#define NO_LIMIT 0
+#define STAT_UP 1
+#define STAT_OFF 0
+#define STAT_MIN_CYCLE 1
+#define STAT_MAX_CYCLE 300
+#define MIN_PORT 1025
+#define MAX_PORT 65535
+#define MIN_TIMEOUT (-1)
+#define MAX_TIMEOUT INT_MAX
+#define DATA_QUEUE_MIN_SIZE 4
+#define DATA_QUEUE_MAX_SIZE 128
+#define UPDATE_TAIL_MIN_PRO 1
+#define UPDATE_TAIL_MAX_PRO 1024
+#define TIMER_MIN_INTERVAL 1
+#define TIMER_MAX_INTERVAL 1000
+#define IO_MIN_TIMEOUT 1
+#define IO_MAX_TIMEOUT 30
+#define LINK_MIN_TIMEOUT 1
+#define LINK_MAX_TIMEOUT 30
+#define MIN_SOCKET_NUM 1
+#define MAX_SOCKET_NUM 1024
+#define SERVER_PORT_MIN_CONNECT_NUM 1
+#define SERVER_PORT_MAX_CONNECT_NUM 16
+#define MIN_LATENCY_STAT_NUM_CONFIG 1
+#define MAX_LATENCY_STAT_NUM_CONFIG 1048576
+#define CPU_CORE_MAX INT32_MAX
+#define ALL_NODE_NUM 16
+#define UNDEFINE_NUM 0
+#define SHM_WR_DELAY_COMP_ON 1
+#define SHM_WR_DELAY_COMP_OFF 0
+#define UBR_CLEAR_RESOURCE_MAX_SEC 3600
+#define UBR_CLEAR_RESOURCE_MIN_SEC 1
+#define HEARTBEAT_INTERVAL_MIN 1
+#define HEARTBEAT_INTERVAL_MAX 100
+#define HEARTBEAT_RETRY_MIN 3
+#define HEARTBEAT_RETRY_MAX 10
+#define MPA_MUXER_SPIN_USERC_MIN 1
+#define MPA_MUXER_SPIN_USERC_MAX INT32_MAX
+#define MPA_MUXER_MAX_USLEEP_MIN 0
+#define MPA_MUXER_MAX_USLEEP_MAX INT32_MAX
+#define IPADDR_NEED_TO_FILL 4
+#define MIN_NIC_TYPE 0
+#define MAX_NIC_TYPE 3
+#define MAX_FILE_PATH_LEN 256
+#define NIC_TYPE_DEFAULT 0
+#define NIC_TYPE_YUS 2
+#define NUMA_ID_MAX 3
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
+typedef struct {
+    char ip[IP_MAX_SIZE];
+    struct in_addr addr;
+} IpAddr;
+
+typedef struct TagArrayConfig {
+    union {
+        uint32_t *intArray;
+        IpAddr *ipArray;
+    } arrayList;
+    uint32_t arraySize;
+} ArrayConfig;
+
+typedef struct {
+    ArrayConfig ipList;
+    uint32_t listSwitch;
+} IpList;
+
+typedef enum TagProtocolType {
+    HLC_IPV4_NONE = 0,
+    HLC_IPV4_TCP = 0x01,
+    HLC_IPV4_UDP = 0x02,
+    HLC_IPV4_UDP_TCP = 0x03,
+} ProtocolType;
+
+typedef struct TagHlcConfig {
+    uint32_t maxSystemFd;          // 系统最大fd
+    uint32_t nodeLocation;          // 节点在集群中的位置
+    uint32_t latencyStatNum;        // 每条任务统计的时延最大数
+
+    ArrayConfig timerCpuCores;      // Timer模块绑核核心
+    ArrayConfig nonblockConnectCores;         // 非阻塞建链绑核位置
+
+    uint32_t hlcLogLevel;
+    uint32_t statPrintfSwitch;      // 统计信息打印开关;
+    uint32_t statPrintfCycle;       // 统计信息打印周期;
+    int bindNuma;                  // 设置numa亲和
+    ProtocolType hlcProtocol;              // 加速协议类型
+    uint32_t hlcMinPort;
+    uint32_t hlcMaxPort;
+    uint32_t hlcTcpMinPort;
+    uint32_t hlcTcpMaxPort;
+    uint32_t minRandomPort;
+    uint32_t maxRandomPort;
+    ArrayConfig reusePorts;            // 复用端口
+    uint32_t reuseTimes;               // 复用端口次数
+    ArrayConfig blackListPorts;        // 端口黑名单
+    uint32_t muxerSpinUsec;
+    uint32_t muxerMaxUsleep;
+    uint32_t dataQueueSize;
+    uint32_t updateTailReadData;    // 更新tail读取数据个数
+    uint32_t flyingIoTimeOut;
+    uint32_t eventQTimerInterval;
+    uint32_t connectTimeout;
+    uint32_t disconnectTimeout;
+    uint32_t ubrMaxManagedNum;
+    uint32_t ubrMaxListenerNum;
+    uint32_t shmType; // shm类型 0: ub, 1:ipc, 其他是unsupport
+    uint32_t shmWrDelayComp; // 是否开启写接力，默认开启
+    uint32_t hbTimerIntervalSec;
+    uint32_t hbRetryCnt;
+    char ip[IP_MAX_SIZE];
+    char hostname[MAX_HOST_NAME_DESC_LENGTH];
+    IpList whiteList;
+    IpList blackList;
+    IpAddr minRemoteIp;
+    IpAddr maxRemoteIp;
+    IpAddr minMulticastIp;
+    IpAddr maxMulticastIp;
+    ssize_t udpRemoteIpRangeSize;
+    ssize_t udpMulticastIpRangeSize;
+    uint32_t nicType;
+    char yusLibPath[MAX_FILE_PATH_LEN];
+    uint32_t multiBlockModeThreshold; // 通过UbrTrxSendMultiBlock发送数据大小阈值
+} HlcConfig;
+
+typedef enum TagHlcConfigType {
+    HLC_CONFIG_TYPE_UINT32,
+    HLC_CONFIG_TYPE_INT,
+    HLC_CONFIG_TYPE_STRING,
+    HLC_CONFIG_TYPE_INT_ARRAY,
+    HLC_CONFIG_TYPE_STRING_ARRAY
+} HlcConfigType;
+
+typedef RETURN_CODE (*ConfigValidator)(const char *key, const void *value, const int minValue, const int maxValue);
+
+typedef struct TagConfigItem {
+    const char *key;    // 配置项名称
+    const char *parentKey; // 当前配置项属于哪个子对象
+    HlcConfigType type; // 配置项类型
+    void *configValue;  // 配置项值在HlcConfig结构体中的地址
+    int minValue;    // 配置项最小值，针对数值型配置项
+    int maxValue;    // 配置项最大值，针对数值型配置项
+    size_t maxSize;  // 配置项最大长度，针对字符串配置项
+    ConfigValidator validator;  // 配置项验证函数，用于验证配置项是否合法
+    size_t configOffset;  // 配置项值在HlcConfig结构体中的偏移，运行时结合g_hlcConfig绑定configValue
+} ConfigItem;
+
+extern HlcConfig* g_hlcConfig;
+
+/**
+ * @brief 配置文件初始化
+ * @details 用于解析配置文件，配置文件为JSON格式
+ */
+RETURN_CODE HlcConfigInit(void);
+
+/**
+ * @brief 获取配置项
+ * @param 无
+* @return 返回配置项JSON对象
+ */
+RETURN_CODE HlcConfigLoad(const char *hlcConfigPath, cJSON **json);
+
+/**
+ * @brief 初始化全局配置项
+ * @param 无
+ * @return 返回配置项结构体
+ */
+RETURN_CODE HlcConfigParse(cJSON **json);
+
+/**
+ * @brief 主动释放申请的资源
+ * @details
+ */
+void HlcConfigFini(void);
+
+
+#ifdef UT
+STATIC RETURN_CODE ProcessConfigItem(ConfigItem *item, cJSON **json);
+#endif
+
+#ifdef __cplusplus
+}
+#endif
+#endif // HLC_CONFIG_H

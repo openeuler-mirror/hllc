@@ -1,0 +1,504 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+* Description: Timer Manager实现
+* Created: 2025/07/10
+ */
+#include <pthread.h>
+#include <sched.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <stdatomic.h>
+#include "common.h"
+#include "hlc_config.h"
+#include "log.h"
+#include "sock_unix.h"
+#include "timer_utils.h"
+#include "sock_dispatcher.h"
+#include "timer_mgr.h"
+
+int32_t g_epollFd = -1;
+atomic_uint g_totalTimerNum;
+TimerFdCtx *g_timerFdCtxMap = NULL;
+static pthread_t g_epollExecuteThread;
+static int32_t g_timerModuleInitialized;
+
+char *GetTimerFdCtxStatFilePath(int timerFd)
+{
+    return g_timerFdCtxMap[timerFd].statFilePath;
+}
+
+static RETURN_CODE DeleteTimerInner(uint32_t fd)
+{
+    if (UNLIKELY(g_hlcConfig == NULL || fd >= g_hlcConfig->maxSystemFd)) {
+        HLC_LOG_ERROR("Invalid param, fd = %u, which exceeds the limit of fd in global config.", fd);
+        return HLC_ERR;
+    }
+
+    if (g_timerFdCtxMap == NULL) {
+        HLC_LOG_WARN("The timer is not initialized.");
+        return HLC_OK;
+    }
+
+    if (g_timerFdCtxMap[fd].status == TIMER_CONTEXT_NOT_USING) {
+        HLC_LOG_WARN("The timer is not using, timerFd=%d", fd);
+        return HLC_OK;
+    }
+
+    if (sys_epoll_ctl(g_epollFd, EPOLL_CTL_DEL, (int)fd, NULL) != 0) {
+        HLC_LOG_ERROR("Failed to delete the timer fd=%d with errno=%d.", fd, errno);
+    }
+
+    CloseTimerFd(fd);
+    atomic_fetch_sub(&g_totalTimerNum, 1);
+    return HLC_OK;
+}
+
+STATIC RETURN_CODE StartTimeEpoll(void)
+{
+    g_epollFd = sys_epoll_create1(0);
+    if (UNLIKELY(g_epollFd == -1)) {
+        HLC_LOG_ERROR("Failed to create epoll. errno=%d", errno);
+        return HLC_ERR;
+    }
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+
+    cpu_set_t cpuset;
+    CPU_ZERO(&cpuset);
+    if (g_hlcConfig == NULL) {
+        HLC_LOG_ERROR("Config Module is not initialized.");
+        return HLC_ERR;
+    }
+
+    /* 将配置文件中的timer核心赋值到set中 */
+    for (uint32_t i = 0; i < g_hlcConfig->timerCpuCores.arraySize; i++) {
+        CPU_SET(g_hlcConfig->timerCpuCores.arrayList.intArray[i], &cpuset);
+    }
+
+    int ret = pthread_attr_setaffinity_np(&attr, sizeof(cpu_set_t), &cpuset);
+    if (UNLIKELY(ret != 0)) {
+        HLC_LOG_ERROR("Failed to set thread affinity when init. errno=%d", errno);
+        pthread_attr_destroy(&attr);
+        return HLC_ERR;
+    }
+
+    ret = pthread_create(&g_epollExecuteThread, &attr, TimerEpoll, NULL);
+    if (UNLIKELY(ret != 0)) {
+        HLC_LOG_ERROR("Failed to create thread err=%d", ret);
+        if (ret == EINVAL) {
+            HLC_LOG_ERROR("Wrong Attribute when create thread. Please check CPU affinity setting.");
+        }
+        pthread_attr_destroy(&attr);
+        return HLC_ERR;
+    }
+    pthread_attr_destroy(&attr);
+    return HLC_OK;
+}
+
+static RETURN_CODE TimerSpinLocksInit(void)
+{
+    if (g_timerFdCtxMap == NULL) {
+        HLC_LOG_ERROR("Timer module is not fully initialized.");
+        return HLC_ERR;
+    }
+    if (g_hlcConfig == NULL) {
+        HLC_LOG_ERROR("Config module is not initialized.");
+        return HLC_ERR;
+    }
+
+    for (uint32_t fd = 0; fd < g_hlcConfig->maxSystemFd; fd++) {
+        int ret = pthread_spin_init(&g_timerFdCtxMap[fd].spinLock, PTHREAD_PROCESS_PRIVATE);
+        if (ret != EOK) {
+            HLC_LOG_ERROR("Failed to initialize spin lock for fd(%d).", fd);
+            for (uint32_t cleanupFd = 0; cleanupFd < fd; cleanupFd++) {
+                pthread_spin_destroy(&g_timerFdCtxMap[cleanupFd].spinLock);
+            }
+            return HLC_ERR;
+        }
+    }
+    return HLC_OK;
+}
+
+void PrintHeartbeatInfo(const char *fileName, const char *fmt, ...)
+{
+    if (UNLIKELY(fileName == NULL || fmt == NULL)) {
+        HLC_LOG_ERROR("Hlc print heartbeat info failed, fileName=%p, fmt=%p.", fileName, fmt);
+        return;
+    }
+
+    va_list args;
+    va_start(args, fmt);
+    char buf[LOG_MAX_LENGTH] = {0};
+    int ret = vsnprintf_s(buf, LOG_MAX_LENGTH, (LOG_MAX_LENGTH - 1), fmt, args);
+    va_end(args);
+    if (UNLIKELY(ret < 0)) {
+        HLC_LOG_ERROR("Hlc print heartbeat info failed, ret=%d.", ret);
+        return;
+    }
+
+    // 获取一个时间戳
+    char timeStr[MAX_TIME_STRING_SIZE] = {0};
+    if (HlcGetTimeStr(timeStr, sizeof(timeStr), "%Y-%m-%d %H:%M:%S") == NULL) {
+        HLC_LOG_ERROR("Failed to get time string.");
+        return;
+    }
+
+    FILE* fp = fopen(fileName, "a+");
+    if (fp == NULL) {
+        HLC_LOG_ERROR("Failed to open file %s.", fileName);
+        return;
+    }
+
+    if (fprintf(fp, "[%s]%s\n", timeStr, buf) < 0) {
+        HLC_LOG_ERROR("Failed to write to heartbeat statistic filed.");
+    }
+    fclose(fp);
+}
+
+STATIC RETURN_CODE ExecuteCallback(int32_t timerFd)
+{
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    cpu_set_t cpuset;
+    CPU_ZERO(&cpuset);
+        /* 将配置文件中的timer核心赋值到set中 */
+    for (uint32_t i = 0; i < g_hlcConfig->timerCpuCores.arraySize; i++) {
+        CPU_SET(g_hlcConfig->timerCpuCores.arrayList.intArray[i], &cpuset);
+    }
+
+    error_t err = pthread_attr_setaffinity_np(&attr, sizeof(cpu_set_t), &cpuset);
+    if (err != 0) {
+        HLC_LOG_ERROR("Failed to set thread affinity when executing callback. errno=%d", err);
+    }
+    err = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    if (err != 0) {
+        HLC_LOG_ERROR("Failed to set thread detach status when executing callback");
+    }
+
+    if (g_timerFdCtxMap[timerFd].type == HLC_HEARTBEAT_TIMER) {
+        PrintHeartbeatInfo(g_timerFdCtxMap[timerFd].statFilePath,
+            "Hlc heartbeat, timer is ready. timerFd=%d", timerFd);
+    }
+
+    pthread_t cbThread;
+    err = pthread_create(&cbThread, &attr, UnifiedCallback, (void *)(&g_timerFdCtxMap[timerFd]));
+    if (err != 0) {
+        pthread_attr_destroy(&attr);
+        HLC_LOG_ERROR("Failed to create thread while executing callback due to errno=%d.", err);
+        if (err == EINVAL) {
+            HLC_LOG_ERROR("Wrong Attribute when create thread. Please check CPU affinity setting.");
+        }
+        return HLC_ERR;
+    }
+    if (g_timerFdCtxMap[timerFd].type == HLC_HEARTBEAT_TIMER) {
+        PrintHeartbeatInfo(g_timerFdCtxMap[timerFd].statFilePath,
+            "[tid=%lu] Hlc heartbeat, create timer pthread sucess, timerFd=%d", cbThread, timerFd);
+    }
+    pthread_attr_destroy(&attr);
+    return HLC_OK;
+}
+
+static RETURN_CODE TimerCtxMapCompletion(void)
+{
+    errno_t err = memset_s(g_timerFdCtxMap, sizeof(TimerFdCtx) * g_hlcConfig->maxSystemFd, 0,
+        sizeof(TimerFdCtx) * g_hlcConfig->maxSystemFd);
+    if (UNLIKELY(err != EOK)) {
+        HLC_LOG_ERROR("Failed to memset status map. errno=%d", err);
+        return HLC_ERR;
+    }
+
+    RETURN_CODE ret = TimerSpinLocksInit();
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Failed to init spin locks for timer module.");
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+RETURN_CODE TimerInit(void)
+{
+    if (g_timerModuleInitialized > 0) {
+        return HLC_OK;
+    }
+
+    atomic_init(&g_totalTimerNum, 0);
+
+    if (g_timerFdCtxMap == NULL) {
+        g_timerFdCtxMap = (TimerFdCtx *)malloc(sizeof(TimerFdCtx) * g_hlcConfig->maxSystemFd);
+        if (UNLIKELY(!g_timerFdCtxMap)) {
+            HLC_LOG_ERROR("Fail to malloc space for timer modules. errno=%d", errno);
+            return HLC_ERR;
+        }
+
+        RETURN_CODE ret = TimerCtxMapCompletion();
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Failed to init main data structure of Time Module. ret=%d.", ret);
+            /* 因为初始值有问题，所以需要free此变量，使下次TimerInit可以正常运行 */
+            free(g_timerFdCtxMap);
+            g_timerFdCtxMap = NULL;
+            return HLC_ERR;
+        }
+    }
+
+    RETURN_CODE ret = StartTimeEpoll();
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Failed to start Timer Epoll. ret=%d", ret);
+        if (LIKELY(g_timerFdCtxMap != NULL)) {
+            FREE_PTR(g_timerFdCtxMap);
+        }
+        return HLC_ERR;
+    }
+    g_timerModuleInitialized = 1;
+
+    HLC_LOG_INFO("Init timer module success.");
+    return HLC_OK;
+}
+
+void *UnifiedCallback(void *args)
+{
+    pthread_setname_np(pthread_self(), "HLC-UnifiedCallback");
+    TimerFdCtx *ctx = (TimerFdCtx *)args;
+    if (pthread_spin_trylock(&ctx->spinLock) == 0) {
+        if (ctx->status == TIMER_CONTEXT_NOT_USING) {
+            pthread_spin_unlock(&ctx->spinLock);
+            return NULL;
+        }
+        ctx->status = TIMER_CONTEXT_CALLBACK_ONGOING;
+        ctx->cb(ctx->args);
+        if (ctx->periodical != 1) {
+            DeleteTimerInner((uint32_t)ctx->fd);
+        }
+        pthread_spin_unlock(&ctx->spinLock);
+    } else {
+        HLC_LOG_WARN_LIMIT("The context status is %d.", ctx->status);
+        return NULL;
+    }
+    return NULL;
+}
+
+void *TimerEpoll(void *args)
+{
+    UNREFERENCE_PARAM(args);
+    pthread_setname_np(pthread_self(), "HLC-TimerEpoll");
+    struct epoll_event readyEvents[MAX_TIMER];
+    while (1) {
+        if (g_timerModuleInitialized <= 0) {
+            HLC_LOG_ERROR("The Timer module is not initialized.");
+            break;
+        }
+        
+        int32_t readyNum = sys_epoll_wait(g_epollFd, readyEvents, MAX_TIMER, TIMER_EPOLL_WAIT_TIMEOUT);
+        if (UNLIKELY(readyNum == -1)) {
+            error_t err = errno;
+            if (err == EINTR) {
+                HLC_LOG_WARN_LIMIT("Epoll wait was interrupted. errno=%d.", err);
+                continue;
+            } else if (err == EBADF) {
+                /* 防止timer module 被destroyed 后（g_epollFd = -1), 该方法无法正确回收退出 */
+                HLC_LOG_WARN("The Timer module is destroyed.");
+                break;
+            }
+            HLC_LOG_ERROR("Epoll wait internal error. errno=%d.", err);
+            break;
+        }
+
+        for (int32_t i = 0; i < readyNum; i++) {
+            struct epoll_event *event = &readyEvents[i];
+            int32_t timerFd = event->data.fd;
+            uint64_t exp = 0;
+            if (sys_read(timerFd, &exp, sizeof(exp)) < 0) {
+                HLC_LOG_ERROR("Failed to read timerfd=%d. errno=%d", timerFd, errno);
+                continue;
+            }
+            if (TimerFdCtxValidate((uint32_t)timerFd) != HLC_OK) {
+                HLC_LOG_ERROR("Timer ctx is not valid=%d", timerFd);
+                continue;
+            }
+
+            RETURN_CODE ret = ExecuteCallback(timerFd);
+            if (ret != HLC_OK) {
+                HLC_LOG_ERROR("Failed execute callback ret=%d.", ret);
+                DeleteTimerInner((uint32_t)timerFd);
+                continue;
+            }
+        }
+    }
+    return NULL;
+}
+
+void DeleteTimerSafe(uint32_t fd)
+{
+    if (g_timerFdCtxMap == NULL) {
+        HLC_LOG_WARN("The timer is not initialized.");
+        return;
+    }
+
+    if (g_hlcConfig == NULL || fd >= g_hlcConfig->maxSystemFd) {
+        HLC_LOG_ERROR("Delete Timer fd failed. Invalid fd=%d exceeds the maximum range.", fd);
+        return;
+    }
+
+    if (pthread_spin_lock(&g_timerFdCtxMap[fd].spinLock) != 0) {
+        HLC_LOG_ERROR("Failed to lock while deleting timer(%d). errno=%d", fd, errno);
+        return;
+    }
+
+    if (g_timerFdCtxMap[fd].status == TIMER_CONTEXT_NOT_USING) {
+        HLC_LOG_WARN("The timer is not using, timerFd=%d", fd);
+        pthread_spin_unlock(&g_timerFdCtxMap[fd].spinLock);
+        return;
+    }
+
+    if (sys_epoll_ctl(g_epollFd, EPOLL_CTL_DEL, (int)fd, NULL) != 0) {
+        HLC_LOG_ERROR("Failed to delete the timer fd=%d with errno=%d.", fd, errno);
+    }
+
+    CloseTimerFd(fd);
+    atomic_fetch_sub(&g_totalTimerNum, 1);
+
+    pthread_spin_unlock(&g_timerFdCtxMap[fd].spinLock);
+}
+
+void DeleteTimer(uint32_t fd)
+{
+    if (fd >= g_hlcConfig->maxSystemFd) {
+        HLC_LOG_WARN("The timer fd=%d is invalid.", fd);
+        return;
+    }
+
+    if (g_timerFdCtxMap == NULL) {
+        HLC_LOG_WARN("The timer is not initialized.");
+        return;
+    }
+
+    g_timerFdCtxMap[fd].periodical = 0;
+}
+
+void *UbrTrxHBCallback(void *args);
+
+int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args, void (*freeFn)(void *))
+{
+    if (g_epollFd == -1) {
+        HLC_LOG_ERROR("Timer epoll encountered internal error.");
+        if (freeFn != NULL) {
+            freeFn(args);
+        }
+        return -1;
+    }
+
+    int timerFd = timerfd_create(CLOCK_MONOTONIC, 0);
+    if (UNLIKELY(timerFd >= (int)g_hlcConfig->maxSystemFd || timerFd == -1)) {
+        HLC_LOG_ERROR("Failed to create timerfd=%d. errno=%d", timerFd, errno);
+        if (freeFn != NULL) {
+            freeFn(args);
+        }
+        return -1;
+    }
+
+    g_timerFdCtxMap[timerFd].status = TIMER_CONTEXT_EPOLL_WAITING;
+    g_timerFdCtxMap[timerFd].cb = cb;
+    g_timerFdCtxMap[timerFd].args = args;
+    g_timerFdCtxMap[timerFd].fd = (uint32_t)timerFd;
+    g_timerFdCtxMap[timerFd].freeFn = freeFn;
+    if (cb == UbrTrxHBCallback) {
+        g_timerFdCtxMap[timerFd].type = HLC_HEARTBEAT_TIMER;
+    } else {
+        g_timerFdCtxMap[timerFd].type = HLC_DEFAULT_TIMER;
+    }
+    
+    if (LIKELY(time->it_interval.tv_sec > 0 || time->it_interval.tv_nsec > 0)) {
+        g_timerFdCtxMap[timerFd].periodical = 1;
+    }
+
+    struct epoll_event event = {
+        .events = EPOLLIN,
+        .data = {.fd = timerFd}
+    };
+
+    if (UNLIKELY(sys_epoll_ctl(g_epollFd, EPOLL_CTL_ADD, timerFd, &event) != 0)) {
+        CloseTimerFd((uint32_t)timerFd);
+        HLC_LOG_ERROR("Failed to add event to epoll. errno=%d", errno);
+        return -1;
+    }
+
+    atomic_fetch_add(&g_totalTimerNum, 1);
+
+    if (UNLIKELY(timerfd_settime(timerFd, 0, time, NULL) != 0)) {
+        if (sys_epoll_ctl(g_epollFd, EPOLL_CTL_DEL, timerFd, NULL) != 0) {
+            HLC_LOG_ERROR("Failed to delete the timer fd=%d with errno=%d.", timerFd, errno);
+        }
+        CloseTimerFd((uint32_t)timerFd);
+        atomic_fetch_sub(&g_totalTimerNum, 1);
+        HLC_LOG_ERROR("Failed to set timer");
+        return -1;
+    }
+
+    return timerFd;
+}
+
+uint32_t GetActiveTimerNum(void)
+{
+    return atomic_load(&g_totalTimerNum);
+}
+
+void CloseTimerFd(uint32_t fd)
+{
+    if (UNLIKELY(g_hlcConfig == NULL || fd >= g_hlcConfig->maxSystemFd)) {
+        HLC_LOG_ERROR("Invalid param, fd = %u, which exceeds the limit of fd in global config.", fd);
+        return;
+    }
+
+    if (g_timerFdCtxMap[fd].freeFn != NULL) {
+        g_timerFdCtxMap[fd].freeFn(g_timerFdCtxMap[fd].args);
+    }
+    g_timerFdCtxMap[fd].cb = NULL;
+    g_timerFdCtxMap[fd].args = NULL;
+    g_timerFdCtxMap[fd].status = TIMER_CONTEXT_NOT_USING;
+    g_timerFdCtxMap[fd].fd = 0;
+    g_timerFdCtxMap[fd].periodical = 0;
+    if (sys_close((int)fd) != 0) {
+        HLC_LOG_ERROR("Failed to close timer fd=%d, errno=%d.", fd, errno);
+        return;
+    }
+}
+
+void TimerModuleDestroy(void)
+{
+    uint32_t maxFd = g_hlcConfig->maxSystemFd;
+    if (g_timerFdCtxMap) {
+        for (uint32_t fd = 0; fd < maxFd; fd++) {
+            if (g_timerFdCtxMap[fd].status != TIMER_CONTEXT_NOT_USING) {
+                DeleteTimerSafe(fd);
+            }
+        }
+    }
+    sys_close(g_epollFd);
+    g_epollFd = -1;
+    g_totalTimerNum = 0;
+    g_timerModuleInitialized = 0;
+    int32_t ret = pthread_join(g_epollExecuteThread, NULL);
+    if (ret != EOK) {
+        HLC_LOG_ERROR("Failed to join pthread, during destroying timer module. ret=%d.", ret);
+        return;
+    }
+}
+
+RETURN_CODE TimerFdCtxValidate(uint32_t fd)
+{
+    if (fd >= g_hlcConfig->maxSystemFd) {
+        HLC_LOG_ERROR("TimerFd=%d is out of range=%d.", fd, g_hlcConfig->maxSystemFd);
+        return HLC_ERR;
+    }
+    if (g_timerFdCtxMap[fd].status == TIMER_CONTEXT_NOT_USING) {
+        HLC_LOG_ERROR("TimerFd=%d has wrong status=%d.", fd, g_timerFdCtxMap[fd].status);
+        return HLC_ERR;
+    }
+    if (g_timerFdCtxMap[fd].cb == NULL) {
+        HLC_LOG_ERROR("The callback is not set.");
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}

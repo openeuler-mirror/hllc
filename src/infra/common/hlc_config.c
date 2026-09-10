@@ -1,0 +1,661 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+ */
+
+#include <unistd.h>
+#include "ip_utils.h"
+#include "hlc_config.h"
+
+HlcConfig* g_hlcConfig = NULL;
+
+static RETURN_CODE CheckNumaNum(const char *key, const void *value, const int minValue, const int maxValue)
+{
+    UNREFERENCE_PARAM(minValue);
+    UNREFERENCE_PARAM(maxValue);
+    int number = *(const int*)value;
+    int configuredNodes = numa_num_configured_nodes();
+    if (number > configuredNodes) {
+        HLC_LOG_ERROR("Config item %s error, values range from -1 to %d", key, configuredNodes);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE ValidateNumberRange(const char *key, const void *value, const int minValue, const int maxValue)
+{
+    int number = *(const int*)value;
+    if (minValue > maxValue || number < minValue || number > maxValue) {
+        HLC_LOG_ERROR("Config item %s error, values range from %d to %d", key, minValue, maxValue);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE ValidateLogLevel(const char *key, const void *value, const int minValue, const int maxValue)
+{
+    UNREFERENCE_PARAM(minValue);
+    UNREFERENCE_PARAM(maxValue);
+    int logLevel = *(const int*)value;
+    if (logLevel < HLC_LOG_INFO_LEVEL || logLevel > HLC_LOG_NONE_LEVEL) {
+        HLC_LOG_ERROR("Config item %s error, check log level %d to %d", key, HLC_LOG_INFO_LEVEL, HLC_LOG_NONE_LEVEL);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE ValidateConfig(const char *key)
+{
+    if (strcmp(key, "hlc_max_port") == 0 && g_hlcConfig->hlcMinPort > g_hlcConfig->hlcMaxPort) {
+        HLC_LOG_ERROR("hlc_min_port less than hlc_max_port");
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE ValidateIpMask(const char *key, const void *value, const int minValue, const int maxValue)
+{
+    UNREFERENCE_PARAM(minValue);
+    UNREFERENCE_PARAM(maxValue);
+    const char *ip = (const char*)value;
+    if (IsIpv4Str(ip) != HLC_OK) {
+        HLC_LOG_ERROR("HLC config item %s validate error, checkout ip format", key);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE ValidateMulticastIp(const char *key, const void *value, const int minValue, const int maxValue)
+{
+    UNREFERENCE_PARAM(minValue);
+    UNREFERENCE_PARAM(maxValue);
+    const char *ip = (const char*)value;
+    if (!IsMulticastAddrStr(ip)) {
+        HLC_LOG_ERROR("HLC config item %s validate error, check whether it matches multicast's format ", key);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE ValidateShmType(const char *key, const void *value, const int minValue, const int maxValue)
+{
+    UNREFERENCE_PARAM(minValue);
+    UNREFERENCE_PARAM(maxValue);
+    const int shmType = *(const int*)value;
+    if (shmType != SHM_TYPE_UB && shmType != SHM_TYPE_IPC && shmType != SHM_TYPE_UBS) {
+        HLC_LOG_WARN("HLC config item %s validate error, default 0", key);
+        g_hlcConfig->shmType = SHM_TYPE_UB;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE FillIpAddr(IpAddr *ipaddr)
+{
+    if (ipaddr == NULL) {
+        HLC_LOG_ERROR("Input ptr is NULL.");
+        return HLC_ERR;
+    }
+ 
+    if (inet_pton(AF_INET, ipaddr->ip, &ipaddr->addr) != 1) {
+        HLC_LOG_ERROR("Convert ip str to sockaddr failed.");
+        return HLC_ERR;
+    }
+ 
+    return HLC_OK;
+}
+
+static RETURN_CODE CheckArrayItem(ConfigItem *item, cJSON *jsonValue)
+{
+    int arraySize = cJSON_GetArraySize(jsonValue);
+    if (arraySize <= 0) {
+        HLC_LOG_INFO("Empty array for config item=%s", item->key);
+        return HLC_OK;
+    }
+
+    ArrayConfig *arrayConfig = (ArrayConfig *)item->configValue;
+    uint32_t *intArray = (uint32_t*)malloc((size_t)arraySize * sizeof(uint32_t));
+    if (intArray == NULL) {
+        HLC_LOG_ERROR("Memory allocation failed for config item=%s", item->key);
+        return HLC_ERR;
+    }
+
+    for (int i = 0; i < arraySize; i++) {
+        cJSON *arrayItem = cJSON_GetArrayItem(jsonValue, i);
+        if (arrayItem == NULL || arrayItem->type != cJSON_Number) {
+            HLC_LOG_ERROR("Failed to get array item for config item=%s", item->key);
+            FREE_PTR(intArray);
+            return HLC_ERR;
+        }
+
+        intArray[i] = (uint32_t)arrayItem->valueint;
+        int minValue = item->minValue;
+        int maxValue = item->maxValue;
+        if (minValue == UNDEFINE_NUM && maxValue == UNDEFINE_NUM) {
+            continue;
+        }
+        if (minValue > maxValue || intArray[i] < (uint32_t)minValue || intArray[i] > (uint32_t)maxValue) {
+            HLC_LOG_ERROR("Config %s error, values range from %d to %d", item->key, minValue, maxValue);
+            FREE_PTR(intArray);
+            return HLC_ERR;
+        }
+    }
+    arrayConfig->arraySize = (uint32_t)arraySize;
+    arrayConfig->arrayList.intArray = intArray;
+    return HLC_OK;
+}
+
+static RETURN_CODE CheckStringArrayItem(ConfigItem *item, cJSON *jsonValue)
+{
+    int arraySize = cJSON_GetArraySize(jsonValue);
+    if (arraySize <= 0) {
+        HLC_LOG_INFO("Empty array for config item=%s", item->key);
+        return HLC_OK;
+    }
+
+    ArrayConfig *ipList = (ArrayConfig *)item->configValue;
+    ipList->arraySize = (uint32_t)arraySize;
+    ipList->arrayList.ipArray = (IpAddr*)malloc((size_t)arraySize * sizeof(IpAddr));
+    if (ipList->arrayList.ipArray == NULL) {
+        HLC_LOG_ERROR("Memory allocation failed for config item=%s", item->key);
+        return HLC_ERR;
+    }
+ 
+    for (int i = 0; i < arraySize; i++) {
+        cJSON *arrayItem = cJSON_GetArrayItem(jsonValue, i);
+        if (arrayItem == NULL || arrayItem->type != cJSON_String) {
+            HLC_LOG_ERROR("Failed to get array item for config item=%s", item->key);
+            FREE_PTR(ipList->arrayList.ipArray);
+            return HLC_ERR;
+        }
+ 
+        if ((arrayItem->valuestring != NULL) &&
+            (strncpy_s(ipList->arrayList.ipArray[i].ip, item->maxSize,
+                arrayItem->valuestring, item->maxSize - 1) != 0)) {
+            HLC_LOG_ERROR("HLC config item copy error=%s", item->key);
+            FREE_PTR(ipList->arrayList.ipArray);
+            return HLC_ERR;
+        }
+ 
+        if (FillIpAddr(&ipList->arrayList.ipArray[i]) != HLC_OK) {
+            HLC_LOG_ERROR("Fill IpAddr failed at idx=%d.", i);
+            FREE_PTR(ipList->arrayList.ipArray);
+            return HLC_ERR;
+        }
+    }
+
+    return HLC_OK;
+}
+
+static RETURN_CODE CheckUint32Type(ConfigItem *item, cJSON *jsonValue)
+{
+    if (jsonValue->type != cJSON_Number || jsonValue->valueint < 0) {
+        HLC_LOG_ERROR("HLC config item error=%s", item->key);
+        return HLC_ERR;
+    }
+    *(uint32_t*)item->configValue = (uint32_t)jsonValue->valueint;
+    return HLC_OK;
+}
+
+static RETURN_CODE CheckIntType(ConfigItem *item, cJSON *jsonValue)
+{
+    if (jsonValue->type != cJSON_Number) {
+        HLC_LOG_ERROR("HLC config item error=%s", item->key);
+        return HLC_ERR;
+    }
+    *(int*)item->configValue = jsonValue->valueint;
+    return HLC_OK;
+}
+
+static RETURN_CODE CheckStringType(ConfigItem *item, cJSON *jsonValue)
+{
+    if (jsonValue->type != cJSON_String) {
+        HLC_LOG_ERROR("HLC config item error=%s", item->key);
+        return HLC_ERR;
+    }
+    if (strncpy_s((char*)item->configValue, item->maxSize, jsonValue->valuestring, item->maxSize - 1) != 0) {
+        HLC_LOG_ERROR("HLC config item copy error=%s", item->key);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE CheckIntArrayType(ConfigItem *item, cJSON *jsonValue)
+{
+    if (jsonValue->type != cJSON_Array) {
+        HLC_LOG_ERROR("HLC config item error=%s", item->key);
+        return HLC_ERR;
+    }
+    if (CheckArrayItem(item, jsonValue) != HLC_OK) {
+        HLC_LOG_ERROR("HLC config item=%s array check error", item->key);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE CheckStringArrayType(ConfigItem *item, cJSON *jsonValue)
+{
+    if (jsonValue->type != cJSON_Array) {
+        HLC_LOG_ERROR("HLC config item error=%s", item->key);
+        return HLC_ERR;
+    }
+    if (CheckStringArrayItem(item, jsonValue) != HLC_OK) {
+        HLC_LOG_ERROR("HLC config item=%s array check error", item->key);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE CheckConfigType(ConfigItem *item, cJSON *jsonValue)
+{
+    switch (item->type) {
+        case HLC_CONFIG_TYPE_UINT32:
+            return CheckUint32Type(item, jsonValue);
+        case HLC_CONFIG_TYPE_INT:
+            return CheckIntType(item, jsonValue);
+        case HLC_CONFIG_TYPE_STRING:
+            return CheckStringType(item, jsonValue);
+        case HLC_CONFIG_TYPE_INT_ARRAY:
+            return CheckIntArrayType(item, jsonValue);
+        case HLC_CONFIG_TYPE_STRING_ARRAY:
+            return CheckStringArrayType(item, jsonValue);
+        default: {
+            HLC_LOG_ERROR("Unknown type for %s", item->key);
+            return HLC_ERR;
+        }
+    }
+}
+
+STATIC RETURN_CODE ProcessConfigItem(ConfigItem *item, cJSON **json)
+{
+    cJSON *parent = cJSON_GetObjectItem(*json, item->parentKey);
+    if (!parent) {
+        HLC_LOG_ERROR("HLC config parent object not found=%s", item->parentKey);
+        return HLC_ERR;
+    }
+    cJSON *jsonValue = cJSON_GetObjectItem(parent, item->key);
+    if (!jsonValue) {
+        HLC_LOG_ERROR("HLC config item not found=%s", item->key);
+        return HLC_ERR;
+    }
+
+    if (CheckConfigType(item, jsonValue) != HLC_OK) {
+        HLC_LOG_ERROR("HLC config json type error=%s", item->key);
+        return HLC_ERR;
+    }
+
+    if ((item->validator && item->validator(item->key, item->configValue, item->minValue, item->maxValue) != HLC_OK) ||
+        ValidateConfig(item->key) != HLC_OK) {
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
+
+static RETURN_CODE PortRelatedCheck(void)
+{
+    if (g_hlcConfig->reusePorts.arraySize == 0) {
+        return HLC_OK;
+    }
+
+    for (uint32_t i = 0; i < g_hlcConfig->reusePorts.arraySize; i++) {
+        if (g_hlcConfig->reusePorts.arrayList.intArray[i] < g_hlcConfig->hlcMinPort ||
+            g_hlcConfig->reusePorts.arrayList.intArray[i] > g_hlcConfig->hlcMaxPort) {
+            HLC_LOG_ERROR("ReusePorts[%u]=%u is out of range[%u, %u]",
+                i, g_hlcConfig->reusePorts.arrayList.intArray[i], g_hlcConfig->hlcMinPort, g_hlcConfig->hlcMaxPort);
+            return HLC_ERR;
+        }
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE HlcConfigRelatedCheck(void)
+{
+    // 0.convert ip str to in_addr
+    IpAddr *ipaddrs[IPADDR_NEED_TO_FILL] = {&g_hlcConfig->minRemoteIp, &g_hlcConfig->maxRemoteIp,
+        &g_hlcConfig->minMulticastIp, &g_hlcConfig->maxMulticastIp};
+    for (int i = 0; i < IPADDR_NEED_TO_FILL; i++) {
+        if (FillIpAddr(ipaddrs[i]) != HLC_OK) {
+            HLC_LOG_ERROR("Fill IpAddr failed at idx=%d.", i);
+            return HLC_ERR;
+        }
+    }
+
+    int cmpRes;
+    // 1. check udp address min <= max
+    if (Ipv4AddrStrComparator(g_hlcConfig->minRemoteIp.ip, g_hlcConfig->maxRemoteIp.ip, &cmpRes) != HLC_OK ||
+        cmpRes > 0) {
+        HLC_LOG_ERROR("Config min_remote_ip '%s' need to be less than max_remote_ip '%s'.",
+            g_hlcConfig->minRemoteIp.ip, g_hlcConfig->maxRemoteIp.ip);
+        return HLC_ERR;
+    }
+    // 2. check udp multicast address min <=max
+    if (Ipv4AddrStrComparator(g_hlcConfig->minMulticastIp.ip, g_hlcConfig->maxMulticastIp.ip, &cmpRes) != HLC_OK ||
+        cmpRes > 0) {
+        HLC_LOG_ERROR("Config min_remote_multicast_ip '%s' need to be less than max_remote_multicast_ip '%s'.",
+            g_hlcConfig->minMulticastIp.ip, g_hlcConfig->maxMulticastIp.ip);
+        return HLC_ERR;
+    }
+
+    // 3. cache ip range size
+    g_hlcConfig->udpRemoteIpRangeSize = Ipv4AddrStrRangeSize(g_hlcConfig->minRemoteIp.ip,
+        g_hlcConfig->maxRemoteIp.ip);
+    g_hlcConfig->udpMulticastIpRangeSize = Ipv4AddrStrRangeSize(g_hlcConfig->minMulticastIp.ip,
+        g_hlcConfig->maxMulticastIp.ip);
+    if (g_hlcConfig->udpRemoteIpRangeSize < 0 || g_hlcConfig->udpMulticastIpRangeSize < 0) {
+        HLC_LOG_ERROR("Udp remote ip range size or multicast ip range size is less then 0.");
+        return HLC_ERR;
+    }
+
+    // 4. check ip in range of udp
+    if ((Ipv4AddrStrComparator(g_hlcConfig->ip, g_hlcConfig->maxRemoteIp.ip, &cmpRes) != HLC_OK || cmpRes > 0) ||
+        (Ipv4AddrStrComparator(g_hlcConfig->ip, g_hlcConfig->minRemoteIp.ip, &cmpRes) != HLC_OK || cmpRes < 0)) {
+        HLC_LOG_ERROR("Config ip '%s' need to be in range of min_remote_ip '%s' and max_remote_ip '%s'.",
+            g_hlcConfig->ip, g_hlcConfig->minRemoteIp.ip, g_hlcConfig->maxRemoteIp.ip);
+        return HLC_ERR;
+    }
+
+    if (PortRelatedCheck() != HLC_OK) {
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
+
+static RETURN_CODE LoadNicType(void)
+{
+    g_hlcConfig->nicType = NIC_TYPE_DEFAULT;
+    char *nicTypeStr = getenv("HLC_NIC_TYPE");
+    if (nicTypeStr == NULL || strlen(nicTypeStr) == 0 || strcasecmp(nicTypeStr, "default") == 0) {
+        g_hlcConfig->nicType = NIC_TYPE_DEFAULT;
+    } else if (strcasecmp(nicTypeStr, "yusur") == 0) {
+        g_hlcConfig->nicType = NIC_TYPE_YUS;
+    } else {
+        HLC_LOG_ERROR("Unknown nic type: %s.", nicTypeStr);
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
+
+static RETURN_CODE LoadYusPath(void)
+{
+    if (g_hlcConfig->nicType != NIC_TYPE_YUS) {
+        return HLC_OK;
+    }
+
+    char *yusPath = getenv("HLC_LOAD_YUS_PATH");
+    int res = 0;
+    if (yusPath != NULL && strlen(yusPath) < MAX_FILE_PATH_LEN) {
+        res = strcpy_s(g_hlcConfig->yusLibPath, MAX_FILE_PATH_LEN, yusPath);
+    } else {
+        res = sprintf_s(g_hlcConfig->yusLibPath, MAX_FILE_PATH_LEN, "%s", "/usr/lib/libinstanta.so");
+    }
+
+    if (res < 0) {
+        HLC_LOG_ERROR("Set libinstanta.so path failed, res=%d, errno=%d.", res, errno);
+        return HLC_ERR;
+    }
+
+    HLC_LOG_INFO("Yus path is %s.", g_hlcConfig->yusLibPath);
+
+    if (access(g_hlcConfig->yusLibPath, F_OK) != 0) {
+        HLC_LOG_ERROR("Yus path is invalid.");
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE HlcLoadConfigFromEnv(void)
+{
+    // 加载可选参数
+    if (LoadNicType() != HLC_OK) {
+        HLC_LOG_ERROR("Load hlc nic type failed.");
+        return HLC_ERR;
+    }
+    HLC_LOG_INFO("Hlc Nic type is %d.", g_hlcConfig->nicType);
+
+    if (LoadYusPath() != HLC_OK) {
+        HLC_LOG_ERROR("Load yus path failed.");
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
+
+static ConfigItem g_configItems[] = {
+    {"node_location", "infra", HLC_CONFIG_TYPE_UINT32, NULL, SERVER_PORT_MIN_CONNECT_NUM - 1,
+        SERVER_PORT_MAX_CONNECT_NUM - 1, 0, ValidateNumberRange, offsetof(HlcConfig, nodeLocation)},
+    {"latency_stat_num", "infra", HLC_CONFIG_TYPE_UINT32, NULL, MIN_LATENCY_STAT_NUM_CONFIG,
+        MAX_LATENCY_STAT_NUM_CONFIG, 0, ValidateNumberRange, offsetof(HlcConfig, latencyStatNum)},
+    {"timer_cpu_cores", "infra", HLC_CONFIG_TYPE_INT_ARRAY, NULL, 0, CPU_CORE_MAX, 0, NULL,
+        offsetof(HlcConfig, timerCpuCores)},
+    {"hlc_log_level", "infra", HLC_CONFIG_TYPE_UINT32, NULL, 0, 0, 0, ValidateLogLevel,
+        offsetof(HlcConfig, hlcLogLevel)},
+    {"stat_printf_switch", "infra", HLC_CONFIG_TYPE_UINT32, NULL, STAT_OFF, STAT_UP, 0, ValidateNumberRange,
+        offsetof(HlcConfig, statPrintfSwitch)},
+    {"stat_printf_cycle", "infra", HLC_CONFIG_TYPE_INT, NULL, STAT_MIN_CYCLE, STAT_MAX_CYCLE, 0, ValidateNumberRange,
+        offsetof(HlcConfig, statPrintfCycle)},
+    {"bind_numa", "infra", HLC_CONFIG_TYPE_INT, NULL, 0, 0, 0, CheckNumaNum, offsetof(HlcConfig, bindNuma)},
+    {"hlc_protocol", "mpa", HLC_CONFIG_TYPE_UINT32, NULL, HLC_IPV4_NONE, HLC_IPV4_UDP_TCP, 0, ValidateNumberRange,
+        offsetof(HlcConfig, hlcProtocol)},
+    {"hlc_min_port", "mpa", HLC_CONFIG_TYPE_UINT32, NULL, MIN_PORT, MAX_PORT, 0, ValidateNumberRange,
+        offsetof(HlcConfig, hlcMinPort)},
+    {"hlc_max_port", "mpa", HLC_CONFIG_TYPE_UINT32, NULL, MIN_PORT, MAX_PORT, 0, ValidateNumberRange,
+        offsetof(HlcConfig, hlcMaxPort)},
+    {"hlc_tcp_min_port", "mpa", HLC_CONFIG_TYPE_UINT32, NULL, MIN_PORT, MAX_PORT, 0, ValidateNumberRange,
+        offsetof(HlcConfig, hlcTcpMinPort)},
+    {"hlc_tcp_max_port", "mpa", HLC_CONFIG_TYPE_UINT32, NULL, MIN_PORT, MAX_PORT, 0, ValidateNumberRange,
+        offsetof(HlcConfig, hlcTcpMaxPort)},
+    {"reuse_ports", "mpa", HLC_CONFIG_TYPE_INT_ARRAY, NULL, MIN_PORT, MAX_PORT, 0, NULL,
+        offsetof(HlcConfig, reusePorts)},
+    {"min_random_port", "mpa", HLC_CONFIG_TYPE_UINT32, NULL, MIN_PORT, MAX_PORT, 0, ValidateNumberRange,
+        offsetof(HlcConfig, minRandomPort)},
+    {"max_random_port", "mpa", HLC_CONFIG_TYPE_UINT32, NULL, MIN_PORT, MAX_PORT, 0, ValidateNumberRange,
+        offsetof(HlcConfig, maxRandomPort)},
+    {"max_reuse_times", "mpa", HLC_CONFIG_TYPE_UINT32, NULL, 1, 2, 0, ValidateNumberRange,
+        offsetof(HlcConfig, reuseTimes)},
+    {"white_list", "mpa", HLC_CONFIG_TYPE_STRING_ARRAY, NULL, 0, 0, IP_MAX_SIZE, NULL,
+        offsetof(HlcConfig, whiteList.ipList)},
+    {"white_list_switch", "mpa", HLC_CONFIG_TYPE_UINT32, NULL, STAT_OFF, STAT_UP, 0, ValidateNumberRange,
+        offsetof(HlcConfig, whiteList.listSwitch)},
+    {"black_list", "mpa", HLC_CONFIG_TYPE_STRING_ARRAY, NULL, 0, 0, IP_MAX_SIZE, NULL,
+        offsetof(HlcConfig, blackList.ipList)},
+    {"black_list_switch", "mpa", HLC_CONFIG_TYPE_UINT32, NULL, STAT_OFF, STAT_UP, 0, ValidateNumberRange,
+        offsetof(HlcConfig, blackList.listSwitch)},
+    {"black_list_ports", "mpa", HLC_CONFIG_TYPE_INT_ARRAY, NULL, 0, MAX_PORT, 0, NULL,
+        offsetof(HlcConfig, blackListPorts)},
+    {"ip", "mpa", HLC_CONFIG_TYPE_STRING, NULL, 0, 0, IP_MAX_SIZE, ValidateIpMask, offsetof(HlcConfig, ip)},
+    {"min_remote_ip", "mpa", HLC_CONFIG_TYPE_STRING, NULL, 0, 0, IP_MAX_SIZE, ValidateIpMask,
+        offsetof(HlcConfig, minRemoteIp.ip)},
+    {"max_remote_ip", "mpa", HLC_CONFIG_TYPE_STRING, NULL, 0, 0, IP_MAX_SIZE, ValidateIpMask,
+        offsetof(HlcConfig, maxRemoteIp.ip)},
+    {"min_remote_multicast_ip", "mpa", HLC_CONFIG_TYPE_STRING, NULL, 0, 0, IP_MAX_SIZE, ValidateMulticastIp,
+        offsetof(HlcConfig, minMulticastIp.ip)},
+    {"max_remote_multicast_ip", "mpa", HLC_CONFIG_TYPE_STRING, NULL, 0, 0, IP_MAX_SIZE, ValidateMulticastIp,
+        offsetof(HlcConfig, maxMulticastIp.ip)},
+    {"muxer_spin_usec", "mpa", HLC_CONFIG_TYPE_UINT32, NULL, MPA_MUXER_SPIN_USERC_MIN, MPA_MUXER_SPIN_USERC_MAX, 0,
+        ValidateNumberRange, offsetof(HlcConfig, muxerSpinUsec)},
+    {"muxer_max_usleep", "mpa", HLC_CONFIG_TYPE_UINT32, NULL, MPA_MUXER_MAX_USLEEP_MIN, MPA_MUXER_MAX_USLEEP_MAX, 0,
+        ValidateNumberRange, offsetof(HlcConfig, muxerMaxUsleep)},
+    {"nonblock_connect_cpu_cores", "mpa", HLC_CONFIG_TYPE_INT_ARRAY, NULL, 0, CPU_CORE_MAX, 0, NULL,
+        offsetof(HlcConfig, nonblockConnectCores)},
+    {"data_queue_size", "ubr", HLC_CONFIG_TYPE_UINT32, NULL, DATA_QUEUE_MIN_SIZE, DATA_QUEUE_MAX_SIZE, 0,
+        ValidateNumberRange, offsetof(HlcConfig, dataQueueSize)},
+    {"tail_update_after_read", "ubr", HLC_CONFIG_TYPE_UINT32, NULL, UPDATE_TAIL_MIN_PRO, UPDATE_TAIL_MAX_PRO, 0,
+        ValidateNumberRange, offsetof(HlcConfig, updateTailReadData)},
+    {"flying_io_timeout", "ubr", HLC_CONFIG_TYPE_UINT32, NULL, IO_MIN_TIMEOUT, IO_MAX_TIMEOUT, 0, ValidateNumberRange,
+        offsetof(HlcConfig, flyingIoTimeOut)},
+    {"event_queue_timer_interval", "ubr", HLC_CONFIG_TYPE_UINT32, NULL, TIMER_MIN_INTERVAL, TIMER_MAX_INTERVAL, 0,
+        ValidateNumberRange, offsetof(HlcConfig, eventQTimerInterval)},
+    {"connect_timeout", "ubr", HLC_CONFIG_TYPE_UINT32, NULL, LINK_MIN_TIMEOUT, LINK_MAX_TIMEOUT, 0,
+        ValidateNumberRange, offsetof(HlcConfig, connectTimeout)},
+    {"disconnect_timeout", "ubr", HLC_CONFIG_TYPE_UINT32, NULL, LINK_MIN_TIMEOUT, LINK_MAX_TIMEOUT, 0,
+        ValidateNumberRange, offsetof(HlcConfig, disconnectTimeout)},
+    {"ubr_max_managed_num", "ubr", HLC_CONFIG_TYPE_UINT32, NULL, MIN_SOCKET_NUM, MAX_SOCKET_NUM, 0,
+        ValidateNumberRange, offsetof(HlcConfig, ubrMaxManagedNum)},
+    {"ubr_max_listener_num", "ubr", HLC_CONFIG_TYPE_UINT32, NULL, MIN_SOCKET_NUM, MAX_SOCKET_NUM, 0,
+        ValidateNumberRange, offsetof(HlcConfig, ubrMaxListenerNum)},
+    {"shm_type", "shm", HLC_CONFIG_TYPE_INT, NULL, 0, 0, 0, ValidateShmType, offsetof(HlcConfig, shmType)},
+    {"shm_wr_delay_comp_switch", "shm", HLC_CONFIG_TYPE_UINT32, NULL, SHM_WR_DELAY_COMP_OFF, SHM_WR_DELAY_COMP_ON, 0,
+        ValidateNumberRange, offsetof(HlcConfig, shmWrDelayComp)},
+    {"heartbeat_timer_interval_sec", "ubr", HLC_CONFIG_TYPE_UINT32, NULL, HEARTBEAT_INTERVAL_MIN,
+        HEARTBEAT_INTERVAL_MAX, 0, ValidateNumberRange, offsetof(HlcConfig, hbTimerIntervalSec)},
+    {"heartbeat_timer_retry", "ubr", HLC_CONFIG_TYPE_UINT32, NULL, HEARTBEAT_RETRY_MIN, HEARTBEAT_RETRY_MAX, 0,
+        ValidateNumberRange, offsetof(HlcConfig, hbRetryCnt)},
+    {"multiblock_send_package_size", "ubr", HLC_CONFIG_TYPE_UINT32, NULL, 0, INT32_MAX, 0, ValidateNumberRange,
+        offsetof(HlcConfig, multiBlockModeThreshold)},
+    {NULL}
+};
+
+RETURN_CODE HlcConfigParse(cJSON **json)
+{
+    for (ConfigItem* item = g_configItems; item->key != NULL; item++) {
+        item->configValue = (char *)g_hlcConfig + item->configOffset;
+        RETURN_CODE ret = ProcessConfigItem(item, json);
+        if (ret != HLC_OK) {
+            return ret;
+        }
+    }
+
+    if (HlcLoadConfigFromEnv() != HLC_OK) {
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
+
+RETURN_CODE HlcConfigLoad(const char *hlcConfigPath, cJSON **json)
+{
+    FILE *file = fopen(hlcConfigPath, "r");
+    if (!file) {
+        HLC_LOG_ERROR("HLC config file open failed, errno=%d, path=%s", errno, hlcConfigPath);
+        return HLC_ERR;
+    }
+    if (fseek(file, 0, SEEK_END) != 0) {
+        HLC_LOG_ERROR("HLC config file seek to end failed, errno=%d", errno);
+        fclose(file);
+        return HLC_ERR;
+    }
+    long length = ftell(file);
+    if (length < 0) {
+        HLC_LOG_ERROR("HLC config file length get failed, errno=%d", errno);
+        fclose(file);
+        return HLC_ERR;
+    }
+    if (fseek(file, 0, SEEK_SET) != 0) {
+        HLC_LOG_ERROR("HLC config file seek to start failed, errno=%d", errno);
+        fclose(file);
+        return HLC_ERR;
+    }
+    char *buffer = (char *)malloc((size_t)length + 1);
+    if (buffer == NULL) {
+        HLC_LOG_ERROR("HLC config malloc failed");
+        fclose(file);
+        return HLC_ERR;
+    }
+    if (fread(buffer, 1, (size_t)length, file) != (size_t)length) {
+        HLC_LOG_ERROR("HLC config file read failed, errno=%d", errno);
+        FREE_PTR(buffer);
+        fclose(file);
+        return HLC_ERR;
+    }
+    buffer[(size_t)length] = '\0';
+    if (fclose(file) != 0) {
+        HLC_LOG_ERROR("HLC config file close failed, errno=%d", errno);
+        FREE_PTR(buffer);
+        return HLC_ERR;
+    }
+    *json = cJSON_Parse(buffer);
+    if (*json == NULL) {
+        HLC_LOG_ERROR("HLC config cJSON_Parse failed");
+        FREE_PTR(buffer);
+        return HLC_ERR;
+    }
+    FREE_PTR(buffer);
+    return HLC_OK;
+}
+
+static RETURN_CODE HlcConfigInitMalloc(void)
+{
+    g_hlcConfig = (HlcConfig *)malloc(sizeof(HlcConfig));
+    if (g_hlcConfig == NULL) {
+        HLC_LOG_ERROR("g_hlcConfig is not initialized");
+        return HLC_ERR;
+    }
+    errno_t result = memset_s(g_hlcConfig, sizeof(HlcConfig), 0, sizeof(HlcConfig));
+    if (result != HLC_OK) {
+        HLC_LOG_ERROR("Failed to initialize configuration");
+        HlcConfigFini();
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+RETURN_CODE HlcConfigInit(void)
+{
+    HLC_LOG_INFO("HLC config init start");
+    cJSON *json = NULL;
+
+    RETURN_CODE ret = HlcConfigInitMalloc();
+    if (ret != HLC_OK) {
+        return ret;
+    }
+
+    struct rlimit rlim;
+    if (getrlimit(RLIMIT_NOFILE, &rlim) != HLC_OK) {
+        HLC_LOG_ERROR("Failed to get fd");
+        HlcConfigFini();
+        return HLC_ERR;
+    }
+    g_hlcConfig->maxSystemFd = (uint32_t)rlim.rlim_cur;
+
+    ret = HlcConfigLoad(HLC_CONFIG_PATH, &json);
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("HLC config load failed");
+        HlcConfigFini();
+        return HLC_ERR;
+    }
+    ret = HlcConfigParse(&json);
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("HLC config parse failed");
+        cJSON_Delete(json);
+        HlcConfigFini();
+        return HLC_ERR;
+    }
+
+#ifdef UT
+    // UT uses shm_type=1 (IPC) and shm_wr_delay_comp_switch=1 for testing
+    g_hlcConfig->shmType = 1;
+    g_hlcConfig->shmWrDelayComp = 1;
+#endif
+
+    cJSON_Delete(json);
+
+    ret = HlcConfigRelatedCheck();
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Hlc config check failed.");
+        HlcConfigFini();
+        return HLC_ERR;
+    }
+
+    if (gethostname(g_hlcConfig->hostname, MAX_HOST_NAME_DESC_LENGTH) != 0) {
+        HLC_LOG_ERROR("hlc config gethostname failed, errno=%d.\n", errno);
+        HlcConfigFini();
+        return HLC_ERR;
+    }
+
+    HLC_LOG_INFO("Init hlc config success");
+    return HLC_OK;
+}
+
+void HlcConfigFini(void)
+{
+    if (g_hlcConfig != NULL) {
+        g_hlcConfig->statPrintfSwitch = STAT_OFF;
+        FREE_PTR(g_hlcConfig->timerCpuCores.arrayList.intArray);
+        FREE_PTR(g_hlcConfig->reusePorts.arrayList.intArray);
+        FREE_PTR(g_hlcConfig->blackListPorts.arrayList.intArray);
+        FREE_PTR(g_hlcConfig->blackList.ipList.arrayList.ipArray);
+        FREE_PTR(g_hlcConfig->whiteList.ipList.arrayList.ipArray);
+        FREE_PTR(g_hlcConfig);
+    }
+}

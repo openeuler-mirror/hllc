@@ -1,0 +1,561 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+ */
+
+#include <sys/epoll.h>
+#include <stdio.h>
+#include <pthread.h>
+#include <errno.h>
+#include <stdbool.h>
+#include "thread_lock.h"
+#include "sock_unix.h"
+#include "socket_def.h"
+#include "tcp_socket_def.h"
+#include "udp_sock_def.h"
+#include "udp_mgr.h"
+#include "socket_mgr.h"
+#include "ubr_listener.h"
+#include "ubr_trx.h"
+#include "mpa_epoll_util.h"
+#include "sock_dispatcher.h"
+#include "mpa_epoll.h"
+
+int EpollCreate(int epfd)
+{
+    EpollSocket *epSocket = (EpollSocket *)malloc(sizeof(EpollSocket));
+    if (UNLIKELY(epSocket == NULL)) {
+        HLC_LOG_ERROR("Create epoll allocate memory failed, epoll fd=%d.", epfd);
+        errno = ENOMEM;
+        return HLC_ERR;
+    }
+    epSocket->sock.type = SOCKET_TYPE_EPOLL;
+    epSocket->ep.epfd = epfd;
+    epSocket->ep.waitList = EpollListInit();
+    epSocket->ep.rdllist = EpollListInit();
+    if (UNLIKELY(epSocket->ep.waitList == NULL || epSocket->ep.rdllist == NULL)) {
+        HLC_LOG_ERROR("Create epoll list failed, epoll fd=%d.", epfd);
+        EpollListDestroy(epSocket->ep.waitList);
+        epSocket->ep.waitList = NULL;
+        EpollListDestroy(epSocket->ep.rdllist);
+        epSocket->ep.rdllist = NULL;
+        FREE_PTR(epSocket);
+        errno = ENOMEM;
+        return HLC_ERR;
+    }
+    ATOMIC_INIT(epSocket->ep.cnt, 0);
+    ATOMIC_INIT(epSocket->ep.quit, false);
+    ATOMIC_INIT(epSocket->ep.sysFdCnt, 0);
+    epSocket->sock.refCount = 1;
+    pthread_mutex_init(&epSocket->sock.lock, NULL);
+    g_socketMgr.table[epfd] = &(epSocket->sock);
+    return HLC_OK;
+}
+
+int EpollCtlSysFd(int epfd, int op)
+{
+    if (UNLIKELY(g_socketMgr.table[epfd] == NULL)) {
+        HLC_LOG_ERROR("Hlc epoll ctl input invalid epfd, epoll fd=%d.", epfd);
+        errno = EBADF;
+        return HLC_ERR;
+    }
+    EpollSocket *epSocket = GET_EPOLL_SOCKET(g_socketMgr.table[epfd]);
+    EventPoll *eventPoll = &epSocket->ep;
+    SPIN_LOCK_GUARD(eventPoll->waitList->spinLock);
+    if (op == EPOLL_CTL_ADD) {
+        ATOMIC_ADD(epSocket->ep.sysFdCnt, 1);
+    } else if (op == EPOLL_CTL_DEL) {
+        if (ATOMIC_LOAD(epSocket->ep.sysFdCnt) > 0) {
+            ATOMIC_SUB(epSocket->ep.sysFdCnt, 1);
+        }
+    }
+    return HLC_OK;
+}
+
+int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
+{
+    if (UNLIKELY(g_socketMgr.table[epfd] == NULL)) {
+        HLC_LOG_ERROR("Hlc epoll ctl input invalid epfd, epoll fd=%d.", epfd);
+        errno = EBADF;
+        return HLC_ERR;
+    }
+    EpollSocket *epSocket = GET_EPOLL_SOCKET(g_socketMgr.table[epfd]);
+    EventPoll *eventPoll = &epSocket->ep;
+    SPIN_LOCK_GUARD(eventPoll->waitList->spinLock);
+    switch (op) {
+        case EPOLL_CTL_ADD: {
+            EpItem epItem = {.fd = fd, .event = *event};
+            if (IsExistInEpollList(eventPoll->waitList, epItem.fd, NULL) == HLC_OK) {
+                errno = EEXIST;
+                return HLC_ERR;
+            }
+            RETURN_CODE rc = EpollListInsert(eventPoll->waitList, epItem);
+            if (UNLIKELY(rc != HLC_OK)) {
+                return rc;
+            }
+            return HLC_OK;
+        }
+        case EPOLL_CTL_DEL: {
+            return EpollListRemove(eventPoll->waitList, fd);
+        }
+        case EPOLL_CTL_MOD: {
+            EpItem epItem = {.fd = fd, .event = *event};
+            RETURN_CODE rc = EpollListReplace(eventPoll->waitList, epItem);
+            if (UNLIKELY(rc != HLC_OK)) {
+                HLC_LOG_ERROR("Hlc epoll ctl modify invalid fd. epoll fd=%d, ctl fd=%d.", epfd, fd);
+                return rc;
+            }
+            Socket *socket = g_socketMgr.table[fd];
+            if (socket != NULL && (socket->type == SOCKET_TYPE_TCP_CLIENT || socket->type == SOCKET_TYPE_TCP_SERVER)) {
+                TcpComSocket *tcpComm = GET_TCP_COM_SOCKET(socket);
+                if (tcpComm->trx != NULL) {
+                    tcpComm->trx->ubrTx.epLastCap = 0;
+                }
+            }
+            return HLC_OK;
+        }
+        default:
+            errno = EINVAL;
+            HLC_LOG_ERROR("The input epoll ctl op is invalid. op=%d", op);
+            return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+STATIC RETURN_CODE AddEventIntoRdList(EpList *rdllist, EpItem epItem, uint32_t epEvent)
+{
+    if (IsExistInEpollList(rdllist, epItem.fd, NULL) == HLC_OK) {
+        EpollListModify(rdllist, epItem.fd, epEvent);
+        return HLC_OK;
+    }
+    EpItem retEpItem = {.fd = epItem.fd, .event.events = epEvent, .event.data = epItem.event.data};
+    RETURN_CODE rc = EpollListInsert(rdllist, retEpItem);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Failed to insert event into rdllist. fd=%d.", epItem.fd);
+        return rc;
+    }
+    return HLC_OK;
+}
+
+STATIC int TcpListenEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+{
+    if (socket->status != SOCKET_STATUS_LISTENED) {
+        HLC_LOG_WARN("Listen socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
+        if (socket->closeType == UBR_SEND_CLOSE) {
+            return MPA_MUXER_DEL_CURNODE;
+        }
+        return HLC_ERR;
+    }
+    TcpListenSocket *tcpListen = GET_TCP_LISTEN_SOCKET(socket);
+    RETURN_CODE rc = IsUbrListenerNeedProcess(tcpListen->listener, epItem.event.events);
+    if (rc != HLC_OK) {
+        return rc;
+    }
+    rc = AddEventIntoRdList(eventPoll->rdllist, epItem, EPOLLIN);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Add epoll event into rdllist failed. fd=%d.", epItem.fd);
+    }
+    return rc;
+}
+
+STATIC int TcpCommEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+{
+    RETURN_CODE rc = HLC_OK;
+    TcpComSocket *tcpComm = GET_TCP_COM_SOCKET(socket);
+    do {
+        if (socket->status == SOCKET_STATUS_CONNECTING) {
+            return MPA_MUXER_NOT_READY;
+        }
+        
+        if (socket->status >= SOCKET_STATUS_CLOSING && socket->closeType == UBR_CALL_BACK_CLOSE) { // 需补充shutdown状态判断
+            if (!(epItem.event.events & EPOLLET)) {
+                break;
+            }
+            if (socket->closeFlag) {
+                return MPA_MUXER_NOT_READY;
+            }
+            socket->closeFlag = 1;
+            break;
+        }
+        if (socket->status != SOCKET_STATUS_CONNECTED) {
+            HLC_LOG_WARN("Tcp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
+            if (socket->closeType == UBR_SEND_CLOSE) {
+                return MPA_MUXER_DEL_CURNODE;
+            }
+            return HLC_ERR;
+        }
+        rc = IsUbrTrxReadable(tcpComm->trx, epItem.event.events);
+        if (rc != HLC_OK) {
+            return rc;
+        }
+    } while (0);
+    rc = AddEventIntoRdList(eventPoll->rdllist, epItem, EPOLLIN);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Add epoll event into rdllist failed. fd=%d.", epItem.fd);
+    }
+    return rc;
+}
+
+STATIC int UdpEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+{
+    if (socket->status == SOCKET_STATUS_CLOSING || socket->status == SOCKET_STATUS_CLOSED) {
+        HLC_LOG_WARN("Udp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
+        if (socket->closeType == UBR_SEND_CLOSE) {
+            return MPA_MUXER_DEL_CURNODE;
+        }
+        return HLC_ERR;
+    }
+    UdpSocket *udpSocket = GET_UDP_SOCKET(socket);
+    RETURN_CODE rc = UdpSocketInEventReady(udpSocket, epItem.event.events);
+    if (rc != HLC_OK) {
+        return rc;
+    }
+    rc = AddEventIntoRdList(eventPoll->rdllist, epItem, EPOLLIN);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Add epoll event into rdllist failed. fd=%d.", epItem.fd);
+    }
+    return rc;
+}
+
+STATIC int EpInEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+{
+    switch (socket->type) {
+        case SOCKET_TYPE_TCP_LISTEN:
+            return TcpListenEpInProcess(eventPoll, epItem, socket);
+        case SOCKET_TYPE_TCP_CLIENT:
+        case SOCKET_TYPE_TCP_SERVER:
+            return TcpCommEpInProcess(eventPoll, epItem, socket);
+        case SOCKET_TYPE_UDP:
+            return UdpEpInProcess(eventPoll, epItem, socket);
+        case SOCKET_TYPE_TCP:
+            return HLC_RETRY;
+        default:
+            HLC_LOG_ERROR("Invalid socket type. type=%d", socket->type);
+            return HLC_ERR;
+    }
+}
+
+STATIC int TcpCommEpOutProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+{
+    if (socket->status == SOCKET_STATUS_CONNECTING) {
+        HLC_LOG_WARN("Tcp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
+        return MPA_MUXER_NOT_READY;
+    }
+    
+    if (socket->status != SOCKET_STATUS_CONNECTED) {
+        HLC_LOG_WARN("Tcp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
+        if (socket->closeType == UBR_SEND_CLOSE) {
+            return MPA_MUXER_DEL_CURNODE;
+        }
+        return HLC_ERR;
+    }
+    TcpComSocket *tcpComm = GET_TCP_COM_SOCKET(socket);
+    RETURN_CODE rc = IsUbrTrxWriteable(tcpComm->trx, epItem.event.events);
+    if (rc != HLC_OK) {
+        return rc;
+    }
+    rc = AddEventIntoRdList(eventPoll->rdllist, epItem, EPOLLOUT);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Add epoll event into rdllist failed. fd=%d.", epItem.fd);
+    }
+    return rc;
+}
+
+STATIC int EpOutEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
+{
+    switch (socket->type) {
+        case SOCKET_TYPE_TCP_CLIENT:
+        case SOCKET_TYPE_TCP_SERVER:
+            return TcpCommEpOutProcess(eventPoll, epItem, socket);
+        case SOCKET_TYPE_TCP:
+            return HLC_RETRY;
+        case SOCKET_TYPE_TCP_LISTEN:
+            return HLC_RETRY;
+        default:
+            HLC_LOG_ERROR("Invalid socket type. type=%d", socket->type);
+            return HLC_ERR;
+    }
+}
+
+STATIC void HlcEpollProcess(EventPoll *eventPoll)
+{
+    SPIN_LOCK_GUARD(eventPoll->waitList->spinLock);
+    EpListNode *curNode = eventPoll->waitList->head->next;
+    EpListNode *nextNode = NULL;
+    for (; curNode != eventPoll->waitList->tail; curNode = nextNode) {
+        nextNode = curNode->next;
+        int fd = curNode->epItem.fd;
+        Socket *socket = g_socketMgr.table[fd];
+        if (socket == NULL) {
+            HLC_LOG_WARN("Invalid fd in epoll wait list, epfd=%d, fd=%d, data=%016llx", eventPoll->epfd, fd,
+                curNode->epItem.event.data.u64);
+            struct epoll_event event = {0};
+            event.events = curNode->epItem.event.events;
+            event.data = curNode->epItem.event.data;
+            int rc = hlc_nic_epoll_ctl(eventPoll->epfd, EPOLL_CTL_ADD, fd, &event);
+            HLC_LOG_INFO("sys_epoll_ctl .fd = %d, rc = %d, event=%u", fd, rc, event.events);
+            EpollListRemove(eventPoll->waitList, fd);
+            continue;
+        }
+        if (curNode->status == EPOLL_NODE_FREE) {
+            continue;
+        }
+        if (curNode->epItem.event.events & EPOLLIN) {
+            RETURN_CODE rc = EpInEventProcess(eventPoll, curNode->epItem, socket);
+            if (rc == HLC_ERR) {
+                HLC_LOG_WARN("Invalid fd in epoll wait list, epfd=%d, fd=%d.", eventPoll->epfd, fd);
+                curNode->status = EPOLL_NODE_FREE;
+                continue;
+            } else if (rc == MPA_MUXER_DEL_CURNODE) {
+                EpollListRemove(eventPoll->waitList, fd);
+                continue;
+            }
+        }
+        if (curNode->epItem.event.events & EPOLLOUT) {
+            RETURN_CODE rc = EpOutEventProcess(eventPoll, curNode->epItem, socket);
+            if (rc == HLC_ERR) {
+                HLC_LOG_WARN("Invalid fd in epoll wait list, epfd=%d, fd=%d.", eventPoll->epfd, fd);
+                curNode->status = EPOLL_NODE_FREE;
+                continue;
+            } else if (rc == MPA_MUXER_DEL_CURNODE) {
+                EpollListRemove(eventPoll->waitList, fd);
+                continue;
+            }
+        }
+        if (curNode->epItem.event.events & EPOLLHUP) {
+            HLC_LOG_WARN_LIMIT("EPOLLHUP is not supported, fd=%d", fd);
+        }
+    }
+}
+
+STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt,
+    const sigset_t *sigmask)
+{
+    HlcEpollProcess(eventPoll);
+    uint32_t readyNum = eventPoll->rdllist->length;
+    readyNum = readyNum > (uint32_t)maxevents ? (uint32_t)maxevents : readyNum;
+    EpListNode *curNode = eventPoll->rdllist->head->next;
+    for (uint32_t i = 0; i < readyNum && curNode != eventPoll->rdllist->tail; ++i, ++(*rdCnt)) {
+        // 从就绪队列中copy到用户的events中去
+        events[i] = curNode->epItem.event;
+        EpListNode *delNode = curNode;
+        curNode = curNode->next;
+        EpollListRemove(eventPoll->rdllist, delNode->epItem.fd);
+    }
+    if (*rdCnt == maxevents) {
+        return;
+    }
+    if (ATOMIC_LOAD(eventPoll->sysFdCnt) > 0) {
+        int rc = hlc_nic_epoll_pwait(eventPoll->epfd, events + *rdCnt, maxevents - *rdCnt, 0, sigmask);
+        if (UNLIKELY(rc == HLC_ERR)) {
+            HLC_LOG_ERROR("Epoll wait system call failed. errno=%d", errno);
+            *rdCnt = HLC_ERR;
+            return;
+        }
+        *rdCnt += rc;
+    }
+}
+
+int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout, const sigset_t *sigmask)
+{
+    EpollSocket *epSocket = GET_EPOLL_SOCKET(g_socketMgr.table[epfd]);
+    EventPoll *eventPoll = &epSocket->ep;
+    int rdCnt = 0;
+    if (timeout == -1) {  // 阻塞模式epoll_wait
+        MUXER_BLOCK_STATE state = GetMuxerBlockState();
+        uint64_t spinEndTime = GetCurNanoSeconds() + (uint64_t)g_hlcConfig->muxerSpinUsec * USEC_TO_NSEC;
+        uint32_t sleepTime = 1;
+        while (1) {
+            if (UNLIKELY(ATOMIC_LOAD(epSocket->ep.quit))) {
+                HLC_LOG_ERROR("Epoll wait must be quit. epfd=%d.", epfd);
+                errno = EBADF;
+                return HLC_ERR;
+            }
+            switch (state) {
+                case MUXER_POLLING:
+                    EpollEventProcess(eventPoll, events, maxevents, &rdCnt, sigmask);
+                    break;
+                case MUXER_SPINNING:
+                    EpollEventProcess(eventPoll, events, maxevents, &rdCnt, sigmask);
+                    state = spinEndTime < GetCurNanoSeconds() ? MUXER_SLEEPING : state;
+                    break;
+                case MUXER_SLEEPING:
+                    usleep(sleepTime);
+                    sleepTime = (sleepTime << 1) > g_hlcConfig->muxerMaxUsleep ?
+                        g_hlcConfig->muxerMaxUsleep : (sleepTime << 1);
+                    state = MUXER_SPINNING;
+                    break;
+                default:
+                    HLC_LOG_ERROR("Block mode epoll state is error.");
+                    return HLC_ERR;
+            }
+            if (rdCnt != 0) {
+                return rdCnt;
+            }
+        }
+    } else {  // 非阻塞模式epoll_wait
+        uint64_t timeoutStamp = GetCurNanoSeconds() + (uint64_t)timeout * MSEC_TO_NSEC;
+        do {
+            if (UNLIKELY(ATOMIC_LOAD(epSocket->ep.quit))) {
+                HLC_LOG_ERROR("Epoll wait must be quit. epfd=%d.", epfd);
+                errno = EBADF;
+                return HLC_ERR;
+            }
+            EpollEventProcess(eventPoll, events, maxevents, &rdCnt, sigmask);
+        } while (rdCnt == 0 && timeoutStamp > GetCurNanoSeconds());
+    }
+    return rdCnt;
+}
+
+EpList *EpollListInit(void)
+{
+    EpList *epList = (EpList *)malloc(sizeof(EpList));
+    if (UNLIKELY(epList == NULL)) {
+        HLC_LOG_ERROR("Init epoll list allocate memoty failed.");
+        return NULL;
+    }
+    if (UNLIKELY(pthread_spin_init(&epList->spinLock, PTHREAD_PROCESS_PRIVATE) != 0)) {
+        HLC_LOG_ERROR("Epoll list spin lock init failed.");
+        FREE_PTR(epList);
+        return NULL;
+    }
+    epList->head = (EpListNode *)malloc(sizeof(EpListNode));
+    epList->tail = (EpListNode *)malloc(sizeof(EpListNode));
+    if (UNLIKELY(epList->head == NULL || epList->tail == NULL)) {
+        HLC_LOG_ERROR("Init epoll list allocate memoty failed.");
+        pthread_spin_destroy(&epList->spinLock);
+        FREE_PTR(epList->head);
+        FREE_PTR(epList->tail);
+        FREE_PTR(epList);
+        return NULL;
+    }
+    // 初始化哨兵链接关系
+    epList->head->prev = NULL;
+    epList->head->next = epList->tail;
+    epList->tail->prev = epList->head;
+    epList->tail->next = NULL;
+    epList->length = 0;
+    return epList;
+}
+
+void EpollListDestroy(EpList *epList)
+{
+    if (UNLIKELY(epList == NULL)) {
+        HLC_LOG_INFO("Epoll list is null, not need to destroy.");
+        return;
+    }
+    EpListNode *curNode = epList->head->next;
+    while (curNode != epList->tail) {
+        EpListNode *next = curNode->next;
+        FREE_PTR(curNode);
+        curNode = next;
+    }
+    pthread_spin_destroy(&epList->spinLock);
+    FREE_PTR(epList->head);
+    FREE_PTR(epList->tail);
+    FREE_PTR(epList);
+}
+
+RETURN_CODE EpollListInsert(EpList *epList, EpItem epItem)
+{
+    if (UNLIKELY(epList == NULL)) {
+        HLC_LOG_ERROR("Epoll list is null.");
+        return HLC_ERR;
+    }
+    EpListNode *newNode = (EpListNode *)malloc(sizeof(EpListNode));
+    if (UNLIKELY(newNode == NULL)) {
+        HLC_LOG_ERROR("Insert epoll list allocate memory failed.");
+        errno = ENOMEM;
+        return HLC_ERR;
+    }
+
+    newNode->epItem = epItem;
+    newNode->prev = epList->tail->prev;
+    newNode->next = epList->tail;
+    newNode->status = EPOLL_NODE_USED;
+    epList->tail->prev->next = newNode;
+    epList->tail->prev = newNode;
+    epList->length++;
+    return HLC_OK;
+}
+
+RETURN_CODE EpollListRemove(EpList *epList, int fd)
+{
+    if (UNLIKELY(epList == NULL)) {
+        HLC_LOG_ERROR("Epoll list is null.");
+        return HLC_ERR;
+    }
+
+    EpListNode *curNode = epList->head->next;
+    while (curNode != epList->tail) {
+        if (curNode->epItem.fd != fd) {
+            curNode = curNode->next;
+            continue;
+        }
+        curNode->prev->next = curNode->next;
+        curNode->next->prev = curNode->prev;
+        FREE_PTR(curNode);
+        epList->length--;
+        return HLC_OK;
+    }
+    errno = ENOENT;
+    return HLC_ERR;
+}
+
+RETURN_CODE EpollListReplace(EpList *epList, EpItem epItem)
+{
+    if (UNLIKELY(epList == NULL)) {
+        HLC_LOG_ERROR("Epoll list is null.");
+        return HLC_ERR;
+    }
+
+    EpListNode *curNode = epList->head->next;
+    while (curNode != epList->tail) {
+        if (curNode->epItem.fd != epItem.fd) {
+            curNode = curNode->next;
+            continue;
+        }
+        curNode->epItem = epItem;
+        return HLC_OK;
+    }
+    errno = ENOENT;
+    return HLC_ERR;
+}
+
+void EpollListModify(EpList *epList, int fd, uint32_t epEvent)
+{
+    if (UNLIKELY(epList == NULL)) {
+        HLC_LOG_ERROR("Epoll list is null.");
+        return;
+    }
+
+    EpListNode *curNode = epList->head->next;
+    while (curNode != epList->tail) {
+        if (curNode->epItem.fd != fd) {
+            curNode = curNode->next;
+            continue;
+        }
+        curNode->epItem.event.events |= epEvent;
+        return;
+    }
+}
+
+RETURN_CODE IsExistInEpollList(EpList *epList, int fd, struct epoll_event *event)
+{
+    if (UNLIKELY(epList == NULL)) {
+        HLC_LOG_ERROR("Epoll list is null.");
+        return HLC_ERR;
+    }
+
+    EpListNode *curNode = epList->head->next;
+    while (curNode != epList->tail) {
+        if (curNode->epItem.fd == fd) {
+            if (event != NULL) {
+                event->data.u64 = curNode->epItem.event.data.u64;
+                event->events = curNode->epItem.event.events;
+            }
+            return HLC_OK;
+        }
+        curNode = curNode->next;
+    }
+    return HLC_ERR;
+}

@@ -1,0 +1,364 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+ */
+
+#ifndef UBR_TRX_H_
+#define UBR_TRX_H_
+
+#include <stdint.h>
+#include <stdlib.h>
+#include <sys/uio.h>
+#include <stdbool.h>
+#include "shm_def.h"
+#include "common.h"
+#include "thread_lock.h"
+#include "ubr_msg.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* +----------------------------------------------------------------------------+
+   │                                 UbrTrx shm                                 │
+   +-------------+-------------+-------------+---------------+------------------+
+   │  TxEventQ   │  RxEventQ   │ DataStatusQ │ zero(44Bytes) |     DataQ        │
+   +-------------+-------------+-------------+---------------+------------------+ */
+
+
+#define UBR_EVENTQ_LEN sizeof(UbrEventQMsg)
+#define UBR_DATASTATUSQ_LEN sizeof(UbrDataStatusQMsg)
+#define UBR_METASTATUSQ_LEN sizeof(UbrDataStatusQMsg)
+
+#define TX_EVENTQ_ADDR_OFFSET 0
+#define RX_EVENTQ_ADDR_OFFSET UBR_EVENTQ_LEN
+#define DATASTATUSQ_ADDR_OFFSET ((UBR_EVENTQ_LEN) << 1)
+#define DATAQ_ADDR_OFFSET (DATASTATUSQ_ADDR_OFFSET + UBR_DATASTATUSQ_LEN)
+
+#define METASTATUSQ_ADDR_OFFSET 0
+#define METAQ_ADDR_OFFSET (METASTATUSQ_ADDR_OFFSET + UBR_METASTATUSQ_LEN)
+
+#define UBR_MULTI_BLOCK_MSG_LEN UBR_MULTI_BLOCK_CHUNK_SIZE
+#define UBR_MULTI_BLOCK_META_UPDATE_INTERVAL 128 // 每x次复制写入一次部分完成, 根据测试128性能最佳
+
+#define MB_TO_BYTE (1024 * 1024)
+#define MAX_CLOSE_COUNT 2
+#define SHM_ALLOC_SIZE (4 * 1024 * 1024) // 4MB 最小粒度
+
+#define SHM_NAME_PREFIX "HLC"
+#define SHM_NAME_PREFIX_LENGTH 4 // "HLC_"
+#define SERVER_SHM_NAME_SUFFIX "S"
+#define CLIENT_SHM_NAME_SUFFIX "C"
+
+#ifdef UT
+#define LOCK_FILE_DIR_PATH ROOT_PATH "/hlc/tmp"
+#else
+#define LOCK_FILE_DIR_PATH "/opt/hlc/tmp"
+#endif
+#define LOCK_FILE_DIR_MODE 0755
+#define LOCK_FILE_MODE 0644
+#define LOCK_FILE_NAME_SUFFIX ".lock"
+#define LOCK_FILE_PATH_LEN 128
+
+extern AtomicInt g_ubrAsyncClearNum;    // 用于进程退出时，等待所有socket资源清理定时器执行完成
+
+typedef enum {
+    UBR_STATE_NONE,
+    UBR_STATE_CONNECTED,
+    UBR_STATE_SHUTDOWN,
+    UBR_STATE_CLOSING,
+    UBR_STATE_CLOSED
+} EventQState;
+
+typedef enum {
+    UBR_NOT_CLOSE,
+    UBR_SEND_SHUTDOWN,
+    UBR_SEND_CLOSE,
+    UBR_CALL_BACK_CLOSE
+} UbrCloseType;
+
+typedef enum {
+    UBR_CLOSE_FIRST,
+    UBR_CLOSE_SECOND,
+    UBR_CLOSE_END
+} UbrCloseCount;
+
+typedef enum {
+    UDP_TRX,
+    UDP_QUICK_TRX,
+    TCP_TRX,
+    UBR_TRX
+} UbrTrxType;
+
+typedef enum {
+    UBR_TASK_CONNECT_MAP_FRONT,
+    UBR_TASK_CONNECT_MAP_AFTER,
+    UBR_TASK_ACCEPT_MAP_FRONT,
+    UBR_TASK_ACCEPT_MAP_AFTER,
+    UBR_TASK_CLOSE,
+    UBR_TASK_STEP_NUM
+} UbrTaskStep;
+
+typedef struct TagUbrDataStatusQMsg {
+    uint32_t tail;
+    uint32_t timeout;
+    uint8_t heartBeat;
+} UbrDataStatusQMsg;
+
+typedef struct __attribute__((aligned(8))) TagUbrEventQMsg {
+    EventQState flag;
+} UbrEventQMsg;
+
+typedef struct TagUbrAddrInfo {
+    uint8_t *addr;  // shm地址
+    size_t len;   // shm长度
+} UbrAddrInfo;
+
+typedef struct TagUbrTx {
+    UbrAddrInfo remoteDataQ;
+    UbrAddrInfo remoteRxEventQ;
+    UbrAddrInfo localDataStatusQ;
+    UbrAddrInfo localTxEventQ;
+    UbrAddrInfo remoteMetaQ;        // Meta共享内存(对端)
+    UbrAddrInfo localMetaStatusQ;   // Meta状态队列(本端)
+    uint32_t writePos;
+    uint32_t metaWritePos;          // Meta写入位置
+    uint32_t capacity;
+    uint32_t metaCapacity;          // Meta容量
+    UbrMsgFormat localMsgSpace;
+    uint32_t epLastCap;  // epoll ET模式下指向上一次可写的capacity大小
+    uint32_t hbRetryCnt;
+    volatile EventQState trxState;    // 异常断链场景下不能访问共享内存（会触发新的故障），使用私有内存作为状态标志
+} UbrTx;
+
+typedef struct TagUbrRx {
+    UbrAddrInfo localDataQ;
+    UbrAddrInfo localRxEventQ;
+    UbrAddrInfo remoteDataStatusQ;
+    UbrAddrInfo remoteTxEventQ;
+    UbrAddrInfo localMetaQ;         // Meta共享内存(本端)
+    UbrAddrInfo remoteMetaStatusQ;  // Meta状态队列(对端)
+    uint32_t readPos;
+    uint32_t metaReadPos;           // Meta读取位置
+    uint32_t capacity;
+    uint32_t metaCapacity;          // Meta容量
+    uint32_t dealMsgNum;
+    uint32_t dealMsgMaxCnt;
+    uint32_t epEofPos; // 记录对端发送数据的index，epoll et模式使用
+    volatile EventQState trxState;   // 异常断链场景下不能访问共享内存（会触发新的故障），使用私有内存作为状态标志
+    bool hasPartialRead;
+    uint64_t partialReadOffset; // Chunk内已读偏移
+    uint64_t partialReadChunkOffset; // 已读Chunk偏移
+} UbrRx;
+
+typedef struct TagUbrTrx {
+    UbrTx ubrTx;
+    UbrRx ubrRx;
+    uint64_t ubrId;
+    uint32_t trxMgrIndex;
+    UbrTrxType type;
+    SHM localShm;
+    SHM remoteShm;
+    SHM localMetaShm;   // Meta本端共享内存
+    SHM remoteMetaShm;  // Meta对端共享内存
+    int timerFd;
+    int hbTimerFd;  // 心跳定时器fd
+    int clearTimerFd;
+    void *callbackArgs;
+    AtomicInt closeCnt;
+    AtomicInt closeState;
+    uint32_t isLocal;
+} UbrTrx;
+
+typedef struct TagFileLock {
+    int lockFd;
+    char* lockPath;
+} FileLock;
+
+typedef struct TagUbrLinkLock {
+    int fileLockNum;
+    FileLock* fileLock;
+} UbrLinkLock;
+
+typedef enum {
+    UBR_UB_EVENT,
+    UBR_HEARTBEAT,
+}PASSIVE_DISC_TYPE;
+
+typedef struct TagListenerMutexNode {
+    char mutexName[SHM_MAX_NAME_BUFF_LEN];
+    pthread_mutex_t mutex;
+    struct TagListenerMutexNode *next;
+} ListenerMutexNode;
+
+extern uint32_t g_sleepTime[UBR_TASK_STEP_NUM];
+
+/**
+ * @description: 根据listenerName在锁链表获取锁,锁不存在则创建锁并加入链表
+ * @param *listenerMutexName [in] 建链时需要映射锁名
+ * @return pthread_mutex_t* 成功返回锁，失败返回NULL
+ */
+pthread_mutex_t *GetListenerMutex(const char *listenerMutexName);
+ 
+ 
+/**
+ * @description: 从锁链表清理所有锁
+ */
+void ListenerMutexListFree(void);
+
+/**
+ * @description: 为trx映射本端共享内存和对端共享内存
+ * @param *trx [in/out] 待映射的trx
+ * @param *localShm [in] 本端共享内存
+ * @param *remoteShm [in] 对端共享内存
+ * @return
+ */
+RETURN_CODE UbrTrxMapShm(UbrTrx *trx, SHM *localShm, SHM *remoteShm);
+
+/**
+ * @description: 为trx映射Meta共享内存
+ * @param *trx [in/out] 待映射的trx
+ * @param *localMetaShm [in] 本端Meta共享内存
+ * @param *remoteMetaShm [in] 对端Meta共享内存
+ * @return
+ */
+RETURN_CODE UbrTrxMapMetaShm(UbrTrx *trx, SHM *localMetaShm, SHM *remoteMetaShm);
+
+RETURN_CODE UbrTrxMapLocalMetaShm(UbrTrx *trx, SHM *localMetaShm);
+
+RETURN_CODE UbrTrxMapRemoteMetaShm(UbrTrx *trx, SHM *remoteMetaShm);
+
+RETURN_CODE ApplyAndMapLocalMetaShm(UbrTrx *trx, SHM *localMetaShm, const char *localName);
+
+RETURN_CODE ApplyAndMapRemoteMetaShm(UbrTrx *trx, SHM *remoteMetaShm);
+
+/**
+ * @description: 发起ubr建链，创建用于通信的trx
+ * @param *remoteName [in] 映射listener端的共享内存信息
+ * @param *localName [in] 创建并映射本端的共享内存
+ * @param **ubrTrx [in/out] 建链成功后，用于消息收发的trx
+ * @param UbrTrxType [in] 指定建链后trx的type
+ * @return RETURN_CODE 成功返回0，失败返回对应错误码
+ */
+RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const uint32_t fd, UbrTrx **ubrTrxPtr,
+    const UbrTrxType type, uint32_t isLocal);
+
+RETURN_CODE AcquireFileLock(const char* listenerName, int* lockFd, mode_t mode);
+
+void ReleaseFileLock(int lockFd);
+
+/**
+ * @description: 发起ubr断链，回收trx的资源
+ * @param *trx [in] 待关闭的trx
+ * @return RETURN_CODE 成功返回0，失败返回对应错误码
+ */
+RETURN_CODE UbrTrxClose(UbrTrx *trx);
+
+RETURN_CODE UbrTrxShutdown(UbrTrx *trx, int how);
+
+RETURN_CODE UbrAddCloseTimer(UbrTrx *trx);
+
+RETURN_CODE UbrAddTimer(UbrTrx *trx);
+
+void *UbrTrxCloseCallback(void *args);
+
+RETURN_CODE UbrAddHBTimer(UbrTrx *trx);
+
+void *UbrTrxHBCallback(void *args);
+
+RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type);
+
+RETURN_CODE UbrAddAsynClearTimer(UbrTrx *trx);
+
+void *UbrAsynClearCallback(void *args);
+
+/**
+ * @description: 将buf数据写入到tx的remoteDataQ中
+ * @param *trx [in] 通信的trx
+ * @param *buf [in] 待发送的数据
+ * @param bufLen [in] 数据长度
+ * @return int 成功返回发送了的字节数，失败返回-1
+ */
+int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen);
+void ConstructMeta(uint32_t i, uint32_t chunkCnt, UbrMultiBlockMeta *meta, uint32_t bufLen, uint32_t writePos);
+int UbrTrxSendMultiBlock(UbrTrx *trx, const void *buf, uint32_t bufLen);
+int UbrTrxSendInline(UbrTrx *trx, const void *buf, uint32_t bufLen);
+
+/**
+ * @description: 从rx的localDataQ中读取数据到buf中
+ * @param *trx [in] 通信的trx
+ * @param *buf [in/out] 接收数据的buf
+ * @param bufLen [in] buf长度
+ * @return int 成功返回发送了的字节数，失败返回-1
+ */
+int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen);
+
+/**
+ * @description: BlockMode模式从rx的localDataQ中读取数据到buf中
+ * @param *trx [in] 通信的trx
+ * @param *buf [in/out] 接收数据的buf
+ * @param bufLen [in] buf长度
+ * @return int 成功返回发送了的字节数，失败返回-1
+ */
+int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *dest, uint32_t bufLen);
+int UbrTrxRecvBlockModeMultiBlock(UbrMultiBlockMeta *meta, uint32_t bufLen, UbrRx *ubrRx, uint8_t *dest,
+    UbrMultiBlockMeta *metaMsg, uint32_t *metaReadPos, UbrMultiBlockChunk *dataMsg, UbrTrx *trx,
+    bool needUpdateEpollEofPos);
+int UbrTrxRecvBlockModeInline(UbrTrx *trx, uint8_t *dest, uint32_t bufLen);
+
+RETURN_CODE InitializeMetaShm(SHM *localTrxShm, UbrTrx *trx, const char *localName);
+RETURN_CODE MapRemoteMetaShmAndComplete(SHM *localTrxShm, UbrTrx *trx, const char *localName);
+RETURN_CODE AcquireResourcesForConnect(const char *listenerName, const char *localName, uint32_t fd,
+    UbrTrxType type, UbrTrx **ubrTrxPtr, SHM *listenerQShm, SHM *localTrxShm, uint32_t isLocal);
+RETURN_CODE DoConnectionWithLock(UbrTrx *trx, const char *listenerName, const char *localName,
+    SHM *listenerQShm, SHM *localTrxShm);
+
+ssize_t UbrTrxWritev(UbrTrx *trx, const struct iovec *iov, int iovcnt);
+ssize_t UbrTrxReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt);
+ssize_t UbrTrxRecvmsgBlockMode(UbrTrx *trx, struct iovec *iov, int iovcnt);
+ssize_t UbrTrxReadvBlockMode(UbrTrx *trx, const struct iovec *iov, int iovcnt);
+
+/**
+ * @description: 判断当前trx是否有可读数据
+ * @param *trx [in] 通信的trx
+ * @param epEvent [in] epoll事件信息
+ * @return RETURN_CODE 成功返回0，失败返回对应错误码
+ */
+RETURN_CODE IsUbrTrxReadable(UbrTrx *trx, uint32_t epEvent);
+
+/**
+ * @description: 判断当前trx是否有空间可写
+ * @param *trx [in] 通信的trx
+ * @param epEvent [in] epoll事件信息
+ * @return RETURN_CODE 成功返回0，失败返回对应错误码
+ */
+RETURN_CODE IsUbrTrxWriteable(UbrTrx *trx, uint32_t epEvent);
+
+RETURN_CODE UbrSetTimeout(UbrTaskStep taskType, int timeout);
+
+static inline void UbrSetSleepTask(UbrTaskStep taskType)
+{
+    if (taskType >= UBR_TASK_STEP_NUM || taskType < 0) {
+        return;
+    }
+    uint32_t type = (uint32_t)taskType;
+    sleep(g_sleepTime[type]);
+    return;
+}
+
+/**
+ * @description: 解映射并释放创建的共享内存
+ * @param *trx [in] 通信的trx
+ * @return RETURN_CODE 成功返回0，失败返回对应错误码
+ */
+RETURN_CODE UbrTrxFreeShm(UbrTrx *trx);
+
+RETURN_CODE UbrTrxFreeMetaShm(UbrTrx *trx);
+
+ssize_t UbrTrxSendmsg(UbrTrx *trx, const struct iovec *iov, int iovcnt);
+ssize_t UbrTrxRecvmsg(UbrTrx *trx, const struct iovec *iov, int iovcnt);
+void PrewriteUbrTx(UbrTx *tx);
+void PrewriteUbrRx(UbrRx *rx);
+#ifdef __cplusplus
+}
+#endif
+#endif // UBR_TRX_H_

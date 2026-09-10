@@ -1,0 +1,74 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+ */
+
+#ifndef UBR_LISTENER_H_
+#define UBR_LISTENER_H_
+
+#include <stdint.h>
+#include <pthread.h>
+#include "common.h"
+#include "ubr_trx.h"
+#include "shm_def.h"
+#include "ubr_msg.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define UBR_LISTENER_DATA_LEN sizeof(UbrListenerData)
+#define SERVER_LISTENER_NAME_SUFFIX "LISTENER"
+
+typedef struct __attribute__((aligned(64))) TagUbrListenerData {
+    char name[SHM_MAX_NAME_BUFF_LEN];
+    size_t len; // shm长度
+    UbrMsgHdrFlag flag;
+    uint32_t connectTimeout; // connect建链超时时间
+} UbrListenerData;
+
+typedef struct TagUbrListener {
+    SHM listenerShm;
+    uint32_t listenerMgrIndex;
+    uint32_t readListenCurPos;
+    uint32_t epListenerBits;
+    pthread_mutex_t listenerLock;
+    uint32_t isListenerLockInited;
+} UbrListener;
+
+#define LISTENER_LOCK_OFFSET __builtin_offsetof(UbrListener, listenerLock)
+
+/**
+ * @description: 申请Listener的共享内存并完成映射, 并将创建的Listener添加到ubrMgr中
+ * @param *listenerName [in] 创建ListenQ的共享内存
+ * @return 创建成功返回UbrListener*，创建失败返回NULL
+ */
+UbrListener *UbrListenerCreate(const char *listenerName, const uint32_t fd);
+
+/**
+ * @description: 释放Listener申请的共享内存资源
+ * @param *listener [in] 待销毁的listener
+ * @return RETURN_CODE 成功返回0，失败返回对应错误码
+ */
+RETURN_CODE UbrListenerDestroy(UbrListener *listener);
+
+/**
+ * @description: 接收client端建链请求
+ * @param *listener [in] 检查该listener上是否有建链请求
+ * @param **ubrTrxPtr [out] 建链成功后，用于消息收发的trx
+ * @param UbrTrxType [in] 传入trx的type
+ * @return RETURN_CODE 成功返回0，失败返回对应错误码
+ */
+RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr, const UbrTrxType type);
+
+/**
+ * @description: 检查该listener上是否有建链请求
+ * @param *listener [in] 待检查的listener
+ * @return RETURN_CODE 成功返回0，失败返回对应错误码
+ */
+RETURN_CODE IsUbrListenerNeedProcess(UbrListener *listener, uint32_t epEvent);
+
+
+#ifdef __cplusplus
+}
+#endif
+#endif // UBR_LISTENER_H_
