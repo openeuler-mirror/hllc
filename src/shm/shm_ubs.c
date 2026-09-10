@@ -483,7 +483,7 @@ RETURN_CODE UbsShmInit(void)
         return HLC_ERR;
     }
 
-    ret = ubsmem_set_logger_level(UBSM_LOG_INFO_LEVEL);
+    ret = ubsmem_set_logger_level(UBSM_LOG_CLOSED_LEVEL);
     if (ret != UBSM_OK) {
         HLC_LOG_ERROR("Ubs set logger level failed, ret=%d.", ret);
         return HLC_ERR;

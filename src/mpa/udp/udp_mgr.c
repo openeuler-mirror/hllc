@@ -1688,7 +1688,7 @@ static void *MulticastMapProc(void *args)
         }
 
         MulticastStatus *mem = (MulticastStatus *)g_multicastShms[nodeLocation - 1].addr;
-        mem->nodeStatus |= (1 << (g_hlcConfig->nodeLocation - 1));
+        mem->nodeStatus |= (1U << (g_hlcConfig->nodeLocation - 1));
     }
     return NULL;
 }
