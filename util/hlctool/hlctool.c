@@ -136,7 +136,6 @@ static RETURN_CODE WriteRemoteShm(SHM *remoteShm, uint32_t nextSeqNum)
 void HandlePing(SHM *localShm, SHM *remoteShm, RttStatistic *statistic, const char *ip, int fd)
 {
     while (g_runningFlag == RUNNING) {
-        int32_t seqNum = *(int32_t*)(localShm->addr + WRITE_LOCATION);
         uint64_t startTime = LatencyStart();
         statistic->seqNum++;
         WriteRemoteShm(remoteShm, statistic->seqNum);

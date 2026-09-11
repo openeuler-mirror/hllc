@@ -820,8 +820,6 @@ void UdpDoSendTo(UdpDataExParam *p)
     struct sockaddr_in clientAddr;
     ConstructAddr(&clientAddr, p->localIp, p->localPort);
 
-    // bind
-    int ret = -1;
     // send
     ssize_t rc = 0;
     ssize_t sntBytes = 0;

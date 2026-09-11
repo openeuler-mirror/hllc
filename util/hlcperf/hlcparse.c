@@ -111,16 +111,6 @@ int CheckIpport(const char *name, char *ip, uint16_t *port, int isCheckUbr)
     return HLC_OK;
 }
 
-static void InitUbrTrxFdMap(void)
-{
-    for (int i = 0; i < MAX_FD; ++i) {
-        g_ubrtrxFdMap[i].valid = 0;
-        g_ubrtrxFdMap[i].type = -1;
-        g_ubrtrxFdMap[i].ubrTrx = NULL;
-        g_ubrtrxFdMap[i].listener = NULL;
-    }
-}
-
 static int AddUbrTrxFdToMap(UbrTrx* ubrTrx, UbrListener* listener, const int initFd, const int type)
 {
     if (ubrTrx == NULL && listener == NULL) {
@@ -320,7 +310,6 @@ void ExcuteClose(int argc, char *argv[])
         printf("Error fd: %d.\n", fd);
         return;
     }
-    void *trx = NULL;
     RETURN_CODE rc = HLC_OK;
     if (ubrData->type == 0) {
         UbrTrx* trx = ubrData->ubrTrx;
@@ -823,11 +812,6 @@ int ParseInput(char *input)
         token = strtok(NULL, " ");
     }
 
-    if (g_commands == NULL && g_commonCmds == NULL) {
-        printf("Unsupported command: %s\n", input);
-        return HLC_ERR;
-    }
-
     // 查找并执行命令
     for (Command *cmd = g_commands; cmd != NULL && cmd->name != NULL; cmd++) {
         if (args[0] != NULL && strcmp(args[0], cmd->name) == 0) {
@@ -1028,7 +1012,6 @@ static void *TokenBucketWorker(void *args)
 {
     TokenBucket *tb = (TokenBucket *)args;
     int capacity = tb->capacity;
-    struct timespec req, rem;
     uint64_t fillInterval = tb->fillInterval;
     int intervalAddN = tb->intervalAddN;
 

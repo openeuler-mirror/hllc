@@ -1831,7 +1831,7 @@ static int CheckFd(int fd)
 
 static int ActiveStandbySwitchRttc(DataExParam *p, uint8_t *sntf, uint8_t *rcvf, uint32_t pos)
 {
-    ssize_t rcs = 0, rcc = 0, sntBytes = 0;
+    ssize_t rcs = 0, rcc = 0;
     uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
     int isFail = 0;
     uint64_t startT = 0;
