@@ -16,6 +16,7 @@
 #include <fcntl.h>
 #include <readline/readline.h>
 #include <sys/uio.h>
+#include <inttypes.h>
 #include "latency_mgr.h"
 #include "common.h"
 #include "hlcparse.h"
@@ -1050,7 +1051,7 @@ void DoWrite(DataExParam *p)
         rc = write(p->fd, buffer, p->buflen);
         // 打点2
         if (rc < 0) {
-            printf("Write to fd=%d fail, writeIdx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
+            printf("Write to fd=%d fail, writeIdx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -1064,7 +1065,7 @@ void DoWrite(DataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Write to fd=%d, write cnt=%llu, write bytes=%zd.\n", p->fd, p->times, sntBytes);
+        printf("Write to fd=%d, write cnt=%" PRIu64 ", write bytes=%zd.\n", p->fd, p->times, sntBytes);
     }
 }
 
@@ -1093,7 +1094,7 @@ void DoSend(DataExParam *p)
         rc = send(p->fd, buffer, p->buflen, p->flag);
         // 打点2
         if (rc < 0) {
-            printf("Send to fd=%d fail, sendIdx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
+            printf("Send to fd=%d fail, sendIdx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -1107,7 +1108,7 @@ void DoSend(DataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Send to fd=%d, send cnt=%llu, sent bytes=%zd.\n", p->fd, p->times, sntBytes);
+        printf("Send to fd=%d, send cnt=%" PRIu64 ", sent bytes=%zd.\n", p->fd, p->times, sntBytes);
     }
 }
 
@@ -1131,7 +1132,7 @@ void DoRead(DataExParam *p)
         rc = read(p->fd, buffer, p->buflen);
         // 打点2
         if (rc < 0) {
-            printf("read to fd=%d fail, readIdx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
+            printf("read to fd=%d fail, readIdx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
             isFail = 1;
             break;
         } else if (rc == 0) {
@@ -1149,7 +1150,7 @@ void DoRead(DataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Read to fd=%d, recv cnt=%llu, recv bytes=%zd.\n", p->fd, p->times, rcvBytes);
+        printf("Read to fd=%d, recv cnt=%" PRIu64 ", recv bytes=%zd.\n", p->fd, p->times, rcvBytes);
     }
 }
 
@@ -1174,7 +1175,7 @@ void DoRecv(DataExParam *p)
         rc = recv(p->fd, buffer, p->buflen, p->flag);
         // 打点2
         if (rc < 0) {
-            printf("Recv to fd=%d fail, recvIdx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
+            printf("Recv to fd=%d fail, recvIdx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
             isFail = 1;
             break;
         } else if (rc == 0) {
@@ -1192,7 +1193,7 @@ void DoRecv(DataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Recv to fd=%d, recv cnt=%llu, recv bytes=%zd.\n", p->fd, p->times, rcvBytes);
+        printf("Recv to fd=%d, recv cnt=%" PRIu64 ", recv bytes=%zd.\n", p->fd, p->times, rcvBytes);
     }
     if (p->isNeedClose) {
         char fdStr[PARAM_MAX_LENGTH];
@@ -1347,13 +1348,13 @@ void DoRttc(DataExParam *p)
         startT = LatencyStart();
         rcs = send(fd, sntf, buflen, flag);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rttc fd=%d send fail, idx=%llu, ret=%zd, errno=%d.\n", fd, i, rcs, errno);
+            printf("Rttc fd=%d send fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", fd, i, rcs, errno);
             isFail = 1;
             break;
         }
         rcc = recv(fd, rcvf, buflen, flag);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rttc fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", fd, i, rcc, errno);
+            printf("Rttc fd=%d recv fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", fd, i, rcc, errno);
             isFail = 1;
             break;
         }
@@ -1392,13 +1393,13 @@ void DoRtts(DataExParam *p)
     for (uint64_t i = 0; i < iters; i++) {
         rcc = recv(fd, buffer, buflen, flag);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rtts fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", fd, i, rcc, errno);
+            printf("Rtts fd=%d recv fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", fd, i, rcc, errno);
             isFail = 1;
             break;
         }
         rcs = send(fd, buffer, (rcc <= buflen ? rcc : buflen), flag);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rtts fd=%d send fail, idx=%llu, ret=%zd, errno=%d\n", fd, i, rcs, errno);
+            printf("Rtts fd=%d send fail, idx=%" PRIu64 ", ret=%zd, errno=%d\n", fd, i, rcs, errno);
             isFail = 1;
             break;
         }
@@ -1438,7 +1439,7 @@ void DoWritev(DataExParam *p)
         rc = writev(p->fd, vec, nvec);
         // 打点2
         if (rc < 0) {
-            printf("Writev to fd=%d fail, sendIdx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
+            printf("Writev to fd=%d fail, sendIdx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -1452,7 +1453,7 @@ void DoWritev(DataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Writev to fd=%d, send cnt=%llu, sent bytes=%zd.\n", p->fd, p->times, sntBytes);
+        printf("Writev to fd=%d, send cnt=%" PRIu64 ", sent bytes=%zd.\n", p->fd, p->times, sntBytes);
     }
 }
 
@@ -1482,7 +1483,7 @@ void DoReadv(DataExParam *p)
         rc = readv(p->fd, vec, nvec);
         // 打点2
         if (rc < 0) {
-            printf("Readv to fd=%d fail, recvIdx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
+            printf("Readv to fd=%d fail, recvIdx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
             isFail = 1;
             break;
         } else if (rc == 0) {
@@ -1500,7 +1501,7 @@ void DoReadv(DataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Readv to fd=%d, recv cnt=%llu, recv bytes=%zd.\n", p->fd, p->times, rcvBytes);
+        printf("Readv to fd=%d, recv cnt=%" PRIu64 ", recv bytes=%zd.\n", p->fd, p->times, rcvBytes);
     }
 }
 
@@ -1806,7 +1807,7 @@ void DoRttsV(DataExParam *p)
             }
             ssize_t writevLen = writev(fd, writevec, nvec);
             if (writevLen < 0) {
-                printf("Rttsv fd=%d send fail, idx=%u, ret=%d, errno=%d\n", fd, reaminTimes, writevLen, errno);
+                printf("Rttsv fd=%d send fail, idx=%d, ret=%zd, errno=%d\n", fd, reaminTimes, writevLen, errno);
                 isFail = 1;
                 break;
             }
@@ -1850,13 +1851,13 @@ static int ActiveStandbySwitchRttc(DataExParam *p, uint8_t *sntf, uint8_t *rcvf,
         startT = LatencyStart();
         rcs = send(standbyFd, sntf, p->buflen, p->flag);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rttcs fd=%d send fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
+            printf("Rttcs fd=%d send fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
             isFail = 1;
             break;
         }
         rcc = recv(standbyFd, rcvf, p->buflen, p->flag);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rttcs fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
+            printf("Rttcs fd=%d recv fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
             isFail = 1;
             break;
         }
@@ -1873,7 +1874,7 @@ static int ActiveStandbySwitchRttc(DataExParam *p, uint8_t *sntf, uint8_t *rcvf,
         sntf[0] = 0xFE; // 设置recv结束标志位
         rcs = send(standbyFd, sntf, p->buflen, p->flag);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rttcs fd=%d send fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
+            printf("Rttcs fd=%d send fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
             isFail = 1;
         }
     }
@@ -1909,13 +1910,13 @@ void DoRttcS(DataExParam *p)
         startT = LatencyStart();
         rcs = send(p->fd, sntf, p->buflen, p->flag);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rttcs fd=%d send fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
+            printf("Rttcs fd=%d send fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
             isFail = 1;
             break;
         }
         rcc = recv(p->fd, rcvf, p->buflen, p->flag);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rttcs fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
+            printf("Rttcs fd=%d recv fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
             isFail = 1;
             break;
         }
@@ -1953,18 +1954,18 @@ void DoRttsS(DataExParam *p)
     for (uint64_t i = 0; i < p->times; i++) {
         rcc = recv(p->fd, rcvf, p->buflen, p->flag);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rttss fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
+            printf("Rttss fd=%d recv fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
             isFail = 1;
             break;
         }
         if (UNLIKELY(rcvf[0] == 0xFE)) {
-            printf("Rttss fd=%d recv end, idx=%llu\n", p->fd, i);
+            printf("Rttss fd=%d recv end, idx=%" PRIu64 "\n", p->fd, i);
             isFail = 0;
             break;
         }
         rcs = send(p->fd, rcvf, (rcc <= p->buflen ? rcc : p->buflen), p->flag);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rttss fd=%d send fail, idx=%llu, ret=%zd, errno=%d\n", p->fd, i, rcs, errno);
+            printf("Rttss fd=%d send fail, idx=%" PRIu64 ", ret=%zd, errno=%d\n", p->fd, i, rcs, errno);
             isFail = 1;
             break;
         }

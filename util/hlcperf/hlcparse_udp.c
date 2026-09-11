@@ -15,6 +15,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include "latency_mgr.h"
 #include "socket_def.h"
 #include "socket_mgr.h"
@@ -726,7 +727,7 @@ void UdpDoSend(UdpDataExParam *p)
             if (errno == EAGAIN) {
                 continue;
             }
-            printf("Send by fd=%d fail, sendIdx=%d, ret=%ld, errno=%d.\n", g_sockfd, i, rc, errno);
+            printf("Send by fd=%d fail, sendIdx=%" PRIu64 ", ret=%ld, errno=%d.\n", g_sockfd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -742,7 +743,8 @@ void UdpDoSend(UdpDataExParam *p)
     FREE_PTR(buffer);
     if (!isFail) {
         double loss = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
-        printf("Send by fd=%d, loss rate = %.2f, sent bytes=%zd, send cnt=%llu.\n", g_sockfd, loss, sntBytes, p->times);
+	        printf("Send by fd=%d, loss rate = %.2f, sent bytes=%zd, send cnt=%" PRIu64 ".\n",
+                    g_sockfd, loss, sntBytes, p->times);
     }
 }
 
@@ -780,7 +782,7 @@ void UdpDoWrite(UdpDataExParam *p)
             if (errno == EAGAIN) {
                 continue;
             }
-            printf("write by fd=%d fail, writeIdx=%d, ret=%ld, errno=%d.\n", g_sockfd, i, rc, errno);
+            printf("write by fd=%d fail, writeIdx=%" PRIu64 ", ret=%ld, errno=%d.\n", g_sockfd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -796,7 +798,7 @@ void UdpDoWrite(UdpDataExParam *p)
     FREE_PTR(buffer);
     if (!isFail) {
         double loss = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
-        printf("Write by fd=%d, loss rate = %.2f, sent bytes=%zd, write cnt=%llu.\n",
+        printf("Write by fd=%d, loss rate = %.2f, sent bytes=%zd, write cnt=%" PRIu64 ".\n",
             g_sockfd, loss, sntBytes, p->times);
     }
 }
@@ -838,7 +840,7 @@ void UdpDoSendTo(UdpDataExParam *p)
             if (errno == EAGAIN) {
                 continue;
             }
-            printf("Send by fd=%d fail, sendIdx=%d, ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
+            printf("Send by fd=%d fail, sendIdx=%" PRIu64 ", ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -854,7 +856,7 @@ void UdpDoSendTo(UdpDataExParam *p)
     FREE_PTR(buffer);
     if (!isFail) {
         double lossRate = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
-        printf("Send by fd=%d, loss rate = %.2f, sent bytes=%zd, send cnt=%llu.\n", g_sockfd,
+        printf("Send by fd=%d, loss rate = %.2f, sent bytes=%zd, send cnt=%" PRIu64 ".\n", g_sockfd,
             lossRate, sntBytes, p->times);
     }
 }
@@ -899,7 +901,7 @@ void UdpDoRecv(UdpDataExParam *p)
         ssize_t rc = recv(g_sockfd, buffer, p->buflen, 0);
         // 打点2
         if (UNLIKELY(rc < 0)) {
-            printf("Recv to fd=%d fail, recvIdx=%llu, ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
+            printf("Recv to fd=%d fail, recvIdx=%" PRIu64 ", ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -913,7 +915,7 @@ void UdpDoRecv(UdpDataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Recv from fd=%d, recv cnt=%llu, recv bytes=%zd.\n", g_sockfd, p->times, rcvBytes);
+        printf("Recv from fd=%d, recv cnt=%" PRIu64 ", recv bytes=%zd.\n", g_sockfd, p->times, rcvBytes);
     }
 }
 
@@ -952,7 +954,7 @@ void UdpDoRead(UdpDataExParam *p)
         ssize_t rc = read(g_sockfd, buffer, p->buflen);
         // 打点2
         if (UNLIKELY(rc < 0)) {
-            printf("Read to fd=%d fail, readIdx=%llu, ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
+            printf("Read to fd=%d fail, readIdx=%" PRIu64 ", ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -966,7 +968,7 @@ void UdpDoRead(UdpDataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Read from fd=%d, read cnt=%llu, read bytes=%zd.\n", g_sockfd, p->times, rcvBytes);
+        printf("Read from fd=%d, read cnt=%" PRIu64 ", read bytes=%zd.\n", g_sockfd, p->times, rcvBytes);
     }
 }
 
@@ -999,7 +1001,7 @@ void UdpDoRecvFrom(UdpDataExParam *p)
         ssize_t rc = recvfrom(g_sockfd, buffer, p->buflen, 0, (struct sockaddr *)&clientAddr, &len);
         // 打点2
         if (UNLIKELY(rc < 0)) {
-            printf("Recv to fd=%d fail, recvIdx=%llu, ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
+            printf("Recv to fd=%d fail, recvIdx=%" PRIu64 ", ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
             isFail = 1;
             break;
         } else if (rc > 0) {
@@ -1016,7 +1018,7 @@ void UdpDoRecvFrom(UdpDataExParam *p)
     FREE_PTR(buffer);
     if (!isFail) {
         g_recvFromIndex = p->times;
-        printf("Recv from fd=%d, recv cnt=%llu, recv bytes=%zd.\n", g_sockfd, p->times, rcvBytes);
+        printf("Recv from fd=%d, recv cnt=%" PRIu64 ", recv bytes=%zd.\n", g_sockfd, p->times, rcvBytes);
     }
 }
 
@@ -1100,14 +1102,14 @@ static void UdpDoNormalRttc(const UdpDataExParam *p)
         sendByte = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
             (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
         if (UNLIKELY(sendByte < 0)) {
-            printf("Rttc fd=%d send fail, idx=%llu, ret=%zd, errno=%d.\n", g_sockfd, i, sendByte, errno);
+            printf("Rttc fd=%d send fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", g_sockfd, i, sendByte, errno);
             isFail = 1;
             break;
         }
 
         receiveByte = recvfrom(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT, NULL, NULL);
         if (UNLIKELY(receiveByte < 0)) {
-            printf("Rtts fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", g_sockfd, i, receiveByte, errno);
+            printf("Rtts fd=%d recv fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", g_sockfd, i, receiveByte, errno);
             isFail = 1;
             break;
         }
@@ -1144,7 +1146,7 @@ static void UdpDoNormalRtts(const UdpDataExParam *p)
     for (uint64_t i = 0; i < p->times; i++) {
         rcc = recvfrom(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT, (struct sockaddr *)&clientAddr, &len);
         if (UNLIKELY(rcc < 0)) {
-            printf("Rtts fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", g_sockfd, i, rcc, errno);
+            printf("Rtts fd=%d recv fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", g_sockfd, i, rcc, errno);
             isFail = 1;
             break;
         }
@@ -1152,7 +1154,7 @@ static void UdpDoNormalRtts(const UdpDataExParam *p)
         ssize_t rcs = sendto(g_sockfd, rcvf, (rcc <= p->buflen ? rcc : p->buflen), MSG_DONTWAIT,
             (const struct sockaddr *)&clientAddr, sizeof(struct sockaddr_in));
         if (UNLIKELY(rcs < 0)) {
-            printf("Rtts fd=%d send fail, idx=%llu, ret=%zd, errno=%d\n", g_sockfd, i, rcs, errno);
+            printf("Rtts fd=%d send fail, idx=%" PRIu64 ", ret=%zd, errno=%d\n", g_sockfd, i, rcs, errno);
             isFail = 1;
             break;
         }
@@ -1214,7 +1216,7 @@ static void UdpDoMultRttc(UdpDataExParam *p)
         sendSize = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
             (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
         if (UNLIKELY(sendSize < 0)) {
-            printf("Rttc fd=%d send fail, idx=%llu, ret=%zd, errno=%d.\n", g_sockfd, i, sendSize, errno);
+            printf("Rttc fd=%d send fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", g_sockfd, i, sendSize, errno);
             isFail = 1;
             goto exit;
         }
@@ -1223,7 +1225,7 @@ static void UdpDoMultRttc(UdpDataExParam *p)
             if (LIKELY(recvSize > 0)) {
                 recvCount++;
             } else if (UNLIKELY(recvSize < 0)) {
-                printf("Rtts fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", g_sockfd, i, recvSize, errno);
+                printf("Rtts fd=%d recv fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", g_sockfd, i, recvSize, errno);
                 isFail = 1;
                 goto exit;
             }
@@ -1533,5 +1535,5 @@ void ExecuteGetRecvFromIndex(int argc, char *argv[])
     UNREFERENCE_PARAM(argc);
     UNREFERENCE_PARAM(argv);
     char ipstr[MAX_IP_PORT_STR_LEN];
-    printf("Recv to fd=%d, current recvfrom index:%llu\n", g_sockfd, g_recvFromIndex);
+    printf("Recv to fd=%d, current recvfrom index:%" PRIu64 "\n", g_sockfd, g_recvFromIndex);
 }
