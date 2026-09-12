@@ -229,14 +229,14 @@ STATIC RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm, const char
         if (rc == SHM_ERR_EXIST || rc == SHM_ERR_NOT_FOUND) {
             rc = UBR_ERR_ADDR_IN_USE;
         }
-        ReleaseUbrTrxFromMgr(trx);
+        (void)ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
     rc = UbrTrxMapLocalShm(trx, localTrxShm);
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Trx map local shared memory failed, local shm name=%s.", localTrxShm->name);
         ShmLocalFree(localTrxShm);
-        ReleaseUbrTrxFromMgr(trx);
+        (void)ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
     ((UbrDataStatusQMsg *)trx->ubrTx.localDataStatusQ.addr)->timeout = g_hlcConfig->connectTimeout;
@@ -245,7 +245,7 @@ STATIC RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm, const char
     if (rc != HLC_OK) {
         HLC_LOG_ERROR("Get hlc deal msg max cnt, local shm name=%s.", localTrxShm->name);
         ShmLocalFree(localTrxShm);
-        ReleaseUbrTrxFromMgr(trx);
+        (void)ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
     return HLC_OK;
@@ -317,14 +317,14 @@ RETURN_CODE AcquireFileLock(const char *listenerName, int *lockFd, mode_t mode)
     while (flock(*lockFd, LOCK_EX | LOCK_NB) != 0) {
         if (errno != EWOULDBLOCK) {
             HLC_LOG_ERROR("Failed to acquire lock. Path: %s, Errno: %d", lockFilePath, errno);
-            sys_close(*lockFd);
+            (void)sys_close(*lockFd);
             *lockFd = -1;
             return HLC_ERR;
         }
         HLC_LOG_INFO_LIMIT("Resource locked by another process. Try again later.");
         if (HasTimedOut(startTime, g_hlcConfig->connectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("Aquire Lock failed, task time out.");
-            sys_close(*lockFd);
+            (void)sys_close(*lockFd);
             *lockFd = -1;
             return HLC_ERR_TIMEOUT;
         }
@@ -640,7 +640,7 @@ RETURN_CODE AcquireResourcesForConnect(const char *listenerName, const char *loc
     rc = InitializeMetaShm(localTrxShm, trx, localName);
     if (rc != HLC_OK) {
         ShmLocalFree(localTrxShm);
-        ReleaseUbrTrxFromMgr(trx);
+        (void)ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
 
@@ -654,13 +654,13 @@ RETURN_CODE DoConnectionWithLock(UbrTrx *trx, const char *listenerName, const ch
     RETURN_CODE rc = AcquireFileLock(listenerName, &lockfd, LOCK_FILE_MODE);
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Acquire file lock failed, localName=%s, rc=%d.", localName, rc);
-        ReleaseUbrTrxFromMgr(trx);
+        (void)ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
 
     if (UNLIKELY((rc = ShmRemoteMalloc(listenerQShm)) != HLC_OK)) {
         HLC_LOG_ERROR("Trx apply listenerQ shm %s failed, local shm name=%s", listenerQShm->name, localName);
-        ReleaseUbrTrxFromMgr(trx);
+        (void)ReleaseUbrTrxFromMgr(trx);
         ReleaseFileLock(lockfd);
         return rc;
     }
@@ -669,7 +669,7 @@ RETURN_CODE DoConnectionWithLock(UbrTrx *trx, const char *listenerName, const ch
         HLC_LOG_ERROR("Connect Trx failed, local shm name=%s rc=%d\n", localName, rc);
         ShmRemoteFree(listenerQShm);
         UbrTrxFreeShm(trx);
-        ReleaseUbrTrxFromMgr(trx);
+        (void)ReleaseUbrTrxFromMgr(trx);
         ReleaseFileLock(lockfd);
         return rc;
     }
@@ -1568,7 +1568,7 @@ RETURN_CODE UbrTrxClose(UbrTrx *trx)
         if (HasTimedOut(startTime, disconnectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("Local shm %s wait for the peer to close the connection failed.", trx->localShm.name);
             trx->ubrRx.trxState = UBR_STATE_CLOSED;
-            ClearTrxResource(trx, startTime, UBR_SEND_CLOSE);
+            (void)ClearTrxResource(trx, startTime, UBR_SEND_CLOSE);
             return HLC_ERR_TIMEOUT;
         }
         usleep(1);
@@ -1762,7 +1762,7 @@ RETURN_CODE UbrAddHBTimer(UbrTrx *trx)
         DeleteTimerSafe((uint32_t)trx->hbTimerFd);
         return HLC_ERR;
     }
-    fclose(fp);
+    (void)fclose(fp);
     HLC_LOG_INFO("HLC create heartbeat timer, timerFd=%d, shmName=%s", timerFd, trx->localShm.name);
     return HLC_OK;
 }
@@ -1798,7 +1798,7 @@ static void UbrCleanupTrxResources(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
     }
 
     ReleaseLinkInfoFromMgr(trx);
-    ReleaseUbrTrxFromMgr(trx);
+    (void)ReleaseUbrTrxFromMgr(trx);
 }
 
 RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)

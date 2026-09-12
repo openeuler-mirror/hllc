@@ -171,7 +171,12 @@ RETURN_CODE TcpComSocketCreate(TcpSocket *tcpSock, int fd, UbrTrx *ubrTrx, SOCKE
         tcpComSock->sock.sock.sflag = 0;
     }
     tcpComSock->sock.sock.refCount = 1;
-    pthread_mutex_init(&tcpComSock->sock.sock.lock, NULL);
+    int ret = pthread_mutex_init(&tcpComSock->sock.sock.lock, NULL);
+    if (ret != 0) {
+        HLC_LOG_ERROR("Failed to init sock mutex (fd=%d, err=%d %s)", fd, ret, strerror(ret));
+        FREE_PTR(tcpComSock);
+        return HLC_ERR;
+    }
     RETURN_CODE rc = InsertSocket(&tcpComSock->sock.sock);
     if (UNLIKELY(rc != HLC_OK)) {
         FREE_PTR(tcpComSock);

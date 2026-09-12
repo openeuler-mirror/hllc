@@ -102,7 +102,17 @@ int LatencyInit(void)
         return HLC_ERR;
     }
     for (uint32_t fd = 0; fd < maxFd; fd++) {
-        pthread_mutex_init(&g_latencyStats[fd].fdLock, NULL);
+        int rc = pthread_mutex_init(&g_latencyStats[fd].fdLock, NULL);
+        if (UNLIKELY(rc != 0)) {
+            HLC_LOG_ERROR("Failed to init fd stats lock. fd=%u, rc=%d, err=%s.", fd, rc, strerror(rc));
+            /* 回滚：销毁已初始化的锁，释放数组，恢复未初始化状态 */
+            for (uint32_t i = 0; i < fd; i++) {
+                (void)pthread_mutex_destroy(&g_latencyStats[i].fdLock);
+            }
+            free(g_latencyStats);
+            g_latencyStats = NULL;
+            return HLC_ERR;
+        }
     }
 
     HLC_LOG_INFO("Init hlc latency module success.");
@@ -113,7 +123,7 @@ void LatencyDestroy(void)
 {
     for (uint32_t fd = 0; fd < g_hlcConfig->maxSystemFd; fd++) {
         FreeFdStats(fd);
-        pthread_mutex_destroy(&g_latencyStats[fd].fdLock);
+        (void)pthread_mutex_destroy(&g_latencyStats[fd].fdLock);
     }
     FREE_PTR(g_latencyStats);
     g_cntFrq = 0;

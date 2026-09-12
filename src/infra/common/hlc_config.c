@@ -526,30 +526,30 @@ RETURN_CODE HlcConfigLoad(const char *hlcConfigPath, cJSON **json)
     }
     if (fseek(file, 0, SEEK_END) != 0) {
         HLC_LOG_ERROR("HLC config file seek to end failed, errno=%d", errno);
-        fclose(file);
+        (void)fclose(file);
         return HLC_ERR;
     }
     long length = ftell(file);
     if (length < 0) {
         HLC_LOG_ERROR("HLC config file length get failed, errno=%d", errno);
-        fclose(file);
+        (void)fclose(file);
         return HLC_ERR;
     }
     if (fseek(file, 0, SEEK_SET) != 0) {
         HLC_LOG_ERROR("HLC config file seek to start failed, errno=%d", errno);
-        fclose(file);
+        (void)fclose(file);
         return HLC_ERR;
     }
     char *buffer = (char *)malloc((size_t)length + 1);
     if (buffer == NULL) {
         HLC_LOG_ERROR("HLC config malloc failed");
-        fclose(file);
+        (void)fclose(file);
         return HLC_ERR;
     }
     if (fread(buffer, 1, (size_t)length, file) != (size_t)length) {
         HLC_LOG_ERROR("HLC config file read failed, errno=%d", errno);
         FREE_PTR(buffer);
-        fclose(file);
+        (void)fclose(file);
         return HLC_ERR;
     }
     buffer[(size_t)length] = '\0';

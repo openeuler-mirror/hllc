@@ -116,7 +116,11 @@ RETURN_CODE BindAddrToSocket(Socket *sock, struct sockaddr addr)
     addrIn->sin_family = AF_INET;
     // 默认ip地址
     if (addrIn->sin_addr.s_addr == htonl(INADDR_ANY)) {
-        inet_pton(AF_INET, configIP, &addrIn->sin_addr); // ip从配置文件中获取
+        int rc = inet_pton(AF_INET, configIP, &addrIn->sin_addr); // ip从配置文件中获取
+        if (UNLIKELY(rc != 1)) {
+            HLC_LOG_ERROR("Invalid config ip address. ip=%s, rc=%d.", configIP, rc);
+            return HLC_ERR;
+        }
     }
 
     if (sock->type == SOCKET_TYPE_UDP) {

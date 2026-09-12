@@ -98,14 +98,14 @@ RETURN_CODE UbsShmInterfacesLoad(void)
         HLC_MK_UBSM_OPTIONAL(ret, fn, args);                                         \
         if ((fn) == NULL) {                                                          \
             HLC_LOG_ERROR("Fail load ubs_mem func \"%s\" error:%s", #fn, dlerror()); \
-            dlclose(dlhandler);                                                      \
+            (void)dlclose(dlhandler);                                                      \
             dlhandler = NULL;                                                        \
             return HLC_ERR;                                                          \
         }                                                                            \
     } while (0)
 #include "declare_shm_ubs.h.tmpl"
 
-    dlclose(dlhandler);
+    (void)dlclose(dlhandler);
     dlhandler = NULL;
 #endif
     return HLC_OK;
@@ -734,7 +734,7 @@ RETURN_CODE DestroyShmTimer(ShmList *shmList)
         free(current);
         current = next;
     }
-    pthread_mutex_destroy(&shmList->shmLock);
+    (void)pthread_mutex_destroy(&shmList->shmLock);
     FREE_PTR(shmList);
     return HLC_OK;
 }

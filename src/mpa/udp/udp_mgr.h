@@ -47,6 +47,7 @@ RETURN_CODE UdpSetSockOpt(UdpSocket * const udpSocket, int level, int optionName
 RETURN_CODE UdpAddClearTimer(UdpSocket *udpSocket);
 void *UdpAsyncClearCallback(void *args);
 RETURN_CODE UdpClose(UdpSocket *udpSocket);
+void UdpSocketFree(UdpSocket *sock);
 RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent);
 RETURN_CODE CreateMulticastStatusTable(void);
 void DestroyMulticastStatusTable(void);

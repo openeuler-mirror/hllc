@@ -399,7 +399,7 @@ void SendData(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
             break;
         }
         ++cnt;
-        usleep(usleepTime);
+        (void)usleep(usleepTime);
     }
     FREE_PTR(sendBuf);
     if (failFlag) {
@@ -456,7 +456,7 @@ void RecvData(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
         }
         totalRecvLen += recvLen;
         ++cnt;
-        usleep(usleepTime);
+        (void)usleep(usleepTime);
     }
     FREE_PTR(recvBuf);
     if (failFlag) {
@@ -689,7 +689,7 @@ void ExcuteSend(int argc, char *argv[])
         FREE_PTR(p);
         return;
     }
-    pthread_detach(tid);
+    (void)pthread_detach(tid);
 }
 
 void ExcuteRecv(int argc, char *argv[])
@@ -720,7 +720,7 @@ void ExcuteRecv(int argc, char *argv[])
         FREE_PTR(p);
         return;
     }
-    pthread_detach(tid);
+    (void)pthread_detach(tid);
 }
 
 void ExcuteRttc(int argc, char *argv[])
@@ -994,17 +994,17 @@ RETURN_CODE TokenBucketInit(TokenBucket *tb, int capacity, ArrayConfig *coreArra
 
         ret = pthread_attr_setaffinity_np(&tb->attr, sizeof(cpu_set_t), &cpuset);
         if (ret != 0) {
-            pthread_attr_destroy(&tb->attr);
+            (void)pthread_attr_destroy(&tb->attr);
             return HLC_ERR;
         }
     }
 
     ret = pthread_create(&tb->tid, &tb->attr, TokenBucketWorker, (void *)tb);
     if (ret != 0) {
-        pthread_attr_destroy(&tb->attr);
+        (void)pthread_attr_destroy(&tb->attr);
         return HLC_ERR;
     }
-    pthread_attr_destroy(&tb->attr);
+    (void)pthread_attr_destroy(&tb->attr);
     return HLC_OK;
 }
 
@@ -1020,7 +1020,7 @@ void TokenBucketDestroy(TokenBucket *tb)
         return; // 线程不需要清理
     }
 
-    pthread_join(tb->tid, NULL);
+    (void)pthread_join(tb->tid, NULL);
 }
 
 // 生产令牌，仅capacity大于0时生效
@@ -1046,7 +1046,7 @@ static void *TokenBucketWorker(void *args)
             }
         }
         if (fillInterval > 0) {
-            usleep(fillInterval);
+            (void)usleep(fillInterval);
         }
     }
 
