@@ -646,6 +646,7 @@ void HlcConfigFini(void)
     if (g_hlcConfig != NULL) {
         g_hlcConfig->statPrintfSwitch = STAT_OFF;
         FREE_PTR(g_hlcConfig->timerCpuCores.arrayList.intArray);
+        FREE_PTR(g_hlcConfig->nonblockConnectCores.arrayList.intArray);
         FREE_PTR(g_hlcConfig->reusePorts.arrayList.intArray);
         FREE_PTR(g_hlcConfig->blackListPorts.arrayList.intArray);
         FREE_PTR(g_hlcConfig->blackList.ipList.arrayList.ipArray);

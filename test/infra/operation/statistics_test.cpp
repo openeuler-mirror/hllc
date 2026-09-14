@@ -139,10 +139,12 @@ TEST_F(StatisticsTest, LINK_STAT_SUCCESS) {
 TEST_F(StatisticsTest, MKDIR_MOCK) {
     Stub stub;
     stub.set(stat, StatMock);
+    stub.set(lstat, StatMock);
     stub.set(mkdir, MkdirMock);
     EXPECT_EQ(HlcStatPathCreate(HLC_STATISTICS_PATH), HLC_ERR);
     stub.reset(mkdir);
     stub.reset(stat);
+    stub.reset(lstat);
 }
 
 TEST_F(StatisticsTest, PRINTF_LINK_DELAY_INFO_FAIL) {

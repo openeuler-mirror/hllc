@@ -124,7 +124,8 @@ static RETURN_CODE TimerSpinLocksInit(void)
 void PrintHeartbeatInfo(const char *fileName, const char *fmt, ...)
 {
     if (UNLIKELY(fileName == NULL || fmt == NULL)) {
-        HLC_LOG_ERROR("Hlc print heartbeat info failed, fileName=%p, fmt=%p.", fileName, fmt);
+        HLC_LOG_ERROR("Hlc print heartbeat info failed, fileName=%s, fmt=%s.",
+            fileName ? fileName : "(null)", fmt ? fmt : "(null)");
         return;
     }
 
