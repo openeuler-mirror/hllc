@@ -50,8 +50,8 @@ typedef struct __attribute__((aligned(64))) TagUbrMsgFormat {
 
 static inline uint32_t CalcUbrMsgChunkCnt(uint32_t bufLen)
 {
-    uint32_t msgChunkNum = (bufLen + UBR_MSG_PAYLOAD_LEN - 1) / UBR_MSG_PAYLOAD_LEN;
-    return msgChunkNum;
+    /* 先除后加余数修正，全程无加法溢出路径 */
+    return bufLen / UBR_MSG_PAYLOAD_LEN + (bufLen % UBR_MSG_PAYLOAD_LEN != 0U);
 }
 
 typedef struct __attribute__((aligned(64))) TagUbrMultiBlockMeta {

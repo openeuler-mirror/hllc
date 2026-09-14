@@ -112,8 +112,23 @@ RETURN_CODE IpHexStr2SockAddr(const char *ipstr, struct sockaddr *addr)
     const char *ipPart = copy;
     const char *portPart = colon + 1;
 
-    uint64_t addrVal = strtoul(ipPart, NULL, 16);
-    uint64_t portVal = strtoul(portPart, NULL, 16);
+    char *endPtr = NULL;
+    errno = 0;
+    uint64_t addrVal = strtoul(ipPart, &endPtr, 16);
+    if (errno == ERANGE || addrVal > UINT32_MAX) {
+        FREE_PTR(copy);
+        HLC_LOG_ERROR("Failed to convert str to ip addr.");
+        return HLC_ERR;
+    }
+ 
+    errno = 0;
+    endPtr = NULL;
+    uint64_t portVal = strtoul(portPart, &endPtr, 16);
+    if (errno == ERANGE || portVal > UINT16_MAX) {
+        FREE_PTR(copy);
+        HLC_LOG_ERROR("Failed to convert str to port num.");
+        return HLC_ERR;
+    }
 
     struct sockaddr_in *sin = (struct sockaddr_in *)addr;
 
