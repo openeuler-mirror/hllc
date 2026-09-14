@@ -262,8 +262,8 @@ void ExecuteSwitchDataCheck(int argc, char *argv[])
 
 static int CheckIpAndPort(char *argv[], char *clientIp, char *serverIp, uint16_t *clientPort, uint16_t *serverPort)
 {
-    if ((CheckIpport(argv[1], clientIp, clientPort, 0) != HLC_OK) ||
-        (CheckIpport(argv[2], serverIp, serverPort, 0) != HLC_OK)) {  // 索引为2的参数
+    if ((CheckIpport(argv[1], clientIp, clientPort, 0, SOCKET_TYPE_TCP) != HLC_OK) ||
+        (CheckIpport(argv[2], serverIp, serverPort, 0, SOCKET_TYPE_TCP) != HLC_OK)) {  // 索引为2的参数
         printf("Invalid [ip:port] format.\n");
         return -1;
     }
@@ -347,7 +347,7 @@ void ExecuteListen(int argc, char *argv[])
 
     char serverIp[MAX_IP_LENGTH] = {0};
     uint16_t serverPort = 0;
-    if (CheckIpport(argv[1], serverIp, &serverPort, 0) != HLC_OK) {
+    if (CheckIpport(argv[1], serverIp, &serverPort, 0, SOCKET_TYPE_TCP) != HLC_OK) {
         printf("Invalid [ip:port] format\n");
         return;
     }

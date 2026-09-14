@@ -61,8 +61,20 @@ protected:
         printf("  hlcLogLevel: %u\n", g_hlcConfig->hlcLogLevel);
         printf("  statPrintfSwitch: %u\n", g_hlcConfig->statPrintfSwitch);
         printf("  statPrintfCycle: %u\n", g_hlcConfig->statPrintfCycle);
-        printf("  hlcMinPort: %u\n", g_hlcConfig->hlcMinPort);
-        printf("  hlcMaxPort: %u\n", g_hlcConfig->hlcMaxPort);
+        printf("  hlcTcpPort arraySize: %u\n", g_hlcConfig->hlcTcpPort.arraySize);
+        if (g_hlcConfig->hlcTcpPort.arraySize > 0) {
+            printf("    hlcTcpPort[0]: [%u, %u]\n",
+                g_hlcConfig->hlcTcpPort.arrayList.portArray[0].minPort,
+                g_hlcConfig->hlcTcpPort.arrayList.portArray[0].maxPort);
+        }
+        printf("  hlcUdpPort arraySize: %u\n", g_hlcConfig->hlcUdpPort.arraySize);
+        if (g_hlcConfig->hlcUdpPort.arraySize > 0) {
+            printf("    hlcUdpPort[0]: [%u, %u]\n",
+                g_hlcConfig->hlcUdpPort.arrayList.portArray[0].minPort,
+                g_hlcConfig->hlcUdpPort.arrayList.portArray[0].maxPort);
+        }
+        printf("  randomPort: [%u, %u]\n",
+            g_hlcConfig->randomPort.minPort, g_hlcConfig->randomPort.maxPort);
         printf("  dataQueueSize: %u\n", g_hlcConfig->dataQueueSize);
         printf("  UpdateTailReadData: %u\n", g_hlcConfig->updateTailReadData);
         printf("  flyingIoTimeOut: %u\n", g_hlcConfig->flyingIoTimeOut);

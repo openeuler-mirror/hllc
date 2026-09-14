@@ -29,7 +29,7 @@
 
 size_t GetMulticastStatusTableShmSize(void)
 {
-    size_t requiredMemory = (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1) * MAX_NODE_NUM *
+    size_t requiredMemory = g_hlcConfig->udpTotalPorts * MAX_NODE_NUM *
         (size_t)g_hlcConfig->udpMulticastIpRangeSize * (sizeof(MulticastStatus));
     size_t requiredBlock = (requiredMemory + SHM_ALLOC_UNIT_SIZE - 1) / SHM_ALLOC_UNIT_SIZE;
     return requiredBlock * SHM_ALLOC_UNIT_SIZE;
@@ -68,7 +68,7 @@ uint64_t GetMulticastAddrOffset(const UdpSocket *sock, const struct sockaddr_in 
 {
     // 上层确保sock, addr非空
     uint16_t realPort = ntohs(addr->sin_port);
-    uint32_t portIndex = realPort - g_hlcConfig->hlcMinPort;
+    uint32_t portIndex = GetPortOffset(realPort);
     uint32_t ipRangeIndex = (uint32_t)IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, addr->sin_addr.s_addr);
     return (ipRangeIndex * sock->trxTable.portRangeSize * MAX_NODE_NUM) + portIndex * MAX_NODE_NUM + nodeIndex;
 }
