@@ -147,7 +147,8 @@ static RETURN_CODE DoBind(uint32_t fd, const struct sockaddr *addr, socklen_t le
 {
     Socket *sock = g_socketMgr.table[fd];
     uint32_t port = ntohs(((const struct sockaddr_in *)(&sock->localAddr))->sin_port);
-    if (port != 0 && SockAddrCmp(&sock->localAddr, addr) == 1 &&
+    if ((port >= g_hlcConfig->hlcMinPort && port <= g_hlcConfig->hlcMaxPort) &&
+        SockAddrCmp(&sock->localAddr, addr) == 1 &&
         ((struct sockaddr_in*)(&sock->localAddr))->sin_addr.s_addr != htonl(INADDR_ANY)) {
         sock->status = SOCKET_STATUS_BIND;
         sock->localAddrLen = len;
@@ -293,7 +294,14 @@ static int GetHlcPeerSocketname(Socket *sock, struct sockaddr *addr, socklen_t *
 
 static bool IsPortOutOfRange(uint16_t port, SOCKET_TYPE type)
 {
-    return (!IsPortIntercepted(port, type)) || IsPortInBlackList(port);
+    uint32_t minPort = g_hlcConfig->hlcTcpMinPort;
+    uint32_t maxPort = g_hlcConfig->hlcTcpMaxPort;
+    
+    if (type == SOCKET_TYPE_UDP) {
+        minPort = g_hlcConfig->hlcMinPort;
+        maxPort = g_hlcConfig->hlcMaxPort;
+    }
+    return ((port < minPort || port > maxPort) && port != 0) || IsPortInBlackList(port);
 }
 
 static int HandleEpollEvents(EpollSocket *epSocket, int epfd, int op, int fd, struct epoll_event *event)
@@ -552,7 +560,7 @@ HLC_INTERCEPT(ssize_t, sendto,
         const struct sockaddr_in *iaddr =
             (addr == NULL ? (const struct sockaddr_in*)&sock->remoteAddr : (const struct sockaddr_in*)(addr));
         uint16_t port = ntohs(iaddr->sin_port);
-        if (!IsPortIntercepted(port, SOCKET_TYPE_UDP)) {
+        if (port < g_hlcConfig->hlcMinPort || port > g_hlcConfig->hlcMaxPort) {
             return sys_sendto(fd, buf, n, flags, addr, addrLen);
         }
         return UdpSocketSendTo(GET_UDP_SOCKET(sock), (const uint8_t *)buf, n, flags, addr, addrLen);

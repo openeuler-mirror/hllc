@@ -184,7 +184,7 @@ static bool UdpBindParaCheck(const char *inputStr)
 {
     char ip[MAX_IP_LENGTH] = {0};
     uint16_t port = 0;
-    if ((CheckIpport(inputStr, ip, &port, 1, SOCKET_TYPE_UDP) != HLC_OK)) {
+    if ((CheckIpport(inputStr, ip, &port, 1) != HLC_OK)) {
         return false;
     }
 
@@ -320,16 +320,13 @@ static int CheckDataExchangeParam(int argc, char *argv[], UdpDataExParam *out)
 
     if (argc == ARGS_NUM_6) {
         idx += 2; // argc为6时，argv[1]和argv[2]为ip和端口
-        if ((CheckIpport(argv[1], out->localIp, (uint16_t*)&out->localPort,  // argv[1]为本地端ip和端口
-            0, SOCKET_TYPE_UDP) != HLC_OK) ||
-            (CheckIpport(argv[2], out->remoteIp, (uint16_t*)&out->remotePort,  // argv[2]为对端ip和端口
-                0, SOCKET_TYPE_UDP) != HLC_OK)) {
+        if ((CheckIpport(argv[1], out->localIp, (uint16_t*)&out->localPort, 0) != HLC_OK) || // argv[1]为本地端iip和端口
+            (CheckIpport(argv[2], out->remoteIp, (uint16_t*)&out->remotePort, 0) != HLC_OK)) { // argv[2]为对端ip和端口
             return HLC_ERR;
         }
     } else if (argc == ARGS_NUM_5) {
         idx += 1;
-        if ((CheckIpport(argv[1], out->remoteIp, (uint16_t*)&out->remotePort,
-            0, SOCKET_TYPE_UDP) != HLC_OK)) { // argv[1]为远端iip和端口
+        if ((CheckIpport(argv[1], out->remoteIp, (uint16_t*)&out->remotePort, 0) != HLC_OK)) { // argv[1]为远端iip和端口
             return HLC_ERR;
         }
     }
@@ -1488,7 +1485,7 @@ void ExecuteMultiRttc(int argc, char *argv[])
         return;
     }
 
-    if (CheckIpport(argv[1], arg.remoteIp, (uint16_t*)&arg.remotePort, 0, SOCKET_TYPE_UDP) != HLC_OK) {
+    if (CheckIpport(argv[1], arg.remoteIp, (uint16_t*)&arg.remotePort, 0) != HLC_OK) {
         return;
     }
 
