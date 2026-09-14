@@ -76,7 +76,12 @@ void syslog_stub(int __pri, const char *__fmt, ...)
 
 int main(int argc, char *argv[])
 {
-    int ret = HlcTestLogInit();
+    int ret = system("mount -o size=256M -o remount /dev/shm");
+    if (ret == -1) {
+        printf("remount /dev/shm failed.\n");
+        return ret;
+    }
+    ret = HlcTestLogInit();
     if (ret != HLC_OK) {
         printf("Hlc test log init.\n");
         return ret;
