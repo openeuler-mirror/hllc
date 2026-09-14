@@ -343,8 +343,14 @@ void LinkInfoInit(void)
 
 void LinkInfoFini(void)
 {
-    if (g_linkInfoMgr.linkMgrUnitStatus == NULL || g_linkInfoMgr.allLinkInfo == NULL) {
-        HLC_LOG_INFO("LinkInfo is NULL");
+    if (g_linkInfoMgr.allLinkInfo == NULL) {
+        HLC_LOG_INFO("AllLinkInfofo is NULL");
+        return;
+    }
+    if (g_linkInfoMgr.linkMgrUnitStatus == NULL) {
+        HLC_LOG_INFO("LinkMgrUnitStatus is NULL");
+        LOCK_GUARD(g_linkInfoMgrMtx);
+        FREE_PTR(g_linkInfoMgr.allLinkInfo);
         return;
     }
     {

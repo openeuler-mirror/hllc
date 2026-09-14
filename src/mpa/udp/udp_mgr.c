@@ -1005,7 +1005,9 @@ static RETURN_CODE AddTrxMulticast(UdpTrxComponent *component, UbrTrx *trx, UDP_
     if (component->trxlist[remoteNodeLocation - 1] != NULL) {
         HLC_LOG_WARN("Node conflict. Cannot accept a trx from same node and having same ip addr.");
         trx->isLocal = (remoteNodeLocation == g_hlcConfig->nodeLocation) ? 1 : 0;
-        component->trxlist[remoteNodeLocation - 1 + 4] = trx; // 支持组播2:1, 当前客户场景组网 < 4节点
+        if (remoteNodeLocation <= 4) { // 支持组播2:1, 当前客户场景组网 <= 4节点
+            component->trxlist[remoteNodeLocation - 1 + 4] = trx;
+        }
         return HLC_OK;
     }
     trx->isLocal = (remoteNodeLocation == g_hlcConfig->nodeLocation) ? 1 : 0;
@@ -1913,16 +1915,28 @@ static RETURN_CODE GetRemoteAddrFromMemName(const char *name, const struct socka
     }
 
     char *delimiter = strchr(copy, '_');
-    if (delimiter != NULL) {
-        *delimiter = '\0';
+    if (UNLIKELY(delimiter == NULL)) {
+        HLC_LOG_ERROR("Failed to split the string. str:%s.", copy);
+        FREE_PTR(copy);
+        return HLC_ERR;
     }
+    *delimiter = '\0';
+
     char *secondIpStart = strchr(delimiter + 1, '_');
+    if (UNLIKELY(secondIpStart == NULL)) {
+        HLC_LOG_ERROR("Failed to find second delimiter. str:%s.", copy);
+        FREE_PTR(copy);
+        return HLC_ERR;
+    }
     if (type == UDP_TRX_TYPE_MULTICAST) {
         secondIpStart = strchr(secondIpStart + 1, '_');
+        if (UNLIKELY(secondIpStart == NULL)) {
+            HLC_LOG_ERROR("Failed to find third delimiter. str:%s.", copy);
+            FREE_PTR(copy);
+            return HLC_ERR;
+        }
     }
-    if (secondIpStart != NULL) {
-        *secondIpStart = '\0';
-    }
+    *secondIpStart = '\0';
     struct sockaddr firstAddr;
     RETURN_CODE ret = IpHexStr2SockAddr(delimiter + 1, &firstAddr);
     if (UNLIKELY(ret != HLC_OK)) {
