@@ -367,7 +367,13 @@ static ConnectThreadArg* PrepareConnectThreadArg(TcpSocket *tcpSock, const struc
             tcpSock->sock.fd, errno, strerror(errno));
         return NULL;
     }
-    (void)memcpy_s(&params->addr, addrLen, addr, addrLen);
+    if (UNLIKELY(memcpy_s(&params->addr, sizeof(params->addr), addr, addrLen) != 0)) {
+        tcpSock->sock.bgErrno = EINVAL;
+        HLC_LOG_ERROR("Failed to copy connect addr to ConnectThreadArg, fd=%d, addrLen=%u, maxLen=%zu.",
+            tcpSock->sock.fd, (uint32_t)addrLen, sizeof(params->addr));
+        FREE_PTR(params);
+        return NULL;
+    }
     params->addrLen = addrLen;
     params->tcpComSock = GET_TCP_COM_SOCKET(g_socketMgr.table[tcpSock->sock.fd]);
     params->fd = tcpSock->sock.fd;
