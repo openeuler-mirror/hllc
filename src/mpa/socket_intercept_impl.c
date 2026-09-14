@@ -449,6 +449,13 @@ HLC_INTERCEPT(int, connect, (int fd, const struct sockaddr *addr, socklen_t len)
         return hlc_nic_connect(fd, addr, len);
     }
 
+    if (UNLIKELY(len > (socklen_t)sizeof(struct sockaddr_storage))) {
+        HLC_LOG_ERROR("The addr len of connect is too long, fd=%d, len=%u, max=%zu.", fd, (uint32_t)len,
+            sizeof(struct sockaddr_storage));
+        errno = EINVAL;
+        return HLC_ERR;
+    }
+
     if (UNLIKELY(g_socketMgr.table[fd]->status >= SOCKET_STATUS_CONNECTED)) {
         // 不允许重复connect, connect失败以后需要closed掉重新创建
         HLC_LOG_ERROR("Socket has been connected."); // 需要添加errno
