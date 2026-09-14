@@ -768,6 +768,10 @@ int UbrTrxSendInline(UbrTrx *trx, const void *buf, uint32_t bufLen)
     // 1.2 计算空间
     UbrDataStatusQMsg *dataStatusMsg = (UbrDataStatusQMsg *)trx->ubrTx.localMetaStatusQ.addr;  // 状态共享内存地址
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrTx.remoteMetaQ.addr;  // 数据共享内存地址
+    if (UNLIKELY(dataStatusMsg == NULL || dataMsg == NULL)) {
+        HLC_LOG_ERROR("The trx localMetaStatusQ or remoteMetaQ addr is NULL.");
+        return HLC_ERR;
+    }
     uint32_t cap = trx->ubrTx.metaCapacity;
     uint32_t tail = dataStatusMsg->tail;
     uint32_t remainChunkNum = (trx->ubrTx.metaWritePos > tail) ? (tail + cap - trx->ubrTx.metaWritePos) :
@@ -858,6 +862,10 @@ static inline void UpdateDataQTail(UbrTrx *trx)
 
 int UbrTrxRecvBlockModeInline(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
 {
+    if (UNLIKELY(bufLen > (uint32_t)INT32_MAX)) {
+        HLC_LOG_ERROR("Invalid bufLen:%u, exceed INT32_MAX.", bufLen);
+        return HLC_ERR;
+    }
     int32_t totalCopied = 0;
     int32_t remainingLen = (int32_t)bufLen;
     bool notEofEncountered = true;
@@ -2008,7 +2016,10 @@ RETURN_CODE IsUbrTrxWriteable(UbrTrx *trx, uint32_t epEvent)
         HLC_LOG_ERROR("The trx is not connected state.");
         return HLC_ERR;
     }
-
+    if (UNLIKELY((UbrDataStatusQMsg *)trx->ubrTx.localMetaStatusQ.addr == NULL)) {
+        HLC_LOG_ERROR("The trx localMetaStatusQ addr is NULL.");
+        return HLC_ERR;
+    }
     UbrDataStatusQMsg *dataStatusMsg = (UbrDataStatusQMsg *)trx->ubrTx.localMetaStatusQ.addr;
     uint32_t cap = trx->ubrTx.metaCapacity;
     uint32_t tail = dataStatusMsg->tail;
