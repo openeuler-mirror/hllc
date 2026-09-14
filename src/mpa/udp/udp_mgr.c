@@ -2215,14 +2215,6 @@ STATIC INLINE RETURN_CODE CheckJoinedStatus(const UdpSocket *sock, uint32_t node
     return status->joinedStatus[offset] == 0 ? MPA_UDP_STATUS_NOT_JOINED : HLC_OK;
 }
 
-STATIC INLINE RETURN_CODE CheckConnectedStatus(const UdpSocket *sock, uint32_t nodeIndex, uint32_t offset)
-{
-    if (nodeIndex == g_hlcConfig->nodeLocation - 1) {
-        return MPA_UDP_STATUS_NOT_CONNECTED;
-    }
-    return sock->multitConnect[offset].connectedStatus == UDP_MULTI_CONNECTED ? HLC_OK : MPA_UDP_STATUS_NOT_CONNECTED;
-}
-
 RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket)
 {
     UdpSocket *udpSocket = NULL;

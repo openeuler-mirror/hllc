@@ -537,16 +537,6 @@ RETURN_CODE MapRemoteMetaShmAndComplete(SHM *localTrxShm, UbrTrx *trx, const cha
     return HLC_OK;
 }
 
-static inline uint32_t GetTimeout(UbrTrx *trx)
-{
-    uint32_t connectTimeout = g_hlcConfig->connectTimeout;
-    if (trx->type == UDP_QUICK_TRX) {
-        connectTimeout = 1;
-        trx->type = UDP_TRX;
-    }
-    return connectTimeout;
-}
-
 STATIC RETURN_CODE UbrTrxWriteListenerQ(UbrTrx *trx, SHM *listenerQShm, SHM *localTrxShm,
     uint32_t connectTimeout, const char *localName)
 {

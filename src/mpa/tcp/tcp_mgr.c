@@ -83,7 +83,6 @@ static char* FormatIPv4Address(const struct sockaddr *addr)
 
 static RETURN_CODE TcpSocketAutoBind(TcpSocket *tcpSock)
 {
-    // assert(tcpSock != NULL)
     if (tcpSock->sock.status >= SOCKET_STATUS_BIND) {
         HLC_DEBUG_LOG("Socket has been bind.");
         return HLC_OK;
@@ -307,7 +306,6 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
             return -1;
         }
         // 填充socket addr, 如果参数合法才填充
-        // assert(ubrTrxPtr != NULL)
         if (FillSockAddrByShmName(&tcpSock->sock.remoteAddr, &tcpSock->sock.remoteAddrLen,
             ubrTrxPtr->remoteShm.name + SHM_NAME_PREFIX_LENGTH) != HLC_OK) {
             HLC_LOG_ERROR("Failed to store addr to remote addr.");

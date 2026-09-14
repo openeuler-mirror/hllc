@@ -118,7 +118,6 @@ int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
             HLC_LOG_ERROR("The input epoll ctl op is invalid. op=%d", op);
             return HLC_ERR;
     }
-    return HLC_OK;
 }
 
 STATIC RETURN_CODE AddEventIntoRdList(EpList *rdllist, EpItem epItem, uint32_t epEvent)
