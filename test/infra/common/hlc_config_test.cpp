@@ -54,8 +54,6 @@ TEST_F(HlcConfigTest, TEST_PARSE_SUCCESS) {
     HlcConfigInit();
     PrintHlcConfig();
     cJSON *json = NULL;
-    FREE_PTR(g_hlcConfig->tcpPortBitmap);
-    FREE_PTR(g_hlcConfig->udpPortBitmap);
     HlcConfigLoad(HLC_CONFIG_PATH, &json);
     EXPECT_EQ(HlcConfigParse(&json), HLC_OK);
     cJSON_Delete(json);
@@ -104,8 +102,8 @@ TEST_F(HlcConfigTest, TEST_PORT_VALIDATE) {
     HlcConfigLoad(HLC_CONFIG_PATH, &json);
     cJSON *mpa = cJSON_GetObjectItem(json, "mpa");
     HlcConfigInit();
-    cJSON *randomPort = cJSON_GetObjectItem(mpa, "hlc_random_port");
-    cJSON_ReplaceItemInArray(randomPort, 0, cJSON_CreateNumber(51023));
+    cJSON_SetNumberValue(cJSON_GetObjectItem(mpa, "hlc_min_port"), 50024);
+    cJSON_SetNumberValue(cJSON_GetObjectItem(mpa, "hlc_max_port"), 50000);
     EXPECT_EQ(HlcConfigParse(&json), HLC_ERR);
     cJSON_Delete(json);
 }
@@ -136,8 +134,6 @@ TEST_F(HlcConfigTest, TEST_SHM_TYPE_VALIDATE) {
     HlcConfigLoad(HLC_CONFIG_PATH, &json);
     cJSON *shm = cJSON_GetObjectItem(json, "shm");
     cJSON_SetNumberValue(cJSON_GetObjectItem(shm, "shm_type"), 5);
-    FREE_PTR(g_hlcConfig->tcpPortBitmap);
-    FREE_PTR(g_hlcConfig->udpPortBitmap);
     EXPECT_EQ(HlcConfigParse(&json), HLC_OK);
     EXPECT_EQ(g_hlcConfig->shmType, 0);
     HlcConfigFini();
@@ -210,105 +206,5 @@ TEST_F(HlcConfigTest, TEST_CONFIG_TYPE_ERROR) {
     EXPECT_EQ(ProcessConfigItem(&configItem4, &json), HLC_ERR);
 
     FREE_PTR(intArray);
-    cJSON_Delete(json);
-}
-
-TEST_F(HlcConfigTest, TEST_PORT_RANGE_ARRAY_CONFIG) {
-    cJSON *json = NULL;
-    HlcConfigInit();
-    HlcConfigLoad(HLC_CONFIG_PATH, &json);
-    
-    EXPECT_EQ(g_hlcConfig->hlcTcpPort.arraySize, 1);
-    EXPECT_EQ(g_hlcConfig->hlcTcpPort.arrayList.portArray[0].minPort, 50000);
-    EXPECT_EQ(g_hlcConfig->hlcTcpPort.arrayList.portArray[0].maxPort, 51023);
-    
-    EXPECT_EQ(g_hlcConfig->hlcUdpPort.arraySize, 1);
-    EXPECT_EQ(g_hlcConfig->hlcUdpPort.arrayList.portArray[0].minPort, 50000);
-    EXPECT_EQ(g_hlcConfig->hlcUdpPort.arrayList.portArray[0].maxPort, 51023);
-    
-    EXPECT_EQ(g_hlcConfig->randomPort.minPort, 60000);
-    EXPECT_EQ(g_hlcConfig->randomPort.maxPort, 61023);
-    
-    cJSON_Delete(json);
-}
-
-TEST_F(HlcConfigTest, TEST_PORT_RANGE_SINGLE_ELEMENT) {
-    PortRange portRange = {0, 0};
-    ConfigItem configItem = {"test_port", "mpa", HLC_CONFIG_TYPE_PORT_RANGE, &portRange, 0, 0, 0, NULL};
-    
-    const char *jsonString1 = "{\"mpa\": {\"test_port\": [50000]}}";
-    cJSON *json = cJSON_Parse(jsonString1);
-    EXPECT_EQ(ProcessConfigItem(&configItem, &json), HLC_OK);
-    EXPECT_EQ(portRange.minPort, 50000);
-    EXPECT_EQ(portRange.maxPort, 50000);
-    cJSON_Delete(json);
-    
-    portRange.minPort = 0;
-    portRange.maxPort = 0;
-    const char *jsonString2 = "{\"mpa\": {\"test_port\": [50000, 51023]}}";
-    json = cJSON_Parse(jsonString2);
-    EXPECT_EQ(ProcessConfigItem(&configItem, &json), HLC_OK);
-    EXPECT_EQ(portRange.minPort, 50000);
-    EXPECT_EQ(portRange.maxPort, 51023);
-    cJSON_Delete(json);
-}
-
-TEST_F(HlcConfigTest, TEST_PORT_RANGE_INVALID) {
-    PortRange portRange = {0, 0};
-    ConfigItem configItem = {"test_port", "mpa", HLC_CONFIG_TYPE_PORT_RANGE, &portRange, 0, 0, 0, NULL};
-    
-    const char *jsonString1 = "{\"mpa\": {\"test_port\": [50000, 51023, 60000]}}";
-    cJSON *json = cJSON_Parse(jsonString1);
-    EXPECT_EQ(ProcessConfigItem(&configItem, &json), HLC_ERR);
-    cJSON_Delete(json);
-    
-    const char *jsonString2 = "{\"mpa\": {\"test_port\": \"invalid\"}}";
-    json = cJSON_Parse(jsonString2);
-    EXPECT_EQ(ProcessConfigItem(&configItem, &json), HLC_ERR);
-    cJSON_Delete(json);
-}
-
-TEST_F(HlcConfigTest, TEST_INT_GRID_SINGLE_ELEMENT) {
-    ArrayConfig arrayConfig = {0};
-    ConfigItem configItem = {"test_grid", "mpa", HLC_CONFIG_TYPE_INT_GRID, &arrayConfig, 0, 0, 0, NULL};
-    
-    const char *jsonString = "{\"mpa\": {\"test_grid\": [[50000]]}}";
-    cJSON *json = cJSON_Parse(jsonString);
-    EXPECT_EQ(ProcessConfigItem(&configItem, &json), HLC_OK);
-    EXPECT_EQ(arrayConfig.arraySize, 1);
-    EXPECT_EQ(arrayConfig.arrayList.portArray[0].minPort, 50000);
-    EXPECT_EQ(arrayConfig.arrayList.portArray[0].maxPort, 50000);
-    FREE_PTR(arrayConfig.arrayList.portArray);
-    cJSON_Delete(json);
-}
-
-TEST_F(HlcConfigTest, TEST_INT_GRID_MULTI_RANGE) {
-    ArrayConfig arrayConfig = {0};
-    ConfigItem configItem = {"test_grid", "mpa", HLC_CONFIG_TYPE_INT_GRID, &arrayConfig, 0, 0, 0, NULL};
-    
-    const char *jsonString = "{\"mpa\": {\"test_grid\": [[50000, 50010], [50020, 50030]]}}";
-    cJSON *json = cJSON_Parse(jsonString);
-    EXPECT_EQ(ProcessConfigItem(&configItem, &json), HLC_OK);
-    EXPECT_EQ(arrayConfig.arraySize, 2);
-    EXPECT_EQ(arrayConfig.arrayList.portArray[0].minPort, 50000);
-    EXPECT_EQ(arrayConfig.arrayList.portArray[0].maxPort, 50010);
-    EXPECT_EQ(arrayConfig.arrayList.portArray[1].minPort, 50020);
-    EXPECT_EQ(arrayConfig.arrayList.portArray[1].maxPort, 50030);
-    FREE_PTR(arrayConfig.arrayList.portArray);
-    cJSON_Delete(json);
-}
-
-TEST_F(HlcConfigTest, TEST_INT_GRID_INVALID) {
-    ArrayConfig arrayConfig = {0};
-    ConfigItem configItem = {"test_grid", "mpa", HLC_CONFIG_TYPE_INT_GRID, &arrayConfig, 0, 0, 0, NULL};
-    
-    const char *jsonString1 = "{\"mpa\": {\"test_grid\": [[50000, 51023, 60000]]}}";
-    cJSON *json = cJSON_Parse(jsonString1);
-    EXPECT_EQ(ProcessConfigItem(&configItem, &json), HLC_ERR);
-    cJSON_Delete(json);
-    
-    const char *jsonString2 = "{\"mpa\": {\"test_grid\": [50000]}}";
-    json = cJSON_Parse(jsonString2);
-    EXPECT_EQ(ProcessConfigItem(&configItem, &json), HLC_ERR);
     cJSON_Delete(json);
 }

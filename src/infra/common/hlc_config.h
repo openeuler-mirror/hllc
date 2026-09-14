@@ -20,7 +20,6 @@
 #include "log.h"
 #include "cJSON.h"
 #include "shm_def.h"
-#include "socket_def.h"
 #include "ubs_mem_def.h"
 
 #ifdef UT
@@ -76,8 +75,6 @@
 #define NIC_TYPE_DEFAULT 0
 #define NIC_TYPE_YUS 2
 #define NUMA_ID_MAX 3
-#define PORTS_PER_BYTE_SHIFT 3
-#define PORTS_PER_BYTE_MASK 7
 #ifdef __cplusplus
 extern "C"
 {
@@ -88,15 +85,9 @@ typedef struct {
     struct in_addr addr;
 } IpAddr;
 
-typedef struct {
-    uint32_t minPort;
-    uint32_t maxPort;
-} PortRange;
-
 typedef struct TagArrayConfig {
     union {
         uint32_t *intArray;
-        PortRange *portArray;
         IpAddr *ipArray;
     } arrayList;
     uint32_t arraySize;
@@ -127,9 +118,12 @@ typedef struct TagHlcConfig {
     uint32_t statPrintfCycle;       // 统计信息打印周期;
     int bindNuma;                  // 设置numa亲和
     ProtocolType hlcProtocol;              // 加速协议类型
-    ArrayConfig hlcTcpPort;
-    ArrayConfig hlcUdpPort;
-    PortRange randomPort;
+    uint32_t hlcMinPort;
+    uint32_t hlcMaxPort;
+    uint32_t hlcTcpMinPort;
+    uint32_t hlcTcpMaxPort;
+    uint32_t minRandomPort;
+    uint32_t maxRandomPort;
     ArrayConfig reusePorts;            // 复用端口
     uint32_t reuseTimes;               // 复用端口次数
     ArrayConfig blackListPorts;        // 端口黑名单
@@ -160,13 +154,6 @@ typedef struct TagHlcConfig {
     uint32_t nicType;
     char yusLibPath[MAX_FILE_PATH_LEN];
     uint32_t multiBlockModeThreshold; // 通过UbrTrxSendMultiBlock发送数据大小阈值
-    
-    uint8_t *tcpPortBitmap;          // TCP端口劫持范围bitmap
-    uint8_t *udpPortBitmap;          // UDP端口劫持范围bitmap
-
-    uint32_t udpTotalPorts;             // udp端口劫持总数
-    uint32_t *udpPortMapping;           // udp端口映射表：实际端口 -> 索引偏移
-    uint16_t *udpPortRevMapping;        // udp反向映射表：索引偏移 -> 真实端口
 } HlcConfig;
 
 typedef enum TagHlcConfigType {
@@ -174,9 +161,7 @@ typedef enum TagHlcConfigType {
     HLC_CONFIG_TYPE_INT,
     HLC_CONFIG_TYPE_STRING,
     HLC_CONFIG_TYPE_INT_ARRAY,
-    HLC_CONFIG_TYPE_STRING_ARRAY,
-    HLC_CONFIG_TYPE_INT_GRID,
-    HLC_CONFIG_TYPE_PORT_RANGE
+    HLC_CONFIG_TYPE_STRING_ARRAY
 } HlcConfigType;
 
 typedef RETURN_CODE (*ConfigValidator)(const char *key, const void *value, const int minValue, const int maxValue);
@@ -193,48 +178,6 @@ typedef struct TagConfigItem {
 } ConfigItem;
 
 extern HlcConfig* g_hlcConfig;
-
-static inline bool IsPortInRange(uint32_t port, const uint8_t *bitmap)
-{
-    if (UNLIKELY(g_hlcConfig == NULL || bitmap == NULL)) {
-        return false;
-    }
-    return (bitmap[port >> PORTS_PER_BYTE_SHIFT] & (1 << (port & PORTS_PER_BYTE_MASK))) != 0;
-}
-
-static inline bool IsPortIntercepted(uint32_t port, SOCKET_TYPE type)
-{
-    if (port == 0) { // 默认劫持随机端口
-        return true;
-    }
-
-    if (UNLIKELY(port < MIN_PORT || port > MAX_PORT)) {
-        return false;
-    }
-
-    if (type == SOCKET_TYPE_UDP) {
-        return IsPortInRange(port, g_hlcConfig->udpPortBitmap);
-    }
-    return IsPortInRange(port, g_hlcConfig->tcpPortBitmap);
-}
-
-static inline uint32_t GetPortOffset(uint32_t realPort)
-{
-    if (realPort > MAX_PORT || g_hlcConfig == NULL || g_hlcConfig->udpPortMapping == NULL ||
-        g_hlcConfig->udpPortMapping[realPort] >= MAX_PORT) {
-        return 0;
-    }
-    return g_hlcConfig->udpPortMapping[realPort];
-}
-
-static inline uint16_t GetRealPortFromIndex(uint32_t portIndex)
-{
-    if (g_hlcConfig == NULL || g_hlcConfig->udpPortRevMapping == NULL ||
-        portIndex >= g_hlcConfig->udpTotalPorts) {
-        return 0;
-    }
-    return g_hlcConfig->udpPortRevMapping[portIndex];
-}
 
 /**
  * @brief 配置文件初始化

@@ -52,7 +52,6 @@ RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent);
 RETURN_CODE CreateMulticastStatusTable(void);
 void DestroyMulticastStatusTable(void);
 RETURN_CODE StartMulticastMapTimer(void);
-RETURN_CODE InitUdpReusePorts(UdpSocket *sock);
 RETURN_CODE HlcUdpListen(UdpSocket *udpSocket);
 RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket);
 RETURN_CODE CloseUdpSocketListener(UdpSocket * const udpSocket);
