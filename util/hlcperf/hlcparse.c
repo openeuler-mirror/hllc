@@ -19,6 +19,7 @@
 #include "latency_mgr.h"
 #include "statistics.h"
 #include "tcp_socket_def.h"
+#include "socket_def.h"
 #include "socket_mgr.h"
 #include "shm_mgr.h"
 
@@ -72,7 +73,7 @@ Command g_ubrCommands[] = {
     {NULL, NULL, NULL} // 结束标记
 };
 
-int CheckIpport(const char *name, char *ip, uint16_t *port, int isCheckUbr)
+int CheckIpport(const char *name, char *ip, uint16_t *port, int isCheckUbr, SOCKET_TYPE type)
 {
     char ipPort[MIN_IP_PORT_LENGTH];
     if (strncpy_s(ipPort, MIN_IP_PORT_LENGTH, name, strlen(name)) != HLC_OK) {
@@ -91,9 +92,8 @@ int CheckIpport(const char *name, char *ip, uint16_t *port, int isCheckUbr)
         return HLC_ERR;
     }
     uint32_t portNum = (uint32_t)atoi(portStr);
-    if (isCheckUbr && (portNum < g_hlcConfig->hlcMinPort || portNum > g_hlcConfig->hlcMaxPort)) {
-        printf("Invalid port number, portNum=%u, MinPort=%u, MaxPort=%u.\n", portNum,
-            g_hlcConfig->hlcMinPort, g_hlcConfig->hlcMaxPort);
+    if (isCheckUbr && !IsPortIntercepted(portNum, type)) {
+        printf("Invalid port number, portNum=%u.\n", portNum);
         return HLC_ERR;
     }
 
@@ -179,8 +179,8 @@ void ExcuteConnect(int argc, char *argv[])
     uint16_t clientPort = 0;
     char serverIp[MAX_IP_LENGTH] = {0};
     uint16_t serverPort = 0;
-    if ((CheckIpport(argv[1], clientIp, &clientPort, 1) != HLC_OK) ||
-        (CheckIpport(argv[2], serverIp, &serverPort, 0) != HLC_OK)) {  // 索引为2的参数
+    if ((CheckIpport(argv[1], clientIp, &clientPort, 1, SOCKET_TYPE_TCP) != HLC_OK) ||
+        (CheckIpport(argv[2], serverIp, &serverPort, 0, SOCKET_TYPE_TCP) != HLC_OK)) {  // 索引为2的参数
         printf("Invalid [ip:port] format.\n");
         return;
     }
@@ -224,7 +224,7 @@ void ExcuteListen(int argc, char *argv[])
 
     char serverIp[MAX_IP_LENGTH] = {0};
     uint16_t serverPort = 0;
-    if (CheckIpport(argv[1], serverIp, &serverPort, 1) != HLC_OK) {
+    if (CheckIpport(argv[1], serverIp, &serverPort, 1, SOCKET_TYPE_TCP) != HLC_OK) {
         printf("Invalid [ip:port] format\n");
         return;
     }
