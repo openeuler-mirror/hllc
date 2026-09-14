@@ -58,9 +58,7 @@ STATIC RETURN_CODE InitUdpSocketRdList(UdpTrxRdlist *rdlist)
 
 STATIC void DestroyUdpSocketRdlist(UdpTrxRdlist *rdlist)
 {
-    if (rdlist == NULL) {
-        return; // 不需要清理
-    }
+    if (rdlist == NULL) {  return; } // 不需要清理
 
     rdlist->statIdx = 0;
     rdlist->size = 0;
@@ -120,14 +118,10 @@ STATIC RETURN_CODE InitUdpSocketTrxTable(UdpTrxTable *trxTable)
 
 static void CloseUdpTrxTableList(UbrTrx **trxList, size_t size)
 {
-    if (trxList == NULL) {
-        return;
-    }
+    if (trxList == NULL) { return; }
 
     for (size_t i = 0; i < size; i++) {
-        if (trxList[i] == NULL) {
-            continue;
-        }
+        if (trxList[i] == NULL) { continue; }
         UbrTrxClose(trxList[i]);
         trxList[i] = NULL;
     }
@@ -135,9 +129,7 @@ static void CloseUdpTrxTableList(UbrTrx **trxList, size_t size)
 
 static void DestroyUdpTrxComponentsInner(UdpTrxComponent **components, size_t portRangeSize, size_t ipAddrRangeSize)
 {
-    if (components == NULL) {
-        return;
-    }
+    if (components == NULL) { return; }
 
     for (size_t i = 0; i < portRangeSize; i++) {
         if (components[i] == NULL) {
@@ -160,9 +152,7 @@ static void DestroyUdpTrxComponentsInner(UdpTrxComponent **components, size_t po
 
 static void DestroyUdpSocketTrxTable(UdpTrxTable *trxTable)
 {
-    if (trxTable == NULL) {
-        return;
-    }
+    if (trxTable == NULL) { return; }
     // save data pointer
     size_t portRangeSize = trxTable->portRangeSize;
     size_t ipAddrRangeSize = trxTable->ipAddrRangeSize;
@@ -183,9 +173,7 @@ static void DestroyUdpSocketTrxTable(UdpTrxTable *trxTable)
 
 static void DestroyUdpSocketMultitConnect(MultitConnect *multitConnect)
 {
-    if (multitConnect == NULL) {
-        return;
-    }
+    if (multitConnect == NULL) { return; }
     // 当前配置规格可确保size不溢出
     size_t size = (size_t)g_hlcConfig->udpMulticastIpRangeSize *
         (size_t)(g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1) * MAX_NODE_NUM;
@@ -200,9 +188,7 @@ static void DestroyUdpSocketMultitConnect(MultitConnect *multitConnect)
 
 static RETURN_CODE UdpAutoBind(UdpSocket *sock)
 {
-    if (sock->sock.status >= SOCKET_STATUS_BIND) {
-        return HLC_OK;
-    }
+    if (sock->sock.status >= SOCKET_STATUS_BIND) { return HLC_OK; }
     struct sockaddr_in addrIn = *(struct sockaddr_in *)&sock->sock.localAddr;
     addrIn.sin_port = htons(0);
     int ret = BindAddrToSocket(&sock->sock, *(struct sockaddr *)&addrIn);
@@ -289,9 +275,7 @@ STATIC RETURN_CODE InitUdpSocketConnectStatusTable(MultitConnect **multicastConn
 // 释放UdpSocket内部数据结构
 static void DestroyUdpSocket(UdpSocket *sock)
 {
-    if (sock == NULL) {
-        return;
-    }
+    if (sock == NULL) { return; }
 
     DestroyUdpSocketRdlist(&sock->rdlist);
     DestroyUdpSocketRdlist(&sock->epollRdList);
@@ -305,9 +289,7 @@ static void DestroyUdpSocket(UdpSocket *sock)
 
 void UdpSocketFree(UdpSocket *sock)
 {
-    if (sock == NULL) {
-        return;
-    }
+    if (sock == NULL) { return; }
 
     DestroyUdpSocket(sock);
     FREE_PTR(sock);
