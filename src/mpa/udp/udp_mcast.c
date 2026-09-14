@@ -106,7 +106,7 @@ RETURN_CODE CloseUdpMultiListener(UdpSocket * const udpSocket)
     
     RETURN_CODE ret = HLC_OK;
     for (uint32_t index = 0;index < g_hlcConfig->udpMulticastIpRangeSize; index++) {
-        UdpMultiListenerDestroy(&udpSocket->multicastListener[index]);
+        (void)UdpMultiListenerDestroy(&udpSocket->multicastListener[index]);
     }
     udpSocket->multicastListener = NULL;
     return ret;

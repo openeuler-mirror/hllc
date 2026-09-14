@@ -63,7 +63,11 @@ STATIC RETURN_CODE StartTimeEpoll(void)
         return HLC_ERR;
     }
     pthread_attr_t attr;
-    pthread_attr_init(&attr);
+    int attrInitRet = pthread_attr_init(&attr);
+    if (UNLIKELY(attrInitRet != 0)) {
+        HLC_LOG_ERROR("Failed to init pthread attr, errno=%d.", attrInitRet);
+        return HLC_ERR;
+    }
 
     cpu_set_t cpuset;
     CPU_ZERO(&cpuset);
@@ -113,7 +117,7 @@ static RETURN_CODE TimerSpinLocksInit(void)
         if (ret != EOK) {
             HLC_LOG_ERROR("Failed to initialize spin lock for fd(%d).", fd);
             for (uint32_t cleanupFd = 0; cleanupFd < fd; cleanupFd++) {
-                pthread_spin_destroy(&g_timerFdCtxMap[cleanupFd].spinLock);
+                (void)pthread_spin_destroy(&g_timerFdCtxMap[cleanupFd].spinLock);
             }
             return HLC_ERR;
         }
@@ -155,13 +159,17 @@ void PrintHeartbeatInfo(const char *fileName, const char *fmt, ...)
     if (fprintf(fp, "[%s]%s\n", timeStr, buf) < 0) {
         HLC_LOG_ERROR("Failed to write to heartbeat statistic filed.");
     }
-    fclose(fp);
+    (void)fclose(fp);
 }
 
 STATIC RETURN_CODE ExecuteCallback(int32_t timerFd)
 {
     pthread_attr_t attr;
-    pthread_attr_init(&attr);
+    int attrInitRet = pthread_attr_init(&attr);
+    if (UNLIKELY(attrInitRet != 0)) {
+        HLC_LOG_ERROR("Failed to init pthread attr while executing callback. errno=%d", attrInitRet);
+        return HLC_ERR;
+    }
     cpu_set_t cpuset;
     CPU_ZERO(&cpuset);
         /* 将配置文件中的timer核心赋值到set中 */
@@ -475,7 +483,7 @@ void TimerModuleDestroy(void)
             }
         }
     }
-    sys_close(g_epollFd);
+    (void)sys_close(g_epollFd);
     g_epollFd = -1;
     g_totalTimerNum = 0;
     g_timerModuleInitialized = 0;

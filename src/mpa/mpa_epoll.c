@@ -46,7 +46,16 @@ int EpollCreate(int epfd)
     ATOMIC_INIT(epSocket->ep.quit, false);
     ATOMIC_INIT(epSocket->ep.sysFdCnt, 0);
     epSocket->sock.refCount = 1;
-    pthread_mutex_init(&epSocket->sock.lock, NULL);
+    int rc = pthread_mutex_init(&epSocket->sock.lock, NULL);
+    if (UNLIKELY(rc != 0)) {
+        HLC_LOG_ERROR("Failed to init epoll socket lock. epoll fd=%d, rc=%d, err=%s.", epfd, rc, strerror(rc));
+        EpollListDestroy(epSocket->ep.waitList);
+        epSocket->ep.waitList = NULL;
+        EpollListDestroy(epSocket->ep.rdllist);
+        epSocket->ep.rdllist = NULL;
+        FREE_PTR(epSocket);
+        return HLC_ERR;
+    }
     g_socketMgr.table[epfd] = &(epSocket->sock);
     return HLC_OK;
 }
@@ -292,7 +301,7 @@ STATIC void HlcEpollProcess(EventPoll *eventPoll)
             event.data = curNode->epItem.event.data;
             int rc = hlc_nic_epoll_ctl(eventPoll->epfd, EPOLL_CTL_ADD, fd, &event);
             HLC_LOG_INFO("sys_epoll_ctl .fd = %d, rc = %d, event=%u", fd, rc, event.events);
-            EpollListRemove(eventPoll->waitList, fd);
+            (void)EpollListRemove(eventPoll->waitList, fd);
             continue;
         }
         if (curNode->status == EPOLL_NODE_FREE) {
@@ -305,7 +314,7 @@ STATIC void HlcEpollProcess(EventPoll *eventPoll)
                 curNode->status = EPOLL_NODE_FREE;
                 continue;
             } else if (rc == MPA_MUXER_DEL_CURNODE) {
-                EpollListRemove(eventPoll->waitList, fd);
+                (void)EpollListRemove(eventPoll->waitList, fd);
                 continue;
             }
         }
@@ -316,7 +325,7 @@ STATIC void HlcEpollProcess(EventPoll *eventPoll)
                 curNode->status = EPOLL_NODE_FREE;
                 continue;
             } else if (rc == MPA_MUXER_DEL_CURNODE) {
-                EpollListRemove(eventPoll->waitList, fd);
+                (void)EpollListRemove(eventPoll->waitList, fd);
                 continue;
             }
         }
@@ -338,7 +347,7 @@ STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, 
         events[i] = curNode->epItem.event;
         EpListNode *delNode = curNode;
         curNode = curNode->next;
-        EpollListRemove(eventPoll->rdllist, delNode->epItem.fd);
+        (void)EpollListRemove(eventPoll->rdllist, delNode->epItem.fd);
     }
     if (*rdCnt == maxevents) {
         return;

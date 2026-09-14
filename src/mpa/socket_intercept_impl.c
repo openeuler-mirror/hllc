@@ -311,7 +311,7 @@ static int HandleEpollEvents(EpollSocket *epSocket, int epfd, int op, int fd, st
     ATOMIC_ADD(epSocket->ep.cnt, 1);
     if (IsExistInEpollList(epSocket->ep.waitList, fd, &oev) == HLC_OK) {
         HLC_LOG_WARN("EpollListRemove. fd=%d, oev.data.u64=%lu, oev.events=%u", fd, oev.data.u64, oev.events);
-        EpollListRemove(epSocket->ep.waitList, fd);
+        (void)EpollListRemove(epSocket->ep.waitList, fd);
     }
     ATOMIC_SUB(epSocket->ep.cnt, 1);
             
@@ -378,7 +378,17 @@ HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
         return HLC_ERR;
     }
     sock->refCount = 1;
-    pthread_mutex_init(&sock->lock, NULL);
+    int rc = pthread_mutex_init(&sock->lock, NULL);
+    if (UNLIKELY(rc != 0)) {
+        HLC_LOG_ERROR("Init socket mutex failed, fd=%d, errno=%d %s.", fd, errno, strerror(errno));
+        hlc_nic_close(fd);
+        if (sock->type == SOCKET_TYPE_UDP) {
+            UdpSocketFree(GET_UDP_SOCKET(sock));
+        } else {
+            free(GET_TCP_SOCKET(sock));
+        }
+        return HLC_ERR;
+    }
     g_socketMgr.table[fd] = sock;
     return fd;
 }
@@ -762,7 +772,7 @@ HLC_INTERCEPT(int, dup2, (int oldfd, int newfd))
     int retfd = hlc_nic_dup2(oldfd, newfd);
     if (retfd >= 0 && oldfd != newfd) {
         if (newFdOriSock != NULL) {
-            MpaCloseFd(newfd);
+            (void)MpaCloseFd(newfd);
         }
         HlcDoDup(oldfd, retfd);
     }
@@ -783,7 +793,7 @@ HLC_INTERCEPT(int, dup3, (int oldfd, int newfd, int flags))
     int retfd = hlc_nic_dup3(oldfd, newfd, flags);
     if (retfd >= 0 && oldfd != newfd) {
         if (newFdOriSock != NULL) {
-            MpaCloseFd(newfd);
+            (void)MpaCloseFd(newfd);
         }
         HlcDoDup(oldfd, retfd);
     }

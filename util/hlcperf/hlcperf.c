@@ -35,7 +35,7 @@ static void ReassignThread()
 
     if (g_hlcConfig == NULL || g_hlcConfig->timerCpuCores.arrayList.intArray == NULL) {
         printf("Hlc config Module is not initialized.\n");
-        closedir(dir);
+        (void)closedir(dir);
         return;
     }
 
@@ -66,13 +66,13 @@ static void ReassignThread()
             }
         }
     }
-    closedir(dir);
+    (void)closedir(dir);
     printf("%u threads are reassigned to the hlc timer cores.\n", pthNum);
 }
 
 int main(int argc, char *argv[])
 {
-    pthread_setname_np(pthread_self(), "hlcperf_main");
+    (void)pthread_setname_np(pthread_self(), "hlcperf_main");
     int ret = HlcInit();
     if (ret != HLC_OK) {
         printf("HlcInit failed.\n");

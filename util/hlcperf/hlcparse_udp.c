@@ -442,8 +442,8 @@ static void *DoUdpEpollPwait(void *arg)
     }
 
     sigset_t mask;
-    sigemptyset(&mask);
-    sigaddset(&mask, SIGUSR1); // 在等待期间临时阻塞 SIGUSR1
+    (void)sigemptyset(&mask);
+    (void)sigaddset(&mask, SIGUSR1); // 在等待期间临时阻塞 SIGUSR1
 
     struct epoll_event events[MAX_FD];
     while (1) {
@@ -511,8 +511,12 @@ static void *DoUdpSelect(void *arg)
 static void StartUdpSelectThread(void)
 {
     pthread_t selectTid;
-    pthread_create(&selectTid, NULL, DoUdpSelect, NULL);
-    pthread_detach(selectTid);
+    int rc = pthread_create(&selectTid, NULL, DoUdpSelect, NULL);
+    if (rc != 0) {
+        printf("Failed to create udp select thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        return;
+    }
+    (void)pthread_detach(selectTid);
 }
 
 static RETURN_CODE UdpSetModeCheck(int argc, char *argv[])
@@ -562,6 +566,7 @@ void ExecuteUdpSetMode(int argc, char *argv[])
         return;
     }
     pthread_t tid;
+    int rc;
     switch (g_muxerMode) {
         case MUXER_SELECT:
             StartUdpSelectThread();
@@ -572,8 +577,14 @@ void ExecuteUdpSetMode(int argc, char *argv[])
                 printf("Create epoll failed, errno=%d.\n", errno);
                 return;
             }
-            pthread_create(&tid, NULL, DoUdpEpoll, NULL);
-            pthread_detach(tid);
+            rc = pthread_create(&tid, NULL, DoUdpEpoll, NULL);
+            if (rc != 0) {
+                printf("Failed to create udp epoll thread. rc=%d, err=%s.\n", rc, strerror(rc));
+                (void)close(g_epfd);
+                g_epfd = -1;
+                return;
+            }
+            (void)pthread_detach(tid);   /* create 已确认成功，detach 无失败路径 */
             break;
         case MUXER_EPOLL1:
             g_epfd = epoll_create1(EPOLL_CLOEXEC);
@@ -581,8 +592,14 @@ void ExecuteUdpSetMode(int argc, char *argv[])
                 printf("Create epoll failed, errno=%d.\n", errno);
                 return;
             }
-            pthread_create(&tid, NULL, DoUdpEpoll, NULL);
-            pthread_detach(tid);
+            rc = pthread_create(&tid, NULL, DoUdpEpoll, NULL);
+            if (rc != 0) {
+                printf("Failed to create udp epoll1 thread. rc=%d, err=%s.\n", rc, strerror(rc));
+                (void)close(g_epfd);
+                g_epfd = -1;
+                return;
+            }
+            (void)pthread_detach(tid);
             break;
         case MUXER_EPOLL_PWAIT:
             g_epfd = epoll_create(1);
@@ -590,8 +607,14 @@ void ExecuteUdpSetMode(int argc, char *argv[])
                 printf("Create epoll pwait failed, errno=%d.\n", errno);
                 return;
             }
-            pthread_create(&tid, NULL, DoUdpEpollPwait, NULL);
-            pthread_detach(tid);
+            rc = pthread_create(&tid, NULL, DoUdpEpollPwait, NULL);
+            if (rc != 0) {
+                printf("Failed to create udp epoll pwait thread. rc=%d, err=%s.\n", rc, strerror(rc));
+                (void)close(g_epfd);
+                g_epfd = -1;
+                return;
+            }
+            (void)pthread_detach(tid);
             break;
         default:
             printf("Error muxer mode, value=%d\n", g_muxerMode);
@@ -1076,7 +1099,7 @@ static void UdpDoNormalRttc(const UdpDataExParam *p)
     
     uint8_t *sntf = NULL;
     uint8_t *rcvf = NULL;
-    if (ConstructRttcData(&sntf, &rcvf, p->buflen, RTTC)) {
+    if (ConstructRttcData(&sntf, &rcvf, p->buflen, RTTC) != HLC_OK) {
         return;
     }
 
@@ -1188,7 +1211,7 @@ static void UdpDoMultRttc(UdpDataExParam *p)
     }
     uint8_t *sntf = NULL;
     uint8_t *rcvf = NULL;
-    if (ConstructRttcData(&sntf, &rcvf, p->buflen, RTTC)) {
+    if (ConstructRttcData(&sntf, &rcvf, p->buflen, RTTC) != HLC_OK) {
         return;
     }
 
@@ -1300,8 +1323,13 @@ void ExecuteUdpSend(int argc, char *argv[])
     }
     arg->operation = UDP_SEND;
     pthread_t thread;
-    pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
-    pthread_detach(thread);
+    int rc = pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
+    if (rc != 0) {
+        printf("Failed to create udp data exchange thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        FREE_PTR(arg);
+        return;
+    }
+    (void)pthread_detach(thread);
 }
 
 void ExecuteUdpWrite(int argc, char *argv[])
@@ -1319,8 +1347,13 @@ void ExecuteUdpWrite(int argc, char *argv[])
     }
     arg->operation = UDP_WRITE;
     pthread_t thread;
-    pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
-    pthread_detach(thread);
+    int rc = pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
+    if (rc != 0) {
+        printf("Failed to create udp data exchange thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        FREE_PTR(arg);
+        return;
+    }
+    (void)pthread_detach(thread);
 }
 
 void ExecuteUdpSendTo(int argc, char *argv[])
@@ -1337,10 +1370,14 @@ void ExecuteUdpSendTo(int argc, char *argv[])
         return;
     }
     arg->operation = SENDTO;
-
     pthread_t thread;
-    pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
-    pthread_detach(thread);
+    int rc = pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
+    if (rc != 0) {
+        printf("Failed to create udp data exchange thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        FREE_PTR(arg);
+        return;
+    }
+    (void)pthread_detach(thread);
 }
 
 void ExecuteUdpRecv(int argc, char *argv[])
@@ -1404,8 +1441,13 @@ void ExecuteUdpRecvFrom(int argc, char *argv[])
     }
     arg->operation = RECVFROM;
     pthread_t thread;
-    pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
-    pthread_detach(thread);
+    int rc = pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
+    if (rc != 0) {
+        printf("Failed to create udp data exchange thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        FREE_PTR(arg);
+        return;
+    }
+    (void)pthread_detach(thread);
 }
 
 void ExecuteUdpClose(int argc, char *argv[])

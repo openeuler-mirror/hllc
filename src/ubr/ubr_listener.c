@@ -309,7 +309,7 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
         ShmLocalFree(&localTrxShm);
         ShmLocalFree(&localMetaShm);
         UbrTrxFreeShm(trx);
-        ReleaseUbrTrxFromMgr(trx);
+        (void)ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
 
@@ -320,7 +320,7 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
         ShmLocalFree(&localTrxShm);
         ShmLocalFree(&localMetaShm);
         UbrTrxFreeShm(trx);
-        ReleaseUbrTrxFromMgr(trx);
+        (void)ReleaseUbrTrxFromMgr(trx);
         return rc;
     }
     ((UbrDataStatusQMsg *)(trx->ubrTx.localMetaStatusQ.addr))->tail = trx->ubrTx.metaCapacity - 1;

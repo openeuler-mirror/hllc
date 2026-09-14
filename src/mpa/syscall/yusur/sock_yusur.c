@@ -55,7 +55,7 @@ RETURN_CODE InitYuscall(void)
     } while (0)
 #include "declare_syscall.h.tmpl"
 
-    dlclose(dlhandle);
+    (void)dlclose(dlhandle);
 
     g_isYusApiLoaded = true;
     HLC_LOG_INFO("Init yuscall api success.");

@@ -71,7 +71,7 @@ RETURN_CODE InitSyscall(void)
     } while (0)
 #include "declare_syscall.h.tmpl"
 
-    dlclose(dlhandle);
+    (void)dlclose(dlhandle);
     g_isSysApiLoaded = true;
     return HLC_OK;
 }

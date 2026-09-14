@@ -303,6 +303,16 @@ static void DestroyUdpSocket(UdpSocket *sock)
     DestroyUdpSocketMultitConnect(sock->multitConnect);
 }
 
+void UdpSocketFree(UdpSocket *sock)
+{
+    if (sock == NULL) {
+        return;
+    }
+
+    DestroyUdpSocket(sock);
+    FREE_PTR(sock);
+}
+
 RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag)
 {
     if (out == NULL) {

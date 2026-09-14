@@ -165,7 +165,7 @@ void HlcFini(void)
     {
         LOCK_GUARD(g_hlcLifeWaitLock);
         while (atomic_load_explicit(&g_hlcActiveCalls, memory_order_acquire) != 0) {
-            pthread_cond_wait(&g_hlcLifeWaitCond, &g_hlcLifeWaitLock);
+            (void)pthread_cond_wait(&g_hlcLifeWaitCond, &g_hlcLifeWaitLock);
         }
     }
  
