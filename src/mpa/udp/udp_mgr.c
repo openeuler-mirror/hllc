@@ -724,6 +724,7 @@ static RETURN_CODE FillRemoteIpToRdlist(UdpSocket *sock, UdpTrxRdlist *rdlist)
 
 STATIC RETURN_CODE ConstructRdList(UdpSocket *sock, RdListType type)
 {
+    HLC_LOG_INFO("UbrTrx table change, fd=%d, type=%d", sock->sock.fd, type);
     UdpTrxRdlist *rdlist = type == RD_NORMAL ? &sock->rdlist : &sock->epollRdList;
     FREE_PTR(rdlist->components);
     rdlist->size = 0;
@@ -1306,6 +1307,7 @@ STATIC ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov,
     /* 如果socket没有被connected则尝试用公平轮转去接收消息 */
     size_t curIndex = udpSocket->rdlist.statIdx;
     ssize_t recvSize = 0;
+    uint32_t cnt = 0;
     for (; recvSize <= 0; curIndex = udpSocket->rdlist.size == 0 ? 0 : (curIndex + 1) % udpSocket->rdlist.size) {
         if (UNLIKELY(udpSocket->trxTable.version != udpSocket->trxTable.lastVersion)) {
             return MPA_UDP_OLD_RDLIST;
@@ -1327,6 +1329,8 @@ STATIC ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov,
             /* 规避 */
             continue;
         }
+
+        ++cnt;
         recvSize = UbrTrxRecvmsg(trx, iov, iovcnt);
         if (UNLIKELY(recvSize < 0 && recvSize != HLC_RETRY)) {
             HLC_LOG_ERROR("Failed to recv from trx ret:%ld", recvSize);
@@ -1345,13 +1349,14 @@ STATIC ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov,
                 *addrLen = (socklen_t)sizeof(*srcAddr);
             }
         }
-        if (UNLIKELY(recvSize < 0 && curIndex + 1 >= udpSocket->rdlist.size && udpSocket->sock.sflag & O_NONBLOCK)) {
+        if (UNLIKELY(recvSize < 0 && cnt >= udpSocket->rdlist.size && udpSocket->sock.sflag & O_NONBLOCK)) {
             /* 存在trx，但是所有trx都没数据，非阻塞模式返回 */
             errno = EAGAIN;
             return -1;
         }
     }
 
+    udpSocket->rdlist.statIdx = (udpSocket->rdlist.statIdx + 1) % udpSocket->rdlist.size;
     return recvSize;
 }
 
@@ -1361,6 +1366,7 @@ STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
     /* 如果socket没有被connected则尝试用公平轮转去接收消息 */
     size_t curIndex = udpSocket->rdlist.statIdx;
     int recvSize = 0;
+    uint32_t cnt = 0;
     for (; recvSize <= 0; curIndex = udpSocket->rdlist.size == 0 ? 0 : (curIndex + 1) % udpSocket->rdlist.size) {
         if (UNLIKELY(udpSocket->sock.status >= SOCKET_STATUS_CLOSING)) {
             errno = EBADF;
@@ -1382,6 +1388,8 @@ STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
 
         UdpRdListComponent *curComponent = udpSocket->rdlist.components + curIndex;
         UbrTrx *trx = curComponent->trx;
+
+        ++cnt;
         recvSize = UbrTrxRecv(trx, buf, (uint32_t)size);
         if (UNLIKELY(recvSize < 0 && recvSize != HLC_RETRY)) {
             HLC_LOG_ERROR("Failed to recv from trx ret:%d", recvSize);
@@ -1401,13 +1409,14 @@ STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
             }
         }
 
-        if (UNLIKELY(recvSize <= 0 && (curIndex + 1 == udpSocket->rdlist.size) &&
+        if (UNLIKELY(recvSize <= 0 && (cnt == udpSocket->rdlist.size) &&
             (udpSocket->sock.sflag & O_NONBLOCK))) {
             /* 存在trx，但是所有trx都没数据，非阻塞模式返回 */
             errno = EAGAIN;
             return -1;
         }
     }
+    udpSocket->rdlist.statIdx = (udpSocket->rdlist.statIdx + 1) % udpSocket->rdlist.size;
     return recvSize;
 }
 
@@ -1643,7 +1652,7 @@ static ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const 
         }
 
         if (sendSize < 0) {
-            HLC_LOG_ERROR("Failed to send. ubrId=%lu ret=%d.", trx->ubrId, sendSize);
+            HLC_LOG_ERROR("Failed to send. fd=%d, ret=%d.", sock->sock.fd, sendSize);
             continue;
         }
         successFlag = 1;
