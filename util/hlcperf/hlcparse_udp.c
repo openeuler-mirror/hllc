@@ -475,6 +475,9 @@ static void *DoUdpSelect(void *arg)
     struct timeval timeout;
 
     while (1) {
+        if (g_sockfd < 0) {  // close 后退出 select 线程
+            break;
+        }
         FD_ZERO(&rdset);
         FD_SET(g_sockfd, &rdset);
 
