@@ -170,6 +170,24 @@ static inline int IsFdOutOfCapacity(int fd)
     return fd < 0 || fd >= (int)g_socketMgr.capacity;
 }
 
+static RETURN_CODE CheckBufferLen(SOCKET_TYPE type, size_t bufLen)
+{
+    if (UNLIKELY(bufLen == 0)) {
+        HLC_LOG_ERROR("The buffer len is invalid, len=%lu.", bufLen);
+        errno = EINVAL;
+        return HLC_ERR;
+    }
+
+    size_t maxBufLen = (type == SOCKET_TYPE_UDP) ? UDP_MAX_PACK_SIZE : (size_t)UINT32_MAX;
+    if (UNLIKELY(bufLen > maxBufLen)) {
+        HLC_LOG_ERROR("The buffer len is too large, len=%lu, limit=%lu.", bufLen, maxBufLen);
+        errno = EMSGSIZE;
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
+
 static void FreeRealSocketPtr(Socket **sockPtr)
 {
     if (sockPtr == NULL || *sockPtr == NULL) {
@@ -556,6 +574,9 @@ HLC_INTERCEPT(ssize_t, sendto,
         errno = EFAULT;
         return HLC_ERR;
     }
+    if (UNLIKELY(CheckBufferLen(sock->type, n) != HLC_OK)) {
+        return HLC_ERR;
+    }
 
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
         return TcpSend(GET_TCP_COM_SOCKET(sock), buf, n, flags);
@@ -585,6 +606,9 @@ HLC_INTERCEPT(ssize_t, send, (int fd, const void *buf, size_t n, int flags))
     if (UNLIKELY(sock->type < SOCKET_TYPE_TCP_SERVER)) {
         HLC_LOG_ERROR("Send failed, socket type=%d, which is invalid.", sock->type);
         errno = EFAULT;
+        return HLC_ERR;
+    }
+    if (UNLIKELY(CheckBufferLen(sock->type, n) != HLC_OK)) {
         return HLC_ERR;
     }
 
@@ -619,6 +643,9 @@ HLC_INTERCEPT(ssize_t, write, (int fd, const void *buf, size_t count))
         errno = EFAULT;
         return HLC_ERR;
     }
+    if (UNLIKELY(CheckBufferLen(sock->type, count) != HLC_OK)) {
+        return HLC_ERR;
+    }
 
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
         return TcpSend(GET_TCP_COM_SOCKET(sock), buf, count, 0);
@@ -648,6 +675,9 @@ HLC_INTERCEPT(ssize_t, recvfrom,
     if (UNLIKELY(sock->type < SOCKET_TYPE_TCP_SERVER)) {
         HLC_LOG_ERROR("Socket type=%d, which is invalid.", sock->type);
         errno = EFAULT;
+        return HLC_ERR;
+    }
+    if (UNLIKELY(CheckBufferLen(sock->type, n) != HLC_OK)) {
         return HLC_ERR;
     }
 
@@ -687,6 +717,9 @@ HLC_INTERCEPT(ssize_t, recv, (int fd, void *buf, size_t n, int flags))
         errno = EFAULT;
         return HLC_ERR;
     }
+    if (UNLIKELY(CheckBufferLen(sock->type, n) != HLC_OK)) {
+        return HLC_ERR;
+    }
 
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
         return TcpRecv(GET_TCP_COM_SOCKET(sock), buf, n, flags); // 是否要拆开打印日志
@@ -716,6 +749,9 @@ HLC_INTERCEPT(ssize_t, read, (int fd, void *buf, size_t count))
     if (UNLIKELY(sock->type < SOCKET_TYPE_TCP_SERVER)) {
         HLC_LOG_ERROR("Socket type=%d, which is invalid.", sock->type);
         errno = EFAULT;
+        return HLC_ERR;
+    }
+    if (UNLIKELY(CheckBufferLen(sock->type, count) != HLC_OK)) {
         return HLC_ERR;
     }
 
