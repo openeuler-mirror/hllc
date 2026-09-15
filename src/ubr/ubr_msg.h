@@ -48,10 +48,10 @@ typedef struct __attribute__((aligned(64))) TagUbrMsgFormat {
     UbrMsgPayload payload;
 } UbrMsgFormat;
 
-static inline uint32_t CalcUbrMsgChunkCnt(uint32_t bufLen)
+static inline uint32_t CalcUbrMsgChunkCnt(uint64_t bufLen)
 {
     /* 先除后加余数修正，全程无加法溢出路径 */
-    return bufLen / UBR_MSG_PAYLOAD_LEN + (bufLen % UBR_MSG_PAYLOAD_LEN != 0U);
+    return (uint32_t)(bufLen / UBR_MSG_PAYLOAD_LEN + (bufLen % UBR_MSG_PAYLOAD_LEN != 0U));
 }
 
 typedef struct __attribute__((aligned(64))) TagUbrMultiBlockMeta {
@@ -64,9 +64,9 @@ typedef struct __attribute__((aligned(64))) TagUbrMultiBlockChunk {
     uint8_t data[UBR_MSG_DATA_CHUNK_SIZE];
 } UbrMultiBlockChunk;
 
-static inline uint32_t CalcUbrMultiBlockChunkCnt(uint32_t totalLen)
+static inline uint32_t CalcUbrMultiBlockChunkCnt(uint64_t totalLen)
 {
-    return (totalLen + UBR_MSG_DATA_CHUNK_SIZE - 1) / UBR_MSG_DATA_CHUNK_SIZE;
+    return (uint32_t)(totalLen / UBR_MSG_DATA_CHUNK_SIZE + (totalLen % UBR_MSG_DATA_CHUNK_SIZE != 0U));
 }
 
 

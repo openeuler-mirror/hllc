@@ -1079,7 +1079,7 @@ static RETURN_CODE WritevHasEnoughSpace(UbrTrx *trx, size_t bufLen)
     uint32_t tail = dataStatusMsg->tail;
     uint32_t remainChunkNum = (trx->ubrTx.metaWritePos > tail) ? (tail + cap - trx->ubrTx.metaWritePos) :
         (tail - trx->ubrTx.metaWritePos);
-    uint32_t needMsgChunkNum = CalcUbrMsgChunkCnt((uint32_t)bufLen);
+    uint32_t needMsgChunkNum = CalcUbrMsgChunkCnt(bufLen);
     if (remainChunkNum < needMsgChunkNum) {
         return HLC_RETRY;
     }
@@ -1099,7 +1099,7 @@ ssize_t UbrTrxWritevInline(UbrTrx *trx, const struct iovec *iov, int iovcnt, siz
 
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrTx.remoteMetaQ.addr;
     UbrMsgFormat *msg = &(trx->ubrTx.localMsgSpace);
-    uint32_t needMsgChunkNum = CalcUbrMsgChunkCnt((uint32_t)bufLen);
+    uint32_t needMsgChunkNum = CalcUbrMsgChunkCnt(bufLen);
     int curIov = 0;
     size_t curIovPos = 0;
     ssize_t totalSendLen = 0;
@@ -1216,6 +1216,10 @@ ssize_t UbrTrxWritev(UbrTrx *trx, const struct iovec *iov, int iovcnt)
     size_t bufLen = 0;
     for (int i = 0; i < iovcnt; i++) {
         bufLen += iov[i].iov_len;
+    }
+    if (UNLIKELY(bufLen > (size_t)UINT32_MAX)) {
+        HLC_LOG_ERROR("Writev total length is too large. bufLen=%zu.", bufLen);
+        return HLC_ERR;
     }
     // 根据 bufLen 自动选择发送模式
     if (trx->isLocal == 1 || bufLen >= g_hlcConfig->multiBlockModeThreshold) {
