@@ -38,6 +38,11 @@ target_link_libraries(hlcperf PRIVATE
 target_compile_options(hlcperf PRIVATE
     -g
     -ggdb
+    -ftrapv
+)
+
+target_link_options(hlcperf PRIVATE
+    -s
 )
 
 # 增加asan编译选项
