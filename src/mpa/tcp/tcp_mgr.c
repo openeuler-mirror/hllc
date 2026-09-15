@@ -316,17 +316,25 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
             HLC_LOG_ERROR("Failed to store addr to remote addr.");
             return HLC_ERR;
         }
-        // Accept成功时需要获得正确的远端地址,并完成其填充
+        // Accept成功时需要获得正确的远端地址,并完成其填充, 拷贝量受限于应用声明的缓冲容量
+        size_t addrSize = sizeof(struct sockaddr);
+        size_t copySize = 0;
         if (addr != NULL && addrLen != NULL) { // 非空才需要填充，与内核实现不一致
-            (void)memcpy_s(addr, *addrLen, &tcpSock->sock.remoteAddr, sizeof(struct sockaddr)); // 不需要关系结果
-            *addrLen = sizeof(struct sockaddr);
+            copySize = (*addrLen < addrSize) ? *addrLen : addrSize;
+            if (copySize > 0 &&
+                memcpy_s(addr, *addrLen, &tcpSock->sock.remoteAddr, copySize) != EOK) {
+                HLC_LOG_ERROR("Failed to fill sockaddr.");
+            }
+            *addrLen = (socklen_t)addrSize;
+
+            if (copySize >= sizeof(struct sockaddr_in) &&
+                memcmp(&((const struct sockaddr_in *)addr)->sin_addr,
+                &((const struct sockaddr_in *)&tcpSock->sock.localAddr)->sin_addr,
+                sizeof(((const struct sockaddr_in *)addr)->sin_addr)) == 0) {
+                ubrTrxPtr->isLocal = 1;
+            }
         }
  
-        if ((addr != NULL && addrLen != NULL) && memcmp(&((const struct sockaddr_in *)addr)->sin_addr,
-            &((const struct sockaddr_in *)&tcpSock->sock.localAddr)->sin_addr,
-            sizeof(((const struct sockaddr_in *)addr)->sin_addr)) == 0) {
-            ubrTrxPtr->isLocal = 1;
-        }
         g_socketMgr.table[fd]->status = SOCKET_STATUS_CONNECTED;
         return fd;
     }
