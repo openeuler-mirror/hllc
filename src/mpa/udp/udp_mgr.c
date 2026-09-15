@@ -1902,61 +1902,77 @@ static RETURN_CODE LeaveMulticastGroup(UdpSocket * const sock, const struct ip_m
     return HLC_OK;
 }
 
-static RETURN_CODE GetRemoteAddrFromMemName(const char *name, const struct sockaddr *localAddr, struct sockaddr *addr,
-    UDP_TRX_TYPE type)
+static RETURN_CODE GetRemoteAddrFromMemName(const char *name, const struct sockaddr *localAddr,
+    struct sockaddr *addr, UDP_TRX_TYPE type)
 {
+    if (UNLIKELY(name == NULL || localAddr == NULL || addr == NULL)) {
+        HLC_LOG_ERROR("Invalid param.");
+        return HLC_ERR;
+    }
     char *copy = strdup(name);
     if (UNLIKELY(!copy)) {
         HLC_LOG_ERROR("Failed to duplicate the string. errno=%d.", errno);
         return HLC_ERR;
     }
 
+    RETURN_CODE ret = HLC_ERR;
+    char *secondIpStart;
     char *delimiter = strchr(copy, '_');
     if (UNLIKELY(delimiter == NULL)) {
-        HLC_LOG_ERROR("Failed to split the string. str:%s.", copy);
-        FREE_PTR(copy);
-        return HLC_ERR;
+        HLC_LOG_ERROR("Invalid shm name, missing '_' delimiter. name:%s.", name);
+        goto cleanup;
     }
     *delimiter = '\0';
-
-    char *secondIpStart = strchr(delimiter + 1, '_');
+    secondIpStart = strchr(delimiter + 1, '_');
     if (UNLIKELY(secondIpStart == NULL)) {
-        HLC_LOG_ERROR("Failed to find second delimiter. str:%s.", copy);
-        FREE_PTR(copy);
-        return HLC_ERR;
+        HLC_LOG_ERROR("Invalid shm name, missing second '_' delimiter. name:%s.", name);
+        goto cleanup;
     }
     if (type == UDP_TRX_TYPE_MULTICAST) {
         secondIpStart = strchr(secondIpStart + 1, '_');
         if (UNLIKELY(secondIpStart == NULL)) {
-            HLC_LOG_ERROR("Failed to find third delimiter. str:%s.", copy);
-            FREE_PTR(copy);
-            return HLC_ERR;
+            HLC_LOG_ERROR("Invalid shm name, missing third '_' delimiter. name:%s.", name);
+            goto cleanup;
         }
     }
     *secondIpStart = '\0';
-    struct sockaddr firstAddr;
-    RETURN_CODE ret = IpHexStr2SockAddr(delimiter + 1, &firstAddr);
-    if (UNLIKELY(ret != HLC_OK)) {
+
+    struct sockaddr firstAddr, secondAddr;
+    if (UNLIKELY((ret = IpHexStr2SockAddr(delimiter + 1, &firstAddr)) != HLC_OK)) {
         HLC_LOG_ERROR("Failed to conver first ip str to addr. str:%s.", delimiter + 1);
-        FREE_PTR(copy);
-        return ret;
+        goto cleanup;
     }
-
-    struct sockaddr secondAddr;
-    ret = IpHexStr2SockAddr(secondIpStart + 1, &secondAddr);
-    if (UNLIKELY(ret != HLC_OK)) {
+    if (UNLIKELY((ret = IpHexStr2SockAddr(secondIpStart + 1, &secondAddr)) != HLC_OK)) {
         HLC_LOG_ERROR("Failed to conver second ip str to addr. str:%s.", secondIpStart + 1);
-        FREE_PTR(copy);
-        return ret;
+        goto cleanup;
     }
+    *addr = (type != UDP_TRX_TYPE_MULTICAST && SockAddrCmp(&firstAddr, localAddr) == 1)
+        ? secondAddr : firstAddr;
 
-    if (type == UDP_TRX_TYPE_MULTICAST) {
-        *addr = firstAddr;
-    }  else {
-        /* 如果first addr = local addr， 那就取第二段和自己不一样得 addr */
-        *addr = SockAddrCmp(&firstAddr, localAddr) == 1 ? secondAddr : firstAddr;
-    }
+cleanup:
     FREE_PTR(copy);
+    return ret;
+}
+
+static RETURN_CODE CheckMemNameFormat(const char *name, UDP_TRX_TYPE type)
+{
+    if (UNLIKELY(name == NULL)) {
+        HLC_LOG_ERROR("Invalid param.");
+        return HLC_ERR;
+    }
+    uint32_t separatorCnt = 0;
+    const char *p = name;
+    for (; *p != '\0'; p++) {
+        if (*p == '_') {
+            separatorCnt++;
+        }
+    }
+    uint32_t minSeparatorCnt = (type == UDP_TRX_TYPE_MULTICAST) ? 3 : 2;
+    if (separatorCnt < minSeparatorCnt) {
+        HLC_LOG_ERROR("Invalid shm name format, separator count=%u, min=%u. name:%s.",
+            separatorCnt, minSeparatorCnt, name);
+        return HLC_ERR;
+    }
     return HLC_OK;
 }
 
@@ -2024,6 +2040,15 @@ static RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
             continue;
         }
 
+        UDP_TRX_TYPE trxType = (multicastFlag == MP_IS_NOT_MULTICAST_TRX) ?
+            UDP_TRX_TYPE_NORMAL : UDP_TRX_TYPE_MULTICAST;
+        ret = CheckMemNameFormat(ubrTrx->remoteShm.name, trxType);
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Invalid shm name format. name=%s.", ubrTrx->remoteShm.name);
+            UbrTrxClose(ubrTrx);
+            return HLC_ERR;
+        }
+
         struct sockaddr remoteAddr = {0};
         if (multicastFlag == MP_IS_NOT_MULTICAST_TRX) {
             ret = GetRemoteAddrFromMemName(ubrTrx->remoteShm.name, &udpSock->sock.localAddr, &remoteAddr,
@@ -2033,11 +2058,13 @@ static RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
         }
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Failed to get addr from memory name. ret=%d.", ret);
+            UbrTrxClose(ubrTrx);
             return HLC_ERR;
         }
         ret = AddTrx(udpSock, &remoteAddr, ubrTrx, multicastFlag);
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Failed to add trx to recv socket fd=%d.", udpSock->sock.fd);
+            UbrTrxClose(ubrTrx);
             return HLC_ERR;
         }
         break;
@@ -2238,10 +2265,16 @@ RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket)
     udpSocket = GET_UDP_SOCKET(socket);
     struct sockaddr remoteAddr = {0};
     UDP_TRX_TYPE type = ShmType(shmName);
+    int32_t ret;
     if (type == UDP_TRX_TYPE_MULTICAST) {
-        GetMulticastIpFromMemName(shmName, &remoteAddr);
+        ret = GetMulticastIpFromMemName(shmName, &remoteAddr);
     } else {
-        GetRemoteAddrFromMemName(shmName, &udpSocket->sock.localAddr, &remoteAddr, type);
+        ret = GetRemoteAddrFromMemName(shmName, &udpSocket->sock.localAddr, &remoteAddr, type);
+    }
+
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Failed to get addr from mem name. name=%s, type=%d, ret=%d.", shmName, type, ret);
+        return HLC_ERR;
     }
 
     UdpTrxComponent *component = NULL;
