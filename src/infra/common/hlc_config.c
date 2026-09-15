@@ -292,6 +292,16 @@ STATIC RETURN_CODE ProcessConfigItem(ConfigItem *item, cJSON **json)
 
 static RETURN_CODE PortRelatedCheck(void)
 {
+    if (g_hlcConfig->minRandomPort < g_hlcConfig->hlcMinPort ||
+        g_hlcConfig->minRandomPort > g_hlcConfig->hlcMaxPort ||
+        g_hlcConfig->maxRandomPort < g_hlcConfig->hlcMinPort ||
+        g_hlcConfig->maxRandomPort > g_hlcConfig->hlcMaxPort) {
+        HLC_LOG_ERROR("Random port range [%u, %u] is out of hlc port range[%u, %u].",
+            g_hlcConfig->minRandomPort, g_hlcConfig->maxRandomPort,
+            g_hlcConfig->hlcMinPort, g_hlcConfig->hlcMaxPort);
+        return HLC_ERR;
+    }
+
     if (g_hlcConfig->reusePorts.arraySize == 0) {
         return HLC_OK;
     }
