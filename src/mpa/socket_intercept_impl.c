@@ -560,16 +560,6 @@ HLC_INTERCEPT(ssize_t, sendto,
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
         return TcpSend(GET_TCP_COM_SOCKET(sock), buf, n, flags);
     } else if (sock->type == SOCKET_TYPE_UDP) {
-        if (sock->remoteAddrLen == 0 && addr == NULL) {
-            return sys_sendto(fd, buf, n, flags, addr, addrLen);
-        }
-
-        const struct sockaddr_in *iaddr =
-            (addr == NULL ? (const struct sockaddr_in*)&sock->remoteAddr : (const struct sockaddr_in*)(addr));
-        uint16_t port = ntohs(iaddr->sin_port);
-        if (port < g_hlcConfig->hlcMinPort || port > g_hlcConfig->hlcMaxPort) {
-            return sys_sendto(fd, buf, n, flags, addr, addrLen);
-        }
         return UdpSocketSendTo(GET_UDP_SOCKET(sock), (const uint8_t *)buf, n, flags, addr, addrLen);
     }
 
@@ -586,7 +576,7 @@ HLC_INTERCEPT(ssize_t, send, (int fd, const void *buf, size_t n, int flags))
 
     // check param
     if (UNLIKELY(buf == NULL)) {
-        HLC_LOG_ERROR("Tcp send failed, input buf is invalid.");
+        HLC_LOG_ERROR("Msg send failed, input buf is invalid.");
         errno = EFAULT;
         return HLC_ERR;
     }
