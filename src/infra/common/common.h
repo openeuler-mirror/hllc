@@ -193,6 +193,8 @@ extern "C"{
 #define MAX_TIME_STRING_SIZE 32
 char* HlcGetTimeStr(char *timeStr, size_t size, const char* format);
 
+RETURN_CODE CheckFn(void *dlhandle, const void *fn, const char *name);
+
 #ifdef __cplusplus
 }
 #endif
