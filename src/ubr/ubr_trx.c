@@ -856,6 +856,13 @@ static inline void UpdateDataQTail(UbrTrx *trx)
     if (++trx->ubrRx.metaReadPos == trx->ubrRx.metaCapacity) { trx->ubrRx.metaReadPos = 0; }
 }
 
+static inline bool UbrMsgHeaderValid(uint8_t chunkMsgLen, uint8_t curIndex)
+{
+    return chunkMsgLen > 0 &&
+           chunkMsgLen <= UBR_MSG_PAYLOAD_LEN &&
+           curIndex <= chunkMsgLen;
+}
+
 int UbrTrxRecvBlockModeInline(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
 {
     if (UNLIKELY(bufLen > (uint32_t)INT32_MAX)) {
@@ -892,6 +899,10 @@ int UbrTrxRecvBlockModeInline(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
         // 2.2 数据拷贝，接收数据包
         uint8_t chunkMsgLen = currentChunk->header[UBR_MSG_LEN_INDEX];
         uint8_t curIndex = currentChunk->header[UBR_MSG_CUR_INDEX];
+        if (!UbrMsgHeaderValid(chunkMsgLen, curIndex)) {
+            HLC_LOG_ERROR("Recv inline invalid header, len=%u cur=%u.", chunkMsgLen, curIndex);
+            return HLC_ERR;
+        }
         uint8_t availableData = chunkMsgLen - curIndex;
 
         // 计算本次可拷贝的数据量
@@ -1248,6 +1259,26 @@ ssize_t UbrTrxReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt)
     return UbrTrxReadvBlockMode(trx, iov, iovcnt);
 }
 
+static inline bool CheckReadvPreCheck(UbrTrx *trx)
+{
+    if (UNLIKELY(CheckTrxRecvPreCheck(trx) != HLC_OK)) {
+        if (trx->ubrRx.trxState == UBR_STATE_SHUTDOWN) {
+            HLC_LOG_INFO("Read empty but peer has shutdown WR");
+        }
+        return false;
+    }
+    return true;
+}
+
+static inline bool CheckReadvHeader(uint8_t chunkMsgLen, uint8_t curIndex)
+{
+    if (!UbrMsgHeaderValid(chunkMsgLen, curIndex)) {
+        HLC_LOG_ERROR("Readv invalid header, len=%u cur=%u.", chunkMsgLen, curIndex);
+        return false;
+    }
+    return true;
+}
+
 static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size_t remainBufLen)
 {
     ssize_t totalRecvLen = 0;
@@ -1257,12 +1288,8 @@ static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size
     bool notEofEncountered = true;
     size_t localRemainBufLen = remainBufLen;
     while (notEofEncountered && localRemainBufLen > 0) {
-        if (UNLIKELY(CheckTrxRecvPreCheck(trx) != HLC_OK)) {
-            if (trx->ubrRx.trxState == UBR_STATE_SHUTDOWN) {
-                HLC_LOG_INFO("Read empty but peer has shutdown WR");
-                return 0;
-            }
-            return HLC_ERR;
+        if (!CheckReadvPreCheck(trx)) {
+            return (trx->ubrRx.trxState == UBR_STATE_SHUTDOWN) ? totalRecvLen : HLC_ERR;
         }
         UbrMsgFormat *currentChunk = &dataMsg[trx->ubrRx.metaReadPos];
         uint8_t flag = currentChunk->header[UBR_MSG_FLAG_INDEX];
@@ -1275,8 +1302,11 @@ static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size
         }
         uint8_t chunkMsgLen = currentChunk->header[UBR_MSG_LEN_INDEX];
         uint8_t curIndex = currentChunk->header[UBR_MSG_CUR_INDEX];
-        uint8_t recvLen = localRemainBufLen > (size_t)(chunkMsgLen - curIndex) ?
-            (chunkMsgLen - curIndex) : (uint8_t)localRemainBufLen;
+        if (!CheckReadvHeader(chunkMsgLen, curIndex)) {
+            return HLC_ERR;
+        }
+        uint8_t recvLen = localRemainBufLen > (size_t)(chunkMsgLen - curIndex) ? (chunkMsgLen - curIndex) :
+                                                                                 (uint8_t)localRemainBufLen;
         while (iovIndex < iovcnt && recvLen > 0) {
             size_t copyLen = recvLen > (iov[iovIndex].iov_len - iovPos) ?
                 iov[iovIndex].iov_len - iovPos : (size_t)recvLen;
