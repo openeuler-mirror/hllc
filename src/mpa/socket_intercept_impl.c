@@ -683,11 +683,13 @@ HLC_INTERCEPT(ssize_t, recvfrom,
 
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
         if (UNLIKELY(addr != NULL && addrLen != NULL)) { // 内核中addr异常仍会填充，可能会导致core
-            // 填充地址, 按照AF_INET填充
-            if (memcpy_s(addr, sizeof(struct sockaddr_in), &sock->remoteAddr, sizeof(struct sockaddr_in))) {
+            // 填充地址, 按照AF_INET填充, 拷贝量受限于应用声明的缓冲容量
+            size_t addrSize = sizeof(struct sockaddr_in);
+            size_t copySize = (*addrLen < addrSize) ? *addrLen : addrSize;
+            if (copySize > 0 && memcpy_s(addr, *addrLen, &sock->remoteAddr, copySize)) {
                 HLC_LOG_ERROR("Fill recvfrom's socket addr failed.");
             }
-            *addrLen = sizeof(struct sockaddr_in);
+            *addrLen = (socklen_t)addrSize;
         }
         return TcpRecv(GET_TCP_COM_SOCKET(sock), buf, n, flags); // 是否要拆开打印日志
     } else if (sock->type == SOCKET_TYPE_UDP) {

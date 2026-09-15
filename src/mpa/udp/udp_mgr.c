@@ -1283,6 +1283,24 @@ static RETURN_CODE StartMulticastNotifyTimer(UdpSocket *sock, uint32_t ipIndex, 
     return HLC_OK;
 }
 
+static int FillUdpSrcSockAddr(struct sockaddr *srcAddr, socklen_t *addrLen, const UdpRdListComponent *curComponent)
+{
+    size_t addrSize = sizeof(struct sockaddr);
+    size_t destCap = (addrLen != NULL) ? *addrLen : addrSize;
+    size_t copySize = (destCap < addrSize) ? destCap : addrSize;
+    if (copySize > 0 && memcpy_s(srcAddr, destCap, &curComponent->remoteAddr, copySize) != EOK) {
+        HLC_LOG_ERROR("Failed to fill src sockaddr.");
+        return -1;
+    }
+    if (copySize >= sizeof(sa_family_t)) {
+        ((struct sockaddr_in *)srcAddr)->sin_family = AF_INET;
+    }
+    if (addrLen != NULL) {
+        *addrLen = (socklen_t)addrSize;
+    }
+    return 0;
+}
+
 STATIC ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov, int iovcnt,
     struct sockaddr *srcAddr, socklen_t *addrLen)
 {
@@ -1318,18 +1336,8 @@ STATIC ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov,
             HLC_LOG_ERROR("Failed to recv from trx ret:%ld", recvSize);
             return -1;
         }
-        if (recvSize > 0 && srcAddr != NULL) {
-            errno_t err = memcpy_s(srcAddr, sizeof(struct sockaddr), &curComponent->remoteAddr,
-                sizeof(curComponent->remoteAddr));
-            if (err != EOK) {
-                HLC_LOG_ERROR("Failed to fill src sockaddr. errno=%d.", err);
-                return -1;
-            }
-            ((struct sockaddr_in *)srcAddr)->sin_family = AF_INET;
-
-            if (addrLen != NULL) {
-                *addrLen = (socklen_t)sizeof(*srcAddr);
-            }
+        if (recvSize > 0 && srcAddr != NULL && FillUdpSrcSockAddr(srcAddr, addrLen, curComponent) != 0) {
+            return -1;
         }
         if (UNLIKELY(recvSize < 0 && cnt >= udpSocket->rdlist.size && udpSocket->sock.sflag & O_NONBLOCK)) {
             /* 存在trx，但是所有trx都没数据，非阻塞模式返回 */
@@ -1377,20 +1385,9 @@ STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
             HLC_LOG_ERROR("Failed to recv from trx ret:%d", recvSize);
             return -1;
         }
-        if (recvSize > 0 && srcAddr != NULL) {
-            errno_t err = memcpy_s(srcAddr, sizeof(struct sockaddr), &curComponent->remoteAddr,
-                sizeof(curComponent->remoteAddr));
-            if (err != EOK) {
-                HLC_LOG_ERROR("Failed to fill src sockaddr. errno=%d.", err);
-                return -1;
-            }
-            ((struct sockaddr_in *)srcAddr)->sin_family = AF_INET;
-
-            if (addrLen != NULL) {
-                *addrLen = (socklen_t)sizeof(*srcAddr);
-            }
+        if (recvSize > 0 && srcAddr != NULL && FillUdpSrcSockAddr(srcAddr, addrLen, curComponent) != 0) {
+            return -1;
         }
-
         if (UNLIKELY(recvSize <= 0 && (cnt == udpSocket->rdlist.size) &&
             (udpSocket->sock.sflag & O_NONBLOCK))) {
             /* 存在trx，但是所有trx都没数据，非阻塞模式返回 */
