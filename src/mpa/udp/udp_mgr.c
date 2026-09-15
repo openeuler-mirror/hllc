@@ -1824,6 +1824,11 @@ static RETURN_CODE JoinMulticastGroup(UdpSocket * const sock, const struct ip_mr
     addrIn->sin_family = AF_INET;
     addrIn->sin_addr.s_addr = mreq->imr_multiaddr.s_addr;
     addrIn->sin_port = ((struct sockaddr_in *)&sock->sock.localAddr)->sin_port;
+    if (UNLIKELY(sock->sock.status < SOCKET_STATUS_BIND)) {
+        HLC_LOG_ERROR("Sock fd %d is not bind", sock->sock.fd);
+        FREE_PTR(addrIn);
+        return HLC_ERR;
+    }
     int64_t ipRangeIndex = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, addrIn->sin_addr.s_addr);
     if (UNLIKELY(sock->multicastListener[ipRangeIndex].listener != NULL)) {
         HLC_LOG_WARN("Already joined a multicast group.");
