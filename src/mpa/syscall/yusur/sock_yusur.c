@@ -49,8 +49,8 @@ RETURN_CODE InitYuscall(void)
             break;                              \
         }                                       \
         HLC_MK_DECL_OPTIONAL(ret, fn, args);    \
-        if (yus_##fn == NULL) {                 \
-            return HLC_ERR;                     \
+        if (CheckFn(dlhandle, yus_##fn, #fn) != HLC_OK) { \
+            return HLC_ERR;                               \
         }                                       \
     } while (0)
 #include "declare_syscall.h.tmpl"
