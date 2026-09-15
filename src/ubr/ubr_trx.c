@@ -100,7 +100,6 @@ STATIC RETURN_CODE UbrTrxMapLocalShm(UbrTrx *trx, SHM *localShm)
         HLC_LOG_ERROR("Trx map Shared memory failed, localShm is null.");
         return HLC_ERR;
     }
-    HLC_DEBUG_LOG("localShmName=%s, localShmAddr=%p", localShm->name, localShm->addr);
     trx->localShm = *localShm;
     trx->ubrTx.localTxEventQ.addr = localShm->addr + TX_EVENTQ_ADDR_OFFSET;
     trx->ubrTx.localTxEventQ.len = UBR_EVENTQ_LEN;
@@ -128,7 +127,6 @@ STATIC RETURN_CODE UbrTrxMapRemoteShm(UbrTrx *trx, SHM *remoteShm)
         HLC_LOG_ERROR("Trx map Shared memory failed, remoteShm is null.");
         return HLC_ERR;
     }
-    HLC_DEBUG_LOG("remoteShmName=%s, remoteShmAddr=%p", remoteShm->name, remoteShm->addr);
     trx->remoteShm = *remoteShm;
     trx->ubrRx.remoteTxEventQ.addr = remoteShm->addr + TX_EVENTQ_ADDR_OFFSET;
     trx->ubrRx.remoteTxEventQ.len = UBR_EVENTQ_LEN;
@@ -223,7 +221,6 @@ STATIC RETURN_CODE UbrTrxMapLocalMetaShm(UbrTrx *trx, SHM *localMetaShm)
         HLC_LOG_ERROR("Trx map local meta shared memory failed, localMetaShm is null.");
         return HLC_ERR;
     }
-    HLC_DEBUG_LOG("localMetaShmName=%s, localMetaShmAddr=%p", localMetaShm->name, localMetaShm->addr);
     trx->localMetaShm = *localMetaShm;
     trx->ubrTx.localMetaStatusQ.addr = localMetaShm->addr + METASTATUSQ_ADDR_OFFSET;
     trx->ubrTx.localMetaStatusQ.len = UBR_METASTATUSQ_LEN;
@@ -245,7 +242,6 @@ STATIC RETURN_CODE UbrTrxMapRemoteMetaShm(UbrTrx *trx, SHM *remoteMetaShm)
         HLC_LOG_ERROR("Trx map remote meta shared memory failed, remoteMetaShm is null.");
         return HLC_ERR;
     }
-    HLC_DEBUG_LOG("remoteMetaShmName=%s, remoteMetaShmAddr=%p", remoteMetaShm->name, remoteMetaShm->addr);
     trx->remoteMetaShm = *remoteMetaShm;
     trx->ubrRx.remoteMetaStatusQ.addr = remoteMetaShm->addr + METASTATUSQ_ADDR_OFFSET;
     trx->ubrRx.remoteMetaStatusQ.len = UBR_METASTATUSQ_LEN;
