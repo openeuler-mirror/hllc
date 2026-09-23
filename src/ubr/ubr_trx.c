@@ -780,14 +780,12 @@ static inline void CopyDataChunk(const UbrTrx *trx, const void *buf, UbrMultiBlo
     uint32_t idx, uint32_t copyOffset, uint32_t thisCopyLen, UbrMultiBlockChunk *tmpChunk)
 {
     if (UNLIKELY(trx->isLocal == 1)) {
-        // 此处不使用安全函数，src与dst地址保证合法，提高性能
         (void)memcpy(dataMsg[idx].data, (const uint8_t *)buf + copyOffset, thisCopyLen);
         return;
     }
     if (LIKELY(thisCopyLen == UBR_MULTI_BLOCK_CHUNK_SIZE)) {
         Copy64Byte((int8_t *)&dataMsg[idx], (const int8_t *)buf + copyOffset);
     } else {
-        // 此处不使用安全函数，src与dst地址保证合法，提高性能
         (void)memcpy(tmpChunk->data, (const uint8_t *)buf + copyOffset, thisCopyLen);
         Copy64Byte((int8_t *)&dataMsg[idx], (int8_t *)tmpChunk);
     }
@@ -1037,18 +1035,15 @@ static uint64_t DoMultiblockRead(UbrTrxRecvMultiBlockCtx *ctx, uint64_t newChunk
     }
 
     if (copyStartPos + newChunkCnt <= ctx->cap) {
-        // 此处不使用安全函数，src与dst地址保证合法，提高性能
         memcpy(ctx->curDest, ((UbrMultiBlockChunk *)&ctx->dataMsg[copyStartPos])->data +
             partialReadOffset, copyLen);
     } else {
         uint64_t firstCopyCnt = ctx->cap - copyStartPos;
         uint64_t firstCopyLen = firstCopyCnt * UBR_MULTI_BLOCK_CHUNK_SIZE - partialReadOffset;
         uint64_t firstLen = (firstCopyLen > copyLen) ? copyLen : firstCopyLen;
-        // 此处不使用安全函数，src与dst地址保证合法，提高性能
         memcpy(ctx->curDest, ((UbrMultiBlockChunk *)&ctx->dataMsg[copyStartPos])->data +
             partialReadOffset, firstLen);
         if (copyLen > firstLen) {
-            // 此处不使用安全函数，src与dst地址保证合法，提高性能
             memcpy(ctx->curDest + firstLen, ((UbrMultiBlockChunk *)&ctx->dataMsg[0])->data, copyLen - firstLen);
         }
     }
@@ -1201,7 +1196,6 @@ int UbrTrxRecvBlockModeInline(UbrTrx *trx, uint8_t *dest, uint32_t bufLen)
 
         // 计算本次可拷贝的数据量
         int32_t copyLen = (remainingLen < availableData) ? remainingLen : availableData;
-        // 此处不使用安全函数，src与dst地址保证合法，提高性能
         memcpy(dest + totalCopied, dataMsg[ubrRx->metaReadPos].payload.inner + curIndex, (size_t)copyLen);
         // 更新状态
         totalCopied += copyLen;
@@ -1288,7 +1282,6 @@ ssize_t UbrTrxWritev(UbrTrx *trx, const struct iovec *iov, int iovcnt)
         while (curIov < iovcnt && pktRemainN > 0) {
             iovRemain = (iov[curIov].iov_len - curIovPos);
             fulled = iovRemain > pktRemainN ? pktRemainN : iovRemain;
-            // 此处不使用安全函数，src与dst地址保证合法，提高性能
             memcpy((msg->payload.inner + (curPktLen - (uint8_t)pktRemainN)),
                    (uint8_t *)(iov[curIov].iov_base) + curIovPos, fulled);
             pktRemainN -= fulled;
@@ -1362,8 +1355,6 @@ static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size
         while (iovIndex < iovcnt && recvLen > 0) {
             size_t copyLen = recvLen > (iov[iovIndex].iov_len - iovPos) ? iov[iovIndex].iov_len - iovPos :
                                                                           (size_t)recvLen;
-            
-            // 此处不使用安全函数，src与dst地址保证合法，提高性能
             memcpy((uint8_t *)iov[iovIndex].iov_base + iovPos, currentChunk->payload.inner + curIndex, copyLen);
             recvLen -= (uint8_t)copyLen;
             iovPos += copyLen;

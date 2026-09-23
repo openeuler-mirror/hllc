@@ -10,7 +10,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
-#include <stddef.h>
 #include <numa.h>
 #include <errno.h>
 #include <netinet/in.h>
@@ -176,7 +175,6 @@ typedef struct TagConfigItem {
     int maxValue;    // 配置项最大值，针对数值型配置项
     size_t maxSize;  // 配置项最大长度，针对字符串配置项
     ConfigValidator validator;  // 配置项验证函数，用于验证配置项是否合法
-    size_t configOffset;  // 配置项值在HlcConfig结构体中的偏移，运行时结合g_hlcConfig绑定configValue
 } ConfigItem;
 
 extern HlcConfig* g_hlcConfig;

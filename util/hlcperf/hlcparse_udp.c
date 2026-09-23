@@ -330,18 +330,12 @@ static int CheckDataExchangeParam(int argc, char *argv[], UdpDataExParam *out)
         }
     }
 
-    if (StrToInt(argv[idx], &out->buflen) != HLC_OK) {
-        printf("Invalid buflen.\n");
-        return HLC_ERR;
-    }
+    out->buflen = atoi(argv[idx]);
     if (out->buflen == 0) {
         printf("buflen should be greater than 0\n");
         return HLC_ERR;
     }
-    if (StrToInt(argv[idx + 1], &out->iops) != HLC_OK) { // argv[idx + 1]为iops
-        printf("Invalid iops.\n");
-        return HLC_ERR;
-    }
+    out->iops = atoi(argv[idx + 1]); // argv[idx + 1]为iops
     char *endptr;
     errno = 0;
     unsigned long long val = strtoull(argv[idx + 2], &endptr, DECIMAL_BASE);  // 参数4表示times
@@ -534,8 +528,35 @@ static RETURN_CODE UdpSetModeCheck(int argc, char *argv[])
     return HLC_OK;
 }
 
-static void ExecuteSwitchMode()
+void ExecuteUdpSetMode(int argc, char *argv[])
 {
+    if (UdpSetModeCheck(argc, argv) != HLC_OK) {
+        return;
+    }
+
+    if (strcmp(argv[1], "none") == 0) {
+        printf("SetMode success. Muxer mode=%s.\n", argv[1]);
+        return;
+    } else if (strcmp(argv[1], "select") == 0) {
+        if (CheckSelectParams(argc, argv) != HLC_OK) {
+            return;
+        }
+    } else if (strcmp(argv[1], "epoll") == 0) {
+        if (CheckEpollParams(argc, argv) != HLC_OK) {
+            return;
+        }
+    } else if (strcmp(argv[1], "epoll1") == 0) {
+        if (CheckEpoll1Params(argc, argv) != HLC_OK) {
+            return;
+        }
+    } else if (strcmp(argv[1], "epoll_pwait") == 0) {
+        if (CheckEpollPwaitParams(argc, argv) != HLC_OK) {
+            return;
+        }
+    } else {
+        printf("The input muxer type is error, must be in [none/select/epoll/epoll1/epoll_pwait].\n");
+        return;
+    }
     pthread_t tid;
     switch (g_muxerMode) {
         case MUXER_SELECT:
@@ -572,38 +593,6 @@ static void ExecuteSwitchMode()
             printf("Error muxer mode, value=%d\n", g_muxerMode);
             break;
     }
-}
-
-void ExecuteUdpSetMode(int argc, char *argv[])
-{
-    if (UdpSetModeCheck(argc, argv) != HLC_OK) {
-        return;
-    }
-
-    if (strcmp(argv[1], "none") == 0) {
-        printf("SetMode success. Muxer mode=%s.\n", argv[1]);
-        return;
-    } else if (strcmp(argv[1], "select") == 0) {
-        if (CheckSelectParams(argc, argv) != HLC_OK) {
-            return;
-        }
-    } else if (strcmp(argv[1], "epoll") == 0) {
-        if (CheckEpollParams(argc, argv) != HLC_OK) {
-            return;
-        }
-    } else if (strcmp(argv[1], "epoll1") == 0) {
-        if (CheckEpoll1Params(argc, argv) != HLC_OK) {
-            return;
-        }
-    } else if (strcmp(argv[1], "epoll_pwait") == 0) {
-        if (CheckEpollPwaitParams(argc, argv) != HLC_OK) {
-            return;
-        }
-    } else {
-        printf("The input muxer type is error, must be in [none/select/epoll/epoll1/epoll_pwait].\n");
-        return;
-    }
-    ExecuteSwitchMode();
     char *trigger = argv[2];    // 2: io多路复用触发方式
     if (g_muxerMode == MUXER_EPOLL) {
         printf("SetMode success. Muxer mode=%s, epfd=%d, trigger=%s, timeout: %d.\n",
@@ -1455,24 +1444,10 @@ void ExecuteMultiRttc(int argc, char *argv[])
         return;
     }
 
-    if (StrToInt(argv[ARGS_NUM_2], &arg.buflen) != HLC_OK) {
-        printf("Invalid buflen.\n");
-        return;
-    }
-    if (StrToInt(argv[ARGS_NUM_3], &arg.iops) != HLC_OK) {
-        printf("Invalid iops.\n");
-        return;
-    }
-    int timesTmp = 0;
-    if (StrToInt(argv[ARGS_NUM_4], &timesTmp) != HLC_OK) {
-        printf("Invalid times.\n");
-        return;
-    }
-    arg.times = (uint64_t)timesTmp;
-    if (StrToInt(argv[ARGS_NUM_5], &arg.nodeInGroup) != HLC_OK) {
-        printf("Invalid nodeInGroup.\n");
-        return;
-    }
+    arg.buflen = atoi(argv[ARGS_NUM_2]);
+    arg.iops = atoi(argv[ARGS_NUM_3]);
+    arg.times = atoi(argv[ARGS_NUM_4]);
+    arg.nodeInGroup = atoi(argv[ARGS_NUM_5]);
 
     arg.operation = MULTI_RTTC;
     UdpExecuteDataExchange(&arg);

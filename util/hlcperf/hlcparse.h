@@ -8,7 +8,6 @@
 #define HLC_PARSE_H_
 
 #include <stdint.h>
-#include <stdlib.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <hlc_config.h>
@@ -75,23 +74,6 @@ typedef enum {
 #define MAX_ARGS 10
 #define MAX_FD 1024
 #define PARAM_MAX_LENGTH 32
-
-/**
- * @brief 严格解析整数字符串,替代atoi,规避溢出UB与静默转换错误
- */
-static inline RETURN_CODE StrToInt(const char *str, int *out)
-{
-    if (str == NULL) {
-        return HLC_ERR;
-    }
-    char *endptr = NULL;
-    long value = strtol(str, &endptr, 10);
-    if (endptr == str || *endptr != '\0' || value < INT32_MIN || value > INT32_MAX) {
-        return HLC_ERR;
-    }
-    *out = (int)value;
-    return HLC_OK;
-}
 
 void PrintHelp(void);
 int CheckIpport(const char *name, char *ip, uint16_t *port, int isCheckUbr);

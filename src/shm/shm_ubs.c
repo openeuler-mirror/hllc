@@ -183,15 +183,8 @@ static void HlcDlopenUbseClient(void)
     void *dlhandler = dlopen(UBSE_CLIENT_SONAME, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE | RTLD_DEEPBIND);
     if (dlhandler == NULL) {
         const char *soPath = getenv("HLC_UBSE_CLIENT_PATH");
-        char *canonicalPath = (soPath != NULL) ? realpath(soPath, NULL) : NULL;
-        if (canonicalPath == NULL) {
-            dlhandler = dlopen(UBSE_CLIENT_FALLBACK,
-                               RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE | RTLD_DEEPBIND);
-        } else {
-            dlhandler = dlopen(canonicalPath,
-                               RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE | RTLD_DEEPBIND);
-            free(canonicalPath);
-        }
+        dlhandler = dlopen(soPath ? soPath : UBSE_CLIENT_FALLBACK,
+                           RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE | RTLD_DEEPBIND);
     }
     if (dlhandler == NULL) {
         HLC_LOG_ERROR("preload libubse-client failed: %s", dlerror());

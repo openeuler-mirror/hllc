@@ -100,7 +100,7 @@ static inline void Copy64ByteLocal3(uint8_t * __restrict dst, const uint8_t * __
         :"p0", "z0", "z1", "memory"
     );
 #else
-    memcpy(dst, src, COPY_ALIGNED_DATA_BYTES); // 此处不使用安全函数，src与dst地址保证合法，提高性能
+    memcpy(dst, src, COPY_ALIGNED_DATA_BYTES);
 #endif
 }
 
@@ -185,7 +185,7 @@ typedef enum {
 #define CHECKED_ALIGN_BITS (ALIGN_BYTES - 1)
 static inline size_t Aligned64Offset(uint8_t *addr)
 {
-    return ((ALIGN_BYTES - (((uintptr_t)(addr)) & CHECKED_ALIGN_BITS)) & CHECKED_ALIGN_BITS);
+    return ((ALIGN_BYTES - (((size_t)(addr)) & CHECKED_ALIGN_BITS)) & CHECKED_ALIGN_BITS);
 }
 
 #ifdef __cplusplus
