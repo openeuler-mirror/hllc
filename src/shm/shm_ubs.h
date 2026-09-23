@@ -27,7 +27,7 @@ RETURN_CODE UbsShmRemoteMalloc(SHM *shm);
 RETURN_CODE UbsShmRemoteFree(SHM *shm);
 RETURN_CODE UbsShmInit(void);
 RETURN_CODE UbsShmFini(void);
-extern bool UbsShmReadyGuard(void);
+bool UbsShmReadyGuard(void);
 RETURN_CODE UbsShmLocalMmap(SHM *shm, int prot);
 void UbsMemLoggerPrint(int level, const char *msg);
 
