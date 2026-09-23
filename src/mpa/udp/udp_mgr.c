@@ -2158,7 +2158,7 @@ RETURN_CODE CreateMulticastStatusTable(void)
     int lockFd = -1;
     int ret = 0;
     RETURN_CODE retCode = HLC_ERR;
-    SHM shm = {NULL, 0, 0, "", 0};
+    SHM shm = {NULL, GetMulticastStatusTableShmSize(), 0, "", 0};
     if (UNLIKELY(AcquireFileLock(UDP_SOCKET_LOCK_NAME, &lockFd, LOCK_FILE_MODE) != HLC_OK)) {
         HLC_LOG_ERROR("Create multicast status table acquire file lock failed");
         return HLC_ERR;
@@ -2176,7 +2176,6 @@ RETURN_CODE CreateMulticastStatusTable(void)
     if (EnsureUbsReadyBeforeStatusTable() != HLC_OK) {
         goto cleanup;
     }
-    shm.len = GetMulticastStatusTableShmSize();
     ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%u",
         SHM_NAME_PREFIX, MULTICAST_STATUS_TABLE_NAME, g_hlcConfig->nodeLocation);
     if (ret < 0) {
@@ -2187,23 +2186,23 @@ RETURN_CODE CreateMulticastStatusTable(void)
     if (retCode == SHM_ERR_EXIST) {
         HLC_LOG_WARN_LIMIT("The memory status table is already exists.");
         retCode = ShmLocalMmap(&shm, PROT_READ | PROT_WRITE);
-        if (retCode != HLC_OK) {
-            HLC_LOG_ERROR("Failed to mmap local shm. ret=%d", retCode);
-            goto cleanup;
-        }
     } else if (retCode != HLC_OK) {
         HLC_LOG_ERROR("Failed to calloc local shm. ret=%d", retCode);
         retCode = HLC_ERR;
         goto cleanup;
     }
+    if (retCode != HLC_OK) {
+        HLC_LOG_ERROR("Failed to mmap local shm. ret=%d", retCode);
+        goto cleanup;
+    }
     g_statusTable->statusTableAddr = (MulticastStatus *)shm.addr;
     g_statusTable->len = shm.len;
-    goto unlock;
-cleanup:
-    FREE_PTR(g_statusTable);
 unlock:
     ReleaseFileLock(lockFd);
     return retCode;
+cleanup:
+    FREE_PTR(g_statusTable);
+    goto unlock;
 }
 
 void DestroyMulticastStatusTable(void)
