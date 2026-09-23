@@ -2156,64 +2156,54 @@ static RETURN_CODE EnsureUbsReadyBeforeStatusTable(void)
 RETURN_CODE CreateMulticastStatusTable(void)
 {
     int lockFd = -1;
+    int ret = 0;
+    RETURN_CODE retCode = HLC_ERR;
+    SHM shm = {NULL, 0, 0, "", 0};
     if (UNLIKELY(AcquireFileLock(UDP_SOCKET_LOCK_NAME, &lockFd, LOCK_FILE_MODE) != HLC_OK)) {
         HLC_LOG_ERROR("Create multicast status table acquire file lock failed");
         return HLC_ERR;
     }
-
     if (g_statusTable != NULL) {
         HLC_LOG_INFO("The multicast status table should only be inited once.");
-        ReleaseFileLock(lockFd);
-        return HLC_OK;
+        retCode = HLC_OK;
+        goto unlock;
     }
-
     g_statusTable = (MulticastStatusTable *)calloc(1, sizeof(MulticastStatusTable));
     if (g_statusTable == NULL) {
         HLC_LOG_ERROR("Failed to alloc status table's local mem. errno=%d", errno);
-        ReleaseFileLock(lockFd);
-        return HLC_ERR;
+        goto cleanup;
     }
-
-    // 按照实际申请
-    // UBS模式下在拼接表名前先确保UBS已就绪，nodeLocation会被ubsmem_local_nid_query覆盖为正确的本地nid
     if (EnsureUbsReadyBeforeStatusTable() != HLC_OK) {
-        FREE_PTR(g_statusTable);
-        ReleaseFileLock(lockFd);
-        return HLC_ERR;
+        goto cleanup;
     }
-    SHM shm = {NULL, GetMulticastStatusTableShmSize(), 0, "", 0};
-    int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%u", SHM_NAME_PREFIX, MULTICAST_STATUS_TABLE_NAME,
-                        g_hlcConfig->nodeLocation);
+    shm.len = GetMulticastStatusTableShmSize();
+    ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%u",
+        SHM_NAME_PREFIX, MULTICAST_STATUS_TABLE_NAME, g_hlcConfig->nodeLocation);
     if (ret < 0) {
-        HLC_LOG_ERROR("Failed to construct status table's shm name. ret = %d", ret);
-        FREE_PTR(g_statusTable);
-        ReleaseFileLock(lockFd);
-        return HLC_ERR;
+        HLC_LOG_ERROR("Failed to construct status table's shm name. ret=%d", ret);
+        goto cleanup;
     }
-
-    RETURN_CODE retCode = ShmLocalCalloc(&shm);
+    retCode = ShmLocalCalloc(&shm);
     if (retCode == SHM_ERR_EXIST) {
         HLC_LOG_WARN_LIMIT("The memory status table is already exists.");
         retCode = ShmLocalMmap(&shm, PROT_READ | PROT_WRITE);
         if (retCode != HLC_OK) {
             HLC_LOG_ERROR("Failed to mmap local shm. ret=%d", retCode);
-            FREE_PTR(g_statusTable);
-            ReleaseFileLock(lockFd);
-            return retCode;
+            goto cleanup;
         }
-    }
-
-    if (retCode != HLC_OK) {
+    } else if (retCode != HLC_OK) {
         HLC_LOG_ERROR("Failed to calloc local shm. ret=%d", retCode);
-        FREE_PTR(g_statusTable);
-        ReleaseFileLock(lockFd);
-        return HLC_ERR;
+        retCode = HLC_ERR;
+        goto cleanup;
     }
-
     g_statusTable->statusTableAddr = (MulticastStatus *)shm.addr;
     g_statusTable->len = shm.len;
+    goto unlock;
+cleanup:
+    FREE_PTR(g_statusTable);
+unlock:
     ReleaseFileLock(lockFd);
-    return HLC_OK;
+    return retCode;
 }
 
 void DestroyMulticastStatusTable(void)
