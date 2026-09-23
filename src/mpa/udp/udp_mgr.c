@@ -2140,6 +2140,19 @@ RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent)
     return MPA_MUXER_NOT_READY;
 }
 
+// UBS模式下在拼接表名前先确保UBS已就绪，nodeLocation会被ubsmem_local_nid_query覆盖为正确的本地nid
+static RETURN_CODE EnsureUbsReadyBeforeStatusTable(void)
+{
+    if (g_hlcConfig->shmType != (uint32_t)SHM_TYPE_UBS) {
+        return HLC_OK;
+    }
+    if (UbsShmReadyGuard() != true) {
+        HLC_LOG_ERROR("Failed to ensure ubs shm ready before creating multicast status table.");
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
 RETURN_CODE CreateMulticastStatusTable(void)
 {
     int lockFd = -1;
@@ -2163,8 +2176,11 @@ RETURN_CODE CreateMulticastStatusTable(void)
 
     // 按照实际申请
     // UBS模式下在拼接表名前先确保UBS已就绪，nodeLocation会被ubsmem_local_nid_query覆盖为正确的本地nid
-    if (g_hlcConfig->shmType == (uint32_t)SHM_TYPE_UBS)
-        UbsShmReadyGuard();
+    if (EnsureUbsReadyBeforeStatusTable() != HLC_OK) {
+        FREE_PTR(g_statusTable);
+        ReleaseFileLock(lockFd);
+        return HLC_ERR;
+    }
     SHM shm = {NULL, GetMulticastStatusTableShmSize(), 0, "", 0};
     int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%u", SHM_NAME_PREFIX, MULTICAST_STATUS_TABLE_NAME,
                         g_hlcConfig->nodeLocation);
