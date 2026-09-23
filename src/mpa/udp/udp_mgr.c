@@ -19,6 +19,7 @@
 #include "common.h"
 #include "shm_def.h"
 #include "shm_mgr.h"
+#include "shm_ubs.h"
 #include "ubr_trx.h"
 #include "ip_utils.h"
 #include "ubs_mem_def.h"
@@ -2161,6 +2162,7 @@ RETURN_CODE CreateMulticastStatusTable(void)
     }
 
     // 按照实际申请
+    UbsShmReadyGuard();
     SHM shm = {NULL, GetMulticastStatusTableShmSize(), 0, "", 0};
     int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%u",
         SHM_NAME_PREFIX, MULTICAST_STATUS_TABLE_NAME, g_hlcConfig->nodeLocation);
