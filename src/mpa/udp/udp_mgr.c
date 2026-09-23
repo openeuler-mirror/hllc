@@ -2163,16 +2163,11 @@ RETURN_CODE CreateMulticastStatusTable(void)
 
     // 按照实际申请
     // UBS模式下在拼接表名前先确保UBS已就绪，nodeLocation会被ubsmem_local_nid_query覆盖为正确的本地nid
-    if (g_hlcConfig->shmType == (uint32_t)SHM_TYPE_UBS && UbsShmReadyGuard() != true) {
-        HLC_LOG_ERROR("Failed to ensure ubs shm ready before creating multicast status table.");
-        FREE_PTR(g_statusTable);
-        ReleaseFileLock(lockFd);
-        return HLC_ERR;
-    }
-    HLC_LOG_ERROR("CreateMulticastStatusTable node_location=%u.\n", g_hlcConfig->nodeLocation);
+    if (g_hlcConfig->shmType == (uint32_t)SHM_TYPE_UBS)
+        UbsShmReadyGuard();
     SHM shm = {NULL, GetMulticastStatusTableShmSize(), 0, "", 0};
-    int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%u",
-        SHM_NAME_PREFIX, MULTICAST_STATUS_TABLE_NAME, g_hlcConfig->nodeLocation);
+    int ret = sprintf_s(shm.name, SHM_MAX_NAME_LEN, "%s_%s_%u", SHM_NAME_PREFIX, MULTICAST_STATUS_TABLE_NAME,
+                        g_hlcConfig->nodeLocation);
     if (ret < 0) {
         HLC_LOG_ERROR("Failed to construct status table's shm name. ret = %d", ret);
         FREE_PTR(g_statusTable);
