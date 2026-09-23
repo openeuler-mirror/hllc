@@ -212,6 +212,7 @@ TEST_F(ShmTestUbs, SHM_TEST_UBS_INIT) {
     uint32_t type = g_hlcConfig->shmType;
     g_hlcConfig->shmType = (uint32_t)SHM_TYPE_UBS;
     SetShmType(SHM_TYPE_UBS);
+    UbsShmFini();   // 复位 g_ubsShmReady=false（未 ready 时直接跳过，安全）
     SHM shm;
     strcpy(shm.name, "test_ubs_shm_name");
     shm.len = SHM_ALLOC_UNIT_SIZE;
