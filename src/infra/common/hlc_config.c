@@ -292,6 +292,16 @@ STATIC RETURN_CODE ProcessConfigItem(ConfigItem *item, cJSON **json)
 
 static RETURN_CODE PortRelatedCheck(void)
 {
+    if (g_hlcConfig->minRandomPort < g_hlcConfig->hlcMinPort ||
+        g_hlcConfig->minRandomPort > g_hlcConfig->hlcMaxPort ||
+        g_hlcConfig->maxRandomPort < g_hlcConfig->hlcMinPort ||
+        g_hlcConfig->maxRandomPort > g_hlcConfig->hlcMaxPort) {
+        HLC_LOG_ERROR("Random port range [%u, %u] is out of hlc port range[%u, %u].",
+            g_hlcConfig->minRandomPort, g_hlcConfig->maxRandomPort,
+            g_hlcConfig->hlcMinPort, g_hlcConfig->hlcMaxPort);
+        return HLC_ERR;
+    }
+
     if (g_hlcConfig->reusePorts.arraySize == 0) {
         return HLC_OK;
     }
@@ -485,9 +495,9 @@ RETURN_CODE HlcConfigParse(cJSON **json)
         {"event_queue_timer_interval", "ubr", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->eventQTimerInterval, TIMER_MIN_INTERVAL, TIMER_MAX_INTERVAL, 0, ValidateNumberRange},
         {"connect_timeout", "ubr", HLC_CONFIG_TYPE_UINT32,
-            &g_hlcConfig->connectTimeout, LINK_MIN_TIMEOUT, LINK_MAX_TIMEOUT, 0, ValidateNumberRange},
+            &g_hlcConfig->connectTimeout, CONNECT_MIN_TIMEOUT, LINK_MAX_TIMEOUT, 0, ValidateNumberRange},
         {"disconnect_timeout", "ubr", HLC_CONFIG_TYPE_UINT32,
-            &g_hlcConfig->disconnectTimeout, LINK_MIN_TIMEOUT, LINK_MAX_TIMEOUT, 0, ValidateNumberRange},
+            &g_hlcConfig->disconnectTimeout, DISCONNECT_MIN_TIMEOUT, LINK_MAX_TIMEOUT, 0, ValidateNumberRange},
         {"ubr_max_managed_num", "ubr", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->ubrMaxManagedNum, MIN_SOCKET_NUM, MAX_SOCKET_NUM, 0, ValidateNumberRange},
         {"ubr_max_listener_num", "ubr", HLC_CONFIG_TYPE_UINT32,
@@ -526,30 +536,30 @@ RETURN_CODE HlcConfigLoad(const char *hlcConfigPath, cJSON **json)
     }
     if (fseek(file, 0, SEEK_END) != 0) {
         HLC_LOG_ERROR("HLC config file seek to end failed, errno=%d", errno);
-        fclose(file);
+        (void)fclose(file);
         return HLC_ERR;
     }
     long length = ftell(file);
     if (length < 0) {
         HLC_LOG_ERROR("HLC config file length get failed, errno=%d", errno);
-        fclose(file);
+        (void)fclose(file);
         return HLC_ERR;
     }
     if (fseek(file, 0, SEEK_SET) != 0) {
         HLC_LOG_ERROR("HLC config file seek to start failed, errno=%d", errno);
-        fclose(file);
+        (void)fclose(file);
         return HLC_ERR;
     }
     char *buffer = (char *)malloc((size_t)length + 1);
     if (buffer == NULL) {
         HLC_LOG_ERROR("HLC config malloc failed");
-        fclose(file);
+        (void)fclose(file);
         return HLC_ERR;
     }
     if (fread(buffer, 1, (size_t)length, file) != (size_t)length) {
         HLC_LOG_ERROR("HLC config file read failed, errno=%d", errno);
         FREE_PTR(buffer);
-        fclose(file);
+        (void)fclose(file);
         return HLC_ERR;
     }
     buffer[(size_t)length] = '\0';
@@ -646,6 +656,7 @@ void HlcConfigFini(void)
     if (g_hlcConfig != NULL) {
         g_hlcConfig->statPrintfSwitch = STAT_OFF;
         FREE_PTR(g_hlcConfig->timerCpuCores.arrayList.intArray);
+        FREE_PTR(g_hlcConfig->nonblockConnectCores.arrayList.intArray);
         FREE_PTR(g_hlcConfig->reusePorts.arrayList.intArray);
         FREE_PTR(g_hlcConfig->blackListPorts.arrayList.intArray);
         FREE_PTR(g_hlcConfig->blackList.ipList.arrayList.ipArray);

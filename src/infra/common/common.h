@@ -58,7 +58,7 @@ typedef atomic_uint_fast8_t AtomicUintFast8;
 #define MAX_NODE_NUM 8
 #define IPV4_FIRST_BYTE_OFFSET 24
 #define COPY_ALIGNED_DATA_BYTES 64
-#define SO_TRIGGER_MAX_SIZE 32
+#define UB_SO_MODE_MAX_SIZE 32
 static inline int Copy64Byte(int8_t *dst, const int8_t *src)
 {
 #ifdef LS64
@@ -92,9 +92,9 @@ static inline void Copy64ByteLocal3(uint8_t * __restrict dst, const uint8_t * __
         "ptrue p0.b\n"
         "ld1b z0.b, p0/z, [%0]\n"
         "ld1b z1.b, p0/z, [%0, #1, mul vl]\n"
-        "st1b z0.b, p0, [%1]\n"
+        "st1b z1.b, p0, [%1, #1, mul vl]\n"  // 先写后32Byte
         "dmb ishst\n"
-        "st1b z1.b, p0, [%1, #1, mul vl]\n"
+        "st1b z0.b, p0, [%1]\n"              // 再写前32Byte
         :
         : "r" (src), "r" (dst)
         :"p0", "z0", "z1", "memory"
@@ -104,10 +104,10 @@ static inline void Copy64ByteLocal3(uint8_t * __restrict dst, const uint8_t * __
 #endif
 }
 
-static inline int Copy32Byte(int8_t *dst, const int8_t *src)
+static inline void Copy32Byte(int8_t *dst, const int8_t *src)
 {
 #ifdef LS64
-    int64_t vlen = 32; // 只复制32字节
+    static int64_t vlen = 32; // 只复制32字节
     asm volatile (
         "mov x6, %2\n"              // vlen = 32 -> x6
         "whilelo p0.b, xzr, x6\n"   // p0 = 0..32 (激活前32字节)
@@ -117,10 +117,8 @@ static inline int Copy32Byte(int8_t *dst, const int8_t *src)
         : "r" (dst), "r" (src), "r" (vlen)
         : "memory", "x6", "p0", "z0"
     );
-    return EOK;
 #else
-    memcpy(dst, src, SO_TRIGGER_MAX_SIZE); // 此处不使用安全函数，src与dst地址保证合法，提高性能
-    return EOK;
+    memcpy(dst, src, UB_SO_MODE_MAX_SIZE); // 此处不使用安全函数，src与dst地址保证合法，提高性能
 #endif
 }
 
@@ -194,6 +192,8 @@ extern "C"{
 
 #define MAX_TIME_STRING_SIZE 32
 char* HlcGetTimeStr(char *timeStr, size_t size, const char* format);
+
+RETURN_CODE CheckFn(void *dlhandle, const void *fn, const char *name);
 
 #ifdef __cplusplus
 }

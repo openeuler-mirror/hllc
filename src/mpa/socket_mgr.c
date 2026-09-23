@@ -70,7 +70,7 @@ void SocketMgrDeInit(void)
         }
 
         // 调用断链方法如：close(i)，最好使用内部的断链方法
-        MpaCloseFd((int)i);
+        (void)MpaCloseFd((int)i);
     }
 
     while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {    // 等待所有异步断链任务退出
@@ -93,6 +93,7 @@ int MpaCloseFd(int fd)
     }
 
     LOCK_GUARD(sock->lock);
+    HLC_LOG_INFO("hlc_close, fd=%d, sock_type=%d, sock_refCount=%d", fd, sock->type, sock->refCount);
     sock->refCount--;
     if (sock->refCount > 0) {
         g_socketMgr.table[fd] = NULL;

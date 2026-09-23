@@ -105,7 +105,7 @@ static RETURN_CODE ReadPingShm(SHM *localShm, SHM *remoteShm, RttStatistic *stat
     while (HasTimedOut(startTime, connectTimeout) == HLC_OK) {
         int32_t recvNum = *(int32_t*)(localShm->addr + WRITE_LOCATION);
         if (recvNum == (int32_t)LINK_DOWN) {
-            ShmRemoteFree(remoteShm);
+            (void)ShmRemoteFree(remoteShm);
             g_remoteLinkFlag = (int32_t)NO_LINK;
             return HLC_ERR;
         }
@@ -136,10 +136,9 @@ static RETURN_CODE WriteRemoteShm(SHM *remoteShm, uint32_t nextSeqNum)
 void HandlePing(SHM *localShm, SHM *remoteShm, RttStatistic *statistic, const char *ip, int fd)
 {
     while (g_runningFlag == RUNNING) {
-        int32_t seqNum = *(int32_t*)(localShm->addr + WRITE_LOCATION);
         uint64_t startTime = LatencyStart();
         statistic->seqNum++;
-        WriteRemoteShm(remoteShm, statistic->seqNum);
+        (void)WriteRemoteShm(remoteShm, statistic->seqNum);
         int32_t linkFlag = *(int32_t*)(localShm->addr + WRITE_LOCATION);
         if (linkFlag == LINK_RELEASE) {
             *(int32_t*)(remoteShm->addr + WRITE_LOCATION) = LINK_RELEASE;
@@ -147,13 +146,13 @@ void HandlePing(SHM *localShm, SHM *remoteShm, RttStatistic *statistic, const ch
             break;
         }
         if (ReadPingShm(localShm, remoteShm, statistic) != HLC_OK) { // 读本端共享内存
-            usleep(SLEEP_INTERVAL);
+            (void)usleep(SLEEP_INTERVAL);
             continue;
         }
         LatencyEnd(fd, PING_RTT_LATENCY, startTime);
         uint64_t costTime = LatencyPeekByType(PING_RTT_LATENCY, fd);
         HandleSinglePingRtt(costTime, ip, statistic);
-        usleep(SLEEP_INTERVAL);
+        (void)usleep(SLEEP_INTERVAL);
     }
 }
 
@@ -176,11 +175,11 @@ RttStatistic *InitRttStatistic(void)
 static void FreeResources(SHM *localShm, SHM *remoteShm, int fd, RttStatistic *statistic)
 {
     while (*(int32_t*)(localShm->addr + WRITE_LOCATION) != LINK_RELEASE) {
-        usleep(SLEEP_INTERVAL);
+        (void)usleep(SLEEP_INTERVAL);
     }
-    ShmRemoteFree(remoteShm); // 解映射
-    ShmLocalFree(localShm); // 共享内存释放
-    close(fd);
+    (void)ShmRemoteFree(remoteShm); // 解映射
+    (void)ShmLocalFree(localShm); // 共享内存释放
+    (void)close(fd);
     FREE_PTR(statistic);
 }
 
@@ -234,20 +233,24 @@ int HlcPing(const char *ip)
         return HLC_ERR;
     }
     int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+        printf("Failed to create socket. errno=%d, err=%s.\n", errno, strerror(errno));
+        return HLC_ERR;
+    }
     SHM localShm = {0};  // 创建共享内存
     RETURN_CODE res = CreateLocalShm(&localShm, fd, ip, PING_SHM_NAME);
     if (UNLIKELY(res != HLC_OK)) {
         FREE_PTR(statistic);
-        close(fd);
+        (void)close(fd);
         return res;
     }
 
     SHM remoteShm = {0};  // 映射对端共享内存
     res = MapRemoteShm(&remoteShm, fd, ip, PONG_SHM_NAME);
     if (UNLIKELY(res != HLC_OK)) {
-        ShmLocalFree(&localShm);
+        (void)ShmLocalFree(&localShm);
         FREE_PTR(statistic);
-        close(fd);
+        (void)close(fd);
         return res;
     }
 
@@ -266,29 +269,46 @@ int HlcPing(const char *ip)
     return HLC_OK;
 }
 
-int HlcPong(const char *ip)
+static RETURN_CODE HlcPongSetup(const char *ip, int *fd, SHM *localShm, SHM *remoteShm)
 {
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    SHM localShm = {0};  // 创建共享内存
-    RETURN_CODE res = CreateLocalShm(&localShm, fd, ip, PONG_SHM_NAME);
+    *fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (*fd < 0) {
+        printf("Failed to create socket. errno=%d, err=%s.\n", errno, strerror(errno));
+        return HLC_ERR;
+    }
+    RETURN_CODE res = CreateLocalShm(localShm, *fd, ip, PONG_SHM_NAME);
     if (UNLIKELY(res != HLC_OK)) {
-        close(fd);
+        (void)close(*fd);
         return res;
     }
-    SHM remoteShm = {NULL, SHM_ALLOC_SIZE, 0, {0}, fd};
-    res = snprintf_s(remoteShm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s",
-        PING_SHM_NAME, ip);
+    res = snprintf_s(remoteShm->name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1,
+        "%s_%s", PING_SHM_NAME, ip);
     if (UNLIKELY(res < 0)) {
         HLC_LOG_ERROR("Copy remote shared memory name failed, ret=%d.", res);
+        (void)ShmLocalFree(localShm);
+        (void)close(*fd);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+int HlcPong(const char *ip)
+{
+    int fd = -1;
+    SHM localShm = {0}; // 创建共享内存
+    SHM remoteShm = {NULL, SHM_ALLOC_SIZE, 0, {0}, 0};
+    RETURN_CODE res = HlcPongSetup(ip, &fd, &localShm, &remoteShm);
+    if (UNLIKELY(res != HLC_OK)) {
         return res;
     }
+
     int32_t currSeqNum = 0;
     while (g_runningFlag == RUNNING) {
         // 读本端共享内存
         int32_t seqNum = *(int32_t*)(localShm.addr + WRITE_LOCATION);
         if (seqNum == (int32_t)LINK_DOWN) {
             *(int32_t*)(remoteShm.addr + WRITE_LOCATION) = (int32_t)LINK_RELEASE;
-            ShmRemoteFree(&remoteShm);  // 解映射
+            (void)ShmRemoteFree(&remoteShm);  // 解映射
             *(int32_t*)(localShm.addr + WRITE_LOCATION) = (int32_t)NO_LINK;
             g_remoteLinkFlag = NO_LINK;
             currSeqNum = 0;
@@ -308,15 +328,15 @@ int HlcPong(const char *ip)
         *(int32_t*)(remoteShm.addr + WRITE_LOCATION) = (int32_t)LINK_RELEASE;
     }
 
-    ShmRemoteFree(&remoteShm);  // 解映射
+    (void)ShmRemoteFree(&remoteShm);  // 解映射
     uint8_t maxSleepTimes = 2; // 防止单独起pong进程等不到对端LINK_RELEASE信号
     while (*(int32_t*)(localShm.addr + WRITE_LOCATION) != LINK_RELEASE &&
           maxSleepTimes > 0) {
-        usleep(SLEEP_INTERVAL);
+        (void)usleep(SLEEP_INTERVAL);
         maxSleepTimes--;
     }
-    ShmLocalFree(&localShm);  // 共享内存释放
-    close(fd);
+    (void)ShmLocalFree(&localShm);  // 共享内存释放
+    (void)close(fd);
     return HLC_OK;
 }
 

@@ -83,7 +83,6 @@ static char* FormatIPv4Address(const struct sockaddr *addr)
 
 static RETURN_CODE TcpSocketAutoBind(TcpSocket *tcpSock)
 {
-    // assert(tcpSock != NULL)
     if (tcpSock->sock.status >= SOCKET_STATUS_BIND) {
         HLC_DEBUG_LOG("Socket has been bind.");
         return HLC_OK;
@@ -171,7 +170,12 @@ RETURN_CODE TcpComSocketCreate(TcpSocket *tcpSock, int fd, UbrTrx *ubrTrx, SOCKE
         tcpComSock->sock.sock.sflag = 0;
     }
     tcpComSock->sock.sock.refCount = 1;
-    pthread_mutex_init(&tcpComSock->sock.sock.lock, NULL);
+    int ret = pthread_mutex_init(&tcpComSock->sock.sock.lock, NULL);
+    if (ret != 0) {
+        HLC_LOG_ERROR("Failed to init sock mutex (fd=%d, err=%d %s)", fd, ret, strerror(ret));
+        FREE_PTR(tcpComSock);
+        return HLC_ERR;
+    }
     RETURN_CODE rc = InsertSocket(&tcpComSock->sock.sock);
     if (UNLIKELY(rc != HLC_OK)) {
         FREE_PTR(tcpComSock);
@@ -307,23 +311,30 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
             return -1;
         }
         // 填充socket addr, 如果参数合法才填充
-        // assert(ubrTrxPtr != NULL)
         if (FillSockAddrByShmName(&tcpSock->sock.remoteAddr, &tcpSock->sock.remoteAddrLen,
             ubrTrxPtr->remoteShm.name + SHM_NAME_PREFIX_LENGTH) != HLC_OK) {
             HLC_LOG_ERROR("Failed to store addr to remote addr.");
             return HLC_ERR;
         }
-        // Accept成功时需要获得正确的远端地址,并完成其填充
+        // Accept成功时需要获得正确的远端地址,并完成其填充, 拷贝量受限于应用声明的缓冲容量
+        size_t addrSize = sizeof(struct sockaddr);
+        size_t copySize = 0;
         if (addr != NULL && addrLen != NULL) { // 非空才需要填充，与内核实现不一致
-            (void)memcpy_s(addr, *addrLen, &tcpSock->sock.remoteAddr, sizeof(struct sockaddr)); // 不需要关系结果
-            *addrLen = sizeof(struct sockaddr);
+            copySize = (*addrLen < addrSize) ? *addrLen : addrSize;
+            if (copySize > 0 &&
+                memcpy_s(addr, *addrLen, &tcpSock->sock.remoteAddr, copySize) != EOK) {
+                HLC_LOG_ERROR("Failed to fill sockaddr.");
+            }
+            *addrLen = (socklen_t)addrSize;
+
+            if (copySize >= sizeof(struct sockaddr_in) &&
+                memcmp(&((const struct sockaddr_in *)addr)->sin_addr,
+                &((const struct sockaddr_in *)&tcpSock->sock.localAddr)->sin_addr,
+                sizeof(((const struct sockaddr_in *)addr)->sin_addr)) == 0) {
+                ubrTrxPtr->isLocal = 1;
+            }
         }
  
-        if ((addr != NULL && addrLen != NULL) && memcmp(&((const struct sockaddr_in *)addr)->sin_addr,
-            &((const struct sockaddr_in *)&tcpSock->sock.localAddr)->sin_addr,
-            sizeof(((const struct sockaddr_in *)addr)->sin_addr)) == 0) {
-            ubrTrxPtr->isLocal = 1;
-        }
         g_socketMgr.table[fd]->status = SOCKET_STATUS_CONNECTED;
         return fd;
     }
@@ -364,7 +375,13 @@ static ConnectThreadArg* PrepareConnectThreadArg(TcpSocket *tcpSock, const struc
             tcpSock->sock.fd, errno, strerror(errno));
         return NULL;
     }
-    (void)memcpy_s(&params->addr, addrLen, addr, addrLen);
+    if (UNLIKELY(memcpy_s(&params->addr, sizeof(params->addr), addr, addrLen) != 0)) {
+        tcpSock->sock.bgErrno = EINVAL;
+        HLC_LOG_ERROR("Failed to copy connect addr to ConnectThreadArg, fd=%d, addrLen=%u, maxLen=%zu.",
+            tcpSock->sock.fd, (uint32_t)addrLen, sizeof(params->addr));
+        FREE_PTR(params);
+        return NULL;
+    }
     params->addrLen = addrLen;
     params->tcpComSock = GET_TCP_COM_SOCKET(g_socketMgr.table[tcpSock->sock.fd]);
     params->fd = tcpSock->sock.fd;

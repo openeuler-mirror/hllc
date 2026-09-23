@@ -2,6 +2,7 @@
 * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
 */
 #include <stdlib.h>
+#include <stdbool.h>
 #include <assert.h>
 #include <errno.h>
 #include <dlfcn.h>
@@ -26,11 +27,30 @@
 #define UBSE_CLIENT_FALLBACK "/usr/lib64/libubse-client.so.1"
 #define SHM_RIGHT_MODE 0666
 #define HLC_REGION_NAME_PREFIX "HlcONE2ALLRegion"
+
+static RETURN_CODE UbsShmInterfacesLoad(void);
+static RETURN_CODE EnsureUbsShmReady(void);
+
+/*
+ * 惰性初始化守卫：确保首次使用共享内存前完成 ubsmem_initialize 等重操作。
+ * 延迟初始化可避免 HlcInit 持锁期间触发 HCOM socket 劫持导致的循环依赖死锁。
+ * 返回 true 表示 shm 已就绪，可继续后续操作；返回 false 表示初始化失败，调用方应返回 SHM_ERR。
+ */
+static inline bool UbsShmReadyGuard(void)
+{
+    if (UNLIKELY(EnsureUbsShmReady() != HLC_OK)) {
+        HLC_LOG_ERROR("EnsureUbsShmReady failed, shm not initialized.");
+        return false;
+    }
+    return true;
+}
+
 char g_regionName[MAX_REGION_NAME_DESC_LENGTH] = {0};
 ubsmem_region_attributes_t g_regionAttr = {0};
 int g_shmTimerFd = 0;
 ShmList *g_shmList = NULL;
-static RETURN_CODE UbsShmInterfacesLoad(void);
+static volatile bool g_ubsShmReady = false;
+static pthread_mutex_t g_ubsShmReadyLock = PTHREAD_MUTEX_INITIALIZER;
 
 #ifndef UT
 // 定义ubs相关接口, 同时解耦ubs相关so
@@ -42,10 +62,26 @@ RETURN_CODE UbsShmInterfacesLoad(void)
 {
 #ifndef UT
     // dlmopen存在问题，使用dlopen在主命名空间加载ubs_mem相关的接口指针，隔离HCOM
-    const char *ubsmSdkLocation = "/usr/local/ubs_mem/lib/libubsm_sdk.so";
-    void* dlhandler = dlopen(ubsmSdkLocation, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE | RTLD_DEEPBIND);
+    const char *ubsmSdkLocations[] = {
+        "/usr/lib64/libubsm_sdk.so",
+        "/usr/lib/aarch64-linux-gnu/libubsm_sdk.so",
+        "/usr/local/ubs_mem/lib/libubsm_sdk.so",   /* 保留原路径兜底，不需要可删掉 */
+    };
+    void *dlhandler = NULL;
+    const char *loadErr = NULL;
+
+    for (size_t i = 0; i < sizeof(ubsmSdkLocations) / sizeof(ubsmSdkLocations[0]); i++) {
+        dlhandler = dlopen(ubsmSdkLocations[i], RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE | RTLD_DEEPBIND);
+        if (dlhandler != NULL) {
+            HLC_LOG_INFO("Dlopen libubsm_sdk.so in \"%s\" success.", ubsmSdkLocations[i]);
+            break;
+        }
+        loadErr = dlerror();
+    }
+
     if (dlhandler == NULL) {
-        HLC_LOG_ERROR("Dlopen libubsm_sdk.so in \"%s\" failed, error:%s.", ubsmSdkLocation, dlerror());
+        HLC_LOG_ERROR("Dlopen libubsm_sdk.so failed in all candidate paths, last error:%s.",
+                      loadErr ? loadErr : "unknown");
         return HLC_ERR;
     }
 
@@ -62,14 +98,14 @@ RETURN_CODE UbsShmInterfacesLoad(void)
         HLC_MK_UBSM_OPTIONAL(ret, fn, args);                                         \
         if ((fn) == NULL) {                                                          \
             HLC_LOG_ERROR("Fail load ubs_mem func \"%s\" error:%s", #fn, dlerror()); \
-            dlclose(dlhandler);                                                      \
+            (void)dlclose(dlhandler);                                                      \
             dlhandler = NULL;                                                        \
             return HLC_ERR;                                                          \
         }                                                                            \
     } while (0)
 #include "declare_shm_ubs.h.tmpl"
 
-    dlclose(dlhandler);
+    (void)dlclose(dlhandler);
     dlhandler = NULL;
 #endif
     return HLC_OK;
@@ -275,6 +311,9 @@ static RETURN_CODE UbsShmMemAllocate(SHM *shm)
 
 RETURN_CODE UbsShmLocalMalloc(SHM *shm)
 {
+    if (!UbsShmReadyGuard()) {
+        return SHM_ERR;
+    }
     ubs_mem_provider_t srcLoc;
     int rc = strncpy_s(srcLoc.host_name, MAX_HOST_NAME_DESC_LENGTH,
         g_hlcConfig->hostname, MAX_HOST_NAME_DESC_LENGTH - 1);
@@ -318,6 +357,9 @@ RETURN_CODE UbsShmLocalMalloc(SHM *shm)
 
 RETURN_CODE UbsShmMunmap(SHM *shm)
 {
+    if (!UbsShmReadyGuard()) {
+        return SHM_ERR;
+    }
     // unmap
     if (shm->addr == NULL) {
         HLC_LOG_ERROR("Ubs input shm param is invalid, addr is NULL.");
@@ -341,6 +383,9 @@ RETURN_CODE UbsShmMunmap(SHM *shm)
 
 RETURN_CODE UbsShmFree(SHM *shm)
 {
+    if (!UbsShmReadyGuard()) {
+        return SHM_ERR;
+    }
     if (shm->addr == NULL) {
         HLC_LOG_ERROR("Ubs input shm param is invalid, addr is NULL.");
         return SHM_ERR_INPUT_INVALID;
@@ -366,6 +411,9 @@ RETURN_CODE UbsShmFree(SHM *shm)
 
 RETURN_CODE UbsShmLocalFree(SHM *shm)
 {
+    if (!UbsShmReadyGuard()) {
+        return SHM_ERR;
+    }
     // unmap
     if (shm->addr == NULL) {
         HLC_LOG_ERROR("Ubs input shm param is invalid, addr is NULL.");
@@ -399,6 +447,9 @@ RETURN_CODE UbsShmLocalFree(SHM *shm)
 
 RETURN_CODE UbsShmRemoteMalloc(SHM *shm)
 {
+    if (!UbsShmReadyGuard()) {
+        return SHM_ERR;
+    }
     int ret = ubsmem_shmem_map(NULL, shm->len, PROT_READ | PROT_WRITE, MAP_SHARED, shm->name, 0, (void**)&(shm->addr));
     if (ret == UBSM_ERR_NOT_FOUND) {
         HLC_LOG_WARN_LIMIT("Ubs map Shm=\"%s\" failed, ret=%d. retry later.", shm->name, ret);
@@ -415,6 +466,9 @@ RETURN_CODE UbsShmRemoteMalloc(SHM *shm)
 
 RETURN_CODE UbsShmLocalMmap(SHM *shm, int prot)
 {
+    if (!UbsShmReadyGuard()) {
+        return SHM_ERR;
+    }
     int ret = ubsmem_shmem_map(NULL, shm->len, prot, MAP_SHARED, shm->name, 0, (void**)&(shm->addr));
     if (ret != UBSM_OK) {
         HLC_LOG_ERROR("Ubs map Shm=\"%s\" failed, ret=%d.", shm->name, ret);
@@ -427,6 +481,9 @@ RETURN_CODE UbsShmLocalMmap(SHM *shm, int prot)
 
 RETURN_CODE UbsShmRemoteFree(SHM *shm)
 {
+    if (!UbsShmReadyGuard()) {
+        return SHM_ERR;
+    }
     // unmap
     if (shm->addr == NULL) {
         HLC_LOG_ERROR("Ubs input shm param is invalid, addr is NULL.");
@@ -463,11 +520,25 @@ void UbsMemLoggerPrint(int level, const char *msg)
 RETURN_CODE UbsShmInit(void)
 {
     HlcDlopenUbseClient();
-    // 加载libubsm_sdk.so函数指针
     RETURN_CODE retCode = UbsShmInterfacesLoad();
     if (retCode != HLC_OK) {
         HLC_LOG_ERROR("Load ubs shm functions failed, ret=%d.", retCode);
         return HLC_ERR;
+    }
+
+    HLC_LOG_INFO("Ubs shm interfaces loaded, lazy init pending.");
+    return HLC_OK;
+}
+
+static RETURN_CODE EnsureUbsShmReady(void)
+{
+    if (g_ubsShmReady) {
+        return HLC_OK;
+    }
+
+    LOCK_GUARD(g_ubsShmReadyLock);
+    if (g_ubsShmReady) {
+        return HLC_OK;
     }
 
     int ret = ubsmem_set_extern_logger(UbsMemLoggerPrint);
@@ -476,7 +547,7 @@ RETURN_CODE UbsShmInit(void)
         return HLC_ERR;
     }
 
-    ret = ubsmem_set_logger_level(UBSM_LOG_INFO_LEVEL);
+    ret = ubsmem_set_logger_level(UBSM_LOG_CLOSED_LEVEL);
     if (ret != UBSM_OK) {
         HLC_LOG_ERROR("Ubs set logger level failed, ret=%d.", ret);
         return HLC_ERR;
@@ -515,7 +586,8 @@ RETURN_CODE UbsShmInit(void)
         return HLC_ERR;
     }
 
-    HLC_LOG_INFO("Ubs shm init success.");
+    g_ubsShmReady = true;
+    HLC_LOG_INFO("Ubs shm lazy init success.");
     return HLC_OK;
 }
 
@@ -525,11 +597,20 @@ RETURN_CODE UbsShmFini(void)
      * ubsm_sdk的资源释放，在进程退出后由os自动回收
      */
 
+    LOCK_GUARD(g_ubsShmReadyLock);
+    if (!g_ubsShmReady) {
+        HLC_LOG_INFO("Ubs shm not ready, skip fini.");
+        return HLC_OK;
+    }
+
     if (UNLIKELY(DestroyShmTimer(g_shmList) != HLC_OK)) {
         HLC_LOG_ERROR("Ubs shm list finalize failed.");
         return HLC_ERR;
     }
 
+    g_shmList = NULL;
+    g_shmTimerFd = 0;
+    g_ubsShmReady = false;
     HLC_LOG_INFO("Ubs shm finalize success.");
     return HLC_OK;
 }
@@ -653,7 +734,7 @@ RETURN_CODE DestroyShmTimer(ShmList *shmList)
         free(current);
         current = next;
     }
-    pthread_mutex_destroy(&shmList->shmLock);
+    (void)pthread_mutex_destroy(&shmList->shmLock);
     FREE_PTR(shmList);
     return HLC_OK;
 }

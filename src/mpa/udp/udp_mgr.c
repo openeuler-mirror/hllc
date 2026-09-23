@@ -58,9 +58,7 @@ STATIC RETURN_CODE InitUdpSocketRdList(UdpTrxRdlist *rdlist)
 
 STATIC void DestroyUdpSocketRdlist(UdpTrxRdlist *rdlist)
 {
-    if (rdlist == NULL) {
-        return; // 不需要清理
-    }
+    if (rdlist == NULL) {  return; } // 不需要清理
 
     rdlist->statIdx = 0;
     rdlist->size = 0;
@@ -120,14 +118,10 @@ STATIC RETURN_CODE InitUdpSocketTrxTable(UdpTrxTable *trxTable)
 
 static void CloseUdpTrxTableList(UbrTrx **trxList, size_t size)
 {
-    if (trxList == NULL) {
-        return;
-    }
+    if (trxList == NULL) { return; }
 
     for (size_t i = 0; i < size; i++) {
-        if (trxList[i] == NULL) {
-            continue;
-        }
+        if (trxList[i] == NULL) { continue; }
         UbrTrxClose(trxList[i]);
         trxList[i] = NULL;
     }
@@ -135,9 +129,7 @@ static void CloseUdpTrxTableList(UbrTrx **trxList, size_t size)
 
 static void DestroyUdpTrxComponentsInner(UdpTrxComponent **components, size_t portRangeSize, size_t ipAddrRangeSize)
 {
-    if (components == NULL) {
-        return;
-    }
+    if (components == NULL) { return; }
 
     for (size_t i = 0; i < portRangeSize; i++) {
         if (components[i] == NULL) {
@@ -160,9 +152,7 @@ static void DestroyUdpTrxComponentsInner(UdpTrxComponent **components, size_t po
 
 static void DestroyUdpSocketTrxTable(UdpTrxTable *trxTable)
 {
-    if (trxTable == NULL) {
-        return;
-    }
+    if (trxTable == NULL) { return; }
     // save data pointer
     size_t portRangeSize = trxTable->portRangeSize;
     size_t ipAddrRangeSize = trxTable->ipAddrRangeSize;
@@ -183,9 +173,7 @@ static void DestroyUdpSocketTrxTable(UdpTrxTable *trxTable)
 
 static void DestroyUdpSocketMultitConnect(MultitConnect *multitConnect)
 {
-    if (multitConnect == NULL) {
-        return;
-    }
+    if (multitConnect == NULL) { return; }
     // 当前配置规格可确保size不溢出
     size_t size = (size_t)g_hlcConfig->udpMulticastIpRangeSize *
         (size_t)(g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1) * MAX_NODE_NUM;
@@ -200,9 +188,7 @@ static void DestroyUdpSocketMultitConnect(MultitConnect *multitConnect)
 
 static RETURN_CODE UdpAutoBind(UdpSocket *sock)
 {
-    if (sock->sock.status >= SOCKET_STATUS_BIND) {
-        return HLC_OK;
-    }
+    if (sock->sock.status >= SOCKET_STATUS_BIND) { return HLC_OK; }
     struct sockaddr_in addrIn = *(struct sockaddr_in *)&sock->sock.localAddr;
     addrIn.sin_port = htons(0);
     int ret = BindAddrToSocket(&sock->sock, *(struct sockaddr *)&addrIn);
@@ -289,9 +275,7 @@ STATIC RETURN_CODE InitUdpSocketConnectStatusTable(MultitConnect **multicastConn
 // 释放UdpSocket内部数据结构
 static void DestroyUdpSocket(UdpSocket *sock)
 {
-    if (sock == NULL) {
-        return;
-    }
+    if (sock == NULL) { return; }
 
     DestroyUdpSocketRdlist(&sock->rdlist);
     DestroyUdpSocketRdlist(&sock->epollRdList);
@@ -301,6 +285,14 @@ static void DestroyUdpSocket(UdpSocket *sock)
 
     // 销毁组播建链定时器
     DestroyUdpSocketMultitConnect(sock->multitConnect);
+}
+
+void UdpSocketFree(UdpSocket *sock)
+{
+    if (sock == NULL) { return; }
+
+    DestroyUdpSocket(sock);
+    FREE_PTR(sock);
 }
 
 RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag)
@@ -353,13 +345,28 @@ RETURN_CODE UdpSocketConnect(UdpSocket *udpSock, const struct sockaddr *addr, so
     return HLC_OK;
 }
 
+static const struct sockaddr* GetValidAddress(UdpSocket * const udpSock, const struct sockaddr *destAddr)
+{
+    if (UNLIKELY(destAddr == NULL && udpSock->connectedAddrSet == 0)) {
+        /* 没有有效地址 */
+        errno = EDESTADDRREQ; /* Destination address required */
+        HLC_LOG_ERROR("Destination required. fd=%d", udpSock->sock.fd);
+        return NULL;
+    }
+    if (destAddr == NULL) { return &udpSock->sock.remoteAddr; }
+
+    uint16_t port = ntohs(((const struct sockaddr_in*)destAddr)->sin_port);
+    if (port >= g_hlcConfig->hlcMinPort && port <= g_hlcConfig->hlcMaxPort) { return destAddr; }
+
+    errno = EINVAL;
+    return NULL;
+}
+
 /*
  * 首次发送需要同步完成建链
  */
 ssize_t UdpSocketSend(UdpSocket * const udpSock, const uint8_t *buf, const size_t size, int flags)
 {
-    UNREFERENCE_PARAM(flags);
-
     return UdpSocketSendTo(udpSock, buf, size, flags, NULL, 0);
 }
 ssize_t UdpSocketSendTo(UdpSocket * const udpSock, const uint8_t *buf, const size_t size, int flags,
@@ -371,26 +378,20 @@ ssize_t UdpSocketSendTo(UdpSocket * const udpSock, const uint8_t *buf, const siz
         return -1;
     }
 
-    if (UNLIKELY(destAddr == NULL && udpSock->connectedAddrSet == 0)) {
-        /* 没有有效地址 */
-        errno = EDESTADDRREQ; /* Destination address required */
-        HLC_LOG_ERROR("Destination required.");
-        return -1;
-    }
-
     if (UNLIKELY(size > UDP_MAX_PACK_SIZE)) {
         errno = EMSGSIZE;
-        HLC_LOG_ERROR("The package size is too large, size=%lu, limit=%u.", size, UDP_MAX_PACK_SIZE);
+        HLC_LOG_ERROR("The package size is too large, size=%lu, limit=%u. fd=%d", size, UDP_MAX_PACK_SIZE);
         return -1;
     }
 
     RETURN_CODE ret = UdpAutoBind(udpSock);
     if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Failed to auto bind ip+port. ret=%d.", ret);
+        HLC_LOG_ERROR("Failed to auto bind ip+port. ret=%d, fd=%d", ret, udpSock->sock.fd);
         return ret;
     }
 
-    const struct sockaddr *queryKey = (destAddr == NULL ? &udpSock->sock.remoteAddr : destAddr);
+    const struct sockaddr *queryKey = GetValidAddress(udpSock, destAddr);
+    if (queryKey == NULL) { return -1; }
     if (IsMulticastAddr(queryKey)) {
         ssize_t retSize = MulticastSendto(udpSock, buf, size, flags, queryKey, addrLen);
         return retSize;
@@ -580,14 +581,8 @@ ssize_t UdpSocketSendmsg(UdpSocket *udpSock, const struct msghdr *msg, int flags
         return -1;
     }
 
-    if (destAddr == NULL && udpSock->connectedAddrSet == 0) {
-        /* 没有有效地址 */
-        errno = EDESTADDRREQ; /* Destination address required */
-        HLC_LOG_ERROR("Destination required.");
-        return -1;
-    }
-
-    const struct sockaddr *queryKey = (destAddr == NULL ? &udpSock->sock.remoteAddr : destAddr);
+    const struct sockaddr *queryKey = GetValidAddress(udpSock, destAddr);
+    if (queryKey == NULL) { return -1; }
     if (IsMulticastAddr(queryKey)) {
         return MulticastSendmsg(udpSock, queryKey, iov, (int)msg->msg_iovlen);
     }
@@ -676,9 +671,6 @@ int UdpSocketRecvmmsg(UdpSocket *udpSock, struct mmsghdr *msgvec, unsigned int v
 {
     uint64_t endTime = 0;
     if (timeout != NULL) {
-    }
-
-    if (timeout != NULL) {
         uint64_t timeoutStamp = (uint64_t)timeout->tv_sec * SEC_TO_NSEC + (uint64_t)timeout->tv_nsec;
         endTime = GetCurNanoSeconds() + timeoutStamp;
     }
@@ -714,6 +706,7 @@ static RETURN_CODE FillRemoteIpToRdlist(UdpSocket *sock, UdpTrxRdlist *rdlist)
 
 STATIC RETURN_CODE ConstructRdList(UdpSocket *sock, RdListType type)
 {
+    HLC_LOG_INFO("UbrTrx table change, fd=%d, type=%d", sock->sock.fd, type);
     UdpTrxRdlist *rdlist = type == RD_NORMAL ? &sock->rdlist : &sock->epollRdList;
     FREE_PTR(rdlist->components);
     rdlist->size = 0;
@@ -1005,7 +998,9 @@ static RETURN_CODE AddTrxMulticast(UdpTrxComponent *component, UbrTrx *trx, UDP_
     if (component->trxlist[remoteNodeLocation - 1] != NULL) {
         HLC_LOG_WARN("Node conflict. Cannot accept a trx from same node and having same ip addr.");
         trx->isLocal = (remoteNodeLocation == g_hlcConfig->nodeLocation) ? 1 : 0;
-        component->trxlist[remoteNodeLocation - 1 + 4] = trx; // 支持组播2:1, 当前客户场景组网 < 4节点
+        if (remoteNodeLocation <= 4) { // 支持组播2:1, 当前客户场景组网 <= 4节点
+            component->trxlist[remoteNodeLocation - 1 + 4] = trx;
+        }
         return HLC_OK;
     }
     trx->isLocal = (remoteNodeLocation == g_hlcConfig->nodeLocation) ? 1 : 0;
@@ -1288,12 +1283,31 @@ static RETURN_CODE StartMulticastNotifyTimer(UdpSocket *sock, uint32_t ipIndex, 
     return HLC_OK;
 }
 
+static int FillUdpSrcSockAddr(struct sockaddr *srcAddr, socklen_t *addrLen, const UdpRdListComponent *curComponent)
+{
+    size_t addrSize = sizeof(struct sockaddr);
+    size_t destCap = (addrLen != NULL) ? *addrLen : addrSize;
+    size_t copySize = (destCap < addrSize) ? destCap : addrSize;
+    if (copySize > 0 && memcpy_s(srcAddr, destCap, &curComponent->remoteAddr, copySize) != EOK) {
+        HLC_LOG_ERROR("Failed to fill src sockaddr.");
+        return -1;
+    }
+    if (copySize >= sizeof(sa_family_t)) {
+        ((struct sockaddr_in *)srcAddr)->sin_family = AF_INET;
+    }
+    if (addrLen != NULL) {
+        *addrLen = (socklen_t)addrSize;
+    }
+    return 0;
+}
+
 STATIC ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov, int iovcnt,
     struct sockaddr *srcAddr, socklen_t *addrLen)
 {
     /* 如果socket没有被connected则尝试用公平轮转去接收消息 */
     size_t curIndex = udpSocket->rdlist.statIdx;
     ssize_t recvSize = 0;
+    uint32_t cnt = 0;
     for (; recvSize <= 0; curIndex = udpSocket->rdlist.size == 0 ? 0 : (curIndex + 1) % udpSocket->rdlist.size) {
         if (UNLIKELY(udpSocket->trxTable.version != udpSocket->trxTable.lastVersion)) {
             return MPA_UDP_OLD_RDLIST;
@@ -1315,31 +1329,24 @@ STATIC ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov,
             /* 规避 */
             continue;
         }
+
+        ++cnt;
         recvSize = UbrTrxRecvmsg(trx, iov, iovcnt);
         if (UNLIKELY(recvSize < 0 && recvSize != HLC_RETRY)) {
             HLC_LOG_ERROR("Failed to recv from trx ret:%ld", recvSize);
             return -1;
         }
-        if (recvSize > 0 && srcAddr != NULL) {
-            errno_t err = memcpy_s(srcAddr, sizeof(struct sockaddr), &curComponent->remoteAddr,
-                sizeof(curComponent->remoteAddr));
-            if (err != EOK) {
-                HLC_LOG_ERROR("Failed to fill src sockaddr. errno=%d.", err);
-                return -1;
-            }
-            ((struct sockaddr_in *)srcAddr)->sin_family = AF_INET;
-
-            if (addrLen != NULL) {
-                *addrLen = (socklen_t)sizeof(*srcAddr);
-            }
+        if (recvSize > 0 && srcAddr != NULL && FillUdpSrcSockAddr(srcAddr, addrLen, curComponent) != 0) {
+            return -1;
         }
-        if (UNLIKELY(recvSize < 0 && curIndex + 1 >= udpSocket->rdlist.size && udpSocket->sock.sflag & O_NONBLOCK)) {
+        if (UNLIKELY(recvSize < 0 && cnt >= udpSocket->rdlist.size && udpSocket->sock.sflag & O_NONBLOCK)) {
             /* 存在trx，但是所有trx都没数据，非阻塞模式返回 */
             errno = EAGAIN;
             return -1;
         }
     }
 
+    udpSocket->rdlist.statIdx = (udpSocket->rdlist.statIdx + 1) % udpSocket->rdlist.size;
     return recvSize;
 }
 
@@ -1349,6 +1356,7 @@ STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
     /* 如果socket没有被connected则尝试用公平轮转去接收消息 */
     size_t curIndex = udpSocket->rdlist.statIdx;
     int recvSize = 0;
+    uint32_t cnt = 0;
     for (; recvSize <= 0; curIndex = udpSocket->rdlist.size == 0 ? 0 : (curIndex + 1) % udpSocket->rdlist.size) {
         if (UNLIKELY(udpSocket->sock.status >= SOCKET_STATUS_CLOSING)) {
             errno = EBADF;
@@ -1370,32 +1378,24 @@ STATIC int FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
 
         UdpRdListComponent *curComponent = udpSocket->rdlist.components + curIndex;
         UbrTrx *trx = curComponent->trx;
+
+        ++cnt;
         recvSize = UbrTrxRecv(trx, buf, (uint32_t)size);
         if (UNLIKELY(recvSize < 0 && recvSize != HLC_RETRY)) {
             HLC_LOG_ERROR("Failed to recv from trx ret:%d", recvSize);
             return -1;
         }
-        if (recvSize > 0 && srcAddr != NULL) {
-            errno_t err = memcpy_s(srcAddr, sizeof(struct sockaddr), &curComponent->remoteAddr,
-                sizeof(curComponent->remoteAddr));
-            if (err != EOK) {
-                HLC_LOG_ERROR("Failed to fill src sockaddr. errno=%d.", err);
-                return -1;
-            }
-            ((struct sockaddr_in *)srcAddr)->sin_family = AF_INET;
-
-            if (addrLen != NULL) {
-                *addrLen = (socklen_t)sizeof(*srcAddr);
-            }
+        if (recvSize > 0 && srcAddr != NULL && FillUdpSrcSockAddr(srcAddr, addrLen, curComponent) != 0) {
+            return -1;
         }
-
-        if (UNLIKELY(recvSize <= 0 && (curIndex + 1 == udpSocket->rdlist.size) &&
+        if (UNLIKELY(recvSize <= 0 && (cnt == udpSocket->rdlist.size) &&
             (udpSocket->sock.sflag & O_NONBLOCK))) {
             /* 存在trx，但是所有trx都没数据，非阻塞模式返回 */
             errno = EAGAIN;
             return -1;
         }
     }
+    udpSocket->rdlist.statIdx = (udpSocket->rdlist.statIdx + 1) % udpSocket->rdlist.size;
     return recvSize;
 }
 
@@ -1446,9 +1446,7 @@ void *MulticastConnect(void *args)
         return NULL;
     }
 
-    if (sock->multitConnect[offset].connectedStatus == UDP_MULTI_CONNECTED) {
-        return NULL;
-    }
+    if (sock->multitConnect[offset].connectedStatus == UDP_MULTI_CONNECTED) { return NULL; }
 
     char remoteName[SHM_MAX_NAME_LEN];
     char memName[SHM_MAX_NAME_LEN];
@@ -1461,9 +1459,7 @@ void *MulticastConnect(void *args)
 
     UbrTrx *ubrTrx = NULL;
     ret = UdpTrxConnect(sock, remoteName, memName, &ubrTrx, shmNameFlag);
-    if (ret != HLC_OK) {
-        return NULL;
-    }
+    if (ret != HLC_OK) { return NULL; }
 
     ret = AddTrx(sock, multicastAddr, ubrTrx, MP_NOT_JOINED);
     if (ret != HLC_OK) {
@@ -1542,9 +1538,7 @@ static RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
             "fd=%d, errno=%d", nodeIndex + 1, sock == NULL ? -1 : sock->sock.fd, errno);
         return HLC_ERR;
     }
-    if (CheckJoinedStatus(sock, nodeIndex, offset) != HLC_OK) {
-        return HLC_ERR;
-    }
+    if (CheckJoinedStatus(sock, nodeIndex, offset) != HLC_OK) { return HLC_ERR; }
 
     if (sock->multitConnect[offset].connectedStatus != UDP_MULTI_NOT_CONNECTED) {
         return sock->multitConnect[offset].connectedStatus == UDP_MULTI_CONNECTED ? HLC_OK : HLC_ERR;
@@ -1631,7 +1625,7 @@ static ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const 
         }
 
         if (sendSize < 0) {
-            HLC_LOG_ERROR("Failed to send. ubrId=%lu ret=%d.", trx->ubrId, sendSize);
+            HLC_LOG_ERROR("Failed to send. fd=%d, ret=%d.", sock->sock.fd, sendSize);
             continue;
         }
         successFlag = 1;
@@ -1688,7 +1682,7 @@ static void *MulticastMapProc(void *args)
         }
 
         MulticastStatus *mem = (MulticastStatus *)g_multicastShms[nodeLocation - 1].addr;
-        mem->nodeStatus |= (1 << (g_hlcConfig->nodeLocation - 1));
+        mem->nodeStatus |= (1U << (g_hlcConfig->nodeLocation - 1));
     }
     return NULL;
 }
@@ -1696,18 +1690,14 @@ static void *MulticastMapProc(void *args)
 RETURN_CODE StartMulticastMapTimer(void)
 {
     LOCK_GUARD(g_mapLock);
-    if (g_mapTimerFd > 0) {
-        return HLC_OK;
-    }
+    if (g_mapTimerFd > 0) { return HLC_OK; }
     
     struct itimerspec mapTime = {
         .it_interval = {.tv_sec = 0, .tv_nsec = MULTICAST_MAP_FREQ},
         .it_value = {.tv_sec = 0, .tv_nsec = MULTICAST_MAP_FREQ}
     };
     int32_t mapTimerFd = TimerStart(&mapTime, MulticastMapProc, NULL, NULL);
-    if (mapTimerFd < 0) {
-        return HLC_ERR;
-    }
+    if (mapTimerFd < 0) { return HLC_ERR; }
     g_mapTimerFd = mapTimerFd;
     return HLC_OK;
 }
@@ -1791,9 +1781,7 @@ static RETURN_CODE UdpMultiListenerCreate(UdpSocket * const sock, struct sockadd
                 return HLC_ERR;
             }
             listener = UbrListenerCreate(listenerName, (uint32_t)sock->sock.fd);
-            if (listener == NULL) {
-                continue;
-            }
+            if (listener == NULL) { continue; }
             sock->multicastListener[ipRangeIndex].reuseIndex = idx;
             break;
         }
@@ -1819,6 +1807,10 @@ static RETURN_CODE JoinMulticastGroup(UdpSocket * const sock, const struct ip_mr
     if (UNLIKELY(sock->multicastListener == NULL)) {
         sock->multicastListener =
             (MultiListener *)calloc((uint32_t)g_hlcConfig->udpMulticastIpRangeSize, sizeof(MultiListener));
+        if (sock->multicastListener == NULL) {
+            HLC_LOG_ERROR("Allocate udp socket multicastListener failed. fd=%d", sock->sock.fd);
+            return HLC_ERR;
+        }
     }
 
     struct sockaddr_in *addrIn = (struct sockaddr_in *)calloc(1, sizeof(struct sockaddr_in));
@@ -1829,6 +1821,11 @@ static RETURN_CODE JoinMulticastGroup(UdpSocket * const sock, const struct ip_mr
     addrIn->sin_family = AF_INET;
     addrIn->sin_addr.s_addr = mreq->imr_multiaddr.s_addr;
     addrIn->sin_port = ((struct sockaddr_in *)&sock->sock.localAddr)->sin_port;
+    if (UNLIKELY(sock->sock.status < SOCKET_STATUS_BIND)) {
+        HLC_LOG_ERROR("Sock fd %d is not bind", sock->sock.fd);
+        FREE_PTR(addrIn);
+        return HLC_ERR;
+    }
     int64_t ipRangeIndex = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, addrIn->sin_addr.s_addr);
     if (UNLIKELY(sock->multicastListener[ipRangeIndex].listener != NULL)) {
         HLC_LOG_WARN("Already joined a multicast group.");
@@ -1841,6 +1838,8 @@ static RETURN_CODE JoinMulticastGroup(UdpSocket * const sock, const struct ip_mr
     }
 
     if (StartMulticastAcceptTimer(sock, (uint32_t)ipRangeIndex) != HLC_OK) {
+        UbrListenerDestroy(sock->multicastListener[ipRangeIndex].listener);
+        sock->multicastListener[ipRangeIndex].listener = NULL;
         FREE_PTR(addrIn);
         return HLC_ERR;
     }
@@ -1903,49 +1902,77 @@ static RETURN_CODE LeaveMulticastGroup(UdpSocket * const sock, const struct ip_m
     return HLC_OK;
 }
 
-static RETURN_CODE GetRemoteAddrFromMemName(const char *name, const struct sockaddr *localAddr, struct sockaddr *addr,
-    UDP_TRX_TYPE type)
+static RETURN_CODE GetRemoteAddrFromMemName(const char *name, const struct sockaddr *localAddr,
+    struct sockaddr *addr, UDP_TRX_TYPE type)
 {
+    if (UNLIKELY(name == NULL || localAddr == NULL || addr == NULL)) {
+        HLC_LOG_ERROR("Invalid param.");
+        return HLC_ERR;
+    }
     char *copy = strdup(name);
     if (UNLIKELY(!copy)) {
         HLC_LOG_ERROR("Failed to duplicate the string. errno=%d.", errno);
         return HLC_ERR;
     }
 
+    RETURN_CODE ret = HLC_ERR;
+    char *secondIpStart;
     char *delimiter = strchr(copy, '_');
-    if (delimiter != NULL) {
-        *delimiter = '\0';
+    if (UNLIKELY(delimiter == NULL)) {
+        HLC_LOG_ERROR("Invalid shm name, missing '_' delimiter. name:%s.", name);
+        goto cleanup;
     }
-    char *secondIpStart = strchr(delimiter + 1, '_');
+    *delimiter = '\0';
+    secondIpStart = strchr(delimiter + 1, '_');
+    if (UNLIKELY(secondIpStart == NULL)) {
+        HLC_LOG_ERROR("Invalid shm name, missing second '_' delimiter. name:%s.", name);
+        goto cleanup;
+    }
     if (type == UDP_TRX_TYPE_MULTICAST) {
         secondIpStart = strchr(secondIpStart + 1, '_');
+        if (UNLIKELY(secondIpStart == NULL)) {
+            HLC_LOG_ERROR("Invalid shm name, missing third '_' delimiter. name:%s.", name);
+            goto cleanup;
+        }
     }
-    if (secondIpStart != NULL) {
-        *secondIpStart = '\0';
-    }
-    struct sockaddr firstAddr;
-    RETURN_CODE ret = IpHexStr2SockAddr(delimiter + 1, &firstAddr);
-    if (UNLIKELY(ret != HLC_OK)) {
+    *secondIpStart = '\0';
+
+    struct sockaddr firstAddr, secondAddr;
+    if (UNLIKELY((ret = IpHexStr2SockAddr(delimiter + 1, &firstAddr)) != HLC_OK)) {
         HLC_LOG_ERROR("Failed to conver first ip str to addr. str:%s.", delimiter + 1);
-        FREE_PTR(copy);
-        return ret;
+        goto cleanup;
     }
-
-    struct sockaddr secondAddr;
-    ret = IpHexStr2SockAddr(secondIpStart + 1, &secondAddr);
-    if (UNLIKELY(ret != HLC_OK)) {
+    if (UNLIKELY((ret = IpHexStr2SockAddr(secondIpStart + 1, &secondAddr)) != HLC_OK)) {
         HLC_LOG_ERROR("Failed to conver second ip str to addr. str:%s.", secondIpStart + 1);
-        FREE_PTR(copy);
-        return ret;
+        goto cleanup;
     }
+    *addr = (type != UDP_TRX_TYPE_MULTICAST && SockAddrCmp(&firstAddr, localAddr) == 1)
+        ? secondAddr : firstAddr;
 
-    if (type == UDP_TRX_TYPE_MULTICAST) {
-        *addr = firstAddr;
-    }  else {
-        /* 如果first addr = local addr， 那就取第二段和自己不一样得 addr */
-        *addr = SockAddrCmp(&firstAddr, localAddr) == 1 ? secondAddr : firstAddr;
-    }
+cleanup:
     FREE_PTR(copy);
+    return ret;
+}
+
+static RETURN_CODE CheckMemNameFormat(const char *name, UDP_TRX_TYPE type)
+{
+    if (UNLIKELY(name == NULL)) {
+        HLC_LOG_ERROR("Invalid param.");
+        return HLC_ERR;
+    }
+    uint32_t separatorCnt = 0;
+    const char *p = name;
+    for (; *p != '\0'; p++) {
+        if (*p == '_') {
+            separatorCnt++;
+        }
+    }
+    uint32_t minSeparatorCnt = (type == UDP_TRX_TYPE_MULTICAST) ? 3 : 2;
+    if (separatorCnt < minSeparatorCnt) {
+        HLC_LOG_ERROR("Invalid shm name format, separator count=%u, min=%u. name:%s.",
+            separatorCnt, minSeparatorCnt, name);
+        return HLC_ERR;
+    }
     return HLC_OK;
 }
 
@@ -2013,6 +2040,15 @@ static RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
             continue;
         }
 
+        UDP_TRX_TYPE trxType = (multicastFlag == MP_IS_NOT_MULTICAST_TRX) ?
+            UDP_TRX_TYPE_NORMAL : UDP_TRX_TYPE_MULTICAST;
+        ret = CheckMemNameFormat(ubrTrx->remoteShm.name, trxType);
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Invalid shm name format. name=%s.", ubrTrx->remoteShm.name);
+            UbrTrxClose(ubrTrx);
+            return HLC_ERR;
+        }
+
         struct sockaddr remoteAddr = {0};
         if (multicastFlag == MP_IS_NOT_MULTICAST_TRX) {
             ret = GetRemoteAddrFromMemName(ubrTrx->remoteShm.name, &udpSock->sock.localAddr, &remoteAddr,
@@ -2022,11 +2058,13 @@ static RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
         }
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Failed to get addr from memory name. ret=%d.", ret);
+            UbrTrxClose(ubrTrx);
             return HLC_ERR;
         }
         ret = AddTrx(udpSock, &remoteAddr, ubrTrx, multicastFlag);
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Failed to add trx to recv socket fd=%d.", udpSock->sock.fd);
+            UbrTrxClose(ubrTrx);
             return HLC_ERR;
         }
         break;
@@ -2215,14 +2253,6 @@ STATIC INLINE RETURN_CODE CheckJoinedStatus(const UdpSocket *sock, uint32_t node
     return status->joinedStatus[offset] == 0 ? MPA_UDP_STATUS_NOT_JOINED : HLC_OK;
 }
 
-STATIC INLINE RETURN_CODE CheckConnectedStatus(const UdpSocket *sock, uint32_t nodeIndex, uint32_t offset)
-{
-    if (nodeIndex == g_hlcConfig->nodeLocation - 1) {
-        return MPA_UDP_STATUS_NOT_CONNECTED;
-    }
-    return sock->multitConnect[offset].connectedStatus == UDP_MULTI_CONNECTED ? HLC_OK : MPA_UDP_STATUS_NOT_CONNECTED;
-}
-
 RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket)
 {
     UdpSocket *udpSocket = NULL;
@@ -2235,10 +2265,16 @@ RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket)
     udpSocket = GET_UDP_SOCKET(socket);
     struct sockaddr remoteAddr = {0};
     UDP_TRX_TYPE type = ShmType(shmName);
+    int32_t ret;
     if (type == UDP_TRX_TYPE_MULTICAST) {
-        GetMulticastIpFromMemName(shmName, &remoteAddr);
+        ret = GetMulticastIpFromMemName(shmName, &remoteAddr);
     } else {
-        GetRemoteAddrFromMemName(shmName, &udpSocket->sock.localAddr, &remoteAddr, type);
+        ret = GetRemoteAddrFromMemName(shmName, &udpSocket->sock.localAddr, &remoteAddr, type);
+    }
+
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Failed to get addr from mem name. name=%s, type=%d, ret=%d.", shmName, type, ret);
+        return HLC_ERR;
     }
 
     UdpTrxComponent *component = NULL;

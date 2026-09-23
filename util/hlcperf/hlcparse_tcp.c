@@ -16,6 +16,7 @@
 #include <fcntl.h>
 #include <readline/readline.h>
 #include <sys/uio.h>
+#include <inttypes.h>
 #include "latency_mgr.h"
 #include "common.h"
 #include "hlcparse.h"
@@ -200,14 +201,14 @@ static int CreateTcpSocketAndBind(struct sockaddr_in *addr)
     int rc = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
     if (rc < 0) {
         printf("set reuse socket fail, errno=%d.\n", errno);
-        close(fd);
+        (void)close(fd);
         fd = -1;
         return rc;
     }
     rc = bind(fd, (struct sockaddr*)addr, sizeof(struct sockaddr_in));
     if (rc < 0) {
         printf("Bind client addr failed, errno=%d.\n", errno);
-        close(fd);
+        (void)close(fd);
         fd = -1;
         return rc;
     }
@@ -302,7 +303,7 @@ void ExecuteConnect(int argc, char *argv[])
         return;
     }
 
-    InitFdStats(fd); // 确保创建好
+    (void)InitFdStats(fd); // 确保创建好
 
     errno_t lastErrno = errno;
     errno = 0;
@@ -314,7 +315,7 @@ void ExecuteConnect(int argc, char *argv[])
     LatencyEnd(fd, TCP_CONNECT_LATENCY, startT);
     if (rc < 0 && (errno != 0 && errno != EISCONN)) {
         printf("Connect to sever failed, errno=%d\n", errno);
-        close(fd);
+        (void)close(fd);
         fd = -1;
         return;
     }
@@ -359,7 +360,10 @@ void ExecuteListen(int argc, char *argv[])
     struct sockaddr_in serverAddr;
     serverAddr.sin_family = AF_INET;
     serverAddr.sin_port = htons(serverPort);
-    inet_pton(AF_INET, serverIp, &serverAddr.sin_addr);
+    if (inet_pton(AF_INET, serverIp, &serverAddr.sin_addr) != 1) {
+        printf("Invalid [ip:port] format\n");
+        return;
+    }
 
     int fd = CreateTcpSocketAndBind(&serverAddr);
     if (fd < 0) { // 不加回显，内部已经添加
@@ -369,7 +373,7 @@ void ExecuteListen(int argc, char *argv[])
     int rc = listen(fd, 0);
     if (rc < 0) {
         printf("Server listen failed, errno=%d.\n", errno);
-        close(fd);
+        (void)close(fd);
         fd = -1;
         return;
     }
@@ -382,7 +386,7 @@ void ExecuteListen(int argc, char *argv[])
         ev.data.fd = fd;
         if (epoll_ctl(g_epfd, EPOLL_CTL_ADD, fd, &ev) == -1) {
             printf("Add fd to epoll failed, epfd=%d, fd=%d, errno=%d\n", g_epfd, fd, errno);
-            close(fd);
+            (void)close(fd);
             return;
         }
         g_lstFds[fd] = 1;
@@ -414,7 +418,7 @@ static int EpollListenFdProcess(int listenFd)
     }
     printf("[Server] commFd=%d, accept success.\n", cfd);
     PrintShm(cfd);
-    InitFdStats(cfd);
+    (void)InitFdStats(cfd);
     struct epoll_event ev;
     if (g_muxerTrgMode == MUXER_TGR_ET) {
         ev.events = EPOLLIN | EPOLLET; // 边缘触发模式
@@ -425,7 +429,7 @@ static int EpollListenFdProcess(int listenFd)
     }
     if (epoll_ctl(g_epfd, EPOLL_CTL_ADD, cfd, &ev) == -1) {
         printf("[Server] epoll_ctl add client failed. epfd=%d, commFd=%d, errno=%d\n", g_epfd, cfd, errno);
-        close(cfd);
+        (void)close(cfd);
         return HLC_ERR;
     }
     return HLC_OK;
@@ -436,8 +440,8 @@ static void *ExecuteDoRecv(void *arg)
 {
     DataExParam *param = (DataExParam *)arg;
     DoRecv(param);
-    sleep(1);   // 等待1s，确保所有数据状态已刷新
-    pthread_mutex_unlock(&g_commMutexs[param->fd]);
+    (void)sleep(1);   // 等待1s，确保所有数据状态已刷新
+    (void)pthread_mutex_unlock(&g_commMutexs[param->fd]);
     FREE_PTR(param);
 }
 
@@ -473,9 +477,15 @@ void TcpCommFdProcess(char *input)
         return;
     }
     pthread_t tid;
-    pthread_mutex_lock(&g_commMutexs[arg->fd]);
-    pthread_create(&tid, NULL, ExecuteDoRecv, arg);
-    pthread_detach(tid);
+    (void)pthread_mutex_lock(&g_commMutexs[arg->fd]);
+    rc = pthread_create(&tid, NULL, ExecuteDoRecv, arg);
+    if (rc != 0) {
+        printf("Failed to create recv thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        (void)pthread_mutex_unlock(&g_commMutexs[arg->fd]);
+        FREE_PTR(arg);
+        return;
+    }
+    (void)pthread_detach(tid);
 }
 
 static void *DoTcpEpoll(void *arg)
@@ -496,7 +506,7 @@ static void *DoTcpEpoll(void *arg)
                 if (pthread_mutex_trylock(&g_commMutexs[fd]) != 0) {
                     continue;
                 }
-                pthread_mutex_unlock(&g_commMutexs[fd]);
+                (void)pthread_mutex_unlock(&g_commMutexs[fd]);
                 printf("[Server] ready to recv, commFd=%d. Please enter the recv command.\n", fd);
                 atomic_store(&g_readlineType, MUXER_READ);   // 改变状态，交由主线程处理
                 while (atomic_load(&g_readlineType) != MAIN_READ) {  // 等待处理完成
@@ -518,8 +528,8 @@ static void *DoTcpEpollPwait(void *arg)
     struct epoll_event events[FD_SETSIZE];
 
     sigset_t mask;
-    sigemptyset(&mask);
-    sigaddset(&mask, SIGUSR1); // 在等待期间临时阻塞 SIGUSR1
+    (void)sigemptyset(&mask);
+    (void)sigaddset(&mask, SIGUSR1); // 在等待期间临时阻塞 SIGUSR1
 
     while (1) {
         int rdCnt = epoll_pwait(g_epfd, events, FD_SETSIZE, g_muxerTimeout, &mask);
@@ -536,7 +546,7 @@ static void *DoTcpEpollPwait(void *arg)
                 if (pthread_mutex_trylock(&g_commMutexs[fd]) != 0) {
                     continue;
                 }
-                pthread_mutex_unlock(&g_commMutexs[fd]);
+                (void)pthread_mutex_unlock(&g_commMutexs[fd]);
                 printf("[Server] ready to recv, commFd=%d. Please enter the recv command.\n", fd);
                 atomic_store(&g_readlineType, MUXER_READ);   // 改变状态，交由主线程处理
                 while (atomic_load(&g_readlineType) != MAIN_READ) {  // 等待处理完成
@@ -565,7 +575,7 @@ static int SelectListenFdProcess(int listenFd)
     }
     printf("[Server] commFd=%d, accept success.\n", cfd);
     PrintShm(cfd);
-    InitFdStats(cfd);
+    (void)InitFdStats(cfd);
     g_commFds[cfd] = 1;
     return HLC_OK;
 }
@@ -605,7 +615,7 @@ static int ProcessReadyFd(int fd)
         if (pthread_mutex_trylock(&g_commMutexs[fd]) != 0) {
             return HLC_OK;
         }
-        pthread_mutex_unlock(&g_commMutexs[fd]);
+        (void)pthread_mutex_unlock(&g_commMutexs[fd]);
         printf("[Server] ready to recv, commFd=%d. Please enter the recv command.\n", fd);
         atomic_store(&g_readlineType, MUXER_READ);   // 改变状态，交由主线程处理
         while (atomic_load(&g_readlineType) != MAIN_READ) {  // 等待处理完成
@@ -776,8 +786,12 @@ int CheckEpollPwaitParams(int argc, char *argv[])
 static void StartTcpSelectThread(void)
 {
     pthread_t selectTid;
-    pthread_create(&selectTid, NULL, DoTcpSelect, NULL);
-    pthread_detach(selectTid);
+    int rc = pthread_create(&selectTid, NULL, DoTcpSelect, NULL);
+    if (rc != 0) {
+        printf("Failed to create tcp select thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        return;
+    }
+    (void)pthread_detach(selectTid);
 }
 
 void ExecuteSetMode(int argc, char *argv[])
@@ -814,6 +828,7 @@ void ExecuteSetMode(int argc, char *argv[])
         return;
     }
     pthread_t epollTid;
+    int ret;
     switch (g_muxerMode) {
         case MUXER_SELECT:
             StartTcpSelectThread();
@@ -824,14 +839,14 @@ void ExecuteSetMode(int argc, char *argv[])
                 printf("Create epoll failed, errno=%d.\n", errno);
                 return;
             }
-            int ret = pthread_create(&epollTid, NULL, DoTcpEpoll, NULL);
+            ret = pthread_create(&epollTid, NULL, DoTcpEpoll, NULL);
             if (ret != 0) {
                 printf("Create tcp epoll thread failed.\n");
-                close(g_epfd);
+                (void)close(g_epfd);
                 g_epfd = -1;
                 return;
             }
-            pthread_detach(epollTid);
+            (void)pthread_detach(epollTid);
             break;
         case MUXER_EPOLL1:
             g_epfd = epoll_create1(EPOLL_CLOEXEC);
@@ -839,8 +854,14 @@ void ExecuteSetMode(int argc, char *argv[])
                 printf("Create epoll1 failed, errno=%d.\n", errno);
                 return;
             }
-            pthread_create(&epollTid, NULL, DoTcpEpoll, NULL);
-            pthread_detach(epollTid);
+            ret = pthread_create(&epollTid, NULL, DoTcpEpoll, NULL);
+            if (ret != 0) {
+                printf("Create epoll1 thread failed. ret=%d, err=%s.\n", ret, strerror(ret));
+                (void)close(g_epfd);
+                g_epfd = -1;
+                return;
+            }
+            (void)pthread_detach(epollTid);
             break;
         case MUXER_EPOLL_PWAIT:
             g_epfd = epoll_create(1);
@@ -848,8 +869,14 @@ void ExecuteSetMode(int argc, char *argv[])
                 printf("Create epoll pwait failed, errno=%d.\n", errno);
                 return;
             }
-            pthread_create(&epollTid, NULL, DoTcpEpollPwait, NULL);
-            pthread_detach(epollTid);
+            ret = pthread_create(&epollTid, NULL, DoTcpEpollPwait, NULL);
+            if (ret != 0) {
+                printf("Create epoll pwait thread failed. ret=%d, err=%s.\n", ret, strerror(ret));
+                (void)close(g_epfd);
+                g_epfd = -1;
+                return;
+            }
+            (void)pthread_detach(epollTid);
             break;
         default:
             printf("Error muxer mode, value=%d\n", g_muxerMode);
@@ -881,7 +908,7 @@ static void *DoTcpAccept(void *argc)
         FREE_PTR(serverFdPtr);
         return NULL;
     }
-    InitFdStats(fd); // 确保创建好
+    (void)InitFdStats(fd); // 确保创建好
     {
         LOCK_GUARD(g_acceptMutex);
         for (int i = 0; i < MEMSTORE_MULTICAST_NUM; ++i) {
@@ -918,7 +945,7 @@ static RETURN_CODE StartAcceptConcurrent(int serverfd, int threadNum)
             fd = NULL;
             return HLC_ERR;
         }
-        pthread_detach(acceptTid);
+        (void)pthread_detach(acceptTid);
     }
     return HLC_OK;
 }
@@ -974,13 +1001,13 @@ void ExecuteClose(int argc, char *argv[])
     int rc = 0;
     if (g_muxerTimeout == -1) {
         struct timespec lockTimeout;
-        clock_gettime(CLOCK_MONOTONIC, &lockTimeout);
+        (void)clock_gettime(CLOCK_MONOTONIC, &lockTimeout);
         lockTimeout.tv_sec = 1;   // 等待1秒
         lockTimeout.tv_nsec = 0;
         int ret = pthread_mutex_timedlock(&g_selectMutex, &lockTimeout);
         rc = close(fd);
         if (ret == 0) {
-            pthread_mutex_unlock(&g_selectMutex);
+            (void)pthread_mutex_unlock(&g_selectMutex);
         }
     } else {
         LOCK_GUARD(g_selectMutex);
@@ -1011,7 +1038,7 @@ void ExecuteShutdown(int argc, char *argv[])
         int ret = pthread_mutex_timedlock(&g_selectMutex, &timeout);
         rc = shutdown(fd, how);
         if (ret == 0) {
-            pthread_mutex_unlock(&g_selectMutex);
+            (void)pthread_mutex_unlock(&g_selectMutex);
         }
     } else {
         LOCK_GUARD(g_selectMutex);
@@ -1050,7 +1077,7 @@ void DoWrite(DataExParam *p)
         rc = write(p->fd, buffer, p->buflen);
         // 打点2
         if (rc < 0) {
-            printf("Write to fd=%d fail, writeIdx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
+            printf("Write to fd=%d fail, writeIdx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -1064,7 +1091,7 @@ void DoWrite(DataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Write to fd=%d, write cnt=%llu, write bytes=%zd.\n", p->fd, p->times, sntBytes);
+        printf("Write to fd=%d, write cnt=%" PRIu64 ", write bytes=%zd.\n", p->fd, p->times, sntBytes);
     }
 }
 
@@ -1093,7 +1120,7 @@ void DoSend(DataExParam *p)
         rc = send(p->fd, buffer, p->buflen, p->flag);
         // 打点2
         if (rc < 0) {
-            printf("Send to fd=%d fail, sendIdx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
+            printf("Send to fd=%d fail, sendIdx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -1107,7 +1134,7 @@ void DoSend(DataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Send to fd=%d, send cnt=%llu, sent bytes=%zd.\n", p->fd, p->times, sntBytes);
+        printf("Send to fd=%d, send cnt=%" PRIu64 ", sent bytes=%zd.\n", p->fd, p->times, sntBytes);
     }
 }
 
@@ -1131,7 +1158,7 @@ void DoRead(DataExParam *p)
         rc = read(p->fd, buffer, p->buflen);
         // 打点2
         if (rc < 0) {
-            printf("read to fd=%d fail, readIdx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
+            printf("read to fd=%d fail, readIdx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
             isFail = 1;
             break;
         } else if (rc == 0) {
@@ -1149,7 +1176,7 @@ void DoRead(DataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Read to fd=%d, recv cnt=%llu, recv bytes=%zd.\n", p->fd, p->times, rcvBytes);
+        printf("Read to fd=%d, recv cnt=%" PRIu64 ", recv bytes=%zd.\n", p->fd, p->times, rcvBytes);
     }
 }
 
@@ -1174,7 +1201,7 @@ void DoRecv(DataExParam *p)
         rc = recv(p->fd, buffer, p->buflen, p->flag);
         // 打点2
         if (rc < 0) {
-            printf("Recv to fd=%d fail, recvIdx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
+            printf("Recv to fd=%d fail, recvIdx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
             isFail = 1;
             break;
         } else if (rc == 0) {
@@ -1192,7 +1219,7 @@ void DoRecv(DataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Recv to fd=%d, recv cnt=%llu, recv bytes=%zd.\n", p->fd, p->times, rcvBytes);
+        printf("Recv to fd=%d, recv cnt=%" PRIu64 ", recv bytes=%zd.\n", p->fd, p->times, rcvBytes);
     }
     if (p->isNeedClose) {
         char fdStr[PARAM_MAX_LENGTH];
@@ -1201,7 +1228,7 @@ void DoRecv(DataExParam *p)
             fdStr,        // argv[1] = fd 的字符串形式
             NULL          // 必须以 NULL 结尾
         };
-        snprintf_s(fdStr, sizeof(fdStr), sizeof(fdStr) - 1, "%d", p->fd); // 将 int 转为字符串
+        (void)snprintf_s(fdStr, sizeof(fdStr), sizeof(fdStr) - 1, "%d", p->fd); // 将 int 转为字符串
         ExecuteClose(ARGS_NUM_2, argv);
     }
 }
@@ -1347,13 +1374,13 @@ void DoRttc(DataExParam *p)
         startT = LatencyStart();
         rcs = send(fd, sntf, buflen, flag);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rttc fd=%d send fail, idx=%llu, ret=%zd, errno=%d.\n", fd, i, rcs, errno);
+            printf("Rttc fd=%d send fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", fd, i, rcs, errno);
             isFail = 1;
             break;
         }
         rcc = recv(fd, rcvf, buflen, flag);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rttc fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", fd, i, rcc, errno);
+            printf("Rttc fd=%d recv fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", fd, i, rcc, errno);
             isFail = 1;
             break;
         }
@@ -1392,13 +1419,13 @@ void DoRtts(DataExParam *p)
     for (uint64_t i = 0; i < iters; i++) {
         rcc = recv(fd, buffer, buflen, flag);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rtts fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", fd, i, rcc, errno);
+            printf("Rtts fd=%d recv fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", fd, i, rcc, errno);
             isFail = 1;
             break;
         }
         rcs = send(fd, buffer, (rcc <= buflen ? rcc : buflen), flag);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rtts fd=%d send fail, idx=%llu, ret=%zd, errno=%d\n", fd, i, rcs, errno);
+            printf("Rtts fd=%d send fail, idx=%" PRIu64 ", ret=%zd, errno=%d\n", fd, i, rcs, errno);
             isFail = 1;
             break;
         }
@@ -1438,7 +1465,7 @@ void DoWritev(DataExParam *p)
         rc = writev(p->fd, vec, nvec);
         // 打点2
         if (rc < 0) {
-            printf("Writev to fd=%d fail, sendIdx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
+            printf("Writev to fd=%d fail, sendIdx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -1452,7 +1479,7 @@ void DoWritev(DataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Writev to fd=%d, send cnt=%llu, sent bytes=%zd.\n", p->fd, p->times, sntBytes);
+        printf("Writev to fd=%d, send cnt=%" PRIu64 ", sent bytes=%zd.\n", p->fd, p->times, sntBytes);
     }
 }
 
@@ -1482,7 +1509,7 @@ void DoReadv(DataExParam *p)
         rc = readv(p->fd, vec, nvec);
         // 打点2
         if (rc < 0) {
-            printf("Readv to fd=%d fail, recvIdx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
+            printf("Readv to fd=%d fail, recvIdx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rc, errno);
             isFail = 1;
             break;
         } else if (rc == 0) {
@@ -1500,7 +1527,7 @@ void DoReadv(DataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Readv to fd=%d, recv cnt=%llu, recv bytes=%zd.\n", p->fd, p->times, rcvBytes);
+        printf("Readv to fd=%d, recv cnt=%" PRIu64 ", recv bytes=%zd.\n", p->fd, p->times, rcvBytes);
     }
 }
 
@@ -1545,7 +1572,7 @@ AtomicInt g_rttcVCbDone;
 AtomicBool g_rttcVBroken;
 static void *RttcVRecvMsg(void*)
 {
-    pthread_setname_np(pthread_self(), "RttcVRecvMsg");
+    (void)pthread_setname_np(pthread_self(), "RttcVRecvMsg");
     int recvHdrLen = 28;    // hcom header为28 Byte
     uint8_t *recvHdrBuf = (uint8_t*)calloc(1, recvHdrLen);
     if (recvHdrBuf == NULL) {
@@ -1591,7 +1618,7 @@ static void *RttcVRecvMsg(void*)
     }
     FREE_PTR(recvHdrBuf);
     FREE_PTR(recvBodyBuf);
-    close(g_epfd);
+    (void)close(g_epfd);
     g_epfd = -1;
     return NULL;
 }
@@ -1599,7 +1626,11 @@ static void *RttcVRecvMsg(void*)
 static int RttcVCreateThread(pthread_t *recvThread)
 {
     pthread_attr_t attr;
-    pthread_attr_init(&attr);
+    int rc = pthread_attr_init(&attr);
+    if (rc != 0) {
+        printf("Rttcv attr init failed. rc=%d.\n", rc);
+        return HLC_ERR;
+    }
     cpu_set_t cpuset;
     CPU_ZERO(&cpuset);
     int mainCore = sched_getcpu();
@@ -1614,7 +1645,7 @@ static int RttcVCreateThread(pthread_t *recvThread)
         pthread_attr_destroy(&attr);
         return HLC_ERR;
     }
-    pthread_attr_destroy(&attr);
+    (void)pthread_attr_destroy(&attr);
     return HLC_OK;
 }
 
@@ -1638,7 +1669,7 @@ static int RttcVEpollProc(void)
         ev.data.fd = fd;
         if (epoll_ctl(g_epfd, EPOLL_CTL_ADD, fd, &ev) < 0) {
             printf("Rttcv epoll add failed, epfd=%d, fd=%d.\n", g_epfd, fd);
-            close(g_epfd);
+            (void)close(g_epfd);
             g_epfd = -1;
             return 0;
         }
@@ -1665,7 +1696,7 @@ static int InitRttcVParams(int *linkCnt, pthread_t *recvThread)
         return HLC_ERR;
     }
     if (RttcVCreateThread(recvThread) != HLC_OK) {
-        close(g_epfd);
+        (void)close(g_epfd);
         g_epfd = -1;
         return HLC_ERR;
     }
@@ -1736,7 +1767,7 @@ static int InitRttsVParams(DataExParam *p, uint8_t **recvHdrBuf, uint8_t **recvB
     ev.data.fd = p->fd;
     if (epoll_ctl(g_epfd, EPOLL_CTL_ADD, p->fd, &ev) < 0) {
         printf("Rttsv epoll add failed, epfd=%d, fd=%d\n", g_epfd, p->fd);
-        close(g_epfd);
+        (void)close(g_epfd);
         g_epfd = -1;
         return HLC_ERR;
     }
@@ -1745,7 +1776,7 @@ static int InitRttsVParams(DataExParam *p, uint8_t **recvHdrBuf, uint8_t **recvB
     *recvHdrBuf = (uint8_t*)calloc(1, recvHdrLen);
     if (*recvHdrBuf == NULL) {
         printf("Malloc recv header buffer failed.\n");
-        close(g_epfd);
+        (void)close(g_epfd);
         g_epfd = -1;
         return HLC_ERR;
     }
@@ -1754,7 +1785,7 @@ static int InitRttsVParams(DataExParam *p, uint8_t **recvHdrBuf, uint8_t **recvB
     if (*recvBodyBuf == NULL) {
         printf("Malloc recv body buffer failed.\n");
         FREE_PTR(*recvHdrBuf);
-        close(g_epfd);
+        (void)close(g_epfd);
         g_epfd = -1;
         return HLC_ERR;
     }
@@ -1762,7 +1793,7 @@ static int InitRttsVParams(DataExParam *p, uint8_t **recvHdrBuf, uint8_t **recvB
     if (FillWritev(iov, 4) != HLC_OK) {    // mmsd ack为4 Byte
         FREE_PTR(*recvHdrBuf);
         FREE_PTR(*recvBodyBuf);
-        close(g_epfd);
+        (void)close(g_epfd);
         g_epfd = -1;
         return HLC_ERR;
     }
@@ -1806,7 +1837,7 @@ void DoRttsV(DataExParam *p)
             }
             ssize_t writevLen = writev(fd, writevec, nvec);
             if (writevLen < 0) {
-                printf("Rttsv fd=%d send fail, idx=%u, ret=%d, errno=%d\n", fd, reaminTimes, writevLen, errno);
+                printf("Rttsv fd=%d send fail, idx=%d, ret=%zd, errno=%d\n", fd, reaminTimes, writevLen, errno);
                 isFail = 1;
                 break;
             }
@@ -1816,7 +1847,7 @@ void DoRttsV(DataExParam *p)
     FREE_PTR(recvHdrBuf);
     FREE_PTR(recvBodyBuf);
     FreeWritev(writevec, nvec);
-    close(g_epfd);
+    (void)close(g_epfd);
     g_epfd = -1;
     printf("Rttsv %s.\n", isFail ? "failed" : "success");
 }
@@ -1831,7 +1862,7 @@ static int CheckFd(int fd)
 
 static int ActiveStandbySwitchRttc(DataExParam *p, uint8_t *sntf, uint8_t *rcvf, uint32_t pos)
 {
-    ssize_t rcs = 0, rcc = 0, sntBytes = 0;
+    ssize_t rcs = 0, rcc = 0;
     uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
     int isFail = 0;
     uint64_t startT = 0;
@@ -1850,13 +1881,13 @@ static int ActiveStandbySwitchRttc(DataExParam *p, uint8_t *sntf, uint8_t *rcvf,
         startT = LatencyStart();
         rcs = send(standbyFd, sntf, p->buflen, p->flag);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rttcs fd=%d send fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
+            printf("Rttcs fd=%d send fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
             isFail = 1;
             break;
         }
         rcc = recv(standbyFd, rcvf, p->buflen, p->flag);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rttcs fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
+            printf("Rttcs fd=%d recv fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
             isFail = 1;
             break;
         }
@@ -1873,7 +1904,7 @@ static int ActiveStandbySwitchRttc(DataExParam *p, uint8_t *sntf, uint8_t *rcvf,
         sntf[0] = 0xFE; // 设置recv结束标志位
         rcs = send(standbyFd, sntf, p->buflen, p->flag);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rttcs fd=%d send fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
+            printf("Rttcs fd=%d send fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
             isFail = 1;
         }
     }
@@ -1909,13 +1940,13 @@ void DoRttcS(DataExParam *p)
         startT = LatencyStart();
         rcs = send(p->fd, sntf, p->buflen, p->flag);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rttcs fd=%d send fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
+            printf("Rttcs fd=%d send fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rcs, errno);
             isFail = 1;
             break;
         }
         rcc = recv(p->fd, rcvf, p->buflen, p->flag);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rttcs fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
+            printf("Rttcs fd=%d recv fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
             isFail = 1;
             break;
         }
@@ -1953,18 +1984,18 @@ void DoRttsS(DataExParam *p)
     for (uint64_t i = 0; i < p->times; i++) {
         rcc = recv(p->fd, rcvf, p->buflen, p->flag);
         if (UNLIKELY(rcc <= 0)) {
-            printf("Rttss fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
+            printf("Rttss fd=%d recv fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", p->fd, i, rcc, errno);
             isFail = 1;
             break;
         }
         if (UNLIKELY(rcvf[0] == 0xFE)) {
-            printf("Rttss fd=%d recv end, idx=%llu\n", p->fd, i);
+            printf("Rttss fd=%d recv end, idx=%" PRIu64 "\n", p->fd, i);
             isFail = 0;
             break;
         }
         rcs = send(p->fd, rcvf, (rcc <= p->buflen ? rcc : p->buflen), p->flag);
         if (UNLIKELY(rcs < 0)) {
-            printf("Rttss fd=%d send fail, idx=%llu, ret=%zd, errno=%d\n", p->fd, i, rcs, errno);
+            printf("Rttss fd=%d send fail, idx=%" PRIu64 ", ret=%zd, errno=%d\n", p->fd, i, rcs, errno);
             isFail = 1;
             break;
         }
@@ -2051,7 +2082,7 @@ void ExecuteSend(int argc, char *argv[])
         FREE_PTR(arg);
         return;
     }
-    pthread_detach(tid);
+    (void)pthread_detach(tid);
 }
 
 void ExecuteWrite(int argc, char *argv[])
@@ -2068,10 +2099,14 @@ void ExecuteWrite(int argc, char *argv[])
         return;
     }
     arg->operation = WRITE;
-
     pthread_t tid;
-    pthread_create(&tid, NULL, ExecuteDataExchange, arg);
-    pthread_detach(tid);
+    int rc = pthread_create(&tid, NULL, ExecuteDataExchange, arg);
+    if (rc != 0) {
+        printf("Failed to create write thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        FREE_PTR(arg);
+        return;
+    }
+    (void)pthread_detach(tid);
 }
 
 void ExecuteRecv(int argc, char *argv[])
@@ -2095,7 +2130,7 @@ void ExecuteRecv(int argc, char *argv[])
         FREE_PTR(arg);
         return;
     }
-    pthread_detach(tid);
+    (void)pthread_detach(tid);
 }
 
 void ExecuteRead(int argc, char *argv[])
@@ -2112,10 +2147,14 @@ void ExecuteRead(int argc, char *argv[])
         return;
     }
     arg->operation = READ;
-
     pthread_t tid;
-    pthread_create(&tid, NULL, ExecuteDataExchange, arg);
-    pthread_detach(tid);
+    int rc = pthread_create(&tid, NULL, ExecuteDataExchange, arg);
+    if (rc != 0) {
+        printf("Failed to create read thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        FREE_PTR(arg);
+        return;
+    }
+    (void)pthread_detach(tid);
 }
 
 void ExecuteRttc(int argc, char *argv[])
@@ -2174,7 +2213,7 @@ void ExecuteWritev(int argc, char *argv[])
         FREE_PTR(arg);
         return;
     }
-    pthread_detach(tid);
+    (void)pthread_detach(tid);
 }
 
 void ExecuteReadv(int argc, char *argv[])
@@ -2198,7 +2237,7 @@ void ExecuteReadv(int argc, char *argv[])
         FREE_PTR(arg);
         return;
     }
-    pthread_detach(tid);
+    (void)pthread_detach(tid);
 }
 
 void ExecuteRttcV(int argc, char *argv[])

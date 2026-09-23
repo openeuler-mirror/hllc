@@ -170,6 +170,24 @@ static inline int IsFdOutOfCapacity(int fd)
     return fd < 0 || fd >= (int)g_socketMgr.capacity;
 }
 
+static RETURN_CODE CheckBufferLen(SOCKET_TYPE type, size_t bufLen)
+{
+    if (UNLIKELY(bufLen == 0)) {
+        HLC_LOG_ERROR("The buffer len is invalid, len=%lu.", bufLen);
+        errno = EINVAL;
+        return HLC_ERR;
+    }
+
+    size_t maxBufLen = (type == SOCKET_TYPE_UDP) ? UDP_MAX_PACK_SIZE : (size_t)UINT32_MAX;
+    if (UNLIKELY(bufLen > maxBufLen)) {
+        HLC_LOG_ERROR("The buffer len is too large, len=%lu, limit=%lu.", bufLen, maxBufLen);
+        errno = EMSGSIZE;
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
+
 static void FreeRealSocketPtr(Socket **sockPtr)
 {
     if (sockPtr == NULL || *sockPtr == NULL) {
@@ -311,7 +329,7 @@ static int HandleEpollEvents(EpollSocket *epSocket, int epfd, int op, int fd, st
     ATOMIC_ADD(epSocket->ep.cnt, 1);
     if (IsExistInEpollList(epSocket->ep.waitList, fd, &oev) == HLC_OK) {
         HLC_LOG_WARN("EpollListRemove. fd=%d, oev.data.u64=%lu, oev.events=%u", fd, oev.data.u64, oev.events);
-        EpollListRemove(epSocket->ep.waitList, fd);
+        (void)EpollListRemove(epSocket->ep.waitList, fd);
     }
     ATOMIC_SUB(epSocket->ep.cnt, 1);
             
@@ -378,7 +396,17 @@ HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
         return HLC_ERR;
     }
     sock->refCount = 1;
-    pthread_mutex_init(&sock->lock, NULL);
+    int rc = pthread_mutex_init(&sock->lock, NULL);
+    if (UNLIKELY(rc != 0)) {
+        HLC_LOG_ERROR("Init socket mutex failed, fd=%d, errno=%d %s.", fd, errno, strerror(errno));
+        hlc_nic_close(fd);
+        if (sock->type == SOCKET_TYPE_UDP) {
+            UdpSocketFree(GET_UDP_SOCKET(sock));
+        } else {
+            free(GET_TCP_SOCKET(sock));
+        }
+        return HLC_ERR;
+    }
     g_socketMgr.table[fd] = sock;
     return fd;
 }
@@ -437,6 +465,13 @@ HLC_INTERCEPT(int, connect, (int fd, const struct sockaddr *addr, socklen_t len)
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         // debug: unsupported fd or socket is clearified.
         return hlc_nic_connect(fd, addr, len);
+    }
+
+    if (UNLIKELY(len > (socklen_t)sizeof(struct sockaddr_storage))) {
+        HLC_LOG_ERROR("The addr len of connect is too long, fd=%d, len=%u, max=%zu.", fd, (uint32_t)len,
+            sizeof(struct sockaddr_storage));
+        errno = EINVAL;
+        return HLC_ERR;
     }
 
     if (UNLIKELY(g_socketMgr.table[fd]->status >= SOCKET_STATUS_CONNECTED)) {
@@ -539,20 +574,13 @@ HLC_INTERCEPT(ssize_t, sendto,
         errno = EFAULT;
         return HLC_ERR;
     }
+    if (UNLIKELY(CheckBufferLen(sock->type, n) != HLC_OK)) {
+        return HLC_ERR;
+    }
 
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
         return TcpSend(GET_TCP_COM_SOCKET(sock), buf, n, flags);
     } else if (sock->type == SOCKET_TYPE_UDP) {
-        if (sock->remoteAddrLen == 0 && addr == NULL) {
-            return sys_sendto(fd, buf, n, flags, addr, addrLen);
-        }
-
-        const struct sockaddr_in *iaddr =
-            (addr == NULL ? (const struct sockaddr_in*)&sock->remoteAddr : (const struct sockaddr_in*)(addr));
-        uint16_t port = ntohs(iaddr->sin_port);
-        if (port < g_hlcConfig->hlcMinPort || port > g_hlcConfig->hlcMaxPort) {
-            return sys_sendto(fd, buf, n, flags, addr, addrLen);
-        }
         return UdpSocketSendTo(GET_UDP_SOCKET(sock), (const uint8_t *)buf, n, flags, addr, addrLen);
     }
 
@@ -569,7 +597,7 @@ HLC_INTERCEPT(ssize_t, send, (int fd, const void *buf, size_t n, int flags))
 
     // check param
     if (UNLIKELY(buf == NULL)) {
-        HLC_LOG_ERROR("Tcp send failed, input buf is invalid.");
+        HLC_LOG_ERROR("Msg send failed, input buf is invalid.");
         errno = EFAULT;
         return HLC_ERR;
     }
@@ -578,6 +606,9 @@ HLC_INTERCEPT(ssize_t, send, (int fd, const void *buf, size_t n, int flags))
     if (UNLIKELY(sock->type < SOCKET_TYPE_TCP_SERVER)) {
         HLC_LOG_ERROR("Send failed, socket type=%d, which is invalid.", sock->type);
         errno = EFAULT;
+        return HLC_ERR;
+    }
+    if (UNLIKELY(CheckBufferLen(sock->type, n) != HLC_OK)) {
         return HLC_ERR;
     }
 
@@ -612,6 +643,9 @@ HLC_INTERCEPT(ssize_t, write, (int fd, const void *buf, size_t count))
         errno = EFAULT;
         return HLC_ERR;
     }
+    if (UNLIKELY(CheckBufferLen(sock->type, count) != HLC_OK)) {
+        return HLC_ERR;
+    }
 
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
         return TcpSend(GET_TCP_COM_SOCKET(sock), buf, count, 0);
@@ -643,14 +677,19 @@ HLC_INTERCEPT(ssize_t, recvfrom,
         errno = EFAULT;
         return HLC_ERR;
     }
+    if (UNLIKELY(CheckBufferLen(sock->type, n) != HLC_OK)) {
+        return HLC_ERR;
+    }
 
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
         if (UNLIKELY(addr != NULL && addrLen != NULL)) { // 内核中addr异常仍会填充，可能会导致core
-            // 填充地址, 按照AF_INET填充
-            if (memcpy_s(addr, sizeof(struct sockaddr_in), &sock->remoteAddr, sizeof(struct sockaddr_in))) {
+            // 填充地址, 按照AF_INET填充, 拷贝量受限于应用声明的缓冲容量
+            size_t addrSize = sizeof(struct sockaddr_in);
+            size_t copySize = (*addrLen < addrSize) ? *addrLen : addrSize;
+            if (copySize > 0 && memcpy_s(addr, *addrLen, &sock->remoteAddr, copySize)) {
                 HLC_LOG_ERROR("Fill recvfrom's socket addr failed.");
             }
-            *addrLen = sizeof(struct sockaddr_in);
+            *addrLen = (socklen_t)addrSize;
         }
         return TcpRecv(GET_TCP_COM_SOCKET(sock), buf, n, flags); // 是否要拆开打印日志
     } else if (sock->type == SOCKET_TYPE_UDP) {
@@ -678,6 +717,9 @@ HLC_INTERCEPT(ssize_t, recv, (int fd, void *buf, size_t n, int flags))
     if (UNLIKELY(sock->type < SOCKET_TYPE_TCP_SERVER)) {
         HLC_LOG_ERROR("Socket type=%d, which is invalid.", sock->type);
         errno = EFAULT;
+        return HLC_ERR;
+    }
+    if (UNLIKELY(CheckBufferLen(sock->type, n) != HLC_OK)) {
         return HLC_ERR;
     }
 
@@ -709,6 +751,9 @@ HLC_INTERCEPT(ssize_t, read, (int fd, void *buf, size_t count))
     if (UNLIKELY(sock->type < SOCKET_TYPE_TCP_SERVER)) {
         HLC_LOG_ERROR("Socket type=%d, which is invalid.", sock->type);
         errno = EFAULT;
+        return HLC_ERR;
+    }
+    if (UNLIKELY(CheckBufferLen(sock->type, count) != HLC_OK)) {
         return HLC_ERR;
     }
 
@@ -762,7 +807,7 @@ HLC_INTERCEPT(int, dup2, (int oldfd, int newfd))
     int retfd = hlc_nic_dup2(oldfd, newfd);
     if (retfd >= 0 && oldfd != newfd) {
         if (newFdOriSock != NULL) {
-            MpaCloseFd(newfd);
+            (void)MpaCloseFd(newfd);
         }
         HlcDoDup(oldfd, retfd);
     }
@@ -783,7 +828,7 @@ HLC_INTERCEPT(int, dup3, (int oldfd, int newfd, int flags))
     int retfd = hlc_nic_dup3(oldfd, newfd, flags);
     if (retfd >= 0 && oldfd != newfd) {
         if (newFdOriSock != NULL) {
-            MpaCloseFd(newfd);
+            (void)MpaCloseFd(newfd);
         }
         HlcDoDup(oldfd, retfd);
     }
@@ -1030,7 +1075,6 @@ HLC_INTERCEPT(int, setsockopt, (int socket, int level, int option_name,
             HLC_LOG_ERROR("Failed to set udp sock opt");
             return HLC_ERR;
         }
-        return HLC_OK;
     }
 
     if (option_name != SO_REUSEADDR) {

@@ -27,10 +27,10 @@ static void HlcLogProcess(char *buf, HlcLogParam logParam, const char *fmt, va_l
         return;
     }
     char header[LOG_MAX_LENGTH] = {0};
-    const char *headFmt = "[%s][%s:%s:%d] ";
+    const char *headFmt = "[%d][%s][%s:%s:%d] ";
     int num = 0;
     num = snprintf_s(header, LOG_MAX_LENGTH, (LOG_MAX_LENGTH - 1), headFmt,
-        logParam.logLevel, logParam.fileName, logParam.funcName, logParam.lineNum);
+        gettid(), logParam.logLevel, logParam.fileName, logParam.funcName, logParam.lineNum);
     if (num < 0) {
         syslog(LOG_ERR, "HlcLog snprintf_s error.");
         return;

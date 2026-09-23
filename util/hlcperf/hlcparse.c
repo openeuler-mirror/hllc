@@ -111,16 +111,6 @@ int CheckIpport(const char *name, char *ip, uint16_t *port, int isCheckUbr)
     return HLC_OK;
 }
 
-static void InitUbrTrxFdMap(void)
-{
-    for (int i = 0; i < MAX_FD; ++i) {
-        g_ubrtrxFdMap[i].valid = 0;
-        g_ubrtrxFdMap[i].type = -1;
-        g_ubrtrxFdMap[i].ubrTrx = NULL;
-        g_ubrtrxFdMap[i].listener = NULL;
-    }
-}
-
 static int AddUbrTrxFdToMap(UbrTrx* ubrTrx, UbrListener* listener, const int initFd, const int type)
 {
     if (ubrTrx == NULL && listener == NULL) {
@@ -320,7 +310,6 @@ void ExcuteClose(int argc, char *argv[])
         printf("Error fd: %d.\n", fd);
         return;
     }
-    void *trx = NULL;
     RETURN_CODE rc = HLC_OK;
     if (ubrData->type == 0) {
         UbrTrx* trx = ubrData->ubrTrx;
@@ -399,7 +388,7 @@ void SendData(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
             break;
         }
         ++cnt;
-        usleep(usleepTime);
+        (void)usleep(usleepTime);
     }
     FREE_PTR(sendBuf);
     if (failFlag) {
@@ -456,7 +445,7 @@ void RecvData(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
         }
         totalRecvLen += recvLen;
         ++cnt;
-        usleep(usleepTime);
+        (void)usleep(usleepTime);
     }
     FREE_PTR(recvBuf);
     if (failFlag) {
@@ -689,7 +678,7 @@ void ExcuteSend(int argc, char *argv[])
         FREE_PTR(p);
         return;
     }
-    pthread_detach(tid);
+    (void)pthread_detach(tid);
 }
 
 void ExcuteRecv(int argc, char *argv[])
@@ -720,7 +709,7 @@ void ExcuteRecv(int argc, char *argv[])
         FREE_PTR(p);
         return;
     }
-    pthread_detach(tid);
+    (void)pthread_detach(tid);
 }
 
 void ExcuteRttc(int argc, char *argv[])
@@ -821,11 +810,6 @@ int ParseInput(char *input)
     while (token != NULL && argc < MAX_ARGS - 1) {
         args[argc++] = token;
         token = strtok(NULL, " ");
-    }
-
-    if (g_commands == NULL && g_commonCmds == NULL) {
-        printf("Unsupported command: %s\n", input);
-        return HLC_ERR;
     }
 
     // 查找并执行命令
@@ -994,17 +978,17 @@ RETURN_CODE TokenBucketInit(TokenBucket *tb, int capacity, ArrayConfig *coreArra
 
         ret = pthread_attr_setaffinity_np(&tb->attr, sizeof(cpu_set_t), &cpuset);
         if (ret != 0) {
-            pthread_attr_destroy(&tb->attr);
+            (void)pthread_attr_destroy(&tb->attr);
             return HLC_ERR;
         }
     }
 
     ret = pthread_create(&tb->tid, &tb->attr, TokenBucketWorker, (void *)tb);
     if (ret != 0) {
-        pthread_attr_destroy(&tb->attr);
+        (void)pthread_attr_destroy(&tb->attr);
         return HLC_ERR;
     }
-    pthread_attr_destroy(&tb->attr);
+    (void)pthread_attr_destroy(&tb->attr);
     return HLC_OK;
 }
 
@@ -1020,7 +1004,7 @@ void TokenBucketDestroy(TokenBucket *tb)
         return; // 线程不需要清理
     }
 
-    pthread_join(tb->tid, NULL);
+    (void)pthread_join(tb->tid, NULL);
 }
 
 // 生产令牌，仅capacity大于0时生效
@@ -1028,7 +1012,6 @@ static void *TokenBucketWorker(void *args)
 {
     TokenBucket *tb = (TokenBucket *)args;
     int capacity = tb->capacity;
-    struct timespec req, rem;
     uint64_t fillInterval = tb->fillInterval;
     int intervalAddN = tb->intervalAddN;
 
@@ -1046,7 +1029,7 @@ static void *TokenBucketWorker(void *args)
             }
         }
         if (fillInterval > 0) {
-            usleep(fillInterval);
+            (void)usleep(fillInterval);
         }
     }
 
