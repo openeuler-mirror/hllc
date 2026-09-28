@@ -612,8 +612,6 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const
     }
 
     if (UNLIKELY((rc = UbrTrxConnectReq(&listenerQShm, &trx->localShm, trx, localName)) != HLC_OK)) {
-        ShmLocalFree(&trx->localShm);
-        ShmLocalFree(&trx->localMetaShm);
         ShmRemoteFree(&listenerQShm);
         UbrTrxFreeShm(trx);
         (void)ReleaseUbrTrxFromMgr(trx);

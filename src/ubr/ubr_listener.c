@@ -290,8 +290,6 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
         HLC_LOG_ERROR("Server trx init failed.");
         ShmRemoteFree(&remoteTrxShm);
         ShmRemoteFree(&remoteMetaShm);
-        ShmLocalFree(&localTrxShm);
-        ShmLocalFree(&localMetaShm);
         UbrTrxFreeShm(trx);
         (void)ReleaseUbrTrxFromMgr(trx);
         return rc;
