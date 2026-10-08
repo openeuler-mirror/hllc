@@ -25,6 +25,7 @@
 #include "udp_sock_def.h"
 #include "sock_unix.h"
 #include "udp_utils.h"
+#include "udp_mcast.h"
 #include "udp_test.h"
 #include "port_mgr.h"
 #include "ubr_trx.h"
