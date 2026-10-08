@@ -121,7 +121,7 @@ typedef struct {
     struct sockaddr *multicastAddr;
     uint32_t offset;
     uint32_t nodeIndex;
-    int shmNameFlag;
+    uint32_t shmNameFlag;
 } UdpConnect;
 
 typedef struct {
