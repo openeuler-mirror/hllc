@@ -5,6 +5,8 @@
 #ifndef SHM_UBS_H_
 #define SHM_UBS_H_
 
+#include <stdbool.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -25,6 +27,7 @@ RETURN_CODE UbsShmRemoteMalloc(SHM *shm);
 RETURN_CODE UbsShmRemoteFree(SHM *shm);
 RETURN_CODE UbsShmInit(void);
 RETURN_CODE UbsShmFini(void);
+bool UbsShmReadyGuard(void);
 RETURN_CODE UbsShmLocalMmap(SHM *shm, int prot);
 void UbsMemLoggerPrint(int level, const char *msg);
 

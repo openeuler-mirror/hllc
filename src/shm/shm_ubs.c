@@ -36,7 +36,7 @@ static RETURN_CODE EnsureUbsShmReady(void);
  * 延迟初始化可避免 HlcInit 持锁期间触发 HCOM socket 劫持导致的循环依赖死锁。
  * 返回 true 表示 shm 已就绪，可继续后续操作；返回 false 表示初始化失败，调用方应返回 SHM_ERR。
  */
-static inline bool UbsShmReadyGuard(void)
+bool UbsShmReadyGuard(void)
 {
     if (UNLIKELY(EnsureUbsShmReady() != HLC_OK)) {
         HLC_LOG_ERROR("EnsureUbsShmReady failed, shm not initialized.");

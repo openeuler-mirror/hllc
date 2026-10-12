@@ -17,16 +17,7 @@
 extern "C" {
 #endif
 
-#define ACCEPT_RETRY 5
-#define LISTENER_DESTROY_RETRY_INTERVAL 10 // us
-#define MULTICAST_STATUS_TABLE_MAX_SIZE_BYTE 4194304
-#define ACCEPT_INTERVAL_NS 100000000 // 纳秒
-#define UDP_SOCKET_LOCK_NAME "hlc_udp_socket"
-
-#define MULTICAST_STATUS_TABLE_NAME "MULTICAST_STATUS_TABLE"
 #define UDP_MAX_PACK_SIZE 65535
-#define MULTICAST_NOTIFY_FREQ 1000000 // 1 ms
-#define MULTICAST_MAP_FREQ 100000000 // 100 ms
 
 RETURN_CODE UdpSocketCreate(Socket **out, int fd, int domain, int sflag);
 RETURN_CODE UdpSocketConnect(UdpSocket *udpSock, const struct sockaddr *addr, socklen_t addrLen);
