@@ -951,7 +951,7 @@ static void UpdateMetaTail(UbrTrx *trx, UbrMultiBlockMeta *curMeta)
     ubrRx->handledChunkCnt = 0;
 }
 
-static uint32_t UbrTrxRecvDataFromMeta(UbrTrx *trx, uint8_t *buf, UbrMultiBlockMeta *curMeta, int32_t totalCopied,
+static uint32_t UbrTrxRecvDataFromMeta(UbrTrx *trx, uint8_t *buf, UbrMultiBlockMeta *curMeta, size_t totalCopied,
     uint32_t remainingLen)
 {
     UbrRx* ubrRx = &trx->ubrRx;
@@ -962,15 +962,29 @@ static uint32_t UbrTrxRecvDataFromMeta(UbrTrx *trx, uint8_t *buf, UbrMultiBlockM
     uint32_t msgLen = curMeta->msgLen;    // 本次meta发送过来的数据长度
     uint32_t handledChunkCnt = ubrRx->handledChunkCnt;    // 本次meta已读取的块数量
     uint32_t chunkMsgPos = ubrRx->chunkMsgPos;    // 本次meta当前块的偏移量
-    uint32_t handledMsgLen = handledChunkCnt * UBR_MSG_DATA_CHUNK_SIZE + chunkMsgPos;    // 本次meta已读取的数据长度
+    uint64_t handledMsgLenU64 = (uint64_t)handledChunkCnt * UBR_MSG_DATA_CHUNK_SIZE + chunkMsgPos; // 已读取的数据长度
+    // 对端共享内存 meta 数据不可信，统一校验避免无符号回绕/越界读写
+    if (UNLIKELY(totalChunkCnt > cap || msgLen > (uint64_t)totalChunkCnt * UBR_MSG_DATA_CHUNK_SIZE ||
+        handledMsgLenU64 > msgLen || handledChunkCnt > totalChunkCnt || chunkMsgPos >= UBR_MSG_DATA_CHUNK_SIZE)) {
+        HLC_LOG_ERROR("Trx recv meta invalid, totalChunkCnt=%u, msgLen=%u, handledChunkCnt=%u, chunkMsgPos=%u.",
+            totalChunkCnt, msgLen, handledChunkCnt, chunkMsgPos);
+        UpdateMetaTail(trx, curMeta);
+        return 0;
+    }
 
-    uint32_t availableDataLen = msgLen - handledMsgLen;    // 本次meta剩余待接收的数据长度
+    uint32_t availableDataLen = msgLen - (uint32_t)handledMsgLenU64;    // 本次meta剩余待接收的数据长度
     uint32_t availableChunkCnt = totalChunkCnt - handledChunkCnt;    // 本次meta剩余待接收的块数量
     uint32_t copyLen = (remainingLen < availableDataLen) ? remainingLen : availableDataLen;   // 可以接收的数据长度
-    if ((ubrRx->readPos + availableChunkCnt <= cap)) {
+    // 限制单次拷贝不超过 data 区实际剩余数据量，防止越界读
+    uint64_t dataQuota = (uint64_t)availableChunkCnt * UBR_MSG_DATA_CHUNK_SIZE - chunkMsgPos;
+    if (UNLIKELY((uint64_t)copyLen > dataQuota)) {
+        copyLen = (uint32_t)dataQuota;
+    }
+    if ((uint64_t)ubrRx->readPos + availableChunkCnt <= cap) {
         memcpy(buf + totalCopied, ((UbrMultiBlockChunk *)&dataMsg[ubrRx->readPos])->data + chunkMsgPos, copyLen);
     } else {    // 数据在playload出现环回
-        uint32_t lastDataLen = (cap - ubrRx->readPos) * UBR_MSG_DATA_CHUNK_SIZE - chunkMsgPos;    // 末尾数据的长度
+        // 使用 uint64_t 中间运算，避免 (cap - readPos) * UBR_MSG_DATA_CHUNK_SIZE 在 uint32 下溢出
+        uint32_t lastDataLen = (uint32_t)(((uint64_t)cap - ubrRx->readPos) * UBR_MSG_DATA_CHUNK_SIZE - chunkMsgPos);    // 末尾数据的长度
         uint32_t firstCopyLen = (lastDataLen < copyLen) ?  lastDataLen : copyLen;
         memcpy(buf + totalCopied, ((UbrMultiBlockChunk *)&dataMsg[ubrRx->readPos])->data + chunkMsgPos, firstCopyLen);
         if (copyLen > firstCopyLen) {
@@ -981,9 +995,9 @@ static uint32_t UbrTrxRecvDataFromMeta(UbrTrx *trx, uint8_t *buf, UbrMultiBlockM
     uint32_t chunkCnt = (chunkMsgPos + copyLen) / UBR_MSG_DATA_CHUNK_SIZE;
     ubrRx->handledChunkCnt += chunkCnt;
     ubrRx->chunkMsgPos = (chunkMsgPos + copyLen) % UBR_MSG_DATA_CHUNK_SIZE;
-    handledMsgLen = ubrRx->handledChunkCnt * UBR_MSG_DATA_CHUNK_SIZE + ubrRx->chunkMsgPos;
+    handledMsgLenU64 = (uint64_t)ubrRx->handledChunkCnt * UBR_MSG_DATA_CHUNK_SIZE + ubrRx->chunkMsgPos;
     UpdateDataQTailMulti(trx, chunkCnt);
-    if (LIKELY(handledMsgLen == msgLen)) {
+    if (LIKELY(handledMsgLenU64 == msgLen)) {
         UpdateMetaTail(trx, curMeta);
     }
     return copyLen;
@@ -991,7 +1005,11 @@ static uint32_t UbrTrxRecvDataFromMeta(UbrTrx *trx, uint8_t *buf, UbrMultiBlockM
 
 int UbrTrxRecvBlockModeMultiBlock(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
 {
-    int32_t totalCopied = 0;
+    if (UNLIKELY(bufLen > (uint32_t)INT32_MAX)) {
+        HLC_LOG_ERROR("Trx recv multi block bufLen=%u exceeds INT32_MAX, may overflow totalCopied.", bufLen);
+        return HLC_ERR;
+    }
+    size_t totalCopied = 0;
     uint32_t remainingLen = bufLen;
     bool notEofEncountered = true;
  
@@ -1018,7 +1036,7 @@ int UbrTrxRecvBlockModeMultiBlock(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
         }
  
         uint32_t copyLen = UbrTrxRecvDataFromMeta(trx, buf, curMeta, totalCopied, remainingLen);
-        totalCopied += (int32_t)copyLen;
+        totalCopied += copyLen;
         remainingLen -= copyLen;
     }
     uint32_t newTail = (ubrRx->metaReadPos == 0) ? (ubrRx->metaCapacity - 1) : ubrRx->metaReadPos - 1;
@@ -1387,6 +1405,47 @@ static RETURN_CODE UbrClearResourceCheck(UbrTrx *trx, uint64_t startTime, UbrClo
     return HLC_OK;
 }
 
+static bool UbrTrxReadvMetaCheck(UbrTrx *trx, UbrMultiBlockMeta *curMeta, uint32_t cap, uint32_t totalChunkCnt,
+    uint32_t msgLen, uint32_t handledChunkCnt, uint32_t chunkMsgPos, uint64_t handledMsgLenU64)
+{
+    if (UNLIKELY(totalChunkCnt > cap || msgLen > (uint64_t)totalChunkCnt * UBR_MSG_DATA_CHUNK_SIZE ||
+        handledMsgLenU64 > msgLen || handledChunkCnt > totalChunkCnt || chunkMsgPos >= UBR_MSG_DATA_CHUNK_SIZE)) {
+        HLC_LOG_ERROR("Trx readv meta invalid, totalChunkCnt=%u, msgLen=%u, handledChunkCnt=%u, chunkMsgPos=%u.",
+            totalChunkCnt, msgLen, handledChunkCnt, chunkMsgPos);
+        UpdateMetaTail(trx, curMeta);
+        return false;
+    }
+    return true;
+}
+
+static void UbrTrxCopyReadvChunkData(UbrMultiBlockChunk *dataMsg, const struct iovec *iov, int iovIndex,
+    size_t iovPos, size_t copyLen, uint32_t readPos, uint32_t availableChunkCnt, uint32_t cap, uint32_t chunkMsgPos)
+{
+    if ((uint64_t)readPos + availableChunkCnt <= cap) {
+        memcpy((uint8_t *)iov[iovIndex].iov_base + iovPos, dataMsg[readPos].data + chunkMsgPos, copyLen);
+        return;
+    }
+    // 数据在data区出现环回，分两段拷贝
+    // 使用 uint64_t 中间运算，避免 (cap - readPos) * UBR_MSG_DATA_CHUNK_SIZE 在 uint32 下溢出
+    size_t lastDataLen = (size_t)(((uint64_t)cap - readPos) * UBR_MSG_DATA_CHUNK_SIZE - chunkMsgPos);    // 末尾数据的长度
+    size_t firstCopyLen = (lastDataLen < copyLen) ? lastDataLen : copyLen;
+    memcpy((uint8_t *)iov[iovIndex].iov_base + iovPos, dataMsg[readPos].data + chunkMsgPos, firstCopyLen);
+    if (copyLen > firstCopyLen) {
+        memcpy((uint8_t *)iov[iovIndex].iov_base + iovPos + firstCopyLen, dataMsg[0].data, copyLen - firstCopyLen);
+    }
+}
+
+static void UbrTrxUpdateReadvMeta(UbrTrx *trx, UbrRx *ubrRx, UbrMultiBlockMeta *curMeta, uint32_t handledChunkCnt,
+    uint32_t chunkMsgPos, uint32_t msgLen)
+{
+    ubrRx->handledChunkCnt = handledChunkCnt;
+    ubrRx->chunkMsgPos = chunkMsgPos;
+    uint64_t handledMsgLenU64 = (uint64_t)handledChunkCnt * UBR_MSG_DATA_CHUNK_SIZE + chunkMsgPos;
+    if (LIKELY(handledMsgLenU64 == msgLen)) {
+        UpdateMetaTail(trx, curMeta);
+    }
+}
+
 static size_t UbrTrxReadvDataFromMeta(UbrTrx *trx, UbrRx *ubrRx, const struct iovec *iov, int iovcnt,
     UbrMultiBlockMeta *curMeta, size_t remainBufLen, int *iovIndexPtr, size_t *iovPosPtr)
 {
@@ -1400,26 +1459,25 @@ static size_t UbrTrxReadvDataFromMeta(UbrTrx *trx, UbrRx *ubrRx, const struct io
     uint32_t msgLen = curMeta->msgLen;    // 本次meta发送过来的数据长度
     uint32_t handledChunkCnt = ubrRx->handledChunkCnt;    // 本次meta已读取的块数量
     uint32_t chunkMsgPos = ubrRx->chunkMsgPos;    // 本次meta当前块的偏移量
-    uint32_t handledMsgLen = handledChunkCnt * UBR_MSG_DATA_CHUNK_SIZE + chunkMsgPos;    // 本次meta已读取的数据长度
+    uint64_t handledMsgLenU64 = (uint64_t)handledChunkCnt * UBR_MSG_DATA_CHUNK_SIZE + chunkMsgPos; // 已读取的数据长度
+    // 对端共享内存 meta 数据不可信，统一校验避免无符号回绕/越界读写
+    if (UNLIKELY(!UbrTrxReadvMetaCheck(trx, curMeta, cap, totalChunkCnt, msgLen, handledChunkCnt, chunkMsgPos,
+        handledMsgLenU64))) {
+        return 0;
+    }
 
-    uint32_t availableDataLen = msgLen - handledMsgLen;    // 本次meta剩余待接收的数据长度
+    uint32_t availableDataLen = msgLen - (uint32_t)handledMsgLenU64;    // 本次meta剩余待接收的数据长度
     uint32_t availableChunkCnt = totalChunkCnt - handledChunkCnt;    // 本次meta剩余待接收的块数量
     size_t recvLen = (remainBufLen < availableDataLen) ? remainBufLen : availableDataLen;   // 可以接收的数据长度
+    // 限制本次接收不超过 data 区实际剩余数据量，防止越界读
+    uint64_t dataQuota = (uint64_t)availableChunkCnt * UBR_MSG_DATA_CHUNK_SIZE - chunkMsgPos;
+    if (UNLIKELY((uint64_t)recvLen > dataQuota)) {
+        recvLen = (size_t)dataQuota;
+    }
     while (iovIndex < iovcnt && recvLen > 0) {
         size_t copyLen = recvLen > (iov[iovIndex].iov_len - iovPos) ? iov[iovIndex].iov_len - iovPos : recvLen;
-        if ((ubrRx->readPos + availableChunkCnt <= cap)) {
-            memcpy((uint8_t*)iov[iovIndex].iov_base + iovPos,
-                ((UbrMultiBlockChunk *)&dataMsg[ubrRx->readPos])->data + chunkMsgPos, copyLen);
-        } else {    // 数据在playload出现环回
-            uint32_t lastDataLen = (cap - ubrRx->readPos) * UBR_MSG_DATA_CHUNK_SIZE - chunkMsgPos;  // 末尾数据的长度
-            uint32_t firstCopyLen = (lastDataLen < copyLen) ?  lastDataLen : (uint32_t)copyLen;
-            memcpy((uint8_t*)iov[iovIndex].iov_base + iovPos,
-                ((UbrMultiBlockChunk *)&dataMsg[ubrRx->readPos])->data + chunkMsgPos, firstCopyLen);
-            if (copyLen > firstCopyLen) {
-                memcpy((uint8_t*)iov[iovIndex].iov_base + iovPos + firstCopyLen,
-                    ((UbrMultiBlockChunk *)&dataMsg[0])->data, copyLen - firstCopyLen);
-            }
-        }
+        UbrTrxCopyReadvChunkData(dataMsg, iov, iovIndex, iovPos, copyLen, ubrRx->readPos, availableChunkCnt, cap,
+            chunkMsgPos);
         recvLen -= copyLen;
         *iovPosPtr += copyLen;
         if (*iovPosPtr == iov[iovIndex].iov_len) {
@@ -1432,12 +1490,7 @@ static size_t UbrTrxReadvDataFromMeta(UbrTrx *trx, UbrRx *ubrRx, const struct io
         chunkMsgPos = (chunkMsgPos + copyLen) % UBR_MSG_DATA_CHUNK_SIZE;
         UpdateDataQTailMulti(trx, chunkCnt);
     }
-    ubrRx->handledChunkCnt = handledChunkCnt;
-    ubrRx->chunkMsgPos = chunkMsgPos;
-    handledMsgLen = handledChunkCnt * UBR_MSG_DATA_CHUNK_SIZE + chunkMsgPos;
-    if (LIKELY(handledMsgLen == msgLen)) {
-        UpdateMetaTail(trx, curMeta);
-    }
+    UbrTrxUpdateReadvMeta(trx, ubrRx, curMeta, handledChunkCnt, chunkMsgPos, msgLen);
     return totalCopyLen;
 }
 
@@ -1603,8 +1656,10 @@ static RETURN_CODE ClearTrxResource(UbrTrx *trx, uint64_t startTime, UbrCloseTyp
 
     rc = UbrAddAsynClearTimer(trx);
     if (rc != HLC_OK) {
-        HLC_LOG_ERROR("Trx close, add %s close clear timer failed.", trx->localShm.name);
-        return HLC_ERR;
+        HLC_LOG_ERROR("Trx close, add %s close clear timer failed, fallback to sync clear.", trx->localShm.name);
+        // 异步清理定时器启动失败时回退为同步清理，避免 closeCnt 已被占用且资源无法释放
+        UbrAsynClearCallback((void *)trx);
+        return HLC_OK;
     }
 
     return HLC_OK;
@@ -1974,10 +2029,14 @@ static bool UpdateEpEofPos(UbrTrx *trx, void *metaMsg, uint8_t flag, uint32_t *e
         if (chunkNum == 0) {
             return false;
         }
-        *epEofPos += chunkNum;
-        if (*epEofPos >= trx->ubrRx.metaCapacity) {
-            *epEofPos -= trx->ubrRx.metaCapacity;
+        // 对端共享内存数据不可信，chunkNum 过大时单次减法无法保证 epEofPos 落在合法范围内，直接截断本次扫描
+        if (UNLIKELY(chunkNum > trx->ubrRx.metaCapacity)) {
+            HLC_LOG_ERROR("Invalid inline chunkNum=%u which exceeds metaCapacity=%u.", chunkNum,
+                trx->ubrRx.metaCapacity);
+            return false;
         }
+        // 使用 uint64_t 中间运算，避免 *epEofPos + chunkNum 在 uint32 下回绕
+        *epEofPos = (uint32_t)(((uint64_t)*epEofPos + chunkNum) % trx->ubrRx.metaCapacity);
     }
     return true;
 }
@@ -1999,8 +2058,7 @@ RETURN_CODE IsUbrTrxReadable(UbrTrx *trx, uint32_t epEvent)
         uint32_t epEofPos = trx->ubrRx.epEofPos;
         bool readable = false;
         uint8_t flag = UBR_MSG_CHUNK_NONE;
-        while ((flag = __atomic_load_n(&metaMsg[epEofPos].flag, __ATOMIC_ACQUIRE) != UBR_MSG_CHUNK_NONE) !=
-            UBR_MSG_CHUNK_NONE) {
+        while ((flag = __atomic_load_n(&metaMsg[epEofPos].flag, __ATOMIC_ACQUIRE)) != UBR_MSG_CHUNK_NONE) {
             if (!UpdateEpEofPos(trx, metaMsg, flag, &epEofPos)) {
                 break;
             }
@@ -2078,39 +2136,39 @@ RETURN_CODE UbrSetTimeout(UbrTaskStep taskType, int timeout)
     return HLC_OK;
 }
 
-static RETURN_CODE UbrTrxFreeLocalShm(UbrTrx *trx)
+static RETURN_CODE UbrTrxFreeSingleLocalShm(SHM *shm, RETURN_CODE *firstErr)
 {
-    RETURN_CODE rc = HLC_OK;
-    rc = ShmMunmap(&trx->localShm);
+    RETURN_CODE rc = ShmMunmap(shm);
     if (UNLIKELY(rc != HLC_OK)) {
-        HLC_LOG_ERROR("Trx close, local unmap %s shm fail, rc=%d", trx->localShm.name, rc);
-        return HLC_ERR;
+        HLC_LOG_ERROR("Trx close, local unmap %s shm fail, rc=%d", shm->name, rc);
+        if (*firstErr == HLC_OK) {
+            *firstErr = rc;
+        }
+        return rc;
     }
 
-    rc = ShmFree(&trx->localShm);
+    rc = ShmFree(shm);
     if (UNLIKELY(rc != HLC_OK)) {
         if (UNLIKELY(rc != SHM_ERR_RESOURCE_ATTACHED && rc != SHM_ERR_NOT_FOUND)) {
-            HLC_LOG_ERROR("Wait for %s local shm free fail, rc=%d", trx->localShm.name, rc);
-            return HLC_ERR;
+            HLC_LOG_ERROR("Wait for %s local shm free fail, rc=%d", shm->name, rc);
+            if (*firstErr == HLC_OK) {
+                *firstErr = rc;
+            }
+        } else {
+            HLC_LOG_INFO("Wait for %s local free shm.", shm->name);
         }
-        HLC_LOG_INFO("Wait for %s local free shm.", trx->localShm.name);
-    }
-
-    rc = ShmMunmap(&trx->localMetaShm);
-    if (UNLIKELY(rc != HLC_OK)) {
-        HLC_LOG_ERROR("Trx close, local unmap %s shm fail, rc=%d", trx->localMetaShm.name, rc);
-        return HLC_ERR;
-    }
-
-    rc = ShmFree(&trx->localMetaShm);
-    if (UNLIKELY(rc != HLC_OK)) {
-        if (UNLIKELY(rc != SHM_ERR_RESOURCE_ATTACHED && rc != SHM_ERR_NOT_FOUND)) {
-            HLC_LOG_ERROR("Wait for %s local shm free fail, rc=%d", trx->localMetaShm.name, rc);
-            return HLC_ERR;
-        }
-        HLC_LOG_INFO("Wait for %s local free shm.", trx->localMetaShm.name);
     }
     return rc;
+}
+
+static RETURN_CODE UbrTrxFreeLocalShm(UbrTrx *trx)
+{
+    RETURN_CODE firstErr = HLC_OK;
+
+    (void)UbrTrxFreeSingleLocalShm(&trx->localShm, &firstErr);
+    (void)UbrTrxFreeSingleLocalShm(&trx->localMetaShm, &firstErr);
+
+    return firstErr;
 }
 
 static RETURN_CODE UbrTrxFreeRemoteShm(UbrTrx *trx)
@@ -2209,3 +2267,4 @@ void PrewriteUbrRx(UbrRx *rx)
 
     PreWriteAddr(rx->localDataQ.addr, rx->capacity * sizeof(UbrMsgFormat));
 }
+
