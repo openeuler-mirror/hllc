@@ -32,20 +32,20 @@ RETURN_CODE IpcShmLocalMalloc(SHM *shm)
     int ret = ftruncate(fd, (off_t)shm->len); // 确保 shm->len 不超过 __off_t 的范围
     if (ret < 0) {
         HLC_LOG_ERROR("IPC Set shm=\"%s\" length=%ld failed, ret(%d).", shm->name, shm->len, errno);
-        close(fd);
-        shm_unlink(shm->name);
+        (void)close(fd);
+        (void)shm_unlink(shm->name);
         return SHM_ERR;
     }
 
     shm->addr = (uint8_t*)mmap(NULL, shm->len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (shm->addr == (uint8_t*)MAP_FAILED) {
         HLC_LOG_ERROR("IPC map shm=\"%s\" length=%ld failed, ret(%d).", shm->name, shm->len, errno);
-        close(fd);
-        shm_unlink(shm->name);
+        (void)close(fd);
+        (void)shm_unlink(shm->name);
         return SHM_ERR;
     }
 
-    close(fd);
+    (void)close(fd);
     HLC_LOG_INFO("IPC Create shm=\"%s\" length=%ld success.", shm->name, shm->len);
     return HLC_OK;
 }
@@ -127,11 +127,11 @@ RETURN_CODE IpcShmRemoteMalloc(SHM *shm)
     shm->addr = (uint8_t*)mmap(NULL, shm->len, PROT_WRITE, MAP_SHARED, fd, 0);
     if (shm->addr == (uint8_t*)MAP_FAILED) {
         HLC_LOG_ERROR("IPC map shm=\"%s\" failed, ret=%d.", shm->name, errno);
-        close(fd);
+        (void)close(fd);
         return SHM_ERR;
     }
 
-    close(fd);
+    (void)close(fd);
     HLC_LOG_INFO("IPC malloc remote shm=\"%s\", length=%ld success.", shm->name, shm->len);
     return HLC_OK;
 }
@@ -147,11 +147,11 @@ RETURN_CODE IpcShmLocalMmap(SHM *shm, int prot)
     shm->addr = (uint8_t*)mmap(NULL, shm->len, prot, MAP_SHARED, fd, 0);
     if (shm->addr == (uint8_t*)MAP_FAILED) {
         HLC_LOG_ERROR("IPC map shm=\"%s\" failed, ret=%d.", shm->name, errno);
-        close(fd);
+        (void)close(fd);
         return SHM_ERR;
     }
 
-    close(fd);
+    (void)close(fd);
     HLC_LOG_INFO("IPC mmap remote shm=\"%s\", length=%ld success.", shm->name, shm->len);
     return HLC_OK;
 }

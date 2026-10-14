@@ -282,6 +282,7 @@ void HlcServer(int listenFd, int epTimeout, uint8_t isEtMode, uint8_t needRecv, 
                 TcpListenSocket *lisSock = (TcpListenSocket *)sock;
                 TcpComSocket *commSock = (TcpComSocket *)malloc(sizeof(TcpComSocket));
                 ATOMIC_INIT(commSock->closingCnt, 0);
+                pthread_mutex_init(&commSock->sock.sock.lock, NULL);
                 commSock->sock.sock.type = SOCKET_TYPE_TCP_SERVER;
                 int cfd = socket(AF_INET, SOCK_STREAM, 0);
                 commSock->sock.sock.fd = cfd;

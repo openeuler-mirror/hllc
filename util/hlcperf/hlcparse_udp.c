@@ -15,6 +15,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include "latency_mgr.h"
 #include "socket_def.h"
 #include "socket_mgr.h"
@@ -330,18 +331,12 @@ static int CheckDataExchangeParam(int argc, char *argv[], UdpDataExParam *out)
         }
     }
 
-    if (StrToInt(argv[idx], &out->buflen) != HLC_OK) {
-        printf("Invalid buflen.\n");
-        return HLC_ERR;
-    }
+    out->buflen = atoi(argv[idx]);
     if (out->buflen == 0) {
         printf("buflen should be greater than 0\n");
         return HLC_ERR;
     }
-    if (StrToInt(argv[idx + 1], &out->iops) != HLC_OK) { // argv[idx + 1]为iops
-        printf("Invalid iops.\n");
-        return HLC_ERR;
-    }
+    out->iops = atoi(argv[idx + 1]); // argv[idx + 1]为iops
     char *endptr;
     errno = 0;
     unsigned long long val = strtoull(argv[idx + 2], &endptr, DECIMAL_BASE);  // 参数4表示times
@@ -447,8 +442,8 @@ static void *DoUdpEpollPwait(void *arg)
     }
 
     sigset_t mask;
-    sigemptyset(&mask);
-    sigaddset(&mask, SIGUSR1); // 在等待期间临时阻塞 SIGUSR1
+    (void)sigemptyset(&mask);
+    (void)sigaddset(&mask, SIGUSR1); // 在等待期间临时阻塞 SIGUSR1
 
     struct epoll_event events[MAX_FD];
     while (1) {
@@ -480,6 +475,9 @@ static void *DoUdpSelect(void *arg)
     struct timeval timeout;
 
     while (1) {
+        if (g_sockfd < 0) {  // close 后退出 select 线程
+            break;
+        }
         FD_ZERO(&rdset);
         FD_SET(g_sockfd, &rdset);
 
@@ -513,8 +511,12 @@ static void *DoUdpSelect(void *arg)
 static void StartUdpSelectThread(void)
 {
     pthread_t selectTid;
-    pthread_create(&selectTid, NULL, DoUdpSelect, NULL);
-    pthread_detach(selectTid);
+    int rc = pthread_create(&selectTid, NULL, DoUdpSelect, NULL);
+    if (rc != 0) {
+        printf("Failed to create udp select thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        return;
+    }
+    (void)pthread_detach(selectTid);
 }
 
 static RETURN_CODE UdpSetModeCheck(int argc, char *argv[])
@@ -532,46 +534,6 @@ static RETURN_CODE UdpSetModeCheck(int argc, char *argv[])
         return HLC_ERR;
     }
     return HLC_OK;
-}
-
-static void ExecuteSwitchMode()
-{
-    pthread_t tid;
-    switch (g_muxerMode) {
-        case MUXER_SELECT:
-            StartUdpSelectThread();
-            break;
-        case MUXER_EPOLL:
-            g_epfd = epoll_create(1);
-            if (g_epfd < 0) {
-                printf("Create epoll failed, errno=%d.\n", errno);
-                return;
-            }
-            pthread_create(&tid, NULL, DoUdpEpoll, NULL);
-            pthread_detach(tid);
-            break;
-        case MUXER_EPOLL1:
-            g_epfd = epoll_create1(EPOLL_CLOEXEC);
-            if (g_epfd < 0) {
-                printf("Create epoll failed, errno=%d.\n", errno);
-                return;
-            }
-            pthread_create(&tid, NULL, DoUdpEpoll, NULL);
-            pthread_detach(tid);
-            break;
-        case MUXER_EPOLL_PWAIT:
-            g_epfd = epoll_create(1);
-            if (g_epfd < 0) {
-                printf("Create epoll pwait failed, errno=%d.\n", errno);
-                return;
-            }
-            pthread_create(&tid, NULL, DoUdpEpollPwait, NULL);
-            pthread_detach(tid);
-            break;
-        default:
-            printf("Error muxer mode, value=%d\n", g_muxerMode);
-            break;
-    }
 }
 
 void ExecuteUdpSetMode(int argc, char *argv[])
@@ -603,7 +565,61 @@ void ExecuteUdpSetMode(int argc, char *argv[])
         printf("The input muxer type is error, must be in [none/select/epoll/epoll1/epoll_pwait].\n");
         return;
     }
-    ExecuteSwitchMode();
+    pthread_t tid;
+    int rc;
+    switch (g_muxerMode) {
+        case MUXER_SELECT:
+            StartUdpSelectThread();
+            break;
+        case MUXER_EPOLL:
+            g_epfd = epoll_create(1);
+            if (g_epfd < 0) {
+                printf("Create epoll failed, errno=%d.\n", errno);
+                return;
+            }
+            rc = pthread_create(&tid, NULL, DoUdpEpoll, NULL);
+            if (rc != 0) {
+                printf("Failed to create udp epoll thread. rc=%d, err=%s.\n", rc, strerror(rc));
+                (void)close(g_epfd);
+                g_epfd = -1;
+                return;
+            }
+            (void)pthread_detach(tid);   /* create 已确认成功，detach 无失败路径 */
+            break;
+        case MUXER_EPOLL1:
+            g_epfd = epoll_create1(EPOLL_CLOEXEC);
+            if (g_epfd < 0) {
+                printf("Create epoll failed, errno=%d.\n", errno);
+                return;
+            }
+            rc = pthread_create(&tid, NULL, DoUdpEpoll, NULL);
+            if (rc != 0) {
+                printf("Failed to create udp epoll1 thread. rc=%d, err=%s.\n", rc, strerror(rc));
+                (void)close(g_epfd);
+                g_epfd = -1;
+                return;
+            }
+            (void)pthread_detach(tid);
+            break;
+        case MUXER_EPOLL_PWAIT:
+            g_epfd = epoll_create(1);
+            if (g_epfd < 0) {
+                printf("Create epoll pwait failed, errno=%d.\n", errno);
+                return;
+            }
+            rc = pthread_create(&tid, NULL, DoUdpEpollPwait, NULL);
+            if (rc != 0) {
+                printf("Failed to create udp epoll pwait thread. rc=%d, err=%s.\n", rc, strerror(rc));
+                (void)close(g_epfd);
+                g_epfd = -1;
+                return;
+            }
+            (void)pthread_detach(tid);
+            break;
+        default:
+            printf("Error muxer mode, value=%d\n", g_muxerMode);
+            break;
+    }
     char *trigger = argv[2];    // 2: io多路复用触发方式
     if (g_muxerMode == MUXER_EPOLL) {
         printf("SetMode success. Muxer mode=%s, epfd=%d, trigger=%s, timeout: %d.\n",
@@ -737,7 +753,7 @@ void UdpDoSend(UdpDataExParam *p)
             if (errno == EAGAIN) {
                 continue;
             }
-            printf("Send by fd=%d fail, sendIdx=%d, ret=%ld, errno=%d.\n", g_sockfd, i, rc, errno);
+            printf("Send by fd=%d fail, sendIdx=%" PRIu64 ", ret=%ld, errno=%d.\n", g_sockfd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -753,7 +769,8 @@ void UdpDoSend(UdpDataExParam *p)
     FREE_PTR(buffer);
     if (!isFail) {
         double loss = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
-        printf("Send by fd=%d, loss rate = %.2f, sent bytes=%zd, send cnt=%llu.\n", g_sockfd, loss, sntBytes, p->times);
+	        printf("Send by fd=%d, loss rate = %.2f, sent bytes=%zd, send cnt=%" PRIu64 ".\n",
+                    g_sockfd, loss, sntBytes, p->times);
     }
 }
 
@@ -791,7 +808,7 @@ void UdpDoWrite(UdpDataExParam *p)
             if (errno == EAGAIN) {
                 continue;
             }
-            printf("write by fd=%d fail, writeIdx=%d, ret=%ld, errno=%d.\n", g_sockfd, i, rc, errno);
+            printf("write by fd=%d fail, writeIdx=%" PRIu64 ", ret=%ld, errno=%d.\n", g_sockfd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -807,7 +824,7 @@ void UdpDoWrite(UdpDataExParam *p)
     FREE_PTR(buffer);
     if (!isFail) {
         double loss = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
-        printf("Write by fd=%d, loss rate = %.2f, sent bytes=%zd, write cnt=%llu.\n",
+        printf("Write by fd=%d, loss rate = %.2f, sent bytes=%zd, write cnt=%" PRIu64 ".\n",
             g_sockfd, loss, sntBytes, p->times);
     }
 }
@@ -831,8 +848,6 @@ void UdpDoSendTo(UdpDataExParam *p)
     struct sockaddr_in clientAddr;
     ConstructAddr(&clientAddr, p->localIp, p->localPort);
 
-    // bind
-    int ret = -1;
     // send
     ssize_t rc = 0;
     ssize_t sntBytes = 0;
@@ -849,7 +864,7 @@ void UdpDoSendTo(UdpDataExParam *p)
             if (errno == EAGAIN) {
                 continue;
             }
-            printf("Send by fd=%d fail, sendIdx=%d, ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
+            printf("Send by fd=%d fail, sendIdx=%" PRIu64 ", ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -865,7 +880,7 @@ void UdpDoSendTo(UdpDataExParam *p)
     FREE_PTR(buffer);
     if (!isFail) {
         double lossRate = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
-        printf("Send by fd=%d, loss rate = %.2f, sent bytes=%zd, send cnt=%llu.\n", g_sockfd,
+        printf("Send by fd=%d, loss rate = %.2f, sent bytes=%zd, send cnt=%" PRIu64 ".\n", g_sockfd,
             lossRate, sntBytes, p->times);
     }
 }
@@ -910,7 +925,7 @@ void UdpDoRecv(UdpDataExParam *p)
         ssize_t rc = recv(g_sockfd, buffer, p->buflen, 0);
         // 打点2
         if (UNLIKELY(rc < 0)) {
-            printf("Recv to fd=%d fail, recvIdx=%llu, ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
+            printf("Recv to fd=%d fail, recvIdx=%" PRIu64 ", ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -924,7 +939,7 @@ void UdpDoRecv(UdpDataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Recv from fd=%d, recv cnt=%llu, recv bytes=%zd.\n", g_sockfd, p->times, rcvBytes);
+        printf("Recv from fd=%d, recv cnt=%" PRIu64 ", recv bytes=%zd.\n", g_sockfd, p->times, rcvBytes);
     }
 }
 
@@ -963,7 +978,7 @@ void UdpDoRead(UdpDataExParam *p)
         ssize_t rc = read(g_sockfd, buffer, p->buflen);
         // 打点2
         if (UNLIKELY(rc < 0)) {
-            printf("Read to fd=%d fail, readIdx=%llu, ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
+            printf("Read to fd=%d fail, readIdx=%" PRIu64 ", ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
             isFail = 1;
             break;
         } else {
@@ -977,7 +992,7 @@ void UdpDoRead(UdpDataExParam *p)
 
     FREE_PTR(buffer);
     if (!isFail) {
-        printf("Read from fd=%d, read cnt=%llu, read bytes=%zd.\n", g_sockfd, p->times, rcvBytes);
+        printf("Read from fd=%d, read cnt=%" PRIu64 ", read bytes=%zd.\n", g_sockfd, p->times, rcvBytes);
     }
 }
 
@@ -1010,7 +1025,7 @@ void UdpDoRecvFrom(UdpDataExParam *p)
         ssize_t rc = recvfrom(g_sockfd, buffer, p->buflen, 0, (struct sockaddr *)&clientAddr, &len);
         // 打点2
         if (UNLIKELY(rc < 0)) {
-            printf("Recv to fd=%d fail, recvIdx=%llu, ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
+            printf("Recv to fd=%d fail, recvIdx=%" PRIu64 ", ret=%zd, errno=%d.\n", g_sockfd, i, rc, errno);
             isFail = 1;
             break;
         } else if (rc > 0) {
@@ -1027,7 +1042,7 @@ void UdpDoRecvFrom(UdpDataExParam *p)
     FREE_PTR(buffer);
     if (!isFail) {
         g_recvFromIndex = p->times;
-        printf("Recv from fd=%d, recv cnt=%llu, recv bytes=%zd.\n", g_sockfd, p->times, rcvBytes);
+        printf("Recv from fd=%d, recv cnt=%" PRIu64 ", recv bytes=%zd.\n", g_sockfd, p->times, rcvBytes);
     }
 }
 
@@ -1084,7 +1099,7 @@ static void UdpDoNormalRttc(const UdpDataExParam *p)
     
     uint8_t *sntf = NULL;
     uint8_t *rcvf = NULL;
-    if (ConstructRttcData(&sntf, &rcvf, p->buflen, RTTC)) {
+    if (ConstructRttcData(&sntf, &rcvf, p->buflen, RTTC) != HLC_OK) {
         return;
     }
 
@@ -1111,14 +1126,14 @@ static void UdpDoNormalRttc(const UdpDataExParam *p)
         sendByte = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
             (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
         if (UNLIKELY(sendByte < 0)) {
-            printf("Rttc fd=%d send fail, idx=%llu, ret=%zd, errno=%d.\n", g_sockfd, i, sendByte, errno);
+            printf("Rttc fd=%d send fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", g_sockfd, i, sendByte, errno);
             isFail = 1;
             break;
         }
 
         receiveByte = recvfrom(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT, NULL, NULL);
         if (UNLIKELY(receiveByte < 0)) {
-            printf("Rtts fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", g_sockfd, i, receiveByte, errno);
+            printf("Rtts fd=%d recv fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", g_sockfd, i, receiveByte, errno);
             isFail = 1;
             break;
         }
@@ -1155,7 +1170,7 @@ static void UdpDoNormalRtts(const UdpDataExParam *p)
     for (uint64_t i = 0; i < p->times; i++) {
         rcc = recvfrom(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT, (struct sockaddr *)&clientAddr, &len);
         if (UNLIKELY(rcc < 0)) {
-            printf("Rtts fd=%d recv fail, idx=%u, ret=%zd, errno=%d.\n", g_sockfd, i, rcc, errno);
+            printf("Rtts fd=%d recv fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", g_sockfd, i, rcc, errno);
             isFail = 1;
             break;
         }
@@ -1163,7 +1178,7 @@ static void UdpDoNormalRtts(const UdpDataExParam *p)
         ssize_t rcs = sendto(g_sockfd, rcvf, (rcc <= p->buflen ? rcc : p->buflen), MSG_DONTWAIT,
             (const struct sockaddr *)&clientAddr, sizeof(struct sockaddr_in));
         if (UNLIKELY(rcs < 0)) {
-            printf("Rtts fd=%d send fail, idx=%llu, ret=%zd, errno=%d\n", g_sockfd, i, rcs, errno);
+            printf("Rtts fd=%d send fail, idx=%" PRIu64 ", ret=%zd, errno=%d\n", g_sockfd, i, rcs, errno);
             isFail = 1;
             break;
         }
@@ -1196,7 +1211,7 @@ static void UdpDoMultRttc(UdpDataExParam *p)
     }
     uint8_t *sntf = NULL;
     uint8_t *rcvf = NULL;
-    if (ConstructRttcData(&sntf, &rcvf, p->buflen, RTTC)) {
+    if (ConstructRttcData(&sntf, &rcvf, p->buflen, RTTC) != HLC_OK) {
         return;
     }
 
@@ -1225,7 +1240,7 @@ static void UdpDoMultRttc(UdpDataExParam *p)
         sendSize = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
             (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
         if (UNLIKELY(sendSize < 0)) {
-            printf("Rttc fd=%d send fail, idx=%llu, ret=%zd, errno=%d.\n", g_sockfd, i, sendSize, errno);
+            printf("Rttc fd=%d send fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", g_sockfd, i, sendSize, errno);
             isFail = 1;
             goto exit;
         }
@@ -1234,7 +1249,7 @@ static void UdpDoMultRttc(UdpDataExParam *p)
             if (LIKELY(recvSize > 0)) {
                 recvCount++;
             } else if (UNLIKELY(recvSize < 0)) {
-                printf("Rtts fd=%d recv fail, idx=%llu, ret=%zd, errno=%d.\n", g_sockfd, i, recvSize, errno);
+                printf("Rtts fd=%d recv fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", g_sockfd, i, recvSize, errno);
                 isFail = 1;
                 goto exit;
             }
@@ -1308,8 +1323,13 @@ void ExecuteUdpSend(int argc, char *argv[])
     }
     arg->operation = UDP_SEND;
     pthread_t thread;
-    pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
-    pthread_detach(thread);
+    int rc = pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
+    if (rc != 0) {
+        printf("Failed to create udp data exchange thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        FREE_PTR(arg);
+        return;
+    }
+    (void)pthread_detach(thread);
 }
 
 void ExecuteUdpWrite(int argc, char *argv[])
@@ -1327,8 +1347,13 @@ void ExecuteUdpWrite(int argc, char *argv[])
     }
     arg->operation = UDP_WRITE;
     pthread_t thread;
-    pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
-    pthread_detach(thread);
+    int rc = pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
+    if (rc != 0) {
+        printf("Failed to create udp data exchange thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        FREE_PTR(arg);
+        return;
+    }
+    (void)pthread_detach(thread);
 }
 
 void ExecuteUdpSendTo(int argc, char *argv[])
@@ -1345,10 +1370,14 @@ void ExecuteUdpSendTo(int argc, char *argv[])
         return;
     }
     arg->operation = SENDTO;
-
     pthread_t thread;
-    pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
-    pthread_detach(thread);
+    int rc = pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
+    if (rc != 0) {
+        printf("Failed to create udp data exchange thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        FREE_PTR(arg);
+        return;
+    }
+    (void)pthread_detach(thread);
 }
 
 void ExecuteUdpRecv(int argc, char *argv[])
@@ -1412,8 +1441,13 @@ void ExecuteUdpRecvFrom(int argc, char *argv[])
     }
     arg->operation = RECVFROM;
     pthread_t thread;
-    pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
-    pthread_detach(thread);
+    int rc = pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
+    if (rc != 0) {
+        printf("Failed to create udp data exchange thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        FREE_PTR(arg);
+        return;
+    }
+    (void)pthread_detach(thread);
 }
 
 void ExecuteUdpClose(int argc, char *argv[])
@@ -1455,24 +1489,10 @@ void ExecuteMultiRttc(int argc, char *argv[])
         return;
     }
 
-    if (StrToInt(argv[ARGS_NUM_2], &arg.buflen) != HLC_OK) {
-        printf("Invalid buflen.\n");
-        return;
-    }
-    if (StrToInt(argv[ARGS_NUM_3], &arg.iops) != HLC_OK) {
-        printf("Invalid iops.\n");
-        return;
-    }
-    int timesTmp = 0;
-    if (StrToInt(argv[ARGS_NUM_4], &timesTmp) != HLC_OK) {
-        printf("Invalid times.\n");
-        return;
-    }
-    arg.times = (uint64_t)timesTmp;
-    if (StrToInt(argv[ARGS_NUM_5], &arg.nodeInGroup) != HLC_OK) {
-        printf("Invalid nodeInGroup.\n");
-        return;
-    }
+    arg.buflen = atoi(argv[ARGS_NUM_2]);
+    arg.iops = atoi(argv[ARGS_NUM_3]);
+    arg.times = atoi(argv[ARGS_NUM_4]);
+    arg.nodeInGroup = atoi(argv[ARGS_NUM_5]);
 
     arg.operation = MULTI_RTTC;
     UdpExecuteDataExchange(&arg);
@@ -1558,5 +1578,5 @@ void ExecuteGetRecvFromIndex(int argc, char *argv[])
     UNREFERENCE_PARAM(argc);
     UNREFERENCE_PARAM(argv);
     char ipstr[MAX_IP_PORT_STR_LEN];
-    printf("Recv to fd=%d, current recvfrom index:%llu\n", g_sockfd, g_recvFromIndex);
+    printf("Recv to fd=%d, current recvfrom index:%" PRIu64 "\n", g_sockfd, g_recvFromIndex);
 }

@@ -208,6 +208,53 @@ RETURN_CODE DestroyShmTimerFail(ShmList *shmList)
     return HLC_ERR;
 }
 
+TEST_F(ShmTestUbs, SHM_TEST_UBS_INIT) {
+    uint32_t type = g_hlcConfig->shmType;
+    g_hlcConfig->shmType = (uint32_t)SHM_TYPE_UBS;
+    SetShmType(SHM_TYPE_UBS);
+    UbsShmFini();   // 复位 g_ubsShmReady=false（未 ready 时直接跳过，安全）
+    SHM shm;
+    strcpy(shm.name, "test_ubs_shm_name");
+    shm.len = SHM_ALLOC_UNIT_SIZE;
+    shm.fd = 0;
+    Stub stub;
+    // 接口加载成功，lazy init待首次使用触发
+    EXPECT_EQ(ShmMgrInit(), HLC_OK);
+    stub.set(ubsmem_init_attributes, ubsmem_init_attributes_fail);
+    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR);
+    stub.reset(ubsmem_init_attributes);
+    stub.set(ubsmem_init_attributes, ubsmem_init_attributes_success);
+    stub.set(ubsmem_initialize, ubsmem_initialize_fail);
+    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR);
+    stub.reset(ubsmem_initialize);
+    stub.set(ubsmem_initialize, ubsmem_initialize_success);
+    stub.set(snprintf_s, snprintf_s_fail);
+    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR);
+    stub.reset(snprintf_s);
+    stub.set(ubsmem_lookup_regions, ubsmem_lookup_regions_fail);
+    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR);
+    stub.reset(ubsmem_lookup_regions);
+    stub.set(ubsmem_lookup_regions, ubsmem_lookup_regions_success);
+    stub.set(strcpy_s, strcpy_s_fail);
+    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR);
+    stub.reset(strcpy_s);
+    stub.set(ubsmem_create_region, ubsmem_create_region_fail);
+    EXPECT_EQ(ShmLocalMalloc(&shm), SHM_ERR);
+    stub.reset(ubsmem_create_region);
+    stub.set(ubsmem_create_region, ubsmem_create_region_exist);
+    stub.set(ubsmem_lookup_region, ubsmem_lookup_region_stub);
+    EXPECT_EQ(ShmLocalMalloc(&shm), HLC_OK); // region存在返回成功
+    stub.reset(ubsmem_lookup_region);
+    stub.reset(ubsmem_create_region);
+    stub.set(ubsmem_create_region, ubsmem_create_region_success);
+    EXPECT_EQ(ShmLocalMalloc(&shm), HLC_OK);
+    stub.reset(ubsmem_create_region);
+    stub.reset(ubsmem_lookup_regions);
+    stub.reset(ubsmem_initialize);
+    stub.reset(ubsmem_init_attributes);
+    g_hlcConfig->shmType = type;
+}
+
 TEST_F(ShmTestUbs, SHM_TEST_UBS_SHM_LOCAL_MALLOC) {
     SetShmType(SHM_TYPE_UBS);
     SHM shm;
@@ -299,44 +346,6 @@ TEST_F(ShmTestUbs, SHM_TEST_UBS_REMOTE_FREE) {
     stub.reset(ubsmem_shmem_unmap);
 }
 
-TEST_F(ShmTestUbs, SHM_TEST_UBS_INIT) {
-    uint32_t type = g_hlcConfig->shmType;
-    g_hlcConfig->shmType = (uint32_t)SHM_TYPE_UBS;
-    Stub stub;
-    stub.set(ubsmem_init_attributes, ubsmem_init_attributes_fail);
-    EXPECT_EQ(ShmMgrInit(), HLC_ERR);
-    stub.reset(ubsmem_init_attributes);
-    stub.set(ubsmem_init_attributes, ubsmem_init_attributes_success);
-    stub.set(ubsmem_initialize, ubsmem_initialize_fail);
-    EXPECT_EQ(ShmMgrInit(), HLC_ERR);
-    stub.reset(ubsmem_initialize);
-    stub.set(ubsmem_initialize, ubsmem_initialize_success);
-    stub.set(snprintf_s, snprintf_s_fail);
-    EXPECT_EQ(ShmMgrInit(), HLC_ERR);
-    stub.reset(snprintf_s);
-    stub.set(ubsmem_lookup_regions, ubsmem_lookup_regions_fail);
-    EXPECT_EQ(ShmMgrInit(), HLC_ERR);
-    stub.reset(ubsmem_lookup_regions);
-    stub.set(ubsmem_lookup_regions, ubsmem_lookup_regions_success);
-    stub.set(strcpy_s, strcpy_s_fail);
-    EXPECT_EQ(ShmMgrInit(), HLC_ERR);
-    stub.reset(strcpy_s);
-    stub.set(ubsmem_create_region, ubsmem_create_region_fail);
-    EXPECT_EQ(ShmMgrInit(), HLC_ERR);
-    stub.reset(ubsmem_create_region);
-    stub.set(ubsmem_create_region, ubsmem_create_region_exist);
-    stub.set(ubsmem_lookup_region, ubsmem_lookup_region_stub);
-    EXPECT_EQ(ShmMgrInit(), HLC_OK); // region存在返回成功
-    stub.reset(ubsmem_lookup_region);
-    stub.reset(ubsmem_create_region);
-    stub.set(ubsmem_create_region, ubsmem_create_region_success);
-    EXPECT_EQ(ShmMgrInit(), HLC_OK);
-    stub.reset(ubsmem_create_region);
-    stub.reset(ubsmem_lookup_regions);
-    stub.reset(ubsmem_initialize);
-    stub.reset(ubsmem_init_attributes);
-    g_hlcConfig->shmType = type;
-}
 TEST_F(ShmTestUbs, SHM_TEST_UBS_LOCAL_MMAP) {
     uint32_t type = g_hlcConfig->shmType;
     g_hlcConfig->shmType = (uint32_t)SHM_TYPE_UBS;

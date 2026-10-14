@@ -25,6 +25,7 @@
 #include "udp_sock_def.h"
 #include "sock_unix.h"
 #include "udp_utils.h"
+#include "udp_mcast.h"
 #include "udp_test.h"
 #include "port_mgr.h"
 #include "ubr_trx.h"
@@ -934,6 +935,32 @@ TEST_F(UdpTest, UDP_AFTER_CLOSE_TEST) {
     while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {
         usleep(1000);
     }
+}
+
+TEST_F(UdpTest, UDP_AFTER_CLOSE_MALFORMED_SHM_NAME_TEST) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_GT(fd, 0);
+ 
+    UdpSocket *sock = GET_UDP_SOCKET(g_socketMgr.table[fd]);
+ 
+    struct sockaddr_in localAddr;
+    char localIpStr[IP_MAX_SIZE] = "127.0.0.3";
+    uint16_t port = 50001;
+    int ret = ConstructSockAddr(&localAddr, localIpStr, port);
+    ASSERT_EQ(ret, 0);
+    ASSERT_EQ(bind(fd, (const struct sockaddr *)&localAddr, sizeof(localAddr)), 0);
+ 
+    char noSeparatorName[SHM_MAX_NAME_BUFF_LEN] = "NOSTRCHR";
+    char oneSeparatorName[SHM_MAX_NAME_BUFF_LEN] = "HLC_7F000001:C350";
+    char shortMulticastName[SHM_MAX_NAME_BUFF_LEN] = "HLC_7F000001:C350_1_E1000001";
+ 
+    ret = AfterUdpSocketClose(noSeparatorName, &sock->sock);
+    ASSERT_EQ(ret, HLC_ERR);
+    ret = AfterUdpSocketClose(oneSeparatorName, &sock->sock);
+    ASSERT_EQ(ret, HLC_ERR);
+    ret = AfterUdpSocketClose(shortMulticastName, &sock->sock);
+    ASSERT_EQ(ret, HLC_ERR);
+    close(fd);
 }
 
 static int ConstructSockAddr(struct sockaddr_in * const addr, char *ip, uint16_t port)

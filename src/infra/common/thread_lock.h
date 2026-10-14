@@ -46,60 +46,6 @@ static inline void UnlockSpinLock(pthread_spinlock_t **spinLock)
         &(spinLockPtr);                                                            \
     })
 
-static inline void UnlockRWLock(pthread_rwlock_t **rwLock)
-{
-    if (LIKELY(rwLock != NULL && *rwLock != NULL)) {
-        pthread_rwlock_unlock(*rwLock);
-    } else {
-        HLC_LOG_ERROR("Invalid input for rwLock.");
-    }
-}
-
-#define R_LOCK_GUARD(readLockPtr)                                               \
-    pthread_rwlock_t *__attribute__((cleanup(UnlockRWLock))) _readLockPtr = ({ \
-        pthread_rwlock_rdlock(&(readLockPtr));                                         \
-        &(readLockPtr);                                                            \
-    })
-
-#define W_LOCK_GUARD(writeLockPtr)                                               \
-    pthread_rwlock_t *__attribute__((cleanup(UnlockRWLock))) _writeLockPtr = ({ \
-        pthread_rwlock_wrlock(&(writeLockPtr));                                         \
-        &(writeLockPtr);                                                            \
-    })
-
-static inline void PostSemWithClose(sem_t **sem)
-{
-    if (LIKELY(sem != NULL && *sem != NULL)) {
-        sem_post(*sem);
-        sem_close(*sem);
-        *sem = NULL;
-        sem = NULL;
-    } else {
-        HLC_LOG_ERROR("Invalid input for semaphore.");
-    }
-}
-
-static inline void PostSem(sem_t **sem)
-{
-    if (LIKELY(sem != NULL && *sem != NULL)) {
-        sem_post(*sem);
-    } else {
-        HLC_LOG_ERROR("Invalid input for semaphore.");
-    }
-}
-
-#define SEMAPHORE_WAIT_GUARD_WITH_CLOSE(semPtr)                        \
-    sem_t *__attribute__((cleanup(PostSemWithClose))) _semPtr = ({    \
-        sem_wait(semPtr);                                               \
-        (semPtr);                                                         \
-    })
-
-#define SEMAPHORE_WAIT_GUARD(semPtr)                                   \
-    sem_t *__attribute__((cleanup(PostSem))) _semPtr = ({    \
-        sem_wait(semPtr);                                               \
-        (semPtr);                                                       \
-    })
-
 #ifdef __cplusplus
 }
 #endif

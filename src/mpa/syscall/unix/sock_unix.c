@@ -65,13 +65,13 @@ RETURN_CODE InitSyscall(void)
             break;                              \
         }                                       \
         HLC_MK_DECL_OPTIONAL(ret, fn, args);    \
-        if (sys_##fn == NULL) {                 \
-            return HLC_ERR;                     \
+        if (CheckFn(dlhandle, sys_##fn, #fn) != HLC_OK) { \
+            return HLC_ERR;                               \
         }                                       \
     } while (0)
 #include "declare_syscall.h.tmpl"
 
-    dlclose(dlhandle);
+    (void)dlclose(dlhandle);
     g_isSysApiLoaded = true;
     return HLC_OK;
 }

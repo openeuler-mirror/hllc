@@ -872,10 +872,10 @@ TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_setsockopt)
     EXPECT_EQ(setsockopt(100, SOL_SOCKET, SO_REUSEADDR, &val, sizeof(val)), -1);
     stubUdpFail.reset(UdpSetSockOpt);
 
-    // UDP socket，UdpSetSockOpt 成功
+    // UDP socket，UdpSetSockOpt 成功（非SO_REUSEADDR选项命中UdpSetSockOpt成功即返回HLC_OK分支）
     Stub stubUdpOk;
     stubUdpOk.set(UdpSetSockOpt, ReturnHlcOk);
-    EXPECT_EQ(setsockopt(100, SOL_SOCKET, SO_REUSEADDR, &val, sizeof(val)), 0);
+    EXPECT_EQ(setsockopt(100, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq)), 0);
     stubUdpOk.reset(UdpSetSockOpt);
 
     g_socketMgr.table[100] = NULL;

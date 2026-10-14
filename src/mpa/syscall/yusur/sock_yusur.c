@@ -10,7 +10,6 @@
 #include <dlfcn.h>
 #include <unistd.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <stdbool.h>
 #include "log.h"
 #include "common.h"
@@ -32,13 +31,8 @@ RETURN_CODE InitYuscall(void)
         HLC_LOG_INFO("Nic type is %d, will skip yusur's api loading", g_hlcConfig->nicType);
         return HLC_OK;
     }
-    char *canonicalPath = realpath(g_hlcConfig->yusLibPath, NULL);
-    if (canonicalPath == NULL) {
-        HLC_LOG_WARN("libinstanta.so realpath failed");
-        return HLC_OK;
-    }
-    void* dlhandle = dlopen(canonicalPath, RTLD_NOW | RTLD_GLOBAL | RTLD_DEEPBIND);
-    free(canonicalPath);
+
+    void* dlhandle = dlopen(g_hlcConfig->yusLibPath, RTLD_NOW | RTLD_GLOBAL | RTLD_DEEPBIND);
     if (dlhandle == 0) {
         HLC_LOG_WARN("dlopen libinstanta.so failed");
         return HLC_OK;
@@ -55,13 +49,13 @@ RETURN_CODE InitYuscall(void)
             break;                              \
         }                                       \
         HLC_MK_DECL_OPTIONAL(ret, fn, args);    \
-        if (yus_##fn == NULL) {                 \
-            return HLC_ERR;                     \
+        if (CheckFn(dlhandle, yus_##fn, #fn) != HLC_OK) { \
+            return HLC_ERR;                               \
         }                                       \
     } while (0)
 #include "declare_syscall.h.tmpl"
 
-    dlclose(dlhandle);
+    (void)dlclose(dlhandle);
 
     g_isYusApiLoaded = true;
     HLC_LOG_INFO("Init yuscall api success.");

@@ -248,14 +248,14 @@ RETURN_CODE UbShmInterfacesLoad(void)
         HLC_MK_UB_OPTIONAL(ret, fn, args);                                            \
         if ((fn) == NULL) {                                                           \
             HLC_LOG_ERROR("Fail load rack_mem func \"%s\" error:%s", #fn, dlerror()); \
-            dlclose(dlhandler);                                                       \
+            (void)dlclose(dlhandler);                                                       \
             dlhandler = NULL;                                                         \
             return HLC_ERR;                                                           \
         }                                                                             \
     } while (0)
 #include "declare_shm_ub.h.tmpl"
 
-    dlclose(dlhandler);
+    (void)dlclose(dlhandler);
     dlhandler = NULL;
 #endif
     return HLC_OK;

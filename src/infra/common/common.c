@@ -4,6 +4,7 @@
 
 #include <stdio.h>
 #include <time.h>
+#include <dlfcn.h>
 #include "log.h"
 #include "common.h"
 
@@ -38,4 +39,14 @@ char* HlcGetTimeStr(char *timeStr, size_t size, const char* format)
     }
 
     return timeStr;
+}
+
+RETURN_CODE CheckFn(void *dlhandle, const void *fn, const char *name)
+{
+    if (fn == NULL) {
+        HLC_LOG_ERROR("dlsym failed for function: %s", name);
+        dlclose(dlhandle);
+        return HLC_ERR;
+    }
+    return HLC_OK;
 }

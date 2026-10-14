@@ -90,12 +90,7 @@ int CheckIpport(const char *name, char *ip, uint16_t *port, int isCheckUbr)
         printf("Invalid ip:port format.\n");
         return HLC_ERR;
     }
-    int portTmp = 0;
-    if (StrToInt(portStr, &portTmp) != HLC_OK) {
-        printf("Invalid port number.\n");
-        return HLC_ERR;
-    }
-    uint32_t portNum = (uint32_t)portTmp;
+    uint32_t portNum = (uint32_t)atoi(portStr);
     if (isCheckUbr && (portNum < g_hlcConfig->hlcMinPort || portNum > g_hlcConfig->hlcMaxPort)) {
         printf("Invalid port number, portNum=%u, MinPort=%u, MaxPort=%u.\n", portNum,
             g_hlcConfig->hlcMinPort, g_hlcConfig->hlcMaxPort);
@@ -114,16 +109,6 @@ int CheckIpport(const char *name, char *ip, uint16_t *port, int isCheckUbr)
     }
     *port = (uint16_t)portNum;
     return HLC_OK;
-}
-
-static void InitUbrTrxFdMap(void)
-{
-    for (int i = 0; i < MAX_FD; ++i) {
-        g_ubrtrxFdMap[i].valid = 0;
-        g_ubrtrxFdMap[i].type = -1;
-        g_ubrtrxFdMap[i].ubrTrx = NULL;
-        g_ubrtrxFdMap[i].listener = NULL;
-    }
 }
 
 static int AddUbrTrxFdToMap(UbrTrx* ubrTrx, UbrListener* listener, const int initFd, const int type)
@@ -279,11 +264,7 @@ void ExcuteAccept(int argc, char *argv[])
         printf("Invalid arg num.\n");
         return;
     }
-    int listenFd;
-    if (StrToInt(argv[1], &listenFd) != HLC_OK) {
-        printf("Invalid fd.\n");
-        return;
-    }
+    int listenFd = atoi(argv[1]);
     UbrTrxFdMapData* ubrData = GetUbrDataTrxByFd(listenFd);
     if (ubrData == NULL) {
         printf("Error fd: %d.\n", listenFd);
@@ -322,18 +303,13 @@ void ExcuteClose(int argc, char *argv[])
         printf("Invalid arg num.\n");
         return;
     }
-    int fd;
-    if (StrToInt(argv[1], &fd) != HLC_OK) {
-        printf("Invalid fd.\n");
-        return;
-    }
+    int fd = atoi(argv[1]);
 
     UbrTrxFdMapData* ubrData = GetUbrDataTrxByFd(fd);
     if (ubrData == NULL) {
         printf("Error fd: %d.\n", fd);
         return;
     }
-    void *trx = NULL;
     RETURN_CODE rc = HLC_OK;
     if (ubrData->type == 0) {
         UbrTrx* trx = ubrData->ubrTrx;
@@ -372,16 +348,8 @@ void ExcuteShutdown(int argc, char *argv[])
         return;
     }
 
-    int fd;
-    if (StrToInt(argv[1], &fd) != HLC_OK) {
-        printf("Invalid fd.\n");
-        return;
-    }
-    int how;
-    if (StrToInt(argv[2], &how) != HLC_OK) {
-        printf("Invalid how.\n");
-        return;
-    }
+    int fd = atoi(argv[1]);
+    int how = atoi(argv[2]);
 
     UbrTrxFdMapData* ubrData = GetUbrDataTrxByFd(fd);
     if (ubrData == NULL || ubrData->type != 0) {
@@ -420,7 +388,7 @@ void SendData(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
             break;
         }
         ++cnt;
-        usleep(usleepTime);
+        (void)usleep(usleepTime);
     }
     FREE_PTR(sendBuf);
     if (failFlag) {
@@ -477,7 +445,7 @@ void RecvData(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
         }
         totalRecvLen += recvLen;
         ++cnt;
-        usleep(usleepTime);
+        (void)usleep(usleepTime);
     }
     FREE_PTR(recvBuf);
     if (failFlag) {
@@ -688,29 +656,10 @@ void ExcuteSend(int argc, char *argv[])
         printf("Invalid arg num.\n");
         return;
     }
-    int fd;
-    if (StrToInt(argv[1], &fd) != HLC_OK) {
-        printf("Invalid fd.\n");
-        return;
-    }
-    int buflenTmp = 0;
-    if (StrToInt(argv[2], &buflenTmp) != HLC_OK) {
-        printf("Invalid buflen.\n");
-        return;
-    }
-    uint32_t buflen = (uint32_t)buflenTmp;
-    int iopsTmp = 0;
-    if (StrToInt(argv[3], &iopsTmp) != HLC_OK) {
-        printf("Invalid iops.\n");
-        return;
-    }
-    uint32_t iops = (uint32_t)iopsTmp;
-    int timesTmp = 0;
-    if (StrToInt(argv[4], &timesTmp) != HLC_OK) {
-        printf("Invalid times.\n");
-        return;
-    }
-    uint32_t times = (uint32_t)timesTmp;
+    int fd = atoi(argv[1]);
+    uint32_t buflen = atoi(argv[2]);
+    uint32_t iops = atoi(argv[3]);
+    uint32_t times = atoi(argv[4]);
 
     pthread_t tid;
     ThreadParam *p = (ThreadParam *)malloc(sizeof(ThreadParam));
@@ -729,7 +678,7 @@ void ExcuteSend(int argc, char *argv[])
         FREE_PTR(p);
         return;
     }
-    pthread_detach(tid);
+    (void)pthread_detach(tid);
 }
 
 void ExcuteRecv(int argc, char *argv[])
@@ -738,29 +687,10 @@ void ExcuteRecv(int argc, char *argv[])
         printf("Invalid arg num.\n");
         return;
     }
-    int fd;
-    if (StrToInt(argv[1], &fd) != HLC_OK) {
-        printf("Invalid fd.\n");
-        return;
-    }
-    int buflenTmp = 0;
-    if (StrToInt(argv[2], &buflenTmp) != HLC_OK) {
-        printf("Invalid buflen.\n");
-        return;
-    }
-    uint32_t buflen = (uint32_t)buflenTmp;
-    int iopsTmp = 0;
-    if (StrToInt(argv[3], &iopsTmp) != HLC_OK) {
-        printf("Invalid iops.\n");
-        return;
-    }
-    uint32_t iops = (uint32_t)iopsTmp;
-    int timesTmp = 0;
-    if (StrToInt(argv[4], &timesTmp) != HLC_OK) {
-        printf("Invalid times.\n");
-        return;
-    }
-    uint32_t times = (uint32_t)timesTmp;
+    int fd = atoi(argv[1]);
+    uint32_t buflen = atoi(argv[2]);
+    uint32_t iops = atoi(argv[3]);
+    uint32_t times = atoi(argv[4]);
 
     pthread_t tid;
     ThreadParam *p = (ThreadParam *)malloc(sizeof(ThreadParam));
@@ -779,7 +709,7 @@ void ExcuteRecv(int argc, char *argv[])
         FREE_PTR(p);
         return;
     }
-    pthread_detach(tid);
+    (void)pthread_detach(tid);
 }
 
 void ExcuteRttc(int argc, char *argv[])
@@ -788,29 +718,10 @@ void ExcuteRttc(int argc, char *argv[])
         printf("Invalid arg num.\n");
         return;
     }
-    int fd;
-    if (StrToInt(argv[1], &fd) != HLC_OK) {
-        printf("Invalid fd.\n");
-        return;
-    }
-    int buflenTmp = 0;
-    if (StrToInt(argv[2], &buflenTmp) != HLC_OK) {
-        printf("Invalid buflen.\n");
-        return;
-    }
-    uint32_t buflen = (uint32_t)buflenTmp;
-    int iopsTmp = 0;
-    if (StrToInt(argv[3], &iopsTmp) != HLC_OK) {
-        printf("Invalid iops.\n");
-        return;
-    }
-    uint32_t iops = (uint32_t)iopsTmp;
-    int timesTmp = 0;
-    if (StrToInt(argv[4], &timesTmp) != HLC_OK) {
-        printf("Invalid times.\n");
-        return;
-    }
-    uint32_t times = (uint32_t)timesTmp;
+    int fd = atoi(argv[1]);
+    uint32_t buflen = atoi(argv[2]);
+    uint32_t iops = atoi(argv[3]);
+    uint32_t times = atoi(argv[4]);
 
     ThreadParam p = {.fd = fd, .buflen = buflen, .iops = iops, .times = times, .operation = RTTC};
     ExcuteDataExchange(&p);
@@ -822,29 +733,10 @@ void ExcuteRtts(int argc, char *argv[])
         printf("Invalid arg num.\n");
         return;
     }
-    int fd;
-    if (StrToInt(argv[1], &fd) != HLC_OK) {
-        printf("Invalid fd.\n");
-        return;
-    }
-    int buflenTmp = 0;
-    if (StrToInt(argv[2], &buflenTmp) != HLC_OK) {
-        printf("Invalid buflen.\n");
-        return;
-    }
-    uint32_t buflen = (uint32_t)buflenTmp;
-    int iopsTmp = 0;
-    if (StrToInt(argv[3], &iopsTmp) != HLC_OK) {
-        printf("Invalid iops.\n");
-        return;
-    }
-    uint32_t iops = (uint32_t)iopsTmp;
-    int timesTmp = 0;
-    if (StrToInt(argv[4], &timesTmp) != HLC_OK) {
-        printf("Invalid times.\n");
-        return;
-    }
-    uint32_t times = (uint32_t)timesTmp;
+    int fd = atoi(argv[1]);
+    uint32_t buflen = atoi(argv[2]);
+    uint32_t iops = atoi(argv[3]);
+    uint32_t times = atoi(argv[4]);
 
     ThreadParam p = {.fd = fd, .buflen = buflen, .iops = iops, .times = times, .operation = RTTS};
     ExcuteDataExchange(&p);
@@ -857,16 +749,13 @@ void ExcuteTimeout(int argc, char *argv[])
         return;
     }
     int ret = 0;
-    int timeout;
-    if (StrToInt(argv[ARGS_NUM_2], &timeout) != HLC_OK) {
+    if (argv[1] == NULL || argv[1][0] == '\0' || !isdigit(argv[1][0]) ||
+        argv[ARGS_NUM_2] == NULL || argv[ARGS_NUM_2][0] == '\0' || !isdigit(argv[ARGS_NUM_2][0])) {
         printf("Invalid input\n");
         return;
     }
-    int timeoutType;
-    if (StrToInt(argv[1], &timeoutType) != HLC_OK) {
-        printf("Invalid input\n");
-        return;
-    }
+    int timeout = atoi(argv[ARGS_NUM_2]);
+    int timeoutType = atoi(argv[1]);
     ret = UbrSetTimeout(timeoutType, timeout);
     if (ret != HLC_OK) {
         printf("Set timeout failed.\n");
@@ -921,11 +810,6 @@ int ParseInput(char *input)
     while (token != NULL && argc < MAX_ARGS - 1) {
         args[argc++] = token;
         token = strtok(NULL, " ");
-    }
-
-    if (g_commands == NULL && g_commonCmds == NULL) {
-        printf("Unsupported command: %s\n", input);
-        return HLC_ERR;
     }
 
     // 查找并执行命令
@@ -1094,17 +978,17 @@ RETURN_CODE TokenBucketInit(TokenBucket *tb, int capacity, ArrayConfig *coreArra
 
         ret = pthread_attr_setaffinity_np(&tb->attr, sizeof(cpu_set_t), &cpuset);
         if (ret != 0) {
-            pthread_attr_destroy(&tb->attr);
+            (void)pthread_attr_destroy(&tb->attr);
             return HLC_ERR;
         }
     }
 
     ret = pthread_create(&tb->tid, &tb->attr, TokenBucketWorker, (void *)tb);
     if (ret != 0) {
-        pthread_attr_destroy(&tb->attr);
+        (void)pthread_attr_destroy(&tb->attr);
         return HLC_ERR;
     }
-    pthread_attr_destroy(&tb->attr);
+    (void)pthread_attr_destroy(&tb->attr);
     return HLC_OK;
 }
 
@@ -1120,7 +1004,7 @@ void TokenBucketDestroy(TokenBucket *tb)
         return; // 线程不需要清理
     }
 
-    pthread_join(tb->tid, NULL);
+    (void)pthread_join(tb->tid, NULL);
 }
 
 // 生产令牌，仅capacity大于0时生效
@@ -1128,7 +1012,6 @@ static void *TokenBucketWorker(void *args)
 {
     TokenBucket *tb = (TokenBucket *)args;
     int capacity = tb->capacity;
-    struct timespec req, rem;
     uint64_t fillInterval = tb->fillInterval;
     int intervalAddN = tb->intervalAddN;
 
@@ -1146,7 +1029,7 @@ static void *TokenBucketWorker(void *args)
             }
         }
         if (fillInterval > 0) {
-            usleep(fillInterval);
+            (void)usleep(fillInterval);
         }
     }
 

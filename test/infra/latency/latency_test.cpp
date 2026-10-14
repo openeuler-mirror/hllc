@@ -5,6 +5,7 @@
  */
 #include <stdint.h>
 #include <time.h>
+#include <inttypes.h>
 #include "gtest/gtest.h"
 #include "hlc_config.h"
 #include "latency.h"
@@ -30,7 +31,7 @@ TEST_F(LatencyTest, TEST_F) {
     LatencyStatSlot *slots = LatencyPopFullData(TCP_RTT_LATENCY, 0, &size);
     uint64_t result = LatencyFetchAvg(slots, size);
 
-    printf("Avg latency : %d\n", result);
+    printf("Avg latency : %" PRIu64 "\n", result);
     EXPECT_GT(result, 0);
     DestroyFdStats(0);
 }
@@ -46,7 +47,7 @@ TEST_F(LatencyTest, LATENCY_FILLING_TEST) {
     LatencyStatSlot *slots = LatencyPopFullData(TCP_RTT_LATENCY, 0, &size);
     uint64_t ret = LatencyFetchAvg(slots, size);
     EXPECT_GT(ret, 0);
-    printf("Avg latency : %d\n", ret);
+    printf("Avg latency : %" PRIu64 "\n", ret);
 }
 
 TEST_F(LatencyTest, LATENCY_OVERFLOW_TEST) {
@@ -85,7 +86,7 @@ TEST_F(LatencyTest, LATENCY_ENLARGE_PRINT_ALL_TEST) {
     EXPECT_EQ(g_latencyStats[0].tasks[CUSTOMIZE_1].cur, 0);
 
     for (int32_t i = 0; i < size; i ++) {
-        printf("%d: %d ",i, slot[i]);
+        printf("%d: %" PRIu64 " ", i, slot[i].latency);
     }
     
     printf("\n");
@@ -105,7 +106,7 @@ TEST_F(LatencyTest, SORT_TEST) {
     EXPECT_EQ(LatencyTest::IsSorted(slots, size), HLC_OK);
     
     uint64_t ret = LatencyFetchAvg(slots, size);
-    printf("Avg latency : %d\n", ret);
+    printf("Avg latency : %" PRIu64 "\n", ret);
     EXPECT_GT(ret, 0);
 
 }
@@ -125,7 +126,7 @@ TEST_F(LatencyTest, SORT_SMALL_AMOUNT_TEST) {
     EXPECT_EQ(LatencyTest::IsSorted(slots, size), HLC_OK);
 
     uint64_t ret = LatencyFetchAvg(slots, size);
-    printf("Avg latency : %d\n", ret);
+    printf("Avg latency : %" PRIu64 "\n", ret);
     EXPECT_GT(ret, 0);
 
     LatencyPercentileData data = {0};
@@ -147,16 +148,16 @@ TEST_F(LatencyTest, PERCENTILE_TEST) {
     RETURN_CODE ret = LatencyFetchByPercentile(slots, size, &data);
     ASSERT_EQ(ret, HLC_OK);
 
-    printf("p50 latency : %d\n", data.p50);
+    printf("p50 latency : %" PRIu64 "\n", data.p50);
     EXPECT_GT(data.p50, 0);
 
-    printf("P90 latency : %d\n", data.p90);
+    printf("P90 latency : %" PRIu64 "\n", data.p90);
     EXPECT_GT(data.p90, 0);
 
-    printf("P95 latency : %d\n", data.p95);
+    printf("P95 latency : %" PRIu64 "\n", data.p95);
     EXPECT_GT(data.p95, 0);
 
-    printf("p99 latency : %d\n", data.p99);
+    printf("p99 latency : %" PRIu64 "\n", data.p99);
     EXPECT_GT(data.p99, 0);
 }
 
@@ -171,7 +172,7 @@ TEST_F(LatencyTest, PEEK_TEST) {
     LatencyStatSlot *slots = LatencyPopFullData(UBR_CONNECT_LATENCY, 0, &size);
     uint64_t ret = LatencyPeek(slots);
     EXPECT_GT(ret, 0);
-    printf("%s head latency in fd(%d) is %d\n", LATENCY_TYPE_ATTR[UBR_CONNECT_LATENCY].name, 0, ret);
+    printf("%s head latency in fd(%d) is %" PRIu64 "\n", LATENCY_TYPE_ATTR[UBR_CONNECT_LATENCY].name, 0, ret);
 }
 
 TEST_F(LatencyTest, HLC_DESTROY_TEST) {

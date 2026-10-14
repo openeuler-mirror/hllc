@@ -17,14 +17,28 @@ uint32_t g_maxSize = 0;
 STATIC RETURN_CODE HlcStatPathCreate(const char* filePath)
 {
     struct stat st;
-    if (stat(filePath, &st) == 0 && S_ISDIR(st.st_mode)) {
-        return HLC_OK;
+    if (lstat(filePath, &st) == 0) {
+        if (S_ISLNK(st.st_mode)) {
+            HLC_LOG_ERROR("Statistics path is a symbolic link. path=%s.", filePath);
+            return HLC_ERR;
+        }
+        if (S_ISDIR(st.st_mode)) {
+            return HLC_OK;
+        }
+        HLC_LOG_ERROR("Statistics path is not a directory. path=%s.", filePath);
+        return HLC_ERR;
     }
 
     int ret = mkdir(filePath, 0750);
     if (ret != 0) {
-        HLC_LOG_ERROR("Create hlc statistics directory failed, errno=%d.", errno);
-        return HLC_ERR;
+        if (errno != EEXIST) {
+            HLC_LOG_ERROR("Create hlc statistics directory failed, errno=%d.", errno);
+            return HLC_ERR;
+        }
+        if (lstat(filePath, &st) != 0 || S_ISLNK(st.st_mode) || !S_ISDIR(st.st_mode)) {
+            HLC_LOG_ERROR("Statistics path is not a real directory. path=%s.", filePath);
+            return HLC_ERR;
+        }
     }
     return HLC_OK;
 }
