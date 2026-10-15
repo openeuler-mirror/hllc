@@ -1482,6 +1482,7 @@ static void PrepareUbrRxWithBuffer(UbrTrx *trx, uint8_t *buffer, size_t bufferle
     trx->ubrRx.localMetaQ.addr = buffer + offset;
     trx->ubrRx.localRxEventQ.addr = buffer + offset + sizeof(UbrMsgFormat);
     trx->ubrRx.capacity = capacity;
+    trx->ubrRx.metaCapacity = capacity;
     trx->ubrRx.readPos = 0;
 }
 
