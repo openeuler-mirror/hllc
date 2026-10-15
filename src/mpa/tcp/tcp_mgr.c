@@ -178,6 +178,7 @@ RETURN_CODE TcpComSocketCreate(TcpSocket *tcpSock, int fd, UbrTrx *ubrTrx, SOCKE
     }
     RETURN_CODE rc = InsertSocket(&tcpComSock->sock.sock);
     if (UNLIKELY(rc != HLC_OK)) {
+        pthread_mutex_destroy(&tcpComSock->sock.sock.lock);
         FREE_PTR(tcpComSock);
         return rc;
     }
@@ -557,8 +558,7 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
         }
         if (status != HLC_OK || trx == NULL) {
             errno = ECONNREFUSED;
-            HLC_LOG_ERROR("Connect failed with status=%d (system_errno=%d %s)",
-                status, errno, strerror(errno));
+            HLC_LOG_ERROR("Connect failed with status=%d (system_errno=%d %s)", status, errno, strerror(errno));
             return HLC_ERR;
         }
         tcpSock->sock.status = SOCKET_STATUS_CONNECTED;
@@ -572,6 +572,7 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
         errno_t err = memcpy_s(&tcpSock->sock.remoteAddr, sizeof(tcpSock->sock.remoteAddr), addr, addrLen);
         if (UNLIKELY(err != EOK)) {
             HLC_LOG_ERROR("Failed to store addr to remote addr. errno=%d.", err);
+            FREE_PTR(tcpSock);
             return HLC_ERR;
         }
         tcpSock->sock.remoteAddrLen = addrLen;
@@ -839,6 +840,11 @@ RETURN_CODE TcpSocketCreate(Socket **out, int fd, int domain, int sflag)
 
 ssize_t TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
 {
+    if (sock->trx == NULL) {
+        printf("Tcp connection has been closed, sock is NULL %u", errno);
+        errno = EPIPE;
+        return HLC_ERR;
+    }
     __builtin_prefetch((void*)&(sock->trx->ubrTx.localMsgSpace), 1, 1); // 以写方式预取，访问为顺序读写
     // 不判断指针是否为空
     int lastErrno = errno;
@@ -947,6 +953,11 @@ ssize_t TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags)
 
 ssize_t TcpWritev(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
 {
+    if (sock->trx == NULL) {
+        HLC_LOG_ERROR("Tcp connection has been closed, sock is NULL");
+        errno = EPIPE;
+        return HLC_ERR;
+    }
     __builtin_prefetch((void*)&(sock->trx->ubrTx.localMsgSpace), 1, 1); // 以写方式预取，访问为顺序读写
     Socket *innerSock = &sock->sock.sock;
 
