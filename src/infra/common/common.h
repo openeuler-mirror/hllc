@@ -29,6 +29,7 @@
 #ifdef __cplusplus
 #include <atomic>
 using AtomicInt = std::atomic<int>;
+using AtomicUint = std::atomic<unsigned int>;
 using AtomicBool = std::atomic<bool>;
 using AtomicUintFast64 = std::atomic<uint_fast64_t>;
 using AtomicUintFast8 = std::atomic<uint_fast8_t>;
@@ -41,6 +42,7 @@ using AtomicUintFast8 = std::atomic<uint_fast8_t>;
 #else
 #include <stdatomic.h>
 typedef atomic_int AtomicInt;
+typedef atomic_uint AtomicUint;
 typedef atomic_bool AtomicBool;
 typedef atomic_uint_fast64_t AtomicUintFast64;
 typedef atomic_uint_fast8_t AtomicUintFast8;
