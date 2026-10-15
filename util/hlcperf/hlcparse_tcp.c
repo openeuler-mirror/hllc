@@ -29,6 +29,8 @@
 #define MAX_BYTE_NUM 255
 #define PARAM_MAX_LENGTH 32
 #define MEMSTORE_MULTICAST_NUM 7
+#define UBR_RETRY_MAX_CNT 1000000  // 等待/重试上限，避免无限循环
+#define UBR_RETRY_SLEEP_US 1       // 等待/重试间隔
 
 typedef enum {
     SOCK_MODE_BLOCK = 0,
@@ -338,6 +340,26 @@ static inline void PrintListenShm(int fd)
     return;
 }
 
+static void AddListenFdToMuxer(int fd)
+{
+    // 在此之前已完成bind、listen操作，确保listenFd为可用的fd
+    if (g_muxerMode == MUXER_EPOLL) {
+        struct epoll_event ev;
+        ev.events = EPOLLIN;
+        ev.data.fd = fd;
+        if (epoll_ctl(g_epfd, EPOLL_CTL_ADD, fd, &ev) == -1) {
+            printf("Add fd to epoll failed, epfd=%d, fd=%d, errno=%d\n", g_epfd, fd, errno);
+            (void)close(fd);
+            return;
+        }
+        g_lstFds[fd] = 1;
+    }
+
+    if (g_muxerMode == MUXER_SELECT) {
+        g_lstFds[fd] = 1;
+    }
+}
+
 void ExecuteListen(int argc, char *argv[])
 {
     if (argc != ARGS_NUM_2) {
@@ -380,21 +402,12 @@ void ExecuteListen(int argc, char *argv[])
     printf("Listen fd: %d.\n", fd);
     PrintListenShm(fd);
 
-    if (g_muxerMode == MUXER_EPOLL) {   // 在此之前去创建listenFd，并完成系统调用中的bind、listen操作，确保listenFd为可用的fd
-        struct epoll_event ev;
-        ev.events = EPOLLIN;
-        ev.data.fd = fd;
-        if (epoll_ctl(g_epfd, EPOLL_CTL_ADD, fd, &ev) == -1) {
-            printf("Add fd to epoll failed, epfd=%d, fd=%d, errno=%d\n", g_epfd, fd, errno);
-            (void)close(fd);
-            return;
-        }
-        g_lstFds[fd] = 1;
+    if (fd < 0 || fd >= FD_SETSIZE) {
+        printf("Listen fd=%d out of range [0, %d), close it.\n", fd, FD_SETSIZE);
+        (void)close(fd);
+        return;
     }
-
-    if (g_muxerMode == MUXER_SELECT) { // 在此之前去创建listenFd，并完成系统调用中的bind、listen操作，确保listenFd为可用的fd
-        g_lstFds[fd] = 1;
-    }
+    AddListenFdToMuxer(fd);
 }
 
 static int IsListenFd(int fd)
@@ -476,6 +489,11 @@ void TcpCommFdProcess(char *input)
         FREE_PTR(arg);
         return;
     }
+    if (arg->fd < 0 || arg->fd >= FD_SETSIZE) {
+        printf("Invalid commFd=%d, out of range [0, %d).\n", arg->fd, FD_SETSIZE);
+        FREE_PTR(arg);
+        return;
+    }
     pthread_t tid;
     (void)pthread_mutex_lock(&g_commMutexs[arg->fd]);
     rc = pthread_create(&tid, NULL, ExecuteDoRecv, arg);
@@ -500,6 +518,10 @@ static void *DoTcpEpoll(void *arg)
         int rc = HLC_OK;
         for (int i = 0; i < rdCnt; ++i) {
             int fd = events[i].data.fd;
+            if (fd < 0 || fd >= FD_SETSIZE) {
+                printf("Event fd=%d out of range [0, %d), skip.\n", fd, FD_SETSIZE);
+                continue;
+            }
             if (IsListenFd(fd)) {
                 rc = EpollListenFdProcess(fd);
             } else {
@@ -540,6 +562,10 @@ static void *DoTcpEpollPwait(void *arg)
         int rc = HLC_OK;
         for (int i = 0; i < rdCnt; ++i) {
             int fd = events[i].data.fd;
+            if (fd < 0 || fd >= FD_SETSIZE) {
+                printf("Event fd=%d out of range [0, %d), skip.\n", fd, FD_SETSIZE);
+                continue;
+            }
             if (IsListenFd(fd)) {
                 rc = EpollListenFdProcess(fd);
             } else {
@@ -571,6 +597,11 @@ static int SelectListenFdProcess(int listenFd)
     int cfd = accept(listenFd, (struct sockaddr*)&remoteAddr, &addrLen);
     if (cfd < 0) {
         printf("[Server] accept failed, errno=%d.\n", errno);
+        return HLC_ERR;
+    }
+    if (cfd < 0 || cfd >= FD_SETSIZE) {
+        printf("[Server] commFd=%d out of range [0, %d), close it.\n", cfd, FD_SETSIZE);
+        (void)close(cfd);
         return HLC_ERR;
     }
     printf("[Server] commFd=%d, accept success.\n", cfd);
@@ -634,6 +665,7 @@ static void *DoTcpSelect(void *arg)
             LOCK_GUARD(g_selectMutex);
             maxFd = FillRdSet(&rdset);
             if (maxFd < 0) {
+                (void)usleep(1000); // 无已注册fd时短暂休眠，避免CPU空转
                 continue;
             }
 
@@ -991,6 +1023,10 @@ void ExecuteClose(int argc, char *argv[])
         return;
     }
     int fd = atoi(argv[1]); // 第一个参数为fd, 约束为数字, 暂不做校验
+    if (fd < 0 || fd >= FD_SETSIZE) {
+        printf("Invalid fd=%d, out of range [0, %d).\n", fd, FD_SETSIZE);
+        return;
+    }
     g_lstFds[fd] = 0;
     g_commFds[fd] = 0;
     for (int i = 0; i < MEMSTORE_MULTICAST_NUM; ++i) {
@@ -1703,6 +1739,35 @@ static int InitRttcVParams(int *linkCnt, pthread_t *recvThread)
     return HLC_OK;
 }
 
+static int RttcVSendAll(const struct iovec *writevec, size_t nvec, int *fd, int idx)
+{
+    for (int commFdIdx = 0; commFdIdx < MEMSTORE_MULTICAST_NUM; ++commFdIdx) {
+        if (g_acceptFds[commFdIdx] == 0) {
+            continue;
+        }
+        *fd = g_acceptFds[commFdIdx];
+        ssize_t writevLen = writev(*fd, writevec, nvec);
+        if (writevLen < 0) {
+            printf("Rttcv fd=%d send fail, idx=%d, ret=%zd, errno=%d.\n", *fd, idx, writevLen, errno);
+            return HLC_ERR;
+        }
+    }
+    return HLC_OK;
+}
+
+static int RttcVWaitCbDone(int linkCnt)
+{
+    uint32_t waitCnt = 0;
+    while (ATOMIC_LOAD(g_rttcVCbDone) != linkCnt && !ATOMIC_LOAD(g_rttcVBroken)) {
+        if (++waitCnt >= UBR_RETRY_MAX_CNT) {
+            printf("Rttcv wait callback timeout.\n");
+            return HLC_ERR;
+        }
+        (void)usleep(UBR_RETRY_SLEEP_US);
+    }
+    return HLC_OK;
+}
+
 void DoRttcV(DataExParam *p)
 {
     int linkCnt = 0;
@@ -1729,19 +1794,14 @@ void DoRttcV(DataExParam *p)
         }
         uint64_t startT = LatencyStart();
         int fd = 0;
-        for (int commFdIdx = 0; commFdIdx < MEMSTORE_MULTICAST_NUM; ++commFdIdx) {
-            if (g_acceptFds[commFdIdx] == 0) {
-                continue;
-            }
-            fd = g_acceptFds[commFdIdx];
-            ssize_t writevLen = writev(fd, writevec, nvec);
-            if (writevLen < 0) {
-                printf("Rttcv fd=%d send fail, idx=%d, ret=%zd, errno=%d.\n", fd, i, writevLen, errno);
-                ATOMIC_STORE(g_rttcVBroken, true);
-                break;
-            }
+        if (RttcVSendAll(writevec, nvec, &fd, i) != HLC_OK) {
+            ATOMIC_STORE(g_rttcVBroken, true);
+            break;
         }
-        while (ATOMIC_LOAD(g_rttcVCbDone) != linkCnt && !ATOMIC_LOAD(g_rttcVBroken)) {}
+        if (RttcVWaitCbDone(linkCnt) != HLC_OK) {
+            ATOMIC_STORE(g_rttcVBroken, true);
+            break;
+        }
         ATOMIC_STORE(g_rttcVCbDone, 0);
         if (ATOMIC_LOAD(g_rttcVBroken)) {
             break;
