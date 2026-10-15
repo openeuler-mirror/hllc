@@ -668,15 +668,21 @@ static RETURN_CODE StartMulticastAcceptTimer(UdpSocket *sock, uint32_t ipIndex)
 
 static RETURN_CODE StartMulticastNotifyTimer(UdpSocket *sock, uint32_t ipIndex, struct sockaddr_in *addrIn)
 {
-    struct itimerspec time = {
-        .it_interval = {.tv_sec = 0, .tv_nsec = MULTICAST_NOTIFY_FREQ},
-        .it_value = {.tv_sec = 0, .tv_nsec = MULTICAST_NOTIFY_FREQ}
-    };
+    struct itimerspec time = {.it_interval = {.tv_sec = 0, .tv_nsec = MULTICAST_NOTIFY_FREQ},
+                              .it_value = {.tv_sec = 0, .tv_nsec = MULTICAST_NOTIFY_FREQ}};
 
     uint16_t realPort = ntohs(((const struct sockaddr_in *)&sock->sock.localAddr)->sin_port);
-    uint32_t portIndex = realPort - g_hlcConfig->hlcMinPort;
-    uint32_t offset = ((uint32_t)ipIndex * (uint32_t)sock->trxTable.portRangeSize * MAX_NODE_NUM) +
-        portIndex * MAX_NODE_NUM + g_hlcConfig->nodeLocation - 1;
+    if (realPort < g_hlcConfig->hlcMinPort ||
+        (size_t)(realPort - g_hlcConfig->hlcMinPort) >= sock->trxTable.portRangeSize ||
+        ipIndex >= g_hlcConfig->udpMulticastIpRangeSize || g_hlcConfig->nodeLocation < 1 ||
+        g_hlcConfig->nodeLocation > MAX_NODE_NUM) {
+        HLC_LOG_ERROR("Invalid multicast index.");
+        return HLC_ERR;
+    }
+
+    size_t portIndex = (size_t)(realPort - g_hlcConfig->hlcMinPort);
+    size_t offset =
+        ((size_t)ipIndex * sock->trxTable.portRangeSize + portIndex) * MAX_NODE_NUM + g_hlcConfig->nodeLocation - 1;
     MulticastStatus *status = g_statusTable->statusTableAddr;
     status->joinedStatus[offset] = 1;
 
