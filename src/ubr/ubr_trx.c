@@ -1336,6 +1336,10 @@ ssize_t UbrTrxReadvBlockModeInline(UbrTrx *trx, const struct iovec *iov, int iov
 
     size_t remainBufLen = 0;
     for (int i = 0; i < iovcnt; i++) {
+        if (UNLIKELY(remainBufLen > SIZE_MAX - iov[i].iov_len)) {
+            HLC_LOG_ERROR("Readv iov total length overflow, iovcnt=%d.", iovcnt);
+            return HLC_ERR;
+        }
         remainBufLen += iov[i].iov_len;
     }
 
@@ -1636,6 +1640,13 @@ static RETURN_CODE UbrTrxCloseCheck(UbrTrx *trx)
 RETURN_CODE UbrTrxClose(UbrTrx *trx)
 {
     if (UNLIKELY(UbrTrxCloseCheck(trx) != HLC_OK)) {
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY(trx->ubrRx.remoteTxEventQ.addr == NULL ||
+                 trx->ubrTx.remoteRxEventQ.addr == NULL ||
+                 trx->ubrRx.localRxEventQ.addr == NULL)) {
+        HLC_LOG_ERROR("Trx close failed, EventQ addr is NULL, trx local name=%s.", trx->localShm.name);
         return HLC_ERR;
     }
 

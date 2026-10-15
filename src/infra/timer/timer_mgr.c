@@ -55,37 +55,52 @@ static RETURN_CODE DeleteTimerInner(uint32_t fd)
     return HLC_OK;
 }
 
+static void InitTimerCpuSet(cpu_set_t *cpuset)
+{
+    if(cpuset == NULL) {
+        return;
+    }
+    CPU_ZERO(cpuset);
+    for (uint32_t i = 0; i < g_hlcConfig->timerCpuCores.arraySize; i++) {
+        uint32_t core = g_hlcConfig->timerCpuCores.arrayList.intArray[i];
+        if (core >= CPU_SETSIZE) {
+            HLC_LOG_ERROR("Invalid timer cpu core %u, out of range [0, %d), ignored.",
+                          core, CPU_SETSIZE);
+            continue;
+        }
+        CPU_SET(core, cpuset);
+    }
+}
+
 STATIC RETURN_CODE StartTimeEpoll(void)
 {
-    g_epollFd = sys_epoll_create1(0);
-    if (UNLIKELY(g_epollFd == -1)) {
-        HLC_LOG_ERROR("Failed to create epoll. errno=%d", errno);
-        return HLC_ERR;
-    }
-    pthread_attr_t attr;
-    int attrInitRet = pthread_attr_init(&attr);
-    if (UNLIKELY(attrInitRet != 0)) {
-        HLC_LOG_ERROR("Failed to init pthread attr, errno=%d.", attrInitRet);
-        return HLC_ERR;
-    }
-
-    cpu_set_t cpuset;
-    CPU_ZERO(&cpuset);
     if (g_hlcConfig == NULL) {
         HLC_LOG_ERROR("Config Module is not initialized.");
         return HLC_ERR;
     }
 
-    /* 将配置文件中的timer核心赋值到set中 */
-    for (uint32_t i = 0; i < g_hlcConfig->timerCpuCores.arraySize; i++) {
-        CPU_SET(g_hlcConfig->timerCpuCores.arrayList.intArray[i], &cpuset);
+    g_epollFd = sys_epoll_create1(0);
+    if (UNLIKELY(g_epollFd == -1)) {
+        HLC_LOG_ERROR("Failed to create epoll. errno=%d", errno);
+        return HLC_ERR;
     }
+
+    pthread_attr_t attr;
+    int attrInitRet = pthread_attr_init(&attr);
+    if (UNLIKELY(attrInitRet != 0)) {
+        HLC_LOG_ERROR("Failed to init pthread attr, errno=%d.", attrInitRet);
+        sys_close(g_epollFd);
+        g_epollFd = -1;
+        return HLC_ERR;
+    }
+
+    cpu_set_t cpuset;
+    InitTimerCpuSet(&cpuset);
 
     int ret = pthread_attr_setaffinity_np(&attr, sizeof(cpu_set_t), &cpuset);
     if (UNLIKELY(ret != 0)) {
         HLC_LOG_ERROR("Failed to set thread affinity when init. errno=%d", errno);
-        pthread_attr_destroy(&attr);
-        return HLC_ERR;
+        goto ERR;
     }
 
     ret = pthread_create(&g_epollExecuteThread, &attr, TimerEpoll, NULL);
@@ -94,11 +109,17 @@ STATIC RETURN_CODE StartTimeEpoll(void)
         if (ret == EINVAL) {
             HLC_LOG_ERROR("Wrong Attribute when create thread. Please check CPU affinity setting.");
         }
-        pthread_attr_destroy(&attr);
-        return HLC_ERR;
+        goto ERR;
     }
+
     pthread_attr_destroy(&attr);
     return HLC_OK;
+
+ERR:
+    pthread_attr_destroy(&attr);
+    sys_close(g_epollFd);
+    g_epollFd = -1;
+    return HLC_ERR;
 }
 
 static RETURN_CODE TimerSpinLocksInit(void)
@@ -174,7 +195,12 @@ STATIC RETURN_CODE ExecuteCallback(int32_t timerFd)
     CPU_ZERO(&cpuset);
         /* 将配置文件中的timer核心赋值到set中 */
     for (uint32_t i = 0; i < g_hlcConfig->timerCpuCores.arraySize; i++) {
-        CPU_SET(g_hlcConfig->timerCpuCores.arrayList.intArray[i], &cpuset);
+        uint32_t core = g_hlcConfig->timerCpuCores.arrayList.intArray[i];
+        if (core >= CPU_SETSIZE) {
+            HLC_LOG_ERROR("Invalid timer cpu core %u, out of range [0, %d), ignored.", core, CPU_SETSIZE);
+            continue;
+        }
+        CPU_SET(core, &cpuset);
     }
 
     error_t err = pthread_attr_setaffinity_np(&attr, sizeof(cpu_set_t), &cpuset);
@@ -387,25 +413,30 @@ void DeleteTimer(uint32_t fd)
 
 void *UbrTrxHBCallback(void *args);
 
-int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args, void (*freeFn)(void *))
+static int CreateTimerFd(void (*freeFn)(void *), void *args)
 {
-    if (g_epollFd == -1) {
-        HLC_LOG_ERROR("Timer epoll encountered internal error.");
-        if (freeFn != NULL) {
-            freeFn(args);
-        }
-        return -1;
-    }
-
     int timerFd = timerfd_create(CLOCK_MONOTONIC, 0);
     if (UNLIKELY(timerFd >= (int)g_hlcConfig->maxSystemFd || timerFd == -1)) {
-        HLC_LOG_ERROR("Failed to create timerfd=%d. errno=%d", timerFd, errno);
+        if (timerFd == -1) {
+            HLC_LOG_ERROR("Failed to create timerfd. errno=%d", errno);
+        } else {
+            HLC_LOG_ERROR("Reject timerfd=%d, exceeds maxSystemFd=%d.",
+                          timerFd, (int)g_hlcConfig->maxSystemFd);
+        }
+        if (timerFd != -1) {
+            (void)sys_close(timerFd);
+        }
         if (freeFn != NULL) {
             freeFn(args);
         }
         return -1;
     }
+    return timerFd;
+}
 
+static void InitTimerFdContext(int timerFd, void *(*cb)(void *), void *args,
+                               void (*freeFn)(void *), const struct itimerspec *time)
+{
     g_timerFdCtxMap[timerFd].status = TIMER_CONTEXT_EPOLL_WAITING;
     g_timerFdCtxMap[timerFd].cb = cb;
     g_timerFdCtxMap[timerFd].args = args;
@@ -416,10 +447,28 @@ int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *arg
     } else {
         g_timerFdCtxMap[timerFd].type = HLC_DEFAULT_TIMER;
     }
-    
     if (LIKELY(time->it_interval.tv_sec > 0 || time->it_interval.tv_nsec > 0)) {
         g_timerFdCtxMap[timerFd].periodical = 1;
     }
+}
+
+int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args,
+                   void (*freeFn)(void *))
+{
+    if (g_epollFd == -1) {
+        HLC_LOG_ERROR("Timer epoll encountered internal error.");
+        if (freeFn != NULL) {
+            freeFn(args);
+        }
+        return -1;
+    }
+
+    int timerFd = CreateTimerFd(freeFn, args);
+    if (timerFd == -1) {
+        return -1;
+    }
+
+    InitTimerFdContext(timerFd, cb, args, freeFn, time);
 
     struct epoll_event event = {
         .events = EPOLLIN,

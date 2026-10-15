@@ -360,7 +360,12 @@ static int InitThreadAffinity(pthread_attr_t *attr)
     cpu_set_t cpuset;
     CPU_ZERO(&cpuset);
     for (uint32_t i = 0; i < g_hlcConfig->nonblockConnectCores.arraySize; i++) {
-        CPU_SET(g_hlcConfig->nonblockConnectCores.arrayList.intArray[i], &cpuset);
+        uint32_t core = g_hlcConfig->nonblockConnectCores.arrayList.intArray[i];
+        if (core >= CPU_SETSIZE) {
+            HLC_LOG_ERROR("Invalid nonblock connect cpu core %u, out of range [0, %d), ignored.", core, CPU_SETSIZE);
+            continue;
+        }
+        CPU_SET(core, &cpuset);
     }
 
     return pthread_attr_setaffinity_np(attr, sizeof(cpu_set_t), &cpuset);

@@ -225,6 +225,10 @@ RETURN_CODE ReleaseUbrTrxFromMgr(UbrTrx *trx)
     }
 
     uint32_t idx = trx->trxMgrIndex;
+    if (UNLIKELY(idx >= g_ubrMgr.trxCap)) {
+        HLC_LOG_ERROR("Release trx failed, trx index is out of range, idx=%u, trxCap=%u.", idx, g_ubrMgr.trxCap);
+        return HLC_ERR;
+    }
     if (g_ubrMgr.trxMgrUnitStatus[idx] == UBR_MGR_UNIT_FREE) {
         HLC_LOG_ERROR("Release trx failed, trx is not in manager.");
         return HLC_ERR;
