@@ -851,7 +851,7 @@ RETURN_CODE HlcPrintfLatencyFullData(const LatencyTaskType type, const uint32_t 
         return HLC_ERR;
     }
 
-    if (type >= LATENCY_TASK_TYPE_NUM) {
+    if (type < 0 || type >= LATENCY_TASK_TYPE_NUM) {
         ret = PrintfFullDataInfoALLType(file, isFileExist);
     } else {
         ret = PrintfFullDataInfoByType(file, type, fd, isFileExist);
