@@ -973,7 +973,12 @@ RETURN_CODE TokenBucketInit(TokenBucket *tb, int capacity, ArrayConfig *coreArra
         CPU_ZERO(&cpuset);
 
         for (uint32_t i = 0; cores != NULL && i < coreNum; i++) {
-            CPU_SET(cores[i], &cpuset);
+            uint32_t core = cores[i];
+            if (core >= CPU_SETSIZE) {
+                printf("Invalid cpu core %u, out of range [0, %d), ignored.\n", core, CPU_SETSIZE);
+                continue;
+            }
+            CPU_SET(core, &cpuset);
         }
 
         ret = pthread_attr_setaffinity_np(&tb->attr, sizeof(cpu_set_t), &cpuset);
