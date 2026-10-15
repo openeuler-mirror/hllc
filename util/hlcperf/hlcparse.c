@@ -29,6 +29,9 @@ typedef struct {
     UbrListener *listener;
 } UbrTrxFdMapData;
 
+#define UBR_RETRY_MAX_CNT 1000000  // UbrTrxSend/Recv重试上限，避免无限循环
+#define UBR_RETRY_SLEEP_US 1       // 重试间隔
+
 static UbrTrxFdMapData g_ubrtrxFdMap[MAX_FD];
 static uint32_t g_listenInitFd = 100;
 static uint32_t g_connectInitFd = 120;
@@ -407,7 +410,7 @@ static int RecvDataCheck(uint32_t totalRecvLen, char *recvBuf, uint32_t recvLen)
             printf("Data check error.\n");
             printf("Error data: send ascii=%d, recv ascii=%d, idx=%d\n", ch, recvBuf[i], i);
             printf("Recv total data:\n");
-            printf("%s\n", recvBuf);
+            printf("%.*s\n", (int)recvLen, recvBuf);
             printf("Recv len: %d\n", recvLen);
             return HLC_ERR;
         }
@@ -434,7 +437,15 @@ void RecvData(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
             failFlag = 1;
             break;
         }
-        while ((recvLen = UbrTrxRecv(trx, recvBuf, buflen)) == HLC_RETRY) {};
+        uint32_t retryCnt = 0;
+        while ((recvLen = UbrTrxRecv(trx, recvBuf, buflen)) == HLC_RETRY) {
+            if (++retryCnt >= UBR_RETRY_MAX_CNT) {
+                printf("Recv retry timeout.\n");
+                failFlag = 1;
+                break;
+            }
+            (void)usleep(UBR_RETRY_SLEEP_US);
+        }
         if (recvLen == HLC_ERR) {
             failFlag = 1;
             break;
@@ -458,6 +469,10 @@ void RecvData(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
 
 static int RttCInit(char **sendBuf, char **recvBuf, uint32_t buflen)
 {
+    if (buflen == 0) {
+        printf("Rttc buflen must be greater than 0.\n");
+        return HLC_ERR;
+    }
     *sendBuf = (char *)calloc(buflen, sizeof(char));
     if (*sendBuf == NULL) {
         printf("Apply send memory failed.\n");
@@ -528,14 +543,30 @@ void RttC(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
             break;
         }
         uint64_t sendStart = LatencyStart();
-        while ((sendLen = UbrTrxSend(trx, sendBuf, buflen)) == HLC_RETRY) {};
+        uint32_t retryCnt = 0;
+        while ((sendLen = UbrTrxSend(trx, sendBuf, buflen)) == HLC_RETRY) {
+            if (++retryCnt >= UBR_RETRY_MAX_CNT) {
+                printf("Rttc send retry timeout.\n");
+                failFlag = 1;
+                break;
+            }
+            (void)usleep(UBR_RETRY_SLEEP_US);
+        }
         if (UNLIKELY(sendLen == HLC_ERR)) {
             failFlag = 1;
             break;
         }
         LatencyEnd(0, SEND_LATENCY, sendStart);
         uint64_t recvStart = LatencyStart();
-        while ((recvLen = UbrTrxRecv(trx, recvBuf, buflen)) == HLC_RETRY) {};
+        retryCnt = 0;
+        while ((recvLen = UbrTrxRecv(trx, recvBuf, buflen)) == HLC_RETRY) {
+            if (++retryCnt >= UBR_RETRY_MAX_CNT) {
+                printf("Rttc recv retry timeout.\n");
+                failFlag = 1;
+                break;
+            }
+            (void)usleep(UBR_RETRY_SLEEP_US);
+        }
         if (UNLIKELY(recvLen == HLC_ERR)) {
             failFlag = 1;
             break;
@@ -578,13 +609,29 @@ void RttS(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
             failFlag = 1;
             break;
         }
-        while ((recvLen = UbrTrxRecv(trx, recvBuf, buflen)) == HLC_RETRY) {};
+        uint32_t retryCnt = 0;
+        while ((recvLen = UbrTrxRecv(trx, recvBuf, buflen)) == HLC_RETRY) {
+            if (++retryCnt >= UBR_RETRY_MAX_CNT) {
+                printf("Rtts recv retry timeout.\n");
+                failFlag = 1;
+                break;
+            }
+            (void)usleep(UBR_RETRY_SLEEP_US);
+        }
         if (UNLIKELY(recvLen == HLC_ERR)) {
             printf("Rtts recv failed.\n");
             failFlag = 1;
             break;
         }
-        while ((sendLen = UbrTrxSend(trx, recvBuf, strlen(recvBuf) + 1)) == HLC_RETRY) {};
+        retryCnt = 0;
+        while ((sendLen = UbrTrxSend(trx, recvBuf, strlen(recvBuf) + 1)) == HLC_RETRY) {
+            if (++retryCnt >= UBR_RETRY_MAX_CNT) {
+                printf("Rtts send retry timeout.\n");
+                failFlag = 1;
+                break;
+            }
+            (void)usleep(UBR_RETRY_SLEEP_US);
+        }
         if (UNLIKELY(sendLen != strlen(recvBuf) + 1)) {
             printf("Rtts send failed.\n");
             failFlag = 1;
@@ -1039,7 +1086,7 @@ static void *TokenBucketWorker(void *args)
 // 消费令牌
 void TokenBucketGetToken(TokenBucket *tb)
 {
-    if (tb == NULL || tb->capacity == 0) {
+    if (tb == NULL || tb->capacity <= 0) {
         return;
     }
 
