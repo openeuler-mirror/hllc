@@ -530,7 +530,7 @@ HLC_INTERCEPT(int, accept, (int fd, struct sockaddr *addr, socklen_t * addrLen))
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         // debug: unsupported fd or socket is clearified.
         int ret = hlc_nic_accept(fd, addr, addrLen);
-        if (ret >= 0) { // 中科加速场景规避(preload顺序:hlc->yusur)
+        if (ret >= 0 && !IsFdOutOfCapacity(ret)) { // 中科加速场景规避(preload顺序:hlc->yusur)
             FreeRealSocketPtr(&g_socketMgr.table[ret]);
         }
         return ret;
@@ -901,7 +901,6 @@ HLC_INTERCEPT(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *eve
         return HLC_ERR;
     }
 
-    int ret = -1;
     Socket *socket = g_socketMgr.table[epfd];
     if (socket == NULL) {
         HLC_LOG_ERROR("The input epfd is not exist. epfd=%d", epfd);
@@ -918,12 +917,9 @@ HLC_INTERCEPT(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *eve
     EpollSocket *epSocket = GET_EPOLL_SOCKET(socket);
     if (epSocket == NULL || g_socketMgr.table[fd] == NULL) {    // 需要操作的fd不是hlc管理的fd
         if (epSocket != NULL) {
-            ret = HandleEpollEvents(epSocket, epfd, op, fd, event);
+            (void)HandleEpollEvents(epSocket, epfd, op, fd, event);
         } else {
-            ret = hlc_nic_epoll_ctl(epfd, op, fd, event);
-            if (ret == -1 || g_socketMgr.table[epfd] == NULL) {
-                return ret;
-            }
+            return hlc_nic_epoll_ctl(epfd, op, fd, event);
         }
     }
 
@@ -1268,16 +1264,18 @@ HLC_INTERCEPT(int, ioctl, (int fd, unsigned long int op, ...))
     int ret = hlc_nic_ioctl(fd, op, param);
     va_end(args);
     if (ret < 0) {
+        va_end(argsCopy);
         return ret;
     }
 
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
+        va_end(argsCopy);
         return ret;
     }
 
     if (op == FIONBIO) {
         int *flag = va_arg(argsCopy, int *);
-        if (*flag == 1) {
+        if (flag != NULL && *flag == 1) {
             g_socketMgr.table[fd]->sflag |= O_NONBLOCK;
         }
     }
