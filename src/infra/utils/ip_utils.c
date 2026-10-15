@@ -92,7 +92,11 @@ void SockAddr2IpHexStr(const struct sockaddr *addr, char *buffer, size_t bufLen)
 }
 
 RETURN_CODE IpHexStr2SockAddr(const char *ipstr, struct sockaddr *addr)
-{
+{ 
+    if (UNLIKELY(addr == NULL)) {
+        HLC_LOG_ERROR("addr is NULL.");
+        return HLC_ERR;
+    }
     char *copy = strdup(ipstr);
     if (UNLIKELY(!copy)) {
         HLC_LOG_ERROR("Failed to duplicate the string. errno=%d.", errno);
@@ -249,6 +253,10 @@ bool IsValidUdpRemoteMulticastSAddr(const in_addr_t multiSAddr)
 
 bool IsInList(const struct sockaddr *addr, LIST_TYPE type)
 {
+    if (UNLIKELY(addr == NULL || g_hlcConfig == NULL)) {
+        HLC_LOG_ERROR("Invalid param, addr or config is null.");
+        return false;
+    }
     IpList *ipList = (type == LIST_TYPE_WHITE) ? &g_hlcConfig->whiteList : &g_hlcConfig->blackList;
     if (ipList->listSwitch == 0) {
         return (type == LIST_TYPE_WHITE);

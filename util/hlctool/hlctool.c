@@ -307,8 +307,10 @@ int HlcPong(const char *ip)
         // 读本端共享内存
         int32_t seqNum = *(int32_t*)(localShm.addr + WRITE_LOCATION);
         if (seqNum == (int32_t)LINK_DOWN) {
-            *(int32_t*)(remoteShm.addr + WRITE_LOCATION) = (int32_t)LINK_RELEASE;
-            (void)ShmRemoteFree(&remoteShm);  // 解映射
+            if (remoteShm.addr != NULL) {
+                *(int32_t*)(remoteShm.addr + WRITE_LOCATION) = (int32_t)LINK_RELEASE;
+                (void)ShmRemoteFree(&remoteShm);  // 解映射
+            }
             *(int32_t*)(localShm.addr + WRITE_LOCATION) = (int32_t)NO_LINK;
             g_remoteLinkFlag = NO_LINK;
             currSeqNum = 0;
@@ -317,8 +319,14 @@ int HlcPong(const char *ip)
         // 写对端共享内存
         if (currSeqNum < seqNum) {
             currSeqNum = seqNum;
-            int nextSeqNum = currSeqNum + 1;
-            if (UNLIKELY(res = WriteRemoteShm(&remoteShm, nextSeqNum))) {
+            uint32_t nextSeqNum = 0;
+            if (currSeqNum >= INT32_MAX) {
+                nextSeqNum = (uint32_t)INT32_MAX;
+            } else {
+                nextSeqNum = (uint32_t)currSeqNum + 1;
+            }
+            RETURN_CODE ret = WriteRemoteShm(&remoteShm, nextSeqNum);
+            if (UNLIKELY(ret != HLC_OK)) {
                 continue;
             }
         }

@@ -92,7 +92,9 @@ do {
 
         // 调用free
         // 要保证能够强制删除
-        UbShmLocalFree(shm);
+        if (RackMemShmDelete(shm->name) != HOK) {
+            HLC_LOG_ERROR("Delete Shm name=\"%s\" failed, ret=%d.", shm->name, errno);
+        }
         return SHM_ERR;
     }
 
