@@ -122,6 +122,10 @@ static RETURN_CODE CompareUbsShmRegionAttr(const ubsmem_region_attributes_t *old
         HLC_LOG_ERROR("Ubs region attr host_num changed, old=%d, new=%d.", oldAttr->host_num, newAttr->host_num);
         return HLC_ERR;
     }
+    if (oldAttr->host_num > MAX_REGION_NODE_NUM) {
+        HLC_LOG_ERROR("Ubs region attr host_num is out of range, host_num=%d.", oldAttr->host_num);
+        return HLC_ERR;
+    }
 
     for (int i = 0; i < oldAttr->host_num; i++) {
         if (oldAttr->hosts[i].affinity != newAttr->hosts[i].affinity) {
@@ -153,7 +157,8 @@ static RETURN_CODE GetCurrentRegionAttr(ubsmem_region_attributes_t *regionAttr)
 {
     ubsmem_regions_t regions = {0}; // 16 * (48 + 1) bytes, 约0.8k
     int ret = ubsmem_lookup_regions(&regions);
-    if (ret != UBSM_OK || regions.region[0].host_num <= 0) {
+    if (ret != UBSM_OK || regions.region[0].host_num <= 0 ||
+        regions.region[0].host_num > MAX_REGION_NODE_NUM) {
         HLC_LOG_ERROR("Ubs lookup share region failed, ret=%d, region.num=%d.", ret, regions.region[0].host_num);
         return HLC_ERR;
     }
