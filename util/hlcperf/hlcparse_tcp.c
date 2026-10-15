@@ -340,6 +340,26 @@ static inline void PrintListenShm(int fd)
     return;
 }
 
+static void AddListenFdToMuxer(int fd)
+{
+    // 在此之前已完成bind、listen操作，确保listenFd为可用的fd
+    if (g_muxerMode == MUXER_EPOLL) {
+        struct epoll_event ev;
+        ev.events = EPOLLIN;
+        ev.data.fd = fd;
+        if (epoll_ctl(g_epfd, EPOLL_CTL_ADD, fd, &ev) == -1) {
+            printf("Add fd to epoll failed, epfd=%d, fd=%d, errno=%d\n", g_epfd, fd, errno);
+            (void)close(fd);
+            return;
+        }
+        g_lstFds[fd] = 1;
+    }
+
+    if (g_muxerMode == MUXER_SELECT) {
+        g_lstFds[fd] = 1;
+    }
+}
+
 void ExecuteListen(int argc, char *argv[])
 {
     if (argc != ARGS_NUM_2) {
@@ -387,21 +407,7 @@ void ExecuteListen(int argc, char *argv[])
         (void)close(fd);
         return;
     }
-    if (g_muxerMode == MUXER_EPOLL) {   // 在此之前去创建listenFd，并完成系统调用中的bind、listen操作，确保listenFd为可用的fd
-        struct epoll_event ev;
-        ev.events = EPOLLIN;
-        ev.data.fd = fd;
-        if (epoll_ctl(g_epfd, EPOLL_CTL_ADD, fd, &ev) == -1) {
-            printf("Add fd to epoll failed, epfd=%d, fd=%d, errno=%d\n", g_epfd, fd, errno);
-            (void)close(fd);
-            return;
-        }
-        g_lstFds[fd] = 1;
-    }
-
-    if (g_muxerMode == MUXER_SELECT) { // 在此之前去创建listenFd，并完成系统调用中的bind、listen操作，确保listenFd为可用的fd
-        g_lstFds[fd] = 1;
-    }
+    AddListenFdToMuxer(fd);
 }
 
 static int IsListenFd(int fd)
@@ -1733,6 +1739,35 @@ static int InitRttcVParams(int *linkCnt, pthread_t *recvThread)
     return HLC_OK;
 }
 
+static int RttcVSendAll(const struct iovec *writevec, size_t nvec, int *fd, int idx)
+{
+    for (int commFdIdx = 0; commFdIdx < MEMSTORE_MULTICAST_NUM; ++commFdIdx) {
+        if (g_acceptFds[commFdIdx] == 0) {
+            continue;
+        }
+        *fd = g_acceptFds[commFdIdx];
+        ssize_t writevLen = writev(*fd, writevec, nvec);
+        if (writevLen < 0) {
+            printf("Rttcv fd=%d send fail, idx=%d, ret=%zd, errno=%d.\n", *fd, idx, writevLen, errno);
+            return HLC_ERR;
+        }
+    }
+    return HLC_OK;
+}
+
+static int RttcVWaitCbDone(int linkCnt)
+{
+    uint32_t waitCnt = 0;
+    while (ATOMIC_LOAD(g_rttcVCbDone) != linkCnt && !ATOMIC_LOAD(g_rttcVBroken)) {
+        if (++waitCnt >= UBR_RETRY_MAX_CNT) {
+            printf("Rttcv wait callback timeout.\n");
+            return HLC_ERR;
+        }
+        (void)usleep(UBR_RETRY_SLEEP_US);
+    }
+    return HLC_OK;
+}
+
 void DoRttcV(DataExParam *p)
 {
     int linkCnt = 0;
@@ -1759,26 +1794,13 @@ void DoRttcV(DataExParam *p)
         }
         uint64_t startT = LatencyStart();
         int fd = 0;
-        for (int commFdIdx = 0; commFdIdx < MEMSTORE_MULTICAST_NUM; ++commFdIdx) {
-            if (g_acceptFds[commFdIdx] == 0) {
-                continue;
-            }
-            fd = g_acceptFds[commFdIdx];
-            ssize_t writevLen = writev(fd, writevec, nvec);
-            if (writevLen < 0) {
-                printf("Rttcv fd=%d send fail, idx=%d, ret=%zd, errno=%d.\n", fd, i, writevLen, errno);
-                ATOMIC_STORE(g_rttcVBroken, true);
-                break;
-            }
+        if (RttcVSendAll(writevec, nvec, &fd, i) != HLC_OK) {
+            ATOMIC_STORE(g_rttcVBroken, true);
+            break;
         }
-        uint32_t waitCnt = 0;
-        while (ATOMIC_LOAD(g_rttcVCbDone) != linkCnt && !ATOMIC_LOAD(g_rttcVBroken)) {
-            if (++waitCnt >= UBR_RETRY_MAX_CNT) {
-                printf("Rttcv wait callback timeout.\n");
-                ATOMIC_STORE(g_rttcVBroken, true);
-                break;
-            }
-            (void)usleep(UBR_RETRY_SLEEP_US);
+        if (RttcVWaitCbDone(linkCnt) != HLC_OK) {
+            ATOMIC_STORE(g_rttcVBroken, true);
+            break;
         }
         ATOMIC_STORE(g_rttcVCbDone, 0);
         if (ATOMIC_LOAD(g_rttcVBroken)) {
