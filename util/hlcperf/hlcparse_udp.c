@@ -123,7 +123,7 @@ static int InitUdp(void)
     if (g_sockfd >= 0) {
         return HLC_OK;
     }
-    
+
     g_sockfd = socket(AF_INET, SOCK_DGRAM, 0);
     if (g_sockfd < 0) {
         printf("Create socket failed, errno=%d.\n", errno);
@@ -139,7 +139,7 @@ static void UdpClose(void)
         printf("Socket has been closed.\n");
         return;
     }
-    
+
     int ret = close(g_sockfd);
     if (ret < 0) {
         printf("Socket close fd=%d fail, ret=%d, errno=%d.\n", g_sockfd, ret, errno);
@@ -156,7 +156,7 @@ static SOCKET_STATUS GetSocketStatus(void)
         printf("Socket has been closed.\n");
         return SOCKET_STATUS_CREATED;
     }
-    
+
     Socket *sock = g_socketMgr.table[g_sockfd];
     if (sock == NULL) {
         return SOCKET_STATUS_CREATED;
@@ -262,7 +262,15 @@ static void ApplyMulticastMembership(struct ip_mreq *mreq)
         return;
     }
     int64_t ipRangeIndex = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, mreq->imr_multiaddr.s_addr);
+    if (ipRangeIndex < 0 || ipRangeIndex >= g_hlcConfig->udpMulticastIpRangeSize) {
+        printf("Multicast ip out of range, ipRangeIndex=%ld.\n", (long)ipRangeIndex);
+        return;
+    }
     MultiListener *multicastListener = &udpSocket->multicastListener[ipRangeIndex];
+    if (multicastListener->listener == NULL) {
+        printf("Multicast listener is not created, ipRangeIndex=%ld.\n", (long)ipRangeIndex);
+        return;
+    }
     printf("Multicast listener addr: %p, shmname: %s.\n", multicastListener->listener->listenerShm.addr,
         multicastListener->listener->listenerShm.name);
 }
@@ -331,12 +339,14 @@ static int CheckDataExchangeParam(int argc, char *argv[], UdpDataExParam *out)
         }
     }
 
-    out->buflen = atoi(argv[idx]);
-    if (out->buflen == 0) {
+    if (StrToInt(argv[idx], &out->buflen) != HLC_OK || out->buflen <= 0) {
         printf("buflen should be greater than 0\n");
         return HLC_ERR;
     }
-    out->iops = atoi(argv[idx + 1]); // argv[idx + 1]为iops
+    if (StrToInt(argv[idx + 1], &out->iops) != HLC_OK || out->iops <= 0) {
+        printf("iops should be greater than 0\n");
+        return HLC_ERR;
+    }
     char *endptr;
     errno = 0;
     unsigned long long val = strtoull(argv[idx + 2], &endptr, DECIMAL_BASE);  // 参数4表示times
@@ -400,6 +410,8 @@ static void *DoUdpEpoll(void *arg)
     }
     if (epoll_ctl(g_epfd, EPOLL_CTL_ADD, g_sockfd, &ev) == -1) {
         printf("[Server] epoll_ctl add client failed. epfd=%d, commFd=%d, errno=%d\n", g_epfd, g_sockfd, errno);
+        (void)close(g_epfd);
+        g_epfd = -1;
         return NULL;
     }
 
@@ -422,6 +434,8 @@ static void *DoUdpEpoll(void *arg)
             }
         }
     }
+    (void)close(g_epfd);
+    g_epfd = -1;
     printf("epoll wait quit.");
     return NULL;
 }
@@ -438,6 +452,8 @@ static void *DoUdpEpollPwait(void *arg)
     }
     if (epoll_ctl(g_epfd, EPOLL_CTL_ADD, g_sockfd, &ev) == -1) {
         printf("[Server] epoll_ctl add client failed. epfd=%d, commFd=%d, errno=%d\n", g_epfd, g_sockfd, errno);
+        (void)close(g_epfd);
+        g_epfd = -1;
         return NULL;
     }
 
@@ -464,6 +480,8 @@ static void *DoUdpEpollPwait(void *arg)
             }
         }
     }
+    (void)close(g_epfd);
+    g_epfd = -1;
     printf("epoll wait quit.");
     return NULL;
 }
@@ -475,7 +493,7 @@ static void *DoUdpSelect(void *arg)
     struct timeval timeout;
 
     while (1) {
-        if (g_sockfd < 0) {  // close 后退出 select 线程
+        if (g_sockfd < 0 || g_sockfd >= FD_SETSIZE) {  // close 后退出 select 线程，fd 超限避免 FD_SET 越界
             break;
         }
         FD_ZERO(&rdset);
@@ -685,7 +703,7 @@ static RETURN_CODE ConstructRttcData(uint8_t **sntf, uint8_t **rcvf, int buflen,
     if (operation < 0 || operation > RTTS || buflen <= 0) {
         return HLC_ERR;
     }
-    
+
     if (sntf == NULL && (operation == SEND || operation == RTTC)) {
         return HLC_ERR;
     }
@@ -705,7 +723,9 @@ static RETURN_CODE ConstructRttcData(uint8_t **sntf, uint8_t **rcvf, int buflen,
     if (rcvf != NULL) {
         *rcvf = (uint8_t*)calloc(1, buflen);
         if (*rcvf == NULL) {
-            FREE_PTR(*sntf);
+            if (sntf != NULL) {
+                FREE_PTR(*sntf);
+            }
             printf("Calloc recv buffer failed.\n");
             return HLC_ERR;
         }
@@ -724,13 +744,13 @@ void UdpDoSend(UdpDataExParam *p)
     if (InitUdp() != HLC_OK) {
         return;
     }
-    
+
     uint8_t *buffer = NULL;    // 构造数据
     if (ConstructRttcData(&buffer, NULL, p->buflen, SEND) != HLC_OK) {
         printf("Construct data failed.\n");
         return;
     }
-    
+
     struct sockaddr_in serverAddr, clientAddr;
     ConstructAddr(&serverAddr, p->remoteIp, p->remotePort);
     ConstructAddr(&clientAddr, p->localIp, p->localPort);
@@ -779,13 +799,13 @@ void UdpDoWrite(UdpDataExParam *p)
     if (InitUdp() != HLC_OK) {
         return;
     }
-    
+
     uint8_t *buffer = NULL;    // 构造数据
     if (ConstructRttcData(&buffer, NULL, p->buflen, SEND) != HLC_OK) {
         printf("Construct data failed.\n");
         return;
     }
-    
+
     struct sockaddr_in serverAddr, clientAddr;
     ConstructAddr(&serverAddr, p->remoteIp, p->remotePort);
     ConstructAddr(&clientAddr, p->localIp, p->localPort);
@@ -895,7 +915,7 @@ void UdpDoRecv(UdpDataExParam *p)
     if (InitUdp() != HLC_OK) {
         return;
     }
-    
+
     // 构造数据：
     uint8_t *buffer = NULL;
     if (ConstructRttcData(NULL, &buffer, p->buflen, RECV) != HLC_OK) {
@@ -1065,6 +1085,9 @@ static void DoPrePing(uint32_t buflen, uint8_t *sntf, uint8_t *rcvf, struct sock
                     recvCount++;
                 } else if (UNLIKELY(receiveByte < 0)) {
                     return;
+                } else {    // receiveByte == 0：UDP 收到长度为 0 的数据报，避免死循环
+                    printf("Warmup recv zero-length datagram, break.\n");
+                    return;
                 }
         } while (recvCount < memberNum);
     }
@@ -1096,7 +1119,7 @@ static void UdpDoNormalRttc(const UdpDataExParam *p)
         printf("Please explicitly bind the socket first.\n");
         return;
     }
-    
+
     uint8_t *sntf = NULL;
     uint8_t *rcvf = NULL;
     if (ConstructRttcData(&sntf, &rcvf, p->buflen, RTTC) != HLC_OK) {
@@ -1248,7 +1271,7 @@ static void UdpDoMultRttc(UdpDataExParam *p)
             recvSize = recv(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT);
             if (LIKELY(recvSize > 0)) {
                 recvCount++;
-            } else if (UNLIKELY(recvSize < 0)) {
+            } else if (UNLIKELY(recvSize <= 0)) {
                 printf("Rtts fd=%d recv fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", g_sockfd, i, recvSize, errno);
                 isFail = 1;
                 goto exit;
@@ -1386,7 +1409,7 @@ void ExecuteUdpRecv(int argc, char *argv[])
         printf("Invalid arg num.\n");
         return;
     }
-    
+
     UdpDataExParam *arg = (UdpDataExParam*)malloc(sizeof(UdpDataExParam));
     if (arg == NULL) {
         printf("malloc arg fail.\n");
@@ -1409,7 +1432,7 @@ void ExecuteUdpRead(int argc, char *argv[])
         printf("Invalid arg num.\n");
         return;
     }
-    
+
     UdpDataExParam *arg = (UdpDataExParam*)malloc(sizeof(UdpDataExParam));
     if (arg == NULL) {
         printf("malloc arg fail.\n");

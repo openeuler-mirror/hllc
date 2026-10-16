@@ -18,7 +18,7 @@
 #define PROCESS_PATH 256
 
 static void BuildCpuCoreMask(cpu_set_t *newMask)
-{   
+{
     if(newMask == NULL) {
         return;
     }

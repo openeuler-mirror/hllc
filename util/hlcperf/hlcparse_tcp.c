@@ -129,9 +129,21 @@ static int CheckDataExchangeParam(int argc, char *argv[], DataExParam *out)
         return HLC_ERR; // 参数错误
     }
 
-    out->fd = atoi(argv[1]); // 参数1表示fd
-    out->buflen = atoi(argv[2]); // 参数2表示buffer的大小
-    out->iops = atoi(argv[3]); // 参数3表示iops
+    // 参数1表示fd
+    if (StrToInt(argv[1], &out->fd) != HLC_OK || out->fd < 0 || out->fd >= FD_SETSIZE) {
+        printf("Invalid argument: \"%s\".\n", argv[1]);
+        return HLC_ERR;
+    }
+    // 参数2表示buffer的大小
+    if (StrToInt(argv[2], &out->buflen) != HLC_OK || out->buflen <= 0) {
+        printf("Invalid argument: \"%s\".\n", argv[2]);
+        return HLC_ERR;
+    }
+    // 参数3表示iops
+    if (StrToInt(argv[3], &out->iops) != HLC_OK || out->iops <= 0) {
+        printf("Invalid argument: \"%s\".\n", argv[3]);
+        return HLC_ERR;
+    }
     char *endptr;
     errno = 0;
     unsigned long long val = strtoull(argv[4], &endptr, DECIMAL_BASE);  // 参数4表示times
@@ -343,7 +355,7 @@ static inline void PrintListenShm(int fd)
 static void AddListenFdToMuxer(int fd)
 {
     // 在此之前已完成bind、listen操作，确保listenFd为可用的fd
-    if (g_muxerMode == MUXER_EPOLL) {
+    if (g_muxerMode == MUXER_EPOLL || g_muxerMode == MUXER_EPOLL1 || g_muxerMode == MUXER_EPOLL_PWAIT) {
         struct epoll_event ev;
         ev.events = EPOLLIN;
         ev.data.fd = fd;
@@ -353,9 +365,7 @@ static void AddListenFdToMuxer(int fd)
             return;
         }
         g_lstFds[fd] = 1;
-    }
-
-    if (g_muxerMode == MUXER_SELECT) {
+    } else if (g_muxerMode == MUXER_SELECT) {
         g_lstFds[fd] = 1;
     }
 }
@@ -1041,6 +1051,10 @@ void ExecuteClose(int argc, char *argv[])
         lockTimeout.tv_sec = 1;   // 等待1秒
         lockTimeout.tv_nsec = 0;
         int ret = pthread_mutex_timedlock(&g_selectMutex, &lockTimeout);
+        if (ret != 0) {
+            printf("Close fd=%d fail: failed to acquire select mutex within 1s.\n", fd);
+            return;    // 未持锁时不执行 close，避免与 select 线程的数据竞争
+        }
         rc = close(fd);
         if (ret == 0) {
             (void)pthread_mutex_unlock(&g_selectMutex);
@@ -1072,6 +1086,10 @@ void ExecuteShutdown(int argc, char *argv[])
     if (g_muxerTimeout == -1) {
         struct timespec timeout = { .tv_sec = 1, .tv_nsec = 0 };
         int ret = pthread_mutex_timedlock(&g_selectMutex, &timeout);
+        if (ret != 0) {
+            printf("Shutdown fd=%d fail: failed to acquire select mutex within 1s.\n", fd);
+            return;    // 未持锁时不执行 shutdown，避免与 select 线程的数据竞争
+        }
         rc = shutdown(fd, how);
         if (ret == 0) {
             (void)pthread_mutex_unlock(&g_selectMutex);
@@ -1577,7 +1595,7 @@ static int FillWritev(struct iovec *iov, size_t bodyLen)
     }
     iov[0].iov_base = header;
     iov[0].iov_len = headerLen;
- 
+
     uint8_t *body = (uint8_t*)calloc(1, bodyLen);
     if (body == NULL) {
         printf("Calloc writev body failed.\n");
@@ -1699,7 +1717,7 @@ static int RttcVEpollProc(void)
         }
         int fd = g_acceptFds[idx];
         ++linkCnt;
- 
+
         struct epoll_event ev;
         ev.events = EPOLLIN;
         ev.data.fd = fd;
