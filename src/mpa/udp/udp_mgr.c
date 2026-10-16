@@ -225,6 +225,10 @@ ssize_t UdpSocketSendmsg(UdpSocket *udpSock, const struct msghdr *msg, int flags
         iov[iovIndex].iov_base = msg->msg_iov[iovIndex].iov_base;
         iov[iovIndex].iov_len = msg->msg_iov[iovIndex].iov_len;
         totalSize += msg->msg_iov[iovIndex].iov_len;
+        if (UNLIKELY(msg->msg_iov[iovIndex].iov_len > SIZE_MAX - totalSize)) {
+            HLC_LOG_ERROR("The total send size overflows when accumulating iov length. iovIndex:%u", iovIndex);
+            return HLC_ERR;
+        }
     }
 
     if (udpSock == NULL) {
