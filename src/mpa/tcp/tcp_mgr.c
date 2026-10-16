@@ -230,13 +230,14 @@ static RETURN_CODE ParseIpAndPortFromShmName(char ip[INET_ADDRSTRLEN], uint16_t 
     }
     ip[INET_ADDRSTRLEN - 1] = '\0';
 
-    uint16_t portInner = (uint16_t)strtol(colon + 1, NULL, 10);
-    if (portInner == 0 && errno == ERANGE) {
-        HLC_LOG_ERROR("Parse port string fail, port number is overflow.");
+    errno = 0;
+    long portVal = strtol(colon + 1, NULL, 10);
+    if (errno == ERANGE || portVal <= 0 || portVal > UINT16_MAX) {
+        HLC_LOG_ERROR("Parse port string fail, port number is overflow or out of range.");
         return HLC_ERR;
     }
 
-    *port = portInner;
+    *port = (uint16_t)portVal;
     return HLC_OK;
 }
 
@@ -315,6 +316,8 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
         if (FillSockAddrByShmName(&tcpSock->sock.remoteAddr, &tcpSock->sock.remoteAddrLen,
             ubrTrxPtr->remoteShm.name + SHM_NAME_PREFIX_LENGTH) != HLC_OK) {
             HLC_LOG_ERROR("Failed to store addr to remote addr.");
+            // 失败时统一清理已分配的fd、TcpComSocket及UbrTrx资源，避免fd与内存泄漏
+            (void)MpaCloseFd(fd);
             return HLC_ERR;
         }
         // Accept成功时需要获得正确的远端地址,并完成其填充, 拷贝量受限于应用声明的缓冲容量
@@ -478,12 +481,15 @@ static RETURN_CODE TcpSocketPthreadCreate(TcpSocket *tcpSockIn, const struct soc
     
     params = PrepareConnectThreadArg(tcpSock, addr, addrLen);
     if (params == NULL) {
+        // TcpComSocket已插入全局socket表，需统一清理fd与socket表项后再返回
+        (void)MpaCloseFd(fd);
         return HLC_ERR;
     }
 
     pthread_attr_t attr;
     if (InitThreadAttrWithAffinity(&attr, tcpSock) != HLC_OK) {
         FREE_PTR(params);
+        (void)MpaCloseFd(fd);
         return HLC_ERR;
     }
  
@@ -494,6 +500,7 @@ static RETURN_CODE TcpSocketPthreadCreate(TcpSocket *tcpSockIn, const struct soc
         pthread_attr_destroy(&attr);
         FREE_PTR(params);
         tcpSock->sock.bgErrno = EAGAIN;
+        (void)MpaCloseFd(fd);
         return HLC_ERR;
     }
     pthread_detach(tid);
@@ -1071,9 +1078,10 @@ ssize_t TcpSendmsg(TcpComSocket *sock, const struct msghdr *message, int flags)
         return -1;
     }
 
-    if (UNLIKELY(1 + message->msg_iovlen > MAX_SUPPORTED_IOVEC_LEN)) {
+    // msg_iovlen为size_t无符号类型，需避免“1 + msg_iovlen”在SIZE_MAX时回绕绕过检查
+    if (UNLIKELY(message->msg_iovlen >= MAX_SUPPORTED_IOVEC_LEN)) {
         HLC_LOG_ERROR("The iov len exceeds the max supported length. iovlen:%lu, MAX_SUPPORTED:%d",
-            1 + message->msg_iovlen, MAX_SUPPORTED_IOVEC_LEN);
+            (unsigned long)message->msg_iovlen, MAX_SUPPORTED_IOVEC_LEN);
         return HLC_ERR;
     }
 
@@ -1081,7 +1089,7 @@ ssize_t TcpSendmsg(TcpComSocket *sock, const struct msghdr *message, int flags)
     /* 目前该接口只适配了单一特殊场景，暂未考虑控制信息的存在
      * 后续需考虑iov[iovIndex].iov_base = msg->msg_control 的传输方式
      */
-    for (uint32_t iovIndex = 0; iovIndex < message->msg_iovlen; iovIndex++) {
+    for (size_t iovIndex = 0; iovIndex < message->msg_iovlen; iovIndex++) {
         iov[iovIndex].iov_base = message->msg_iov[iovIndex].iov_base;
         iov[iovIndex].iov_len = message->msg_iov[iovIndex].iov_len;
     }
@@ -1098,8 +1106,16 @@ ssize_t TcpRecvmsg(TcpComSocket *sock, struct msghdr *message, int flags)
         return -1;
     }
 
+    // msg_iovlen超限时将导致栈数组iov越界写，需在拷贝前校验（避免uint32与size_t比较回绕）
+    if (UNLIKELY(message->msg_iovlen >= MAX_SUPPORTED_IOVEC_LEN)) {
+        errno = EINVAL;
+        HLC_LOG_ERROR("The iov len exceeds the max supported length. iovlen:%lu, MAX_SUPPORTED:%d",
+            (unsigned long)message->msg_iovlen, MAX_SUPPORTED_IOVEC_LEN);
+        return HLC_ERR;
+    }
+
     struct iovec iov[MAX_SUPPORTED_IOVEC_LEN] = {0};
-    for (uint32_t iovIndex = 0; iovIndex < message->msg_iovlen; iovIndex++) {
+    for (size_t iovIndex = 0; iovIndex < message->msg_iovlen; iovIndex++) {
         iov[iovIndex].iov_len = message->msg_iov[iovIndex].iov_len;
         iov[iovIndex].iov_base = message->msg_iov[iovIndex].iov_base;
     }
