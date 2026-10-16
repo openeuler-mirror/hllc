@@ -731,10 +731,17 @@ STATIC INLINE RETURN_CODE CheckJoinedStatus(const UdpSocket *sock, uint32_t node
 {
     UNREFERENCE_PARAM(sock);
     UNREFERENCE_PARAM(nodeIndex);
+    if (UNLIKELY(g_statusTable == NULL || g_statusTable->statusTableAddr == NULL)) {
+        HLC_LOG_ERROR("Multicast status table is not initialized.");
+        return HLC_ERR;
+    }
+    if (UNLIKELY(offset >= MULTICAST_STATUS_CAP)) {
+        HLC_LOG_ERROR("Check joined status offset out of range. offset:%u, cap:%u.", offset, MULTICAST_STATUS_CAP);
+        return HLC_ERR;
+    }
     MulticastStatus *status = g_statusTable->statusTableAddr;
     return status->joinedStatus[offset] == 0 ? MPA_UDP_STATUS_NOT_JOINED : HLC_OK;
 }
-
 static void *MulticastMapProc(void *args)
 {
     UNREFERENCE_PARAM(args);

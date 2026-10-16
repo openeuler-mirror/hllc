@@ -1238,6 +1238,10 @@ ssize_t UbrTrxWritev(UbrTrx *trx, const struct iovec *iov, int iovcnt)
     }
     size_t bufLen = 0;
     for (int i = 0; i < iovcnt; i++) {
+        if (UNLIKELY(iov[i].iov_len > SIZE_MAX - bufLen)) {
+            HLC_LOG_ERROR("Writev iov len overflow when accumulating. index=%d, iovLen=%zu.", i, iov[i].iov_len);
+            return HLC_ERR;
+        }
         bufLen += iov[i].iov_len;
     }
     if (UNLIKELY(bufLen > (size_t)UINT32_MAX)) {
@@ -2223,18 +2227,20 @@ RETURN_CODE UbrTrxFreeShm(UbrTrx *trx)
         return HLC_ERR;
     }
 
+    // 本地 shm 释放失败后仍继续释放远端 shm，避免远端 shared memory 资源泄漏
     RETURN_CODE rc = UbrTrxFreeLocalShm(trx);
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Ubr free local shm failed, shmName=%s", trx->localShm.name);
-        return rc;
     }
 
-    rc = UbrTrxFreeRemoteShm(trx);
-    if (UNLIKELY(rc != HLC_OK)) {
+    RETURN_CODE remoteRc = UbrTrxFreeRemoteShm(trx);
+    if (UNLIKELY(remoteRc != HLC_OK)) {
         HLC_LOG_ERROR("Ubr free remote shm failed, shmName=%s", trx->remoteShm.name);
-        return rc;
+        if (rc == HLC_OK) {
+            rc = remoteRc;
+        }
     }
-    return HLC_OK;
+    return rc;
 }
 
 static void PreWriteAddr(uint8_t *addr, size_t len)
