@@ -381,13 +381,14 @@ int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout, 
             switch (state) {
                 case MUXER_POLLING:
                     EpollEventProcess(eventPoll, events, maxevents, &rdCnt, sigmask);
+                    state = spinEndTime < GetCurNanoSeconds() ? MUXER_SLEEPING : state;
                     break;
                 case MUXER_SPINNING:
                     EpollEventProcess(eventPoll, events, maxevents, &rdCnt, sigmask);
                     state = spinEndTime < GetCurNanoSeconds() ? MUXER_SLEEPING : state;
                     break;
                 case MUXER_SLEEPING:
-                    usleep(sleepTime);
+                    usleep(sleepTime == 0 ? 1 : sleepTime);
                     sleepTime = (sleepTime << 1) > g_hlcConfig->muxerMaxUsleep ?
                         g_hlcConfig->muxerMaxUsleep : (sleepTime << 1);
                     state = MUXER_SPINNING;

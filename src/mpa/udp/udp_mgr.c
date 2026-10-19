@@ -26,6 +26,8 @@
 #include "udp_ucast.h"
 #include "udp_mgr.h"
 
+#define UDP_SOCKET_BUSY_WAIT_US 1000
+
 // 初始化UdpSocket内部数据结构
 static RETURN_CODE InitUdpSocket(UdpSocket *sock, int fd, int domain, int sflag)
 {
@@ -271,13 +273,14 @@ ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
     while (1) {
         curVersion = ATOMIC_LOAD(udpSock->trxTable.version);
         if (curVersion == 0) {
-            /*  还未进行第一次建链，无法接收消息, 默认阻塞 */
+            /*  还未进行第一次建链，无法接收消息, 默认阻塞，退避避免忙等空转 */
             HLC_LOG_WARN_LIMIT("There is no connection in socket fd=%d.", udpSock->sock.fd);
             if (udpSock->sock.sflag & O_NONBLOCK) {
                 errno = EAGAIN;
                 /* 非阻塞模式 */
                 return -1;
             }
+            usleep(UDP_SOCKET_BUSY_WAIT_US);
             continue;
         }
         if (curVersion != udpSock->trxTable.lastVersion) {
@@ -385,8 +388,9 @@ scann:
                 udpSocket == NULL ? -1 : udpSocket->sock.fd, errno);
             return -1;
         }
-        /*  还未进行第一次建链，无法接收消息, 默认阻塞 */
+        /*  还未进行第一次建链，无法接收消息, 默认阻塞，退避避免忙等空转 */
         HLC_LOG_WARN_LIMIT("There is no connection is sockect fd=%d.", udpSocket->sock.fd);
+        usleep(UDP_SOCKET_BUSY_WAIT_US);
     }
 
     if (curVersion != udpSocket->trxTable.lastVersion) {

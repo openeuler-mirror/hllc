@@ -98,7 +98,8 @@ STATIC RETURN_CODE IsFdWriteable(int fd)
 
     if (socket->type == SOCKET_TYPE_TCP_CLIENT || socket->type == SOCKET_TYPE_TCP_SERVER) {
         tcpComSocket = GET_TCP_COM_SOCKET(socket);
-        if (tcpComSocket->trx == NULL || tcpComSocket->trx->localShm.addr == NULL) {
+        if (tcpComSocket->trx == NULL || tcpComSocket->trx->localShm.addr == NULL ||
+            tcpComSocket->trx->ubrTx.localDataStatusQ.addr == NULL) {
             HLC_LOG_ERROR("Trx is not ready.");
             return HLC_ERR;
         }
@@ -254,13 +255,14 @@ STATIC int HlcSelectBlockMode(SYS_SELECT_PARAMS *hlcselectArgs, HLC_FD_SET *hlcF
         switch (state) {
             case MUXER_POLLING:
                 SelectEventProcess(tmpSysSelectArgs, hlcselectArgs, hlcFdset, &readyFd);
+                state = spinEndTime < GetCurNanoSeconds() ? MUXER_SLEEPING : state;
                 break;
             case MUXER_SPINNING:
                 SelectEventProcess(tmpSysSelectArgs, hlcselectArgs, hlcFdset, &readyFd);
                 state = spinEndTime < GetCurNanoSeconds() ? MUXER_SLEEPING : state;
                 break;
             case MUXER_SLEEPING:
-                usleep(sleepTime);
+                usleep(sleepTime == 0 ? 1 : sleepTime);
                 sleepTime = (sleepTime << 1) > g_hlcConfig->muxerMaxUsleep ?
                     g_hlcConfig->muxerMaxUsleep : (sleepTime << 1);
                 state = MUXER_SPINNING;
@@ -345,3 +347,4 @@ void InitSelectArgs(int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exset, stru
     hlcselectArgs->exset = exset;
     hlcselectArgs->timeout = timeout;
 }
+

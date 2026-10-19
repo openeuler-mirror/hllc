@@ -696,16 +696,36 @@ static RETURN_CODE TcpAddClearTimer(TcpSocket *tcpSock)
 }
 #endif
 
-// 断链
-RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
+static RETURN_CODE TcpWaitPeerCloseCallback(TcpComSocket *tcpComSock, int fd)
 {
-    uint64_t start = LatencyStart();
-    if (tcpSock == NULL) {
-        HLC_LOG_ERROR("Tcp socket is NULL.");
-        return HLC_ERR;
+    uint64_t closeWaitStart = GetCurNanoSeconds();
+    while (ATOMIC_LOAD(tcpComSock->closingCnt) > 0) {
+        if (GetCurNanoSeconds() - closeWaitStart >
+            (uint64_t)g_hlcConfig->disconnectTimeout * SEC_TO_NSEC) {
+            HLC_LOG_ERROR("Wait peer close callback timeout, closingCnt=%d, fd=%d, timeout=%u s.",
+                ATOMIC_LOAD(tcpComSock->closingCnt), fd, g_hlcConfig->disconnectTimeout);
+            break;
+        }
+        usleep(WAIT_UNLOCK_TIME_US);
     }
+    return HLC_OK;
+}
+
+static RETURN_CODE TcpCloseComSocket(TcpComSocket *tcpComSock, int fd)
+{
     RETURN_CODE ret = HLC_OK;
-    int fd = tcpSock->sock.fd;
+    if (TcpComSocketClose(tcpComSock) != HLC_OK) {
+        ret = HLC_ERR;
+    }
+    if (TcpWaitPeerCloseCallback(tcpComSock, fd) != HLC_OK) {
+        ret = HLC_ERR;
+    }
+    return ret;
+}
+
+static RETURN_CODE TcpCloseSocketByType(TcpSocket *tcpSock, int fd)
+{
+    RETURN_CODE ret = HLC_OK;
     switch (tcpSock->sock.type) {
         case SOCKET_TYPE_TCP_LISTEN:{
             TcpListenSocket *tcpListenSock = GET_TCP_LISTEN_SOCKET(&tcpSock->sock);
@@ -717,11 +737,8 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
         case SOCKET_TYPE_TCP_SERVER:
         case SOCKET_TYPE_TCP_CLIENT:{
             TcpComSocket *tcpComSock = GET_TCP_COM_SOCKET(&tcpSock->sock);
-            if (TcpComSocketClose(tcpComSock) != HLC_OK) {
+            if (TcpCloseComSocket(tcpComSock, fd) != HLC_OK) {
                 ret = HLC_ERR;
-            }
-            while (ATOMIC_LOAD(tcpComSock->closingCnt) > 0) {
-                usleep(WAIT_UNLOCK_TIME_US);
             }
             break;
         }
@@ -734,6 +751,19 @@ RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
             ret = HLC_ERR;
         }
     }
+    return ret;
+}
+
+// 断链
+RETURN_CODE TcpSocketClose(TcpSocket *tcpSock)
+{
+    uint64_t start = LatencyStart();
+    if (tcpSock == NULL) {
+        HLC_LOG_ERROR("Tcp socket is NULL.");
+        return HLC_ERR;
+    }
+    int fd = tcpSock->sock.fd;
+    RETURN_CODE ret = TcpCloseSocketByType(tcpSock, fd);
 #ifndef UT
     if (UNLIKELY(TcpAddClearTimer(tcpSock) != HLC_OK)) {
         sleep(g_hlcConfig->flyingIoTimeOut);
@@ -878,10 +908,18 @@ ssize_t TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
     }
 
     // Block mode
+    uint64_t sendRetryStart = GetCurNanoSeconds();
     while ((rc = UbrTrxSend(sock->trx, buf, (uint32_t)buflen)) == HLC_RETRY) {
         if (sock->trx->ubrTx.trxState == UBR_STATE_SHUTDOWN) {
             HLC_LOG_INFO("Send failed due to local SHUT_WR, return EPIPE.");
             errno = EPIPE;
+            return HLC_ERR;
+        }
+        usleep(SLEEP_TIME);
+        if (GetCurNanoSeconds() - sendRetryStart > (uint64_t)g_hlcConfig->disconnectTimeout * SEC_TO_NSEC) {
+            HLC_LOG_ERROR("Block send retry timeout, fd=%d, timeout=%u s.", innerSock->fd,
+                g_hlcConfig->disconnectTimeout);
+            errno = ETIMEDOUT;
             return HLC_ERR;
         }
     }
@@ -984,10 +1022,18 @@ ssize_t TcpWritev(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
     }
 
     // Block mode
+    uint64_t writevRetryStart = GetCurNanoSeconds();
     while ((rc = UbrTrxWritev(sock->trx, iov, iovcnt)) == HLC_RETRY) {
         if (sock->trx->ubrTx.trxState == UBR_STATE_SHUTDOWN) {
             HLC_LOG_INFO("Send failed due to local SHUT_WR, return EPIPE.");
             errno = EPIPE;
+            return HLC_ERR;
+        }
+        usleep(SLEEP_TIME);
+        if (GetCurNanoSeconds() - writevRetryStart > (uint64_t)g_hlcConfig->disconnectTimeout * SEC_TO_NSEC) {
+            HLC_LOG_ERROR("Block writev retry timeout, fd=%d, timeout=%u s.", innerSock->fd,
+                g_hlcConfig->disconnectTimeout);
+            errno = ETIMEDOUT;
             return HLC_ERR;
         }
     }
@@ -1090,3 +1136,4 @@ ssize_t TcpRecvmsg(TcpComSocket *sock, struct msghdr *message, int flags)
 
     return TcpReadv(sock, iov, (int)message->msg_iovlen);
 }
+
