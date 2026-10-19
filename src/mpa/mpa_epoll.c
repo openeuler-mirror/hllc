@@ -22,6 +22,12 @@
 
 int EpollCreate(int epfd)
 {
+    if (epfd < 0 || (uint32_t)epfd >= g_socketMgr.capacity) {
+        HLC_LOG_ERROR("Create epoll failed, epfd out of socket table capacity. epfd=%d, capacity=%u.",
+            epfd, g_socketMgr.capacity);
+        errno = EMFILE;
+        return HLC_ERR;
+    }
     EpollSocket *epSocket = (EpollSocket *)malloc(sizeof(EpollSocket));
     if (UNLIKELY(epSocket == NULL)) {
         HLC_LOG_ERROR("Create epoll allocate memory failed, epoll fd=%d.", epfd);

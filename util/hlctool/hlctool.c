@@ -235,6 +235,7 @@ int HlcPing(const char *ip)
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) {
         printf("Failed to create socket. errno=%d, err=%s.\n", errno, strerror(errno));
+        FREE_PTR(statistic);
         return HLC_ERR;
     }
     SHM localShm = {0};  // 创建共享内存

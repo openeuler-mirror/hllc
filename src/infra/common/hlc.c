@@ -83,7 +83,7 @@ void HlcRuntimeLeave(void)
 RETURN_CODE HlcRuntimeEnter(void)
 {
     int state = atomic_load_explicit(&g_hlcLifeState, memory_order_acquire);
-    if (state == HLC_LIFE_EXITING) {
+    if (state == HLC_LIFE_EXITING || state == HLC_LIFE_FINI) {
         errno = ECANCELED;
         return HLC_ERR;
     }
@@ -91,7 +91,7 @@ RETURN_CODE HlcRuntimeEnter(void)
     atomic_fetch_add_explicit(&g_hlcActiveCalls, 1, memory_order_acq_rel);
  
     state = atomic_load_explicit(&g_hlcLifeState, memory_order_acquire);
-    if (state == HLC_LIFE_EXITING) {
+    if (state == HLC_LIFE_EXITING || state == HLC_LIFE_FINI) {
         HlcRuntimeLeave();
         errno = ECANCELED;
         return HLC_ERR;

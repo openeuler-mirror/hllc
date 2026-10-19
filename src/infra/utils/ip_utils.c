@@ -33,15 +33,16 @@ RETURN_CODE IpPortStr2SockAddr(const char *ipstr, struct sockaddr *addr)
 
     errno = 0;
     portNum = strtol(portPart, &endPtr, DECIMAL_BASE);
-    if (portPart == endPtr || *endPtr != '\0' || (portNum == 0 && errno == ERANGE)) {
+    if (portPart == endPtr || *endPtr != '\0' || portNum < 0 || portNum > UINT16_MAX ||
+        (portNum == 0 && errno == ERANGE)) {
         free(copy);
         copy = NULL;
         HLC_LOG_ERROR("Failed to convert str to port num");
         return HLC_ERR;
     }
- 
+  
     struct sockaddr_in *sin = (struct sockaddr_in *)addr;
- 
+  
     sin->sin_port = htons((uint16_t)portNum);
     if (inet_pton(AF_INET, ipPart, &sin->sin_addr) != 1) {
         HLC_LOG_ERROR("Failed to conver str to addr");
