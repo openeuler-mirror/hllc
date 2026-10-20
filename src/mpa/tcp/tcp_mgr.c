@@ -434,16 +434,19 @@ static void *ConnectThreadFunc(void* arg)
     if (status == HLC_ERR_TIMEOUT) {
         // 超时
         tcpSock->sock.bgErrno = ETIMEDOUT;
+        tcpSock->sock.status = SOCKET_STATUS_CLOSED; // 失败后转终止态，避免阻塞send/recv在CONNECTING上无限等待
         HLC_LOG_ERROR("UbrTrx Connect timeout (fd=%d, status=%d, errno=%d %s)",
             tcpSock->sock.fd, status, ETIMEDOUT, strerror(ETIMEDOUT));
     } else if (status == UBR_ERR_ADDR_IN_USE) {
         HLC_LOG_ERROR("UbrTrx Connect failed (fd=%d, status=%d, errno=%d %s)",
             tcpSock->sock.fd, status, EADDRINUSE, strerror(EADDRINUSE));
         tcpSock->sock.bgErrno = EADDRINUSE;
+        tcpSock->sock.status = SOCKET_STATUS_CLOSED; // 失败后转终止态，避免阻塞send/recv在CONNECTING上无限等待
     } else if (status != HLC_OK || trx == NULL) {
         HLC_LOG_ERROR("UbrTrx Connect failed (fd=%d, status=%d, errno=%d %s)",
             tcpSock->sock.fd, status, ECONNREFUSED, strerror(ECONNREFUSED));
         tcpSock->sock.bgErrno = ECONNREFUSED;
+        tcpSock->sock.status = SOCKET_STATUS_CLOSED; // 失败后转终止态，避免阻塞send/recv在CONNECTING上无限等待
     } else {
         tcpSock->sock.status = SOCKET_STATUS_CONNECTED;
         tcpSock->sock.bgErrno = 0;
