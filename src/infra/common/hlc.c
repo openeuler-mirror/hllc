@@ -23,6 +23,8 @@
 #include "hlc_startup.h"
 #include "hlc.h"
 
+#define HLC_FINI_WAIT_TIMEOUT_SEC 5
+
 
 typedef struct {
     RETURN_CODE (* init)(void);
@@ -164,8 +166,17 @@ void HlcFini(void)
 
     {
         LOCK_GUARD(g_hlcLifeWaitLock);
+        struct timespec waitDeadline;
+        clock_gettime(CLOCK_REALTIME, &waitDeadline);
+        waitDeadline.tv_sec += HLC_FINI_WAIT_TIMEOUT_SEC;
         while (atomic_load_explicit(&g_hlcActiveCalls, memory_order_acquire) != 0) {
-            (void)pthread_cond_wait(&g_hlcLifeWaitCond, &g_hlcLifeWaitLock);
+            int waitRet = pthread_cond_timedwait(&g_hlcLifeWaitCond, &g_hlcLifeWaitLock, &waitDeadline);
+            if (waitRet == ETIMEDOUT &&
+                atomic_load_explicit(&g_hlcActiveCalls, memory_order_acquire) != 0) {
+                HLC_LOG_ERROR("HlcFini wait active calls timeout, active=%u, continue fini.",
+                    atomic_load_explicit(&g_hlcActiveCalls, memory_order_acquire));
+                break;
+            }
         }
     }
  

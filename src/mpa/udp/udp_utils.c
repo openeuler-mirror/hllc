@@ -29,6 +29,8 @@
 static uint32_t *g_reuseports = NULL;
 static pthread_mutex_t g_rePortLock = PTHREAD_MUTEX_INITIALIZER;
 
+#define SOCKET_RECV_BUSY_WAIT_US 1000
+
 RETURN_CODE InitUdpSocketRdList(UdpTrxRdlist *rdlist)
 {
     if (rdlist == NULL) {
@@ -438,7 +440,8 @@ ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov, int io
                 /* 如果非阻塞则返回负1 */
                 return -1;
             }
-            /* 阻塞直到有值 */
+            /* 阻塞直到有值，退避避免忙等空转 */
+            usleep(SOCKET_RECV_BUSY_WAIT_US);
             continue;
         }
 
@@ -491,7 +494,8 @@ ssize_t FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
                 /* 如果非阻塞则返回负1 */
                 return -1;
             }
-            /* 阻塞直到有值 */
+            /* 阻塞直到有值，退避避免忙等空转 */
+            usleep(SOCKET_RECV_BUSY_WAIT_US);
             continue;
         }
 
@@ -656,7 +660,11 @@ bool IsPortReuse(UdpSocket * const sock, const struct sockaddr_in *addr, bool is
     if (isLocal) {
         reuseFlag = sock->sock.reuseFlag;
     }
-    uint32_t portIndex = ntohs(addr->sin_port) - g_hlcConfig->hlcMinPort;
+    uint16_t port = ntohs(addr->sin_port);
+    if (UNLIKELY(port < g_hlcConfig->hlcMinPort || port > g_hlcConfig->hlcMaxPort)) {
+        return false;
+    }
+    uint32_t portIndex = (uint32_t)port - g_hlcConfig->hlcMinPort;
     return (g_reuseports[portIndex] == 1) && reuseFlag;
 }
 
@@ -672,7 +680,13 @@ RETURN_CODE InitReusePorts(size_t portRangeSize)
         return HLC_ERR;
     }
     for (uint32_t i = 0; i < g_hlcConfig->reusePorts.arraySize; i++) {
-        g_reuseports[g_hlcConfig->reusePorts.arrayList.intArray[i] - g_hlcConfig->hlcMinPort] = 1;
+        uint32_t reusePort = g_hlcConfig->reusePorts.arrayList.intArray[i];
+        if (UNLIKELY(reusePort < g_hlcConfig->hlcMinPort || reusePort > g_hlcConfig->hlcMaxPort)) {
+            HLC_LOG_ERROR("Reuse port %u out of range[%u, %u], skip.",
+                reusePort, g_hlcConfig->hlcMinPort, g_hlcConfig->hlcMaxPort);
+            continue;
+        }
+        g_reuseports[reusePort - g_hlcConfig->hlcMinPort] = 1;
     }
     return HLC_OK;
 }
@@ -681,3 +695,4 @@ void DestroyReusePorts(void)
 {
     FREE_PTR(g_reuseports);
 }
+

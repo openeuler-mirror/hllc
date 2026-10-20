@@ -116,13 +116,14 @@ int Poll(struct pollfd *fds, nfds_t nfds, int64_t timeout, uint32_t timeConvert,
             switch (state) {
                 case MUXER_POLLING:
                     PollEventProcess(fds, nfds, &rdCnt, sigmask);
+                    state = spinEndTime < GetCurNanoSeconds() ? MUXER_SLEEPING : state;
                     break;
                 case MUXER_SPINNING:
                     PollEventProcess(fds, nfds, &rdCnt, sigmask);
                     state = spinEndTime < GetCurNanoSeconds() ? MUXER_SLEEPING : state;
                     break;
                 case MUXER_SLEEPING:
-                    usleep(sleepTime);
+                    usleep(sleepTime == 0 ? 1 : sleepTime);
                     sleepTime = (sleepTime << 1) > g_hlcConfig->muxerMaxUsleep ?
                         g_hlcConfig->muxerMaxUsleep : (sleepTime << 1);
                     state = MUXER_SPINNING;

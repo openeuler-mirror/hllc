@@ -27,6 +27,11 @@ RETURN_CODE InitYuscall(void)
         return HLC_OK;
     }
 
+    if (UNLIKELY(g_hlcConfig == NULL)) {
+        HLC_LOG_INFO("HLC config is NULL, skip yusur api loading.");
+        return HLC_OK;
+    }
+
     if (g_hlcConfig->nicType != NIC_TYPE_YUS) {
         HLC_LOG_INFO("Nic type is %d, will skip yusur's api loading", g_hlcConfig->nicType);
         return HLC_OK;
