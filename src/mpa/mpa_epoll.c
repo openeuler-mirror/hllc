@@ -137,6 +137,11 @@ int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
 
 STATIC RETURN_CODE AddEventIntoRdList(EpList *rdllist, EpItem epItem, uint32_t epEvent)
 {
+    if (UNLIKELY(rdllist == NULL)) {
+        HLC_LOG_ERROR("Add event into rdllist failed, rdllist is null.");
+        return HLC_ERR;
+    }
+    SPIN_LOCK_GUARD(rdllist->spinLock);
     if (IsExistInEpollList(rdllist, epItem.fd, NULL) == HLC_OK) {
         EpollListModify(rdllist, epItem.fd, epEvent);
         return HLC_OK;
@@ -345,15 +350,18 @@ STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, 
     const sigset_t *sigmask)
 {
     HlcEpollProcess(eventPoll);
-    uint32_t readyNum = eventPoll->rdllist->length;
-    readyNum = readyNum > (uint32_t)maxevents ? (uint32_t)maxevents : readyNum;
-    EpListNode *curNode = eventPoll->rdllist->head->next;
-    for (uint32_t i = 0; i < readyNum && curNode != eventPoll->rdllist->tail; ++i, ++(*rdCnt)) {
-        // 从就绪队列中copy到用户的events中去
-        events[i] = curNode->epItem.event;
-        EpListNode *delNode = curNode;
-        curNode = curNode->next;
-        (void)EpollListRemove(eventPoll->rdllist, delNode->epItem.fd);
+    {
+        SPIN_LOCK_GUARD(eventPoll->rdllist->spinLock);
+        uint32_t readyNum = eventPoll->rdllist->length;
+        readyNum = readyNum > (uint32_t)maxevents ? (uint32_t)maxevents : readyNum;
+        EpListNode *curNode = eventPoll->rdllist->head->next;
+        for (uint32_t i = 0; i < readyNum && curNode != eventPoll->rdllist->tail; ++i, ++(*rdCnt)) {
+            // 从就绪队列中copy到用户的events中去
+            events[i] = curNode->epItem.event;
+            EpListNode *delNode = curNode;
+            curNode = curNode->next;
+            (void)EpollListRemove(eventPoll->rdllist, delNode->epItem.fd);
+        }
     }
     if (*rdCnt == maxevents) {
         return;

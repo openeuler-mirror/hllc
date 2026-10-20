@@ -604,41 +604,41 @@ void RttC(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
     }
 }
 
-static int RttSRecvOnce(UbrTrx *trx, char *recvBuf, uint32_t buflen)
+static int RttSRecvOnce(UbrTrx *trx, char *recvBuf, uint32_t buflen, int *recvLen)
 {
     int ret = memset_s(recvBuf, buflen, 0, buflen);
     if (UNLIKELY(ret != EOK)) {
         printf("Recv buf memset failed.\n");
         return HLC_ERR;
     }
-    int recvLen = HLC_RETRY;
+    *recvLen = HLC_RETRY;
     uint32_t retryCnt = 0;
-    while ((recvLen = UbrTrxRecv(trx, recvBuf, buflen)) == HLC_RETRY) {
+    while ((*recvLen = UbrTrxRecv(trx, recvBuf, buflen)) == HLC_RETRY) {
         if (++retryCnt >= UBR_RETRY_MAX_CNT) {
             printf("Rtts recv retry timeout.\n");
             return HLC_ERR;
         }
         (void)usleep(UBR_RETRY_SLEEP_US);
     }
-    if (UNLIKELY(recvLen == HLC_ERR)) {
+    if (UNLIKELY(*recvLen == HLC_ERR)) {
         printf("Rtts recv failed.\n");
         return HLC_ERR;
     }
     return HLC_OK;
 }
 
-static int RttSSendOnce(UbrTrx *trx, const char *recvBuf)
+static int RttSSendOnce(UbrTrx *trx, const char *recvBuf, uint32_t recvLen)
 {
     int sendLen = HLC_RETRY;
     uint32_t retryCnt = 0;
-    while ((sendLen = UbrTrxSend(trx, recvBuf, (uint32_t)(strlen(recvBuf) + 1))) == HLC_RETRY) {
+    while ((sendLen = UbrTrxSend(trx, recvBuf, recvLen)) == HLC_RETRY) {
         if (++retryCnt >= UBR_RETRY_MAX_CNT) {
             printf("Rtts send retry timeout.\n");
             return HLC_ERR;
         }
         (void)usleep(UBR_RETRY_SLEEP_US);
     }
-    if (UNLIKELY(sendLen != (int)(strlen(recvBuf) + 1))) {
+    if (UNLIKELY(sendLen != (int)recvLen)) {
         printf("Rtts send failed.\n");
         return HLC_ERR;
     }
@@ -656,11 +656,12 @@ void RttS(UbrTrx *trx, uint32_t buflen, uint32_t iops, uint32_t times)
     uint8_t failFlag = 0;
     uint32_t cnt = 0;
     for (uint32_t i = 0; i < times; ++i) {
-        if (RttSRecvOnce(trx, recvBuf, buflen) != HLC_OK) {
+        int recvLen = 0;
+        if (RttSRecvOnce(trx, recvBuf, buflen, &recvLen) != HLC_OK) {
             failFlag = 1;
             break;
         }
-        if (RttSSendOnce(trx, recvBuf) != HLC_OK) {
+        if (RttSSendOnce(trx, recvBuf, (uint32_t)recvLen) != HLC_OK) {
             failFlag = 1;
             break;
         }
@@ -1030,7 +1031,12 @@ RETURN_CODE TokenBucketInit(TokenBucket *tb, int capacity, ArrayConfig *coreArra
     }
 
     tb->fillInterval = TOKEN_BUCKET_FILL_INTERVAL_THRESHOLD;
-    tb->intervalAddN = (capacity * tb->fillInterval) / SEC_TO_MICROSEC;
+    uint64_t intervalAddN64 = ((uint64_t)capacity * tb->fillInterval) / SEC_TO_MICROSEC;
+    if (intervalAddN64 > (uint64_t)INT32_MAX) {
+        printf("iops too large, intervalAddN overflow.\n");
+        return HLC_ERR;
+    }
+    tb->intervalAddN = (int)intervalAddN64;
     if (tb->intervalAddN == 0) {
         tb->intervalAddN = 1;
         tb->fillInterval = (SEC_TO_MICROSEC * tb->intervalAddN) / capacity;
@@ -1063,12 +1069,8 @@ RETURN_CODE TokenBucketInit(TokenBucket *tb, int capacity, ArrayConfig *coreArra
     }
 
     ret = pthread_create(&tb->tid, &tb->attr, TokenBucketWorker, (void *)tb);
-    if (ret != 0) {
-        (void)pthread_attr_destroy(&tb->attr);
-        return HLC_ERR;
-    }
     (void)pthread_attr_destroy(&tb->attr);
-    return HLC_OK;
+    return ret == 0 ? HLC_OK : HLC_ERR;
 }
 
 // 需要确保tb指针有效、令牌桶合法！！！
