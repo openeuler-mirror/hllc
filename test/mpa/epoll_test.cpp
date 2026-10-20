@@ -522,10 +522,16 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_MODE) {
 void ReturnVoid() {return;}
 
 TEST_F(EpollTest, TEST_HLC_EPOLL_COVER) {
-    EventPoll eventPoll;
-    EpItem epItem;
-    Socket socket;
+    EventPoll eventPoll = {};
+    EpItem epItem = {};
+    Socket socket = {};
     Stub stub;
+    // 使用EpollListInit构造合法列表：AddEventIntoRdList/EpollEventProcess会对rdllist持spinLock，
+    // 栈上手工EpList的spinLock未初始化或NULL rdllist会导致死锁/段错误，故统一使用已初始化列表
+    EpList *epList = EpollListInit();
+    ASSERT_NE(epList, nullptr);
+    eventPoll.waitList = epList;
+    eventPoll.rdllist = epList;
 
     socket.type = SOCKET_TYPE_EPOLL;
     ASSERT_EQ(EpInEventProcess(&eventPoll, epItem, &socket), HLC_ERR);
@@ -575,12 +581,8 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_COVER) {
 
     struct epoll_event events[2];
     int rdCnt = 0;
-    EpListNode epListNode = {.epItem = {0}, .prev = NULL, .next = NULL};
-    EpList epList = {&epListNode, NULL};
-
-    eventPoll.waitList = &epList;
-    eventPoll.rdllist = &epList;
     EpollEventProcess(&eventPoll, events, 2, &rdCnt, NULL);
+    EpollListDestroy(epList);
 }
 
 TEST_F(EpollTest, TEST_HLC_EPOLL_LIST_FAILED) {

@@ -6,6 +6,7 @@
 #define SOCKET_MGR_H_
 
 #include <unistd.h>
+#include <pthread.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include "socket_def.h"
@@ -26,6 +27,7 @@ extern "C"
 typedef struct {
     Socket **table;
     uint32_t capacity;
+    pthread_mutex_t lock;   // 保护table的读与epoll在途引用获取，避免close并发释放导致的UAF
 } SocketMgr;
 
 // 对外暴露socket table

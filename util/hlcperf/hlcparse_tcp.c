@@ -9,6 +9,7 @@
 #include <arpa/inet.h>
 #include <time.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdint.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -29,6 +30,7 @@
 #define MAX_BYTE_NUM 255
 #define PARAM_MAX_LENGTH 32
 #define MEMSTORE_MULTICAST_NUM 7
+#define MAX_ACCEPT_CONCURRENT_THREAD_NUM 128  // accept并发线程数上限
 #define UBR_RETRY_MAX_CNT 1000000  // 等待/重试上限，避免无限循环
 #define UBR_RETRY_SLEEP_US 1       // 等待/重试间隔
 
@@ -144,9 +146,14 @@ static int CheckDataExchangeParam(int argc, char *argv[], DataExParam *out)
         printf("Invalid argument: \"%s\".\n", argv[3]);
         return HLC_ERR;
     }
+    const char *timesStr = argv[ARGS_NUM_4];
+    if (timesStr == NULL || timesStr[0] == '\0' || timesStr[0] < '0' || timesStr[0] > '9') {
+        printf("Invalid argument: \"%s\".\n", argv[ARGS_NUM_4]);
+        return HLC_ERR;
+    }
     char *endptr;
     errno = 0;
-    unsigned long long val = strtoull(argv[4], &endptr, DECIMAL_BASE);  // 参数4表示times
+    unsigned long long val = strtoull(timesStr, &endptr, DECIMAL_BASE);  // 参数4表示times
     if (errno == ERANGE || *endptr != '\0' || val > UINT64_MAX) {
         printf("Invalid argument: \"%s\".\n", argv[ARGS_NUM_4]);
         return HLC_ERR;
@@ -1004,7 +1011,16 @@ void ExecuteAccept(int argc, char *argv[])
         printf("Memory allocation failed\n");
         return;  // 或者其他适当的错误处理
     }
-    *serverFd = atoi(argv[1]); // 第一个参数为fd, 约束为数字, 暂不做校验
+    char *endptr = NULL;
+    errno = 0;
+    long fdVal = strtol(argv[1], &endptr, DECIMAL_BASE);
+    if (errno == ERANGE || endptr == argv[1] || *endptr != '\0' ||
+        fdVal <= 0 || fdVal > INT_MAX) {
+        printf("Invalid listen fd: \"%s\", should be a positive integer.\n", argv[1]);
+        FREE_PTR(serverFd);
+        return;
+    }
+    *serverFd = (int)fdVal;
     if (argc == ARGS_NUM_4 && !(strcmp(argv[ARGS_NUM_2], "block") == 0 ||
                 strcmp(argv[ARGS_NUM_2], "concurrent") == 0)) {
         free(serverFd);
@@ -1013,8 +1029,17 @@ void ExecuteAccept(int argc, char *argv[])
         return;
     } else if (argc == ARGS_NUM_4 && strcmp(argv[ARGS_NUM_2], "concurrent") == 0) {
         // 开启多个线程同时accept
-        int threadNum = atoi(argv[ARGS_NUM_3]);
-        RETURN_CODE rc = StartAcceptConcurrent(*serverFd, threadNum);
+        char *threadEnd = NULL;
+        errno = 0;
+        long threadNum = strtol(argv[ARGS_NUM_3], &threadEnd, DECIMAL_BASE);
+        if (errno == ERANGE || threadEnd == argv[ARGS_NUM_3] || *threadEnd != '\0' ||
+            threadNum <= 0 || threadNum > MAX_ACCEPT_CONCURRENT_THREAD_NUM) {
+            printf("Invalid threadNum: \"%s\", should be positive integer no more than %d.\n",
+                argv[ARGS_NUM_3], MAX_ACCEPT_CONCURRENT_THREAD_NUM);
+            FREE_PTR(serverFd);
+            return;
+        }
+        RETURN_CODE rc = StartAcceptConcurrent(*serverFd, (int)threadNum);
         if (rc != 0) {
             printf("StartAcceptConcurrent failed.\n");
         }

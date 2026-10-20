@@ -260,6 +260,8 @@ bool IsInList(const struct sockaddr *addr, LIST_TYPE type)
     }
     IpList *ipList = (type == LIST_TYPE_WHITE) ? &g_hlcConfig->whiteList : &g_hlcConfig->blackList;
     if (ipList->listSwitch == 0) {
+        // 白名单失效开放(fail-open)：开关未开启/缺省时视为命中白名单，使 connect 默认进入HLC接管路径
+        // 黑名单失效开放(fail-open)：开关未开启时视为不在黑名单，不额外拦截
         return (type == LIST_TYPE_WHITE);
     }
  

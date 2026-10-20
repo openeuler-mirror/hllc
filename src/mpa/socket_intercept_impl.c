@@ -905,16 +905,12 @@ HLC_INTERCEPT(int, epoll_create1, (int flags))
     return sysEpollFd;
 }
 
-HLC_INTERCEPT(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *event))
+static RETURN_CODE PrepareEpollCtl(int epfd, int op, int fd, struct epoll_event *event,
+    EpollSocket **epSocket, int *fdNeedHandle)
 {
-    ENSURE_HLC_INIT;
-    if (UNLIKELY(epfd < 0 || (uint32_t)epfd >= g_socketMgr.capacity)) {
-        HLC_LOG_ERROR("The input epfd is invalid. epfd=%d", epfd);
-        errno = EBADF;
-        return HLC_ERR;
-    }
-    if (UNLIKELY(fd < 0 || (uint32_t)fd >= g_socketMgr.capacity)) {
-        HLC_LOG_ERROR("The input fd is invalid. fd=%d", fd);
+    if (UNLIKELY(epfd < 0 || (uint32_t)epfd >= g_socketMgr.capacity ||
+        fd < 0 || (uint32_t)fd >= g_socketMgr.capacity)) {
+        HLC_LOG_ERROR("Invalid epoll ctl fd. epfd=%d, fd=%d.", epfd, fd);
         errno = EBADF;
         return HLC_ERR;
     }
@@ -923,37 +919,49 @@ HLC_INTERCEPT(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *eve
         errno = EFAULT;
         return HLC_ERR;
     }
-
+    LOCK_GUARD(g_socketMgr.lock);
     Socket *socket = g_socketMgr.table[epfd];
     if (socket == NULL) {
-        HLC_LOG_ERROR("The input epfd is not exist. epfd=%d", epfd);
+        HLC_LOG_ERROR("The input epfd is not exist. epfd=%d.", epfd);
         errno = EBADF;
         return HLC_ERR;
     }
-
     if (socket->type != SOCKET_TYPE_EPOLL) {
-        HLC_LOG_ERROR("This epfd is not epoll fd. epfd=%d, type=%d", epfd, socket->type);
+        HLC_LOG_ERROR("This epfd is not epoll fd. epfd=%d, type=%d.", epfd, socket->type);
         errno = EPERM;
         return HLC_ERR;
     }
-
-    EpollSocket *epSocket = GET_EPOLL_SOCKET(socket);
-    if (epSocket == NULL || g_socketMgr.table[fd] == NULL) {    // 需要操作的fd不是hlc管理的fd
-        if (epSocket != NULL) {
-            (void)HandleEpollEvents(epSocket, epfd, op, fd, event);
-        } else {
-            return hlc_nic_epoll_ctl(epfd, op, fd, event);
-        }
+    *epSocket = GET_EPOLL_SOCKET(socket);
+    if (*epSocket != NULL) {
+        *fdNeedHandle = (g_socketMgr.table[fd] == NULL);
+        ATOMIC_ADD((*epSocket)->ep.cnt, 1);
     }
+    return HLC_OK;
+}
 
+HLC_INTERCEPT(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *event))
+{
+    ENSURE_HLC_INIT;
+    EpollSocket *epSocket = NULL;
+    int fdNeedHandle = 0;
+    if (PrepareEpollCtl(epfd, op, fd, event, &epSocket, &fdNeedHandle) != HLC_OK) {
+        return HLC_ERR;
+    }
+    if (epSocket == NULL) {
+        return hlc_nic_epoll_ctl(epfd, op, fd, event);
+    }
+    if (fdNeedHandle) {
+        (void)HandleEpollEvents(epSocket, epfd, op, fd, event);
+    }
+    int rc;
     if (UNLIKELY(ATOMIC_LOAD(epSocket->ep.quit))) {
         HLC_LOG_ERROR("Epoll ctl must be quit. epfd=%d.", epfd);
         errno = EBADF;
-        return HLC_ERR;
+        rc = HLC_ERR;
+    } else {
+        rc = (g_socketMgr.table[fd] == NULL) ?
+            EpollCtlSysFd(epfd, op) : EpollCtl(epfd, op, fd, event);
     }
-
-    ATOMIC_ADD(epSocket->ep.cnt, 1);
-    int rc = (g_socketMgr.table[fd] == NULL) ? EpollCtlSysFd(epfd, op) : EpollCtl(epfd, op, fd, event);
     ATOMIC_SUB(epSocket->ep.cnt, 1);
     return rc;
 }
@@ -965,13 +973,11 @@ HLC_INTERCEPT(int, epoll_wait, (int epfd, struct epoll_event *events, int maxeve
     return epoll_pwait(epfd, events, maxevents, timeout, NULL);
 }
 
-HLC_INTERCEPT(int, epoll_pwait,
-    (int epfd, struct epoll_event*events, int maxevents, int timeout, const sigset_t *sigmask))
+static RETURN_CODE PrepareEpollPwait(int epfd, struct epoll_event *events,
+    int maxevents, int timeout, EpollSocket **epSocket)
 {
-    ENSURE_HLC_INIT;
-
     if (UNLIKELY(epfd < 0 || (uint32_t)epfd >= g_socketMgr.capacity)) {
-        HLC_LOG_ERROR("The input epfd is invalid. epfd=%d", epfd);
+        HLC_LOG_ERROR("The input epfd is invalid. epfd=%d.", epfd);
         errno = EBADF;
         return HLC_ERR;
     }
@@ -980,35 +986,46 @@ HLC_INTERCEPT(int, epoll_pwait,
         errno = EFAULT;
         return HLC_ERR;
     }
-    if (UNLIKELY(maxevents <= 0)) {
-        HLC_LOG_ERROR("The input maxevents is invalid. maxevents=%d", maxevents);
+    if (UNLIKELY(maxevents <= 0 || timeout < -1)) {
+        HLC_LOG_ERROR("Invalid epoll wait parameters. maxevents=%d, timeout=%d.", maxevents, timeout);
         errno = EINVAL;
         return HLC_ERR;
     }
-    if (UNLIKELY(timeout < -1)) {
-        HLC_LOG_ERROR("The input timeout is invalid. timeout=%d", timeout);
-        errno = EINVAL;
-        return HLC_ERR;
-    }
-    // sigmask无需判断是否为NULL，当为NULL时，自动回退到epoll_wait的状态
-    if (g_socketMgr.table[epfd] == NULL) {    // 需要操作的fd不是hlc管理的fd
-        HLC_LOG_ERROR("Could not run here. epfd=%d", epfd);
-        return hlc_nic_epoll_pwait(epfd, events, maxevents, timeout, sigmask);
-    }
+    LOCK_GUARD(g_socketMgr.lock);
     Socket *socket = g_socketMgr.table[epfd];
+    if (socket == NULL) {
+        return HLC_OK;
+    }
     if (socket->type != SOCKET_TYPE_EPOLL) {
-        HLC_LOG_ERROR("This epfd is not epoll fd. epfd=%d, type=%d", epfd, socket->type);
+        HLC_LOG_ERROR("This epfd is not epoll fd. epfd=%d, type=%d.", epfd, socket->type);
         errno = EPERM;
         return HLC_ERR;
     }
-    EpollSocket *epSocket = GET_EPOLL_SOCKET(socket);
+    *epSocket = GET_EPOLL_SOCKET(socket);
+    ATOMIC_ADD((*epSocket)->ep.cnt, 1);
+    return HLC_OK;
+}
+
+HLC_INTERCEPT(int, epoll_pwait,
+    (int epfd, struct epoll_event *events, int maxevents, int timeout, const sigset_t *sigmask))
+{
+    ENSURE_HLC_INIT;
+    EpollSocket *epSocket = NULL;
+    if (PrepareEpollPwait(epfd, events, maxevents, timeout, &epSocket) != HLC_OK) {
+        return HLC_ERR;
+    }
+    if (epSocket == NULL) {
+        HLC_LOG_ERROR("Could not run here. epfd=%d.", epfd);
+        return hlc_nic_epoll_pwait(epfd, events, maxevents, timeout, sigmask);
+    }
+    int rc;
     if (UNLIKELY(ATOMIC_LOAD(epSocket->ep.quit))) {
         HLC_LOG_ERROR("Epoll wait must be quit. epfd=%d.", epfd);
         errno = EBADF;
-        return HLC_ERR;
+        rc = HLC_ERR;
+    } else {
+        rc = EpollWait(epfd, events, maxevents, timeout, sigmask);
     }
-    ATOMIC_ADD(epSocket->ep.cnt, 1);
-    int rc = EpollWait(epfd, events, maxevents, timeout, sigmask);
     ATOMIC_SUB(epSocket->ep.cnt, 1);
     return rc;
 }

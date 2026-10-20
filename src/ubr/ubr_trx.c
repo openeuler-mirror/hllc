@@ -1609,10 +1609,10 @@ void *UbrAsynClearCallback(void *args)
 #endif
     PrintfCloseDelay((uint32_t)trx->remoteShm.fd, UBR_CLOSE_LATENCY);
 
+    ReleaseLinkInfoFromMgr(trx);
     if (UNLIKELY(ReleaseUbrTrxFromMgr(trx) != HLC_OK)) {
         HLC_LOG_ERROR("Trx close, release shm %s trx failed.", trx->localShm.name);
     }
-    ReleaseLinkInfoFromMgr(trx);
 #ifndef UT
     ATOMIC_SUB(g_ubrAsyncClearNum, 1);
 #endif
@@ -1831,6 +1831,15 @@ static RETURN_CODE UbrTrxCallbackCheck(UbrTrx *trx)
     return HLC_OK;
 }
 
+static void CopyTrxRemoteShmName(const UbrTrx *trx, char *remoteShmName)
+{
+    if (strncpy_s(remoteShmName, SHM_MAX_NAME_BUFF_LEN,
+        trx->remoteShm.name, SHM_MAX_NAME_BUFF_LEN - 1) != 0) {
+        HLC_LOG_ERROR("Trx close callback copy remote shm name failed, name=%s.", trx->localShm.name);
+        remoteShmName[0] = '\0';
+    }
+}
+
 void *UbrTrxCloseCallback(void *args)
 {
     UbrTrx *trx = (UbrTrx *)args;
@@ -1847,17 +1856,21 @@ void *UbrTrxCloseCallback(void *args)
     if (trx->type == TCP_TRX && g_beforeSocketClose != NULL) {
         g_beforeSocketClose(trx->callbackArgs);
     }
+    UbrTrxType trxType = trx->type;
+    Socket *callbackArgs = (Socket *)trx->callbackArgs;
+    char remoteShmName[SHM_MAX_NAME_BUFF_LEN];
+    CopyTrxRemoteShmName(trx, remoteShmName);
+
     do {
         if (ATOMIC_LOAD(trx->closeCnt) == 0) {
             HLC_LOG_ERROR_LIMIT("Trx close callback failed, exist other closing call, name=%s", trx->localShm.name);
             break;
         }
         ATOMIC_SUB(trx->closeCnt, 1);
-
         uint64_t startTime = GetCurNanoSeconds();
 
         if (localTxEventQ->flag == UBR_STATE_CONNECTED || ATOMIC_LOAD(trx->closeCnt) == 1) {
-            localTxEventQ->flag = UBR_STATE_CLOSED;  // 本端要关闭了，停止send，但是可以继续接收
+            localTxEventQ->flag = UBR_STATE_CLOSED; // 本端要关闭了，停止send，但是可以继续接收
             trx->ubrTx.trxState = UBR_STATE_CLOSED;
         }
         UbrEventQMsg *remoteRxEventQ = (UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr;
@@ -1865,20 +1878,19 @@ void *UbrTrxCloseCallback(void *args)
             HLC_LOG_ERROR("Trx close callback failed, %s remoteRxEventQ is NULL.", trx->localShm.name);
             break;
         }
-        remoteRxEventQ->flag = UBR_STATE_CLOSED;  // 告诉对端，本端不发了
+        remoteRxEventQ->flag = UBR_STATE_CLOSED; // 告诉对端，本端不发了
         if (UNLIKELY(ClearTrxResource(trx, startTime, UBR_CALL_BACK_CLOSE) != HLC_OK)) {
             HLC_LOG_ERROR("Trx close callback failed, %s clear trx resource failed.", trx->localShm.name);
             break;
         }
     } while (0);
-    if (trx->type == TCP_TRX && g_afterSocketClose != NULL) {
-        g_afterSocketClose(trx->callbackArgs);
-    }
 
-    if (trx->type == UDP_TRX && g_afterUdpClose != NULL) {
-        g_afterUdpClose(trx->remoteShm.name, trx->callbackArgs);
+    if (trxType == TCP_TRX && g_afterSocketClose != NULL) {
+        g_afterSocketClose(callbackArgs);
     }
-
+    if (trxType == UDP_TRX && g_afterUdpClose != NULL) {
+        g_afterUdpClose(remoteShmName, callbackArgs);
+    }
     return NULL;
 }
 
