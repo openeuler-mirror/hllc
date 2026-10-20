@@ -40,6 +40,12 @@ static void HlcLogProcess(char *buf, HlcLogParam logParam, const char *fmt, va_l
         syslog(LOG_ERR, "HlcLog strncat_s error.");
         return;
     }
+    // 防日志注入：将远端可控字符串中的控制字符替换为空格
+    for (char *pch = header; *pch != '\0'; pch++) {
+        if ((unsigned char)*pch < 0x20) {
+            *pch = ' ';
+        }
+    }
     ret = memcpy_s(buf, LOG_MAX_LENGTH, header, LOG_MAX_LENGTH);
     if (ret != EOK) {
         syslog(LOG_ERR, "HlcLog memcpy_s error.");

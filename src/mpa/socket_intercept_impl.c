@@ -284,11 +284,11 @@ static int GetHlcPeerSocketname(Socket *sock, struct sockaddr *addr, socklen_t *
 
     socklen_t inputLen = *addrLen;
     *addrLen = sizeof(struct sockaddr_in);
-    if (inputLen == 0) {
-        HLC_LOG_ERROR("Input addrLen is 0, don't write input addr buffer.");
+    if (inputLen < sizeof(struct sockaddr_in)) {
+        HLC_LOG_ERROR("Input addrLen is too small, need at least %zu, fd=%d.", sizeof(struct sockaddr_in), sock->fd);
         return HLC_ERR;
     }
-
+ 
     struct sockaddr_in *addrIn = (struct sockaddr_in*)addr;
     // 包含 TCP 服务端accept 客户端
     if (sock->status < SOCKET_STATUS_CONNECTED && sock->type != SOCKET_TYPE_UDP) {
@@ -519,6 +519,13 @@ HLC_INTERCEPT(int, listen, (int fd, int n))
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
         // debug: unsupported fd or socket is clearified.
         return hlc_nic_listen(fd, n);
+    }
+
+    if (g_socketMgr.table[fd]->type != SOCKET_TYPE_TCP) {
+        errno = ENOTSOCK;
+        HLC_LOG_ERROR("Invalid socket type, listen support TCP socket only. fd=%d, type=%u",
+            fd, g_socketMgr.table[fd]->type);
+        return HLC_ERR;
     }
 
     return TcpListenSocketCreate(GET_TCP_SOCKET(g_socketMgr.table[fd]));
@@ -854,6 +861,14 @@ HLC_INTERCEPT(int, epoll_create, (int size))
         return HLC_ERR;
     }
 
+    if (UNLIKELY(IsFdOutOfCapacity(sysEpollFd))) {
+        HLC_LOG_ERROR("Epoll fd out of socket table capacity. epfd=%d, capacity=%u.",
+            sysEpollFd, g_socketMgr.capacity);
+        hlc_nic_close(sysEpollFd);
+        errno = EMFILE;
+        return HLC_ERR;
+    }
+
     int rc = EpollCreate(sysEpollFd);
     if (UNLIKELY(rc == HLC_ERR)) {
         HLC_LOG_ERROR("Hlc epoll create failed.");
@@ -870,6 +885,14 @@ HLC_INTERCEPT(int, epoll_create1, (int flags))
     int sysEpollFd = hlc_nic_epoll_create1(flags);
     if (UNLIKELY(sysEpollFd == -1)) {
         HLC_LOG_ERROR("Epoll create 1 system call failed. errno=%d", errno);
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY(IsFdOutOfCapacity(sysEpollFd))) {
+        HLC_LOG_ERROR("Epoll fd out of socket table capacity. epfd=%d, capacity=%u.",
+            sysEpollFd, g_socketMgr.capacity);
+        hlc_nic_close(sysEpollFd);
+        errno = EMFILE;
         return HLC_ERR;
     }
 

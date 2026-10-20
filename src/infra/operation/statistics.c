@@ -4,8 +4,11 @@
 #include <time.h>
 #include "thread_lock.h"
 #include "ub_event_cb.h"
+#include "shm_def.h"
 #include "statistics_util.h"
 #include "statistics.h"
+
+STATIC void SanitizeControlChars(const char *src, char *dst, size_t dstLen);
 
 pthread_mutex_t g_fileWriteMutex = PTHREAD_MUTEX_INITIALIZER;
 int g_delayFd = 0;
@@ -334,6 +337,27 @@ void *HlcPrintfDelayStatInfoCallBack(void *args)
     return NULL;
 }
 
+// 清理对端可控字符串中的控制字符，防止统计文件/日志注入
+STATIC void SanitizeControlChars(const char *src, char *dst, size_t dstLen)
+{
+    if (src == NULL || dst == NULL || dstLen == 0) {
+        return;
+    }
+    for (size_t i = 0; i < dstLen - 1; i++) {
+        unsigned char ch = (unsigned char)src[i];
+        if (ch == '\0') {
+            dst[i] = '\0';
+            return;
+        }
+        if (ch < 0x20 || ch == 0x7f) {
+            dst[i] = '_';
+        } else {
+            dst[i] = (char)ch;
+        }
+    }
+    dst[dstLen - 1] = '\0';
+}
+
 static RETURN_CODE PrintfListenerInfo(FILE *linkFile, char* timeStr)
 {
     if (g_ubrMgr.listenerNum == 0) {
@@ -347,8 +371,9 @@ static RETURN_CODE PrintfListenerInfo(FILE *linkFile, char* timeStr)
 
     for (uint32_t i = 0; i < g_hlcConfig->ubrMaxListenerNum; i++) {
         if (g_ubrMgr.listenerMgrUnitStatus[i] == UBR_MGR_UNIT_USED) {
-            if (fprintf(linkFile, "[%s][HLC]listenername=%s\n", timeStr,
-                g_ubrMgr.listenerMgr[i].listenerShm.name) < 0) {
+            char safeName[SHM_MAX_NAME_BUFF_LEN] = {0};
+            SanitizeControlChars(g_ubrMgr.listenerMgr[i].listenerShm.name, safeName, sizeof(safeName));
+            if (fprintf(linkFile, "[%s][HLC]listenername=%s\n", timeStr, safeName) < 0) {
                 HLC_LOG_ERROR("Failed to write to link file");
                 return HLC_ERR;
             }
@@ -386,8 +411,12 @@ RETURN_CODE HlcPrintfLinkInfo(FILE *linkFile)
 
     for (uint32_t i = 0; i < g_hlcConfig->ubrMaxManagedNum; i++) {
         if (g_linkInfoMgr.linkMgrUnitStatus[i] == UBR_MGR_UNIT_USED) {
+            char safeConnectName[SHM_MAX_NAME_BUFF_LEN] = {0};
+            char safeListenerName[SHM_MAX_NAME_BUFF_LEN] = {0};
+            SanitizeControlChars(g_linkInfoMgr.allLinkInfo[i].connectName, safeConnectName, sizeof(safeConnectName));
+            SanitizeControlChars(g_linkInfoMgr.allLinkInfo[i].listenerName, safeListenerName, sizeof(safeListenerName));
             if (fprintf(linkFile, "[%s][HLC]Connect ip address=%s, Accept listener ip address=%s\n",
-                timeStr, g_linkInfoMgr.allLinkInfo[i].connectName, g_linkInfoMgr.allLinkInfo[i].listenerName) < 0) {
+                timeStr, safeConnectName, safeListenerName) < 0) {
                 HLC_LOG_ERROR("Failed to write to link file");
                 return HLC_ERR;
             }
