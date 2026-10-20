@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-#define SHM_IPC_MODE 0666
+#define SHM_IPC_MODE 0660
 
 RETURN_CODE IpcShmLocalMalloc(SHM *shm);
 RETURN_CODE IpcShmMunmap(SHM *shm);

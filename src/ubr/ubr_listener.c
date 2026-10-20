@@ -94,6 +94,10 @@ STATIC RETURN_CODE CheckListenerAcceptParam(UbrListener *listener, UbrListenerDa
             HLC_LOG_ERROR("The request trx shared memory length is 0.");
             return HLC_RETRY;
         }
+        if (UNLIKELY(listenerData->len > (size_t)DATA_QUEUE_MAX_SIZE * MB_TO_BYTE)) {
+            HLC_LOG_ERROR("The request trx shared memory length=%zu exceeds the maximum.", listenerData->len);
+            return HLC_RETRY;
+        }
         listenerData->flag = UBR_MSG_CHUNK_NONE;
 
         int rc = strncpy_s(curlistenerData->name, SHM_MAX_NAME_BUFF_LEN, listenerData->name, SHM_MAX_NAME_BUFF_LEN - 1);

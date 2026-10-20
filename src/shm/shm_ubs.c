@@ -25,7 +25,7 @@
 
 #define UBSE_CLIENT_SONAME  "libubse-client.so.1"
 #define UBSE_CLIENT_FALLBACK "/usr/lib64/libubse-client.so.1"
-#define SHM_RIGHT_MODE 0666
+#define SHM_RIGHT_MODE 0660
 #define HLC_REGION_NAME_PREFIX "HlcONE2ALLRegion"
 
 static RETURN_CODE UbsShmInterfacesLoad(void);
