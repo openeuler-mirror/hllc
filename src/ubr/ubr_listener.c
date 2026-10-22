@@ -143,6 +143,11 @@ STATIC RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm, 
     PrewriteUbrRx(&trx->ubrRx); // 预写本端共享内存
     PrewriteUbrTx(&trx->ubrTx); // 预写对端共享内存
 
+    if (UNLIKELY(UbrInitHeartbeatFields(trx) != HLC_OK)) {  // 写入心跳令牌与会话标识，建立存活校验基础
+        HLC_LOG_ERROR("Ubr server trx init heartbeat fields failed, localName=%s.", localShm->name);
+        return HLC_ERR;
+    }
+
     if (UNLIKELY(UbrAddTimer(trx) != HLC_OK)) {
         HLC_LOG_ERROR("Ubr add timer failed, localName=%s.", localShm->name);
         return HLC_ERR;
