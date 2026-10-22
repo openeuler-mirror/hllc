@@ -369,6 +369,7 @@ void AcquireLinkInfoToMgr(const char* listenerName, UbrTrx *trx)
     }
     uint32_t ubrIndex = trx->trxMgrIndex;
     char* connectName = trx->localShm.name;
+    LOCK_GUARD(g_linkInfoMgrMtx);
     if (g_linkInfoMgr.linkMgrUnitStatus[ubrIndex] == UBR_MGR_UNIT_FREE) {
         if (strncpy_s(g_linkInfoMgr.allLinkInfo[ubrIndex].connectName, SHM_MAX_NAME_BUFF_LEN,
             connectName, SHM_MAX_NAME_BUFF_LEN - 1) != EOK) {
@@ -392,6 +393,7 @@ void ReleaseLinkInfoFromMgr(UbrTrx* trx)
         return;
     }
 
+    LOCK_GUARD(g_linkInfoMgrMtx);
     if (g_linkInfoMgr.linkMgrUnitStatus[trx->trxMgrIndex] == UBR_MGR_UNIT_FREE) {
         HLC_LOG_ERROR("Release linkInfo failed, trx is not in manager.");
         return;

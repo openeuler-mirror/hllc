@@ -1512,6 +1512,7 @@ ssize_t UbrTrxReadvBlockMode(UbrTrx *trx, const struct iovec *iov, int iovcnt)
         if (flag != UBR_MSG_CHUNK_NONE) {
             break;
         }
+        asm volatile("yield");
     }
 
     // 如果最高位是 1（MultiBlock 模式），循环读取多个Meta块
