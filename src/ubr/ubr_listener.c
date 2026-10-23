@@ -116,7 +116,7 @@ STATIC RETURN_CODE CheckListenerAcceptParam(UbrListener *listener, UbrListenerDa
     return HLC_RETRY;
 }
 
-STATIC RETURN_CODE MapServerTrxShm(UbrTrx *trx, SHM *localShm, SHM *remoteShm, SHM *localMetaShm, SHM *remoteMetaShm)
+static RETURN_CODE MapServerTrxShm(UbrTrx *trx, SHM *localShm, SHM *remoteShm, SHM *localMetaShm, SHM *remoteMetaShm)
 {
     RETURN_CODE rc = UbrTrxMapShm(trx, localShm, remoteShm); // ubrtrx映射共享内存
     if (UNLIKELY(rc != HLC_OK)) {
@@ -135,7 +135,7 @@ STATIC RETURN_CODE MapServerTrxShm(UbrTrx *trx, SHM *localShm, SHM *remoteShm, S
     return HLC_OK;
 }
 
-STATIC RETURN_CODE ConnectServerTrx(UbrTrx *trx, SHM *localShm, const UbrListenerData *listenerData)
+static RETURN_CODE ConnectServerTrx(UbrTrx *trx, SHM *localShm, const UbrListenerData *listenerData)
 {
     uint32_t connectTimeout = listenerData->connectTimeout;
     uint32_t acceptTimeout = g_hlcConfig->connectTimeout;
