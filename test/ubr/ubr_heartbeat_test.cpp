@@ -135,9 +135,9 @@ TEST_F(UbrHBTest, TEST_UBR_HEARTBEAT_SESSION_BROKEN) {
 
     UbrDataStatusQMsg *remoteStatus = (UbrDataStatusQMsg *)clientTrx->ubrRx.remoteDataStatusQ.addr;
     ASSERT_NE(remoteStatus->sessionId, 0u);
-    ASSERT_EQ(remoteStatus->sessionId, clientTrx->sessionId);
+    ASSERT_EQ(remoteStatus->sessionId, clientTrx->ubrTx.sessionId);
     // 攻击者重建/接管对端共享内存后 sessionId 不一致
-    __atomic_store_n(&remoteStatus->sessionId, clientTrx->sessionId + 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&remoteStatus->sessionId, clientTrx->ubrTx.sessionId + 1, __ATOMIC_RELEASE);
     // 即使回显正确，会话标识不匹配也必须按失效处理
     UbrDataStatusQMsg *localStatus = (UbrDataStatusQMsg *)clientTrx->ubrTx.localDataStatusQ.addr;
     __atomic_store_n(&localStatus->hbReply, clientTrx->ubrTx.hbLocalToken, __ATOMIC_RELEASE);
