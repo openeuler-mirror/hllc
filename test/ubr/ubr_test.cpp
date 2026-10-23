@@ -150,7 +150,7 @@ int OpenMock(const char *pathname, int flags)
 {
     UNREFERENCE_PARAM(pathname);
     UNREFERENCE_PARAM(flags);
-    errno = EACCES;
+    errno = ENOENT;
     return -1;
 }
 
