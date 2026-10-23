@@ -89,6 +89,8 @@ TEST_F(UbrHBTest, TEST_UBR_HEARTBEAT) {
     // 对端（server）已停止回显心跳令牌，会话存活校验必然失败，置于超时阈值之上应触发资源清理
     clientTrx->ubrTx.hbRetryCnt = g_hlcConfig->hbRetryCnt + 1;
     UbrTrxHBCallback(clientTrx);
+    UbrTrxClose(clientTrx);
+    UbrTrxClose(serverTrx);
 }
 
 // 对端正常回显心跳令牌时，应判定对端存活并重置重试计数（不触发拆除）
@@ -114,6 +116,8 @@ TEST_F(UbrHBTest, TEST_UBR_HEARTBEAT_PEER_ALIVE) {
     clientTrx->ubrTx.hbRetryCnt = g_hlcConfig->hbRetryCnt;  // 恰好等于阈值也判定存活
     UbrTrxHBCallback(clientTrx);
     ASSERT_EQ(clientTrx->ubrTx.hbRetryCnt, 0);
+    UbrTrxClose(clientTrx);
+    UbrTrxClose(serverTrx);
 }
 
 // 对端 status 区 sessionId 被篡改（模拟共享内存被重建/第三方接管），应判定会话失效并触发被动清理（防数据混淆）
@@ -143,6 +147,8 @@ TEST_F(UbrHBTest, TEST_UBR_HEARTBEAT_SESSION_BROKEN) {
     __atomic_store_n(&localStatus->hbReply, clientTrx->ubrTx.hbLocalToken, __ATOMIC_RELEASE);
     clientTrx->ubrTx.hbRetryCnt = g_hlcConfig->hbRetryCnt + 1;
     UbrTrxHBCallback(clientTrx);
+    UbrTrxClose(clientTrx);
+    UbrTrxClose(serverTrx);
 }
 
 RETURN_CODE ReturnError();
