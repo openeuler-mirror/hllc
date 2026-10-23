@@ -329,22 +329,105 @@ static RETURN_CODE CheckTrxConnectParam(const char *listenerName, const char *lo
     return HLC_OK;
 }
 
-RETURN_CODE AcquireFileLock(const char *listenerName, int *lockFd, mode_t mode)
+static RETURN_CODE EnsureLockDirExists(void)
 {
     struct stat st;
-    if (stat(LOCK_FILE_DIR_PATH, &st) != 0 || !S_ISDIR(st.st_mode)) {
-        if (mkdir(LOCK_FILE_DIR_PATH, LOCK_FILE_DIR_MODE) == -1 && errno != EEXIST) {
-            HLC_LOG_ERROR("Failed to create directory.path=%s, errno= %d", LOCK_FILE_DIR_PATH, errno);
-            return HLC_ERR;
-        }
+    if (stat(LOCK_FILE_DIR_PATH, &st) == 0 && S_ISDIR(st.st_mode)) {
+        return HLC_OK;
     }
+    if (mkdir(LOCK_FILE_DIR_PATH, LOCK_FILE_DIR_MODE) == -1 && errno != EEXIST) {
+        HLC_LOG_ERROR("Failed to create directory.path=%s, errno= %d", LOCK_FILE_DIR_PATH, errno);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
 
-    char lockFilePath[LOCK_FILE_PATH_LEN] = {0};
-    int result = snprintf_s(lockFilePath, LOCK_FILE_PATH_LEN, LOCK_FILE_PATH_LEN - 1, "%s/%s%s",
+static RETURN_CODE BuildLockFilePath(const char *listenerName, char *lockFilePath, size_t lockFilePathLen)
+{
+    int result = snprintf_s(lockFilePath, lockFilePathLen, lockFilePathLen - 1, "%s/%s%s",
         LOCK_FILE_DIR_PATH, listenerName, LOCK_FILE_NAME_SUFFIX);
     if (UNLIKELY(result < 0)) {
         HLC_LOG_ERROR("Failed to generate lock file path. Path: %s, Ret: %d", lockFilePath, result);
         return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+/* 打开锁文件：权限受限视为被占用并重试，超时兜底返回 HLC_ERR_TIMEOUT */
+static RETURN_CODE OpenLockFile(const char *lockFilePath, int *lockFd, mode_t mode, uint64_t startTime)
+{
+    for (;;) {
+        *lockFd = open(lockFilePath, O_RDWR | O_CREAT | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC, mode);
+        if (*lockFd != -1) {
+            return HLC_OK;
+        }
+        if (errno != EACCES && errno != EPERM) {
+            HLC_LOG_ERROR("Failed to open lock file. Path: %s, Errno: %d", lockFilePath, errno);
+            return HLC_ERR;
+        }
+        /* 不再 unlink：锁文件可能被其他合法进程以更高权限持有，删除会破坏其互斥语义；
+         * 也防止攻击者制造权限错误诱导本端删除有效锁文件。按“占用”等待并重试，超时兜底 */
+        HLC_LOG_INFO_LIMIT("Lock file permission restricted, treat as occupied and retry. Path: %s", lockFilePath);
+        if (HasTimedOut(startTime, g_hlcConfig->connectTimeout) != HLC_OK) {
+            HLC_LOG_ERROR("Acquire Lock failed (permission) task time out. Path: %s", lockFilePath);
+            *lockFd = -1;
+            return HLC_ERR_TIMEOUT;
+        }
+    }
+}
+
+static RETURN_CODE CheckOpenLockFileType(int lockFd, const char *lockFilePath, struct stat *stOpened)
+{
+    if (fstat(lockFd, stOpened) != 0 || !S_ISREG(stOpened->st_mode)) {
+        HLC_LOG_ERROR("Lock file is not a regular file. Path: %s", lockFilePath);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE AcquireFlockWithTimeout(int lockFd, const char *lockFilePath, uint64_t startTime)
+{
+    while (flock(lockFd, LOCK_EX | LOCK_NB) != 0) {
+        if (errno != EWOULDBLOCK) {
+            HLC_LOG_ERROR("Failed to acquire lock. Path: %s, Errno: %d", lockFilePath, errno);
+            return HLC_ERR;
+        }
+        HLC_LOG_INFO_LIMIT("Resource locked by another process. Try again later.");
+        if (HasTimedOut(startTime, g_hlcConfig->connectTimeout) != HLC_OK) {
+            HLC_LOG_ERROR("Aquire Lock failed, task time out.");
+            return HLC_ERR_TIMEOUT;
+        }
+        usleep(1);
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE VerifyLockNotReplaced(const char *lockFilePath, const struct stat *stOpened, uint64_t startTime)
+{
+    struct stat stPath;
+    if (stat(lockFilePath, &stPath) == 0 &&
+        stPath.st_dev == stOpened->st_dev && stPath.st_ino == stOpened->st_ino) {
+        return HLC_OK;
+    }
+    /* open->flock 窗口内文件被替换/删除，锁到旧 inode 会使互斥失效，关闭后重试 */
+    HLC_LOG_ERROR("Lock file replaced during acquisition, retry. Path: %s", lockFilePath);
+    if (HasTimedOut(startTime, g_hlcConfig->connectTimeout) != HLC_OK) {
+        return HLC_ERR_TIMEOUT;
+    }
+    return HLC_ERR;
+}
+
+RETURN_CODE AcquireFileLock(const char *listenerName, int *lockFd, mode_t mode)
+{
+    RETURN_CODE rc = EnsureLockDirExists();
+    if (UNLIKELY(rc != HLC_OK)) {
+        return rc;
+    }
+
+    char lockFilePath[LOCK_FILE_PATH_LEN] = {0};
+    rc = BuildLockFilePath(listenerName, lockFilePath, LOCK_FILE_PATH_LEN);
+    if (UNLIKELY(rc != HLC_OK)) {
+        return rc;
     }
 
     uint64_t startTime = GetCurNanoSeconds();
@@ -352,57 +435,32 @@ RETURN_CODE AcquireFileLock(const char *listenerName, int *lockFd, mode_t mode)
     *lockFd = -1;
 
 retry_open:
-    *lockFd = open(lockFilePath, O_RDWR | O_CREAT | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC, mode);
-    if (*lockFd == -1) {
-        if (errno == EACCES || errno == EPERM) {
-            /* 不再 unlink：锁文件可能被其他合法进程以更高权限持有，删除会破坏其互斥语义；
-             * 也防止攻击者制造权限错误诱导本端删除有效锁文件。按“占用”等待并重试，超时兜底 */
-            HLC_LOG_INFO_LIMIT("Lock file permission restricted, treat as occupied and retry. Path: %s", lockFilePath);
-            if (HasTimedOut(startTime, g_hlcConfig->connectTimeout) != HLC_OK) {
-                HLC_LOG_ERROR("Acquire Lock failed (permission) task time out. Path: %s", lockFilePath);
-                *lockFd = -1;
-                return HLC_ERR_TIMEOUT;
-            }
-            goto retry_open;
-        }
-        HLC_LOG_ERROR("Failed to open lock file. Path: %s, Errno: %d", lockFilePath, errno);
-        return HLC_ERR;
+    rc = OpenLockFile(lockFilePath, lockFd, mode, startTime);
+    if (UNLIKELY(rc != HLC_OK)) {
+        return rc;
     }
-    if (fstat(*lockFd, &stOpened) != 0 || !S_ISREG(stOpened.st_mode)) {
-        HLC_LOG_ERROR("Lock file is not a regular file. Path: %s", lockFilePath);
+    rc = CheckOpenLockFileType(*lockFd, lockFilePath, &stOpened);
+    if (UNLIKELY(rc != HLC_OK)) {
         (void)sys_close(*lockFd);
         *lockFd = -1;
-        return HLC_ERR;
+        return rc;
     }
-
-    while (flock(*lockFd, LOCK_EX | LOCK_NB) != 0) {
-        if (errno != EWOULDBLOCK) {
-            HLC_LOG_ERROR("Failed to acquire lock. Path: %s, Errno: %d", lockFilePath, errno);
-            (void)sys_close(*lockFd);
-            *lockFd = -1;
-            return HLC_ERR;
-        }
-        HLC_LOG_INFO_LIMIT("Resource locked by another process. Try again later.");
-        if (HasTimedOut(startTime, g_hlcConfig->connectTimeout) != HLC_OK) {
-            HLC_LOG_ERROR("Aquire Lock failed, task time out.");
-            (void)sys_close(*lockFd);
-            *lockFd = -1;
-            return HLC_ERR_TIMEOUT;
-        }
-        usleep(1);
-    }
-
-    struct stat stPath;
-    if (stat(lockFilePath, &stPath) != 0 ||
-        stPath.st_dev != stOpened.st_dev || stPath.st_ino != stOpened.st_ino) {
-        /* open->flock 窗口内文件被替换/删除，锁到旧 inode 会使互斥失效，关闭后重试 */
-        HLC_LOG_ERROR("Lock file replaced during acquisition, retry. Path: %s", lockFilePath);
+    rc = AcquireFlockWithTimeout(*lockFd, lockFilePath, startTime);
+    if (UNLIKELY(rc != HLC_OK)) {
         (void)sys_close(*lockFd);
         *lockFd = -1;
-        if (HasTimedOut(startTime, g_hlcConfig->connectTimeout) != HLC_OK) {
-            return HLC_ERR_TIMEOUT;
-        }
+        return rc;
+    }
+    rc = VerifyLockNotReplaced(lockFilePath, &stOpened, startTime);
+    if (UNLIKELY(rc == HLC_ERR)) {
+        (void)sys_close(*lockFd);
+        *lockFd = -1;
         goto retry_open;
+    }
+    if (UNLIKELY(rc != HLC_OK)) {
+        (void)sys_close(*lockFd);
+        *lockFd = -1;
+        return rc;
     }
 
     return HLC_OK;
@@ -2111,7 +2169,6 @@ void *UbrTrxHBCallback(void *args)
      * 攻击者无法仅靠“置 1/固定值”构造匹配回显，因为令牌由随机数生成 */
     bool hbOk = (trx->ubrTx.hbLocalToken == 0) ||
         (__atomic_load_n(&localDataStatus->hbReply, __ATOMIC_ACQUIRE) == trx->ubrTx.hbLocalToken);
-
     if (!sessionBroken && hbOk) {
         trx->ubrTx.hbRetryCnt = 0;  // 对端存活，重置重试次数
         char *hbFilePath = GetTimerFdCtxStatFilePath(trx->hbTimerFd);
