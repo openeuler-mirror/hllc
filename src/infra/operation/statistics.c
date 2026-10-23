@@ -2,6 +2,8 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
  */
 #include <time.h>
+#include <unistd.h>
+#include <fcntl.h>
 #include "thread_lock.h"
 #include "ub_event_cb.h"
 #include "shm_def.h"
@@ -123,14 +125,26 @@ STATIC RETURN_CODE OpenAndLockFile(const char *fileBaseName, FILE **filePtr, uin
         isLocked = 1;
     }
 
-    *filePtr = fopen(statFilePath, "a");
-    if (*filePtr == NULL) {
+    int statFd = open(statFilePath, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
+    if (statFd < 0) {
         if (isLocked == 1) {
             if (pthread_mutex_unlock(&g_fileWriteMutex) != 0) {
                 HLC_LOG_ERROR("Failed to unlock mutex");
             }
         }
-        HLC_LOG_ERROR("Failed to open %s", fileBaseName);
+        HLC_LOG_ERROR("Failed to open %s, errno=%d", fileBaseName, errno);
+        return HLC_ERR;
+    }
+
+    *filePtr = fdopen(statFd, "a");
+    if (*filePtr == NULL) {
+        (void)close(statFd);
+        if (isLocked == 1) {
+            if (pthread_mutex_unlock(&g_fileWriteMutex) != 0) {
+                HLC_LOG_ERROR("Failed to unlock mutex");
+            }
+        }
+        HLC_LOG_ERROR("Failed to open %s, errno=%d", fileBaseName, errno);
         return HLC_ERR;
     }
     return HLC_OK;
@@ -873,9 +887,16 @@ RETURN_CODE HlcPrintfLatencyFullData(const LatencyTaskType type, const uint32_t 
     if (access(fullDataFilePath, F_OK) == 0) {
         isFileExist = 1;
     }
+    int fullDataFd = open(fullDataFilePath, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW,
+        S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
+    if (fullDataFd < 0) {
+        HLC_LOG_ERROR("Create full data file error, file name=%s,errno=%d.", fullDataFilePath, errno);
+        return HLC_ERR;
+    }
 
-    FILE *file = fopen(fullDataFilePath, "a");
+    FILE *file = fdopen(fullDataFd, "a");
     if (file == NULL) {
+        (void)close(fullDataFd);
         HLC_LOG_ERROR("Create full data file error, file name=%s,errno=%d.", fullDataFilePath, errno);
         return HLC_ERR;
     }
