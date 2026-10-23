@@ -98,7 +98,7 @@ RETURN_CODE InitUdpSocketTrxTable(UdpTrxTable *trxTable)
         HLC_LOG_ERROR("Allocate udp socket trx table's port access bitmap failed.");
         return HLC_ERR;
     }
-   
+
     trxTable->lastVersion = 0;
     ATOMIC_INIT(trxTable->version, 0);
 
@@ -616,6 +616,45 @@ RETURN_CODE CheckMemNameFormat(const char *name, UDP_TRX_TYPE type)
     return HLC_OK;
 }
 
+static RETURN_CODE HandleAcceptTrx(UdpSocket * const udpSock, UbrTrx *ubrTrx, uint32_t multicastFlag)
+{
+    UDP_TRX_TYPE trxType = (multicastFlag == MP_IS_NOT_MULTICAST_TRX) ?
+        UDP_TRX_TYPE_NORMAL : UDP_TRX_TYPE_MULTICAST;
+    RETURN_CODE ret = CheckMemNameFormat(ubrTrx->remoteShm.name, trxType);
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Invalid shm name format. name=%s.", ubrTrx->remoteShm.name);
+        UbrTrxClose(ubrTrx);
+        return HLC_ERR;
+    }
+
+    struct sockaddr remoteAddr = {0};
+    if (multicastFlag == MP_IS_NOT_MULTICAST_TRX) {
+        ret = GetRemoteAddrFromMemName(ubrTrx->remoteShm.name, &udpSock->sock.localAddr, &remoteAddr,
+            UDP_TRX_TYPE_NORMAL);
+    } else {
+        ret = GetMulticastIpFromMemName(ubrTrx->remoteShm.name, &remoteAddr);
+    }
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Failed to get addr from memory name. ret=%d.", ret);
+        UbrTrxClose(ubrTrx);
+        return HLC_ERR;
+    }
+    /* 接收侧源认证：拒绝黑名单源或白名单外的源，与 connect 侧黑白名单语义一致（CWE-862） */
+    if (multicastFlag == MP_IS_NOT_MULTICAST_TRX &&
+        (IsInList(&remoteAddr, LIST_TYPE_BLACK) || !IsInList(&remoteAddr, LIST_TYPE_WHITE))) {
+        HLC_LOG_WARN("Accept a connection from unauthorized source, drop it.");
+        UbrTrxClose(ubrTrx);
+        return HLC_RETRY;
+    }
+    ret = AddTrx(udpSock, &remoteAddr, ubrTrx, multicastFlag);
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Failed to add trx to recv socket fd=%d.", udpSock->sock.fd);
+        UbrTrxClose(ubrTrx);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
 RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
     uint32_t maxTry, uint32_t multicastFlag)
 {
@@ -632,33 +671,12 @@ RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
             HLC_LOG_WARN_LIMIT("Failed to accept a connection.");
             continue;
         }
-
-        UDP_TRX_TYPE trxType = (multicastFlag == MP_IS_NOT_MULTICAST_TRX) ?
-            UDP_TRX_TYPE_NORMAL : UDP_TRX_TYPE_MULTICAST;
-        ret = CheckMemNameFormat(ubrTrx->remoteShm.name, trxType);
-        if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Invalid shm name format. name=%s.", ubrTrx->remoteShm.name);
-            UbrTrxClose(ubrTrx);
-            return HLC_ERR;
+        RETURN_CODE handleRet = HandleAcceptTrx(udpSock, ubrTrx, multicastFlag);
+        if (handleRet == HLC_RETRY) {
+            continue;
         }
-
-        struct sockaddr remoteAddr = {0};
-        if (multicastFlag == MP_IS_NOT_MULTICAST_TRX) {
-            ret = GetRemoteAddrFromMemName(ubrTrx->remoteShm.name, &udpSock->sock.localAddr, &remoteAddr,
-                UDP_TRX_TYPE_NORMAL);
-        } else {
-            ret = GetMulticastIpFromMemName(ubrTrx->remoteShm.name, &remoteAddr);
-        }
-        if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Failed to get addr from memory name. ret=%d.", ret);
-            UbrTrxClose(ubrTrx);
-            return HLC_ERR;
-        }
-        ret = AddTrx(udpSock, &remoteAddr, ubrTrx, multicastFlag);
-        if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Failed to add trx to recv socket fd=%d.", udpSock->sock.fd);
-            UbrTrxClose(ubrTrx);
-            return HLC_ERR;
+        if (handleRet != HLC_OK) {
+            return handleRet;
         }
         break;
     }

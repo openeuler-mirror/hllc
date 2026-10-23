@@ -241,7 +241,7 @@ ssize_t Ipv4AddrStrRangeSize(const char *addr1, const char *addr2)
     uint32_t hostIpv4Addr1 = ntohl(ipv4Addr1.s_addr);
     uint32_t hostIpv4Addr2 = ntohl(ipv4Addr2.s_addr);
     if (hostIpv4Addr2 >= hostIpv4Addr1) {
-        return (ssize_t)(hostIpv4Addr2 - hostIpv4Addr1 + 1);
+        return (ssize_t)((uint64_t)hostIpv4Addr2 - hostIpv4Addr1 + 1);
     }
 
     return -1;

@@ -261,6 +261,10 @@ uint64_t LatencyPeek(const LatencyStatSlot *slots)
 }
 uint64_t LatencyPeekByType(const uint32_t type, const uint32_t fd)
 {
+    if (type >= LATENCY_TASK_TYPE_NUM) {
+        HLC_LOG_ERROR("The latency task type=%u is out of range.", type);
+        return 0;
+    }
     if (fd >= g_hlcConfig->maxSystemFd) {
         HLC_LOG_ERROR("The fd=%u exceeds the system's max fd=%u.", fd, g_hlcConfig->maxSystemFd);
         return 0;

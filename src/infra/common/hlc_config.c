@@ -111,12 +111,12 @@ static RETURN_CODE FillIpAddr(IpAddr *ipaddr)
         HLC_LOG_ERROR("Input ptr is NULL.");
         return HLC_ERR;
     }
- 
+
     if (inet_pton(AF_INET, ipaddr->ip, &ipaddr->addr) != 1) {
         HLC_LOG_ERROR("Convert ip str to sockaddr failed.");
         return HLC_ERR;
     }
- 
+
     return HLC_OK;
 }
 
@@ -175,7 +175,7 @@ static RETURN_CODE CheckStringArrayItem(ConfigItem *item, cJSON *jsonValue)
         HLC_LOG_ERROR("Memory allocation failed for config item=%s", item->key);
         return HLC_ERR;
     }
- 
+
     for (int i = 0; i < arraySize; i++) {
         cJSON *arrayItem = cJSON_GetArrayItem(jsonValue, i);
         if (arrayItem == NULL || arrayItem->type != cJSON_String) {
@@ -183,7 +183,7 @@ static RETURN_CODE CheckStringArrayItem(ConfigItem *item, cJSON *jsonValue)
             FREE_PTR(ipList->arrayList.ipArray);
             return HLC_ERR;
         }
- 
+
         if ((arrayItem->valuestring != NULL) &&
             (strncpy_s(ipList->arrayList.ipArray[i].ip, item->maxSize,
                 arrayItem->valuestring, item->maxSize - 1) != 0)) {
@@ -191,7 +191,7 @@ static RETURN_CODE CheckStringArrayItem(ConfigItem *item, cJSON *jsonValue)
             FREE_PTR(ipList->arrayList.ipArray);
             return HLC_ERR;
         }
- 
+
         if (FillIpAddr(&ipList->arrayList.ipArray[i]) != HLC_OK) {
             HLC_LOG_ERROR("Fill IpAddr failed at idx=%d.", i);
             FREE_PTR(ipList->arrayList.ipArray);
