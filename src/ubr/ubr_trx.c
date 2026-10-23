@@ -513,7 +513,7 @@ RETURN_CODE UbrInitHeartbeatFields(UbrTrx *trx)
     /* 会话标识：本端生成随机值写入对端 status 区并保存副本，
      * 心跳校验“对端区仍是本会话”以识别对端共享内存被重建/接管，防数据混淆 */
     uint32_t sessId = GenHlcRandom();
-    trx->sessionId = sessId;
+    trx->ubrTx.sessionId = sessId;
     __atomic_store_n(&remoteStatus->sessionId, sessId, __ATOMIC_RELEASE);
 
     /* 心跳挑战令牌：写入本端 status 区，对端持续回显 hbReply，本端据此校验对端存活 */
@@ -2098,8 +2098,8 @@ void *UbrTrxHBCallback(void *args)
     int fd = (int)trx->localShm.fd;
     /* 会话标识校验：对端 status 区必须仍是本会话建连时写入的 sessionId，
      * 否则说明对端共享内存被重建/新会话接管，禁止继续按本会话处理（防数据混淆） */
-    bool sessionBroken = (trx->sessionId != 0) &&
-        (__atomic_load_n(&remoteDataStatus->sessionId, __ATOMIC_ACQUIRE) != trx->sessionId);
+    bool sessionBroken = (trx->ubrTx.sessionId != 0) &&
+        (__atomic_load_n(&remoteDataStatus->sessionId, __ATOMIC_ACQUIRE) != trx->ubrTx.sessionId);
 
     /* 心跳应答：回显对端挑战令牌，对端据此确认本端存活 */
     uint8_t peerToken = __atomic_load_n(&remoteDataStatus->hbToken, __ATOMIC_ACQUIRE);
