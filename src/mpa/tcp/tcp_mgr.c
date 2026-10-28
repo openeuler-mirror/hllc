@@ -27,6 +27,7 @@
 
 #define PORT_MAX_LEN 6
 #define SLEEP_TIME   10
+#define SEND_RETRY_MAX_USLEEP 1024
 
 static inline int IsSocketNonBlock(int interfaceFlag, int socketFlag)
 {
@@ -930,13 +931,15 @@ ssize_t TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
 
     // Block mode
     uint64_t sendRetryStart = GetCurNanoSeconds();
+    uint32_t sendSleepTime = 1;
     while ((rc = UbrTrxSend(sock->trx, buf, (uint32_t)buflen)) == HLC_RETRY) {
         if (sock->trx->ubrTx.trxState == UBR_STATE_SHUTDOWN) {
             HLC_LOG_INFO("Send failed due to local SHUT_WR, return EPIPE.");
             errno = EPIPE;
             return HLC_ERR;
         }
-        usleep(SLEEP_TIME);
+        usleep(sendSleepTime);
+        sendSleepTime = (sendSleepTime << 1) > SEND_RETRY_MAX_USLEEP ? SEND_RETRY_MAX_USLEEP : (sendSleepTime << 1);
         if (GetCurNanoSeconds() - sendRetryStart > (uint64_t)g_hlcConfig->disconnectTimeout * SEC_TO_NSEC) {
             HLC_LOG_ERROR("Block send retry timeout, fd=%d, timeout=%u s.", innerSock->fd,
                 g_hlcConfig->disconnectTimeout);
@@ -1049,13 +1052,16 @@ ssize_t TcpWritev(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
 
     // Block mode
     uint64_t writevRetryStart = GetCurNanoSeconds();
+    uint32_t writevSleepTime = 1;
     while ((rc = UbrTrxWritev(sock->trx, iov, iovcnt)) == HLC_RETRY) {
         if (sock->trx->ubrTx.trxState == UBR_STATE_SHUTDOWN) {
             HLC_LOG_INFO("Send failed due to local SHUT_WR, return EPIPE.");
             errno = EPIPE;
             return HLC_ERR;
         }
-        usleep(SLEEP_TIME);
+        usleep(writevSleepTime);
+        writevSleepTime = (writevSleepTime << 1) > SEND_RETRY_MAX_USLEEP ?
+            SEND_RETRY_MAX_USLEEP : (writevSleepTime << 1);
         if (GetCurNanoSeconds() - writevRetryStart > (uint64_t)g_hlcConfig->disconnectTimeout * SEC_TO_NSEC) {
             HLC_LOG_ERROR("Block writev retry timeout, fd=%d, timeout=%u s.", innerSock->fd,
                 g_hlcConfig->disconnectTimeout);

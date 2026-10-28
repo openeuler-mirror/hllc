@@ -104,7 +104,10 @@ typedef enum {
 typedef struct TagUbrDataStatusQMsg {
     uint32_t tail;
     uint32_t timeout;
-    uint8_t heartBeat;
+    uint8_t hbToken;      // 本端心跳挑战令牌，建连时写入，供对端回显
+    uint8_t hbReply;      // 对端回显的本端 hbToken，本端校验以确认对端存活
+    uint8_t reserved[2];  // 对齐保留
+    uint32_t sessionId;   // 会话标识：对端建连时写入，防对端共享内存被重建/接管导致数据混淆
 } UbrDataStatusQMsg;
 
 typedef struct __attribute__((aligned(8))) TagUbrEventQMsg {
@@ -130,7 +133,10 @@ typedef struct TagUbrTx {
     UbrMsgFormat localMsgSpace;
     uint32_t epLastCap;  // epoll ET模式下指向上一次可写的capacity大小
     uint32_t hbRetryCnt;
-    volatile EventQState trxState;    // 异常断链场景下不能访问共享内存（会触发新的故障），使用私有内存作为状态标志
+    uint8_t hbLocalToken;   // 本端心跳挑战令牌（写入本端 status 区，私有副本供校验回显）
+    uint8_t reserved[3];    // 对齐保留
+    uint32_t sessionId;     // 本会话标识（建连时写入对端 status 区，私有副本用于校验对端区是否被接管）
+    volatile EventQState trxState;  // 异常断链场景下不能访问共享内存（会触发新的故障），使用私有内存作为状态标志
 } UbrTx;
 
 typedef struct TagUbrRx {
@@ -257,6 +263,8 @@ void *UbrTrxCloseCallback(void *args);
 RETURN_CODE UbrAddHBTimer(UbrTrx *trx);
 
 void *UbrTrxHBCallback(void *args);
+
+RETURN_CODE UbrInitHeartbeatFields(UbrTrx *trx);
 
 RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type);
 
