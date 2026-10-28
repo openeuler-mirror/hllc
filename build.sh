@@ -65,7 +65,7 @@ debug_secure_cxx_flags="-g -ggdb -fstack-protector-strong -fPIE -fPIC -ftrapv"
 debug_secure_link_flags="-pie -Wl,-z,now -Wl,-z,relro -Wl,-z,noexecstack"
 release_secure_c_flags="-O3 -g -fPIE -fPIC -fstack-protector-strong -D_FORTIFY_SOURCE=2"
 release_secure_cxx_flags="-O3 -g -fPIE -fPIC -fstack-protector-strong -D_FORTIFY_SOURCE=2"
-release_secure_link_flags="-pie -Wl,-z,now -Wl,-z,relro -Wl,-z,noexecstack -Wl,--disable-new-dtags"
+release_secure_link_flags="-pie -Wl,-z,now -Wl,-z,relro -Wl,-z,noexecstack -Wl,--enable-new-dtags"
 strip_cmd="strip --strip-all"
 
 make_gtest() {

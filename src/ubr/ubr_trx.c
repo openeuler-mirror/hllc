@@ -1995,11 +1995,14 @@ void *UbrTrxCloseCallback(void *args)
     CopyTrxRemoteShmName(trx, remoteShmName);
 
     do {
-        if (ATOMIC_LOAD(trx->closeCnt) == 0) {
+        int expected = ATOMIC_LOAD(trx->closeCnt);
+        while (expected > 0 &&
+            !ATOMIC_COMPARE_EXCHANGE_STRONG(trx->closeCnt, expected, expected - 1)) { // 基于最新值重试
+        }
+        if (expected == 0) {
             HLC_LOG_ERROR_LIMIT("Trx close callback failed, exist other closing call, name=%s", trx->localShm.name);
             break;
         }
-        ATOMIC_SUB(trx->closeCnt, 1);
         uint64_t startTime = GetCurNanoSeconds();
 
         if (localTxEventQ->flag == UBR_STATE_CONNECTED || ATOMIC_LOAD(trx->closeCnt) == 1) {
@@ -2058,13 +2061,13 @@ RETURN_CODE UbrAddHBTimer(UbrTrx *trx)
         return HLC_ERR;
     }
 
-    FILE *fp = fopen(hbFilePath, "w");
-    if (UNLIKELY(fp == NULL)) {
-        HLC_LOG_ERROR("Failed to open file %s.", hbFilePath);
+    int hbFd = open(hbFilePath, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0644);
+    if (UNLIKELY(hbFd < 0)) {
+        HLC_LOG_ERROR("Failed to open file %s, errno=%d.", hbFilePath, errno);
         DeleteTimerSafe((uint32_t)trx->hbTimerFd);
         return HLC_ERR;
     }
-    (void)fclose(fp);
+    (void)close(hbFd);
     HLC_LOG_INFO("HLC create heartbeat timer, timerFd=%d, shmName=%s", timerFd, trx->localShm.name);
     return HLC_OK;
 }
