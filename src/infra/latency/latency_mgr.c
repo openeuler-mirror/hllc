@@ -173,6 +173,14 @@ RETURN_CODE InitFdStats(int32_t fd)
 
 RETURN_CODE EnlargeFdStats(uint32_t fd, LatencyTaskType type, uint32_t size)
 {
+    if (UNLIKELY(fd >= g_hlcConfig->maxSystemFd)) {
+        HLC_LOG_ERROR("Invalid fd=%u, exceeds max system fd=%u.", fd, g_hlcConfig->maxSystemFd);
+        return HLC_ERR;
+    }
+    if (UNLIKELY(type >= LATENCY_TASK_TYPE_NUM)) {
+        HLC_LOG_ERROR("Invalid task type=%u.", type);
+        return HLC_ERR;
+    }
     if (UNLIKELY(LATENCY_TYPE_ATTR[type].variableSize == 0)) {
         HLC_LOG_ERROR("Enlarging %s's stat table is not supported. fd=%d", LATENCY_TYPE_ATTR[type].name, fd);
         return HLC_ERR;
@@ -253,7 +261,7 @@ uint64_t LatencyPeek(const LatencyStatSlot *slots)
 }
 uint64_t LatencyPeekByType(const uint32_t type, const uint32_t fd)
 {
-    if (fd > g_hlcConfig->maxSystemFd) {
+    if (fd >= g_hlcConfig->maxSystemFd) {
         HLC_LOG_ERROR("The fd=%u exceeds the system's max fd=%u.", fd, g_hlcConfig->maxSystemFd);
         return 0;
     }
@@ -268,7 +276,7 @@ uint64_t LatencyPeekByType(const uint32_t type, const uint32_t fd)
 }
 LatencyStatSlot *LatencyPopFullData(const LatencyTaskType type, const uint32_t fd, uint32_t *size)
 {
-    if (fd > g_hlcConfig->maxSystemFd) {
+    if (fd >= g_hlcConfig->maxSystemFd) {
         HLC_LOG_ERROR("fd=%u Exceeds max system fd=%u", fd, g_hlcConfig->maxSystemFd);
         *size = 0;
         return NULL;
@@ -292,3 +300,4 @@ LatencyStatSlot *LatencyPopFullData(const LatencyTaskType type, const uint32_t f
     *size = task->capacity;
     return oldSlot;
 }
+

@@ -9,6 +9,10 @@
 
 RETURN_CODE IpPortStr2SockAddr(const char *ipstr, struct sockaddr *addr)
 {
+    if (UNLIKELY(ipstr == NULL || addr == NULL)) {
+        HLC_LOG_ERROR("Invalid param, ipstr or addr is null.");
+        return HLC_ERR;
+    }
     char *copy = strdup(ipstr);
     if (UNLIKELY(!copy)) {
         HLC_LOG_ERROR("Failed to duplicate the string. errno=%d.", errno);
@@ -33,15 +37,16 @@ RETURN_CODE IpPortStr2SockAddr(const char *ipstr, struct sockaddr *addr)
 
     errno = 0;
     portNum = strtol(portPart, &endPtr, DECIMAL_BASE);
-    if (portPart == endPtr || *endPtr != '\0' || (portNum == 0 && errno == ERANGE)) {
+    if (portPart == endPtr || *endPtr != '\0' || portNum < 0 || portNum > UINT16_MAX ||
+        (portNum == 0 && errno == ERANGE)) {
         free(copy);
         copy = NULL;
         HLC_LOG_ERROR("Failed to convert str to port num");
         return HLC_ERR;
     }
- 
+  
     struct sockaddr_in *sin = (struct sockaddr_in *)addr;
- 
+  
     sin->sin_port = htons((uint16_t)portNum);
     if (inet_pton(AF_INET, ipPart, &sin->sin_addr) != 1) {
         HLC_LOG_ERROR("Failed to conver str to addr");
@@ -58,6 +63,10 @@ RETURN_CODE IpPortStr2SockAddr(const char *ipstr, struct sockaddr *addr)
 
 void SockAddr2IpStr(const struct sockaddr *addr, char *buffer, size_t bufLen)
 {
+    if (UNLIKELY(addr == NULL || buffer == NULL || bufLen == 0)) {
+        HLC_LOG_ERROR("Invalid param, addr or buffer is null.");
+        return;
+    }
     if (LIKELY(addr->sa_family == AF_INET)) {
         const struct sockaddr_in *sin = (const struct sockaddr_in *)addr;
 
@@ -92,7 +101,11 @@ void SockAddr2IpHexStr(const struct sockaddr *addr, char *buffer, size_t bufLen)
 }
 
 RETURN_CODE IpHexStr2SockAddr(const char *ipstr, struct sockaddr *addr)
-{
+{ 
+    if (UNLIKELY(addr == NULL || ipstr == NULL)) {
+        HLC_LOG_ERROR("addr or ipstr is NULL.");
+        return HLC_ERR;
+    }
     char *copy = strdup(ipstr);
     if (UNLIKELY(!copy)) {
         HLC_LOG_ERROR("Failed to duplicate the string. errno=%d.", errno);
@@ -188,6 +201,10 @@ bool IsMulticastAddrStr(const char *addrStr)
 
 int Ipv4AddrComparator(const struct sockaddr_in *ipv4Addr1, const struct sockaddr_in *ipv4Addr2)
 {
+    if (UNLIKELY(ipv4Addr1 == NULL || ipv4Addr2 == NULL)) {
+        HLC_LOG_ERROR("Invalid param, ipv4 addr is null.");
+        return 0;
+    }
     uint32_t hostIpv4Addr1 = ntohl(ipv4Addr1->sin_addr.s_addr);
     uint32_t hostIpv4Addr2 = ntohl(ipv4Addr2->sin_addr.s_addr);
     if (hostIpv4Addr1 < hostIpv4Addr2) {
@@ -249,8 +266,18 @@ bool IsValidUdpRemoteMulticastSAddr(const in_addr_t multiSAddr)
 
 bool IsInList(const struct sockaddr *addr, LIST_TYPE type)
 {
+    if (UNLIKELY(addr == NULL || g_hlcConfig == NULL)) {
+        HLC_LOG_ERROR("Invalid param, addr or config is null.");
+        return false;
+    }
+    if (UNLIKELY(addr->sa_family != AF_INET)) {
+        HLC_LOG_ERROR("Only ipv4 address is supported in ip list check.");
+        return false;
+    }
     IpList *ipList = (type == LIST_TYPE_WHITE) ? &g_hlcConfig->whiteList : &g_hlcConfig->blackList;
     if (ipList->listSwitch == 0) {
+        // 白名单失效开放(fail-open)：开关未开启/缺省时视为命中白名单，使 connect 默认进入HLC接管路径
+        // 黑名单失效开放(fail-open)：开关未开启时视为不在黑名单，不额外拦截
         return (type == LIST_TYPE_WHITE);
     }
  

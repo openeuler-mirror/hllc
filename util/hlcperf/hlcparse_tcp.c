@@ -9,6 +9,7 @@
 #include <arpa/inet.h>
 #include <time.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdint.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -29,6 +30,9 @@
 #define MAX_BYTE_NUM 255
 #define PARAM_MAX_LENGTH 32
 #define MEMSTORE_MULTICAST_NUM 7
+#define MAX_ACCEPT_CONCURRENT_THREAD_NUM 128  // accept并发线程数上限
+#define UBR_RETRY_MAX_CNT 1000000  // 等待/重试上限，避免无限循环
+#define UBR_RETRY_SLEEP_US 1       // 等待/重试间隔
 
 typedef enum {
     SOCK_MODE_BLOCK = 0,
@@ -127,12 +131,29 @@ static int CheckDataExchangeParam(int argc, char *argv[], DataExParam *out)
         return HLC_ERR; // 参数错误
     }
 
-    out->fd = atoi(argv[1]); // 参数1表示fd
-    out->buflen = atoi(argv[2]); // 参数2表示buffer的大小
-    out->iops = atoi(argv[3]); // 参数3表示iops
+    // 参数1表示fd
+    if (StrToInt(argv[1], &out->fd) != HLC_OK || out->fd < 0 || out->fd >= FD_SETSIZE) {
+        printf("Invalid argument: \"%s\".\n", argv[1]);
+        return HLC_ERR;
+    }
+    // 参数2表示buffer的大小
+    if (StrToInt(argv[2], &out->buflen) != HLC_OK || out->buflen <= 0) {
+        printf("Invalid argument: \"%s\".\n", argv[2]);
+        return HLC_ERR;
+    }
+    // 参数3表示iops
+    if (StrToInt(argv[3], &out->iops) != HLC_OK || out->iops <= 0) {
+        printf("Invalid argument: \"%s\".\n", argv[3]);
+        return HLC_ERR;
+    }
+    const char *timesStr = argv[ARGS_NUM_4];
+    if (timesStr == NULL || timesStr[0] == '\0' || timesStr[0] < '0' || timesStr[0] > '9') {
+        printf("Invalid argument: \"%s\".\n", argv[ARGS_NUM_4]);
+        return HLC_ERR;
+    }
     char *endptr;
     errno = 0;
-    unsigned long long val = strtoull(argv[4], &endptr, DECIMAL_BASE);  // 参数4表示times
+    unsigned long long val = strtoull(timesStr, &endptr, DECIMAL_BASE);  // 参数4表示times
     if (errno == ERANGE || *endptr != '\0' || val > UINT64_MAX) {
         printf("Invalid argument: \"%s\".\n", argv[ARGS_NUM_4]);
         return HLC_ERR;
@@ -338,6 +359,24 @@ static inline void PrintListenShm(int fd)
     return;
 }
 
+static void AddListenFdToMuxer(int fd)
+{
+    // 在此之前已完成bind、listen操作，确保listenFd为可用的fd
+    if (g_muxerMode == MUXER_EPOLL || g_muxerMode == MUXER_EPOLL1 || g_muxerMode == MUXER_EPOLL_PWAIT) {
+        struct epoll_event ev;
+        ev.events = EPOLLIN;
+        ev.data.fd = fd;
+        if (epoll_ctl(g_epfd, EPOLL_CTL_ADD, fd, &ev) == -1) {
+            printf("Add fd to epoll failed, epfd=%d, fd=%d, errno=%d\n", g_epfd, fd, errno);
+            (void)close(fd);
+            return;
+        }
+        g_lstFds[fd] = 1;
+    } else if (g_muxerMode == MUXER_SELECT) {
+        g_lstFds[fd] = 1;
+    }
+}
+
 void ExecuteListen(int argc, char *argv[])
 {
     if (argc != ARGS_NUM_2) {
@@ -380,21 +419,12 @@ void ExecuteListen(int argc, char *argv[])
     printf("Listen fd: %d.\n", fd);
     PrintListenShm(fd);
 
-    if (g_muxerMode == MUXER_EPOLL) {   // 在此之前去创建listenFd，并完成系统调用中的bind、listen操作，确保listenFd为可用的fd
-        struct epoll_event ev;
-        ev.events = EPOLLIN;
-        ev.data.fd = fd;
-        if (epoll_ctl(g_epfd, EPOLL_CTL_ADD, fd, &ev) == -1) {
-            printf("Add fd to epoll failed, epfd=%d, fd=%d, errno=%d\n", g_epfd, fd, errno);
-            (void)close(fd);
-            return;
-        }
-        g_lstFds[fd] = 1;
+    if (fd < 0 || fd >= FD_SETSIZE) {
+        printf("Listen fd=%d out of range [0, %d), close it.\n", fd, FD_SETSIZE);
+        (void)close(fd);
+        return;
     }
-
-    if (g_muxerMode == MUXER_SELECT) { // 在此之前去创建listenFd，并完成系统调用中的bind、listen操作，确保listenFd为可用的fd
-        g_lstFds[fd] = 1;
-    }
+    AddListenFdToMuxer(fd);
 }
 
 static int IsListenFd(int fd)
@@ -476,6 +506,11 @@ void TcpCommFdProcess(char *input)
         FREE_PTR(arg);
         return;
     }
+    if (arg->fd < 0 || arg->fd >= FD_SETSIZE) {
+        printf("Invalid commFd=%d, out of range [0, %d).\n", arg->fd, FD_SETSIZE);
+        FREE_PTR(arg);
+        return;
+    }
     pthread_t tid;
     (void)pthread_mutex_lock(&g_commMutexs[arg->fd]);
     rc = pthread_create(&tid, NULL, ExecuteDoRecv, arg);
@@ -500,6 +535,10 @@ static void *DoTcpEpoll(void *arg)
         int rc = HLC_OK;
         for (int i = 0; i < rdCnt; ++i) {
             int fd = events[i].data.fd;
+            if (fd < 0 || fd >= FD_SETSIZE) {
+                printf("Event fd=%d out of range [0, %d), skip.\n", fd, FD_SETSIZE);
+                continue;
+            }
             if (IsListenFd(fd)) {
                 rc = EpollListenFdProcess(fd);
             } else {
@@ -540,6 +579,10 @@ static void *DoTcpEpollPwait(void *arg)
         int rc = HLC_OK;
         for (int i = 0; i < rdCnt; ++i) {
             int fd = events[i].data.fd;
+            if (fd < 0 || fd >= FD_SETSIZE) {
+                printf("Event fd=%d out of range [0, %d), skip.\n", fd, FD_SETSIZE);
+                continue;
+            }
             if (IsListenFd(fd)) {
                 rc = EpollListenFdProcess(fd);
             } else {
@@ -571,6 +614,11 @@ static int SelectListenFdProcess(int listenFd)
     int cfd = accept(listenFd, (struct sockaddr*)&remoteAddr, &addrLen);
     if (cfd < 0) {
         printf("[Server] accept failed, errno=%d.\n", errno);
+        return HLC_ERR;
+    }
+    if (cfd < 0 || cfd >= FD_SETSIZE) {
+        printf("[Server] commFd=%d out of range [0, %d), close it.\n", cfd, FD_SETSIZE);
+        (void)close(cfd);
         return HLC_ERR;
     }
     printf("[Server] commFd=%d, accept success.\n", cfd);
@@ -634,6 +682,7 @@ static void *DoTcpSelect(void *arg)
             LOCK_GUARD(g_selectMutex);
             maxFd = FillRdSet(&rdset);
             if (maxFd < 0) {
+                (void)usleep(1000); // 无已注册fd时短暂休眠，避免CPU空转
                 continue;
             }
 
@@ -930,7 +979,7 @@ static void *DoTcpAccept(void *argc)
 static RETURN_CODE StartAcceptConcurrent(int serverfd, int threadNum)
 {
     printf("StartAcceptConcurrent, serverfd=%d, threadNum=%d.\n", serverfd, threadNum);
-    if (threadNum <= 0) {
+    if (threadNum <= 0 || threadNum > MAX_ACCEPT_CONCURRENT_THREAD_NUM) {
         return HLC_ERR;
     }
     for (int i = 0; i < threadNum; i++) {
@@ -962,7 +1011,16 @@ void ExecuteAccept(int argc, char *argv[])
         printf("Memory allocation failed\n");
         return;  // 或者其他适当的错误处理
     }
-    *serverFd = atoi(argv[1]); // 第一个参数为fd, 约束为数字, 暂不做校验
+    char *endptr = NULL;
+    errno = 0;
+    long fdVal = strtol(argv[1], &endptr, DECIMAL_BASE);
+    if (errno == ERANGE || endptr == argv[1] || *endptr != '\0' ||
+        fdVal <= 0 || fdVal > INT_MAX) {
+        printf("Invalid listen fd: \"%s\", should be a positive integer.\n", argv[1]);
+        FREE_PTR(serverFd);
+        return;
+    }
+    *serverFd = (int)fdVal;
     if (argc == ARGS_NUM_4 && !(strcmp(argv[ARGS_NUM_2], "block") == 0 ||
                 strcmp(argv[ARGS_NUM_2], "concurrent") == 0)) {
         free(serverFd);
@@ -971,8 +1029,17 @@ void ExecuteAccept(int argc, char *argv[])
         return;
     } else if (argc == ARGS_NUM_4 && strcmp(argv[ARGS_NUM_2], "concurrent") == 0) {
         // 开启多个线程同时accept
-        int threadNum = atoi(argv[ARGS_NUM_3]);
-        RETURN_CODE rc = StartAcceptConcurrent(*serverFd, threadNum);
+        char *threadEnd = NULL;
+        errno = 0;
+        long threadNum = strtol(argv[ARGS_NUM_3], &threadEnd, DECIMAL_BASE);
+        if (errno == ERANGE || threadEnd == argv[ARGS_NUM_3] || *threadEnd != '\0' ||
+            threadNum <= 0 || threadNum > MAX_ACCEPT_CONCURRENT_THREAD_NUM) {
+            printf("Invalid threadNum: \"%s\", should be positive integer no more than %d.\n",
+                argv[ARGS_NUM_3], MAX_ACCEPT_CONCURRENT_THREAD_NUM);
+            FREE_PTR(serverFd);
+            return;
+        }
+        RETURN_CODE rc = StartAcceptConcurrent(*serverFd, (int)threadNum);
         if (rc != 0) {
             printf("StartAcceptConcurrent failed.\n");
         }
@@ -990,7 +1057,11 @@ void ExecuteClose(int argc, char *argv[])
         printf("Invalid arg num.\n");
         return;
     }
-    int fd = atoi(argv[1]); // 第一个参数为fd, 约束为数字, 暂不做校验
+    int fd = 0;
+    if (StrToInt(argv[1], &fd) != HLC_OK || fd < 0 || fd >= FD_SETSIZE) {
+        printf("Invalid fd=%d, out of range [0, %d).\n", fd, FD_SETSIZE);
+        return;
+    }
     g_lstFds[fd] = 0;
     g_commFds[fd] = 0;
     for (int i = 0; i < MEMSTORE_MULTICAST_NUM; ++i) {
@@ -1005,6 +1076,10 @@ void ExecuteClose(int argc, char *argv[])
         lockTimeout.tv_sec = 1;   // 等待1秒
         lockTimeout.tv_nsec = 0;
         int ret = pthread_mutex_timedlock(&g_selectMutex, &lockTimeout);
+        if (ret != 0) {
+            printf("Close fd=%d fail: failed to acquire select mutex within 1s.\n", fd);
+            return;    // 未持锁时不执行 close，避免与 select 线程的数据竞争
+        }
         rc = close(fd);
         if (ret == 0) {
             (void)pthread_mutex_unlock(&g_selectMutex);
@@ -1029,13 +1104,25 @@ void ExecuteShutdown(int argc, char *argv[])
         return;
     }
 
-    int fd = atoi(argv[1]);
-    int how = atoi(argv[2]);
+    int fd = 0;
+    int how = 0;
+    if (StrToInt(argv[1], &fd) != HLC_OK || fd < 0 || fd >= FD_SETSIZE) {
+        printf("Invalid argument: \"%s\".\n", argv[1]);
+        return;
+    }
+    if (StrToInt(argv[ARGS_NUM_2], &how) != HLC_OK || how < 0 || how > 2) {
+        printf("Invalid argument: \"%s\", valid range [0, 2].\n", argv[ARGS_NUM_2]);
+        return;
+    }
     int rc = 0;
 
     if (g_muxerTimeout == -1) {
         struct timespec timeout = { .tv_sec = 1, .tv_nsec = 0 };
         int ret = pthread_mutex_timedlock(&g_selectMutex, &timeout);
+        if (ret != 0) {
+            printf("Shutdown fd=%d fail: failed to acquire select mutex within 1s.\n", fd);
+            return;    // 未持锁时不执行 shutdown，避免与 select 线程的数据竞争
+        }
         rc = shutdown(fd, how);
         if (ret == 0) {
             (void)pthread_mutex_unlock(&g_selectMutex);
@@ -1541,7 +1628,7 @@ static int FillWritev(struct iovec *iov, size_t bodyLen)
     }
     iov[0].iov_base = header;
     iov[0].iov_len = headerLen;
- 
+
     uint8_t *body = (uint8_t*)calloc(1, bodyLen);
     if (body == NULL) {
         printf("Calloc writev body failed.\n");
@@ -1663,7 +1750,7 @@ static int RttcVEpollProc(void)
         }
         int fd = g_acceptFds[idx];
         ++linkCnt;
- 
+
         struct epoll_event ev;
         ev.events = EPOLLIN;
         ev.data.fd = fd;
@@ -1703,6 +1790,35 @@ static int InitRttcVParams(int *linkCnt, pthread_t *recvThread)
     return HLC_OK;
 }
 
+static int RttcVSendAll(const struct iovec *writevec, size_t nvec, int *fd, int idx)
+{
+    for (int commFdIdx = 0; commFdIdx < MEMSTORE_MULTICAST_NUM; ++commFdIdx) {
+        if (g_acceptFds[commFdIdx] == 0) {
+            continue;
+        }
+        *fd = g_acceptFds[commFdIdx];
+        ssize_t writevLen = writev(*fd, writevec, nvec);
+        if (writevLen < 0) {
+            printf("Rttcv fd=%d send fail, idx=%d, ret=%zd, errno=%d.\n", *fd, idx, writevLen, errno);
+            return HLC_ERR;
+        }
+    }
+    return HLC_OK;
+}
+
+static int RttcVWaitCbDone(int linkCnt)
+{
+    uint32_t waitCnt = 0;
+    while (ATOMIC_LOAD(g_rttcVCbDone) != linkCnt && !ATOMIC_LOAD(g_rttcVBroken)) {
+        if (++waitCnt >= UBR_RETRY_MAX_CNT) {
+            printf("Rttcv wait callback timeout.\n");
+            return HLC_ERR;
+        }
+        (void)usleep(UBR_RETRY_SLEEP_US);
+    }
+    return HLC_OK;
+}
+
 void DoRttcV(DataExParam *p)
 {
     int linkCnt = 0;
@@ -1729,19 +1845,14 @@ void DoRttcV(DataExParam *p)
         }
         uint64_t startT = LatencyStart();
         int fd = 0;
-        for (int commFdIdx = 0; commFdIdx < MEMSTORE_MULTICAST_NUM; ++commFdIdx) {
-            if (g_acceptFds[commFdIdx] == 0) {
-                continue;
-            }
-            fd = g_acceptFds[commFdIdx];
-            ssize_t writevLen = writev(fd, writevec, nvec);
-            if (writevLen < 0) {
-                printf("Rttcv fd=%d send fail, idx=%d, ret=%zd, errno=%d.\n", fd, i, writevLen, errno);
-                ATOMIC_STORE(g_rttcVBroken, true);
-                break;
-            }
+        if (RttcVSendAll(writevec, nvec, &fd, i) != HLC_OK) {
+            ATOMIC_STORE(g_rttcVBroken, true);
+            break;
         }
-        while (ATOMIC_LOAD(g_rttcVCbDone) != linkCnt && !ATOMIC_LOAD(g_rttcVBroken)) {}
+        if (RttcVWaitCbDone(linkCnt) != HLC_OK) {
+            ATOMIC_STORE(g_rttcVBroken, true);
+            break;
+        }
         ATOMIC_STORE(g_rttcVCbDone, 0);
         if (ATOMIC_LOAD(g_rttcVBroken)) {
             break;
@@ -2281,13 +2392,13 @@ void ExecuteTimeout(int argc, char *argv[])
         return;
     }
     int ret = 0;
-    if (argv[1] == NULL || argv[1][0] == '\0' || !isdigit(argv[1][0]) ||
-        argv[ARGS_NUM_2] == NULL || argv[ARGS_NUM_2][0] == '\0' || !isdigit(argv[ARGS_NUM_2][0])) {
+    int timeout = 0;
+    int timeoutType = 0;
+    if (StrToInt(argv[1], &timeoutType) != HLC_OK || timeoutType < 0 ||
+        StrToInt(argv[ARGS_NUM_2], &timeout) != HLC_OK || timeout < 0) {
         printf("Invalid input\n");
         return;
     }
-    int timeout = atoi(argv[ARGS_NUM_2]);
-    int timeoutType = atoi(argv[1]);
     ret = UbrSetTimeout(timeoutType, timeout);
     if (ret != HLC_OK) {
         printf("Set timeout failed.\n");
@@ -2302,9 +2413,10 @@ void ExecuteSetStandby(int argc, char *argv[])
         printf("Invalid arg num.\n");
         return;
     }
-    int activeFd = atoi(argv[1]);
-    int standbyFd = atoi(argv[ARGS_NUM_2]);
-    if (activeFd < 0 || activeFd >= FD_SETSIZE || standbyFd < 0 || standbyFd >= FD_SETSIZE) {
+    int activeFd = 0;
+    int standbyFd = 0;
+    if (StrToInt(argv[1], &activeFd) != HLC_OK || StrToInt(argv[ARGS_NUM_2], &standbyFd) != HLC_OK ||
+        activeFd < 0 || activeFd >= FD_SETSIZE || standbyFd < 0 || standbyFd >= FD_SETSIZE) {
         printf("Invalid fd.\n");
         return;
     }
