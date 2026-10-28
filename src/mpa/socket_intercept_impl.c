@@ -1295,12 +1295,12 @@ HLC_INTERCEPT(int, getpeername, (int fd, struct sockaddr *addr, socklen_t *__res
 
 HLC_INTERCEPT(int, ioctl, (int fd, unsigned long int op, ...))
 {
+    ENSURE_HLC_INIT;
     va_list args, argsCopy;
     va_start(args, op);
     va_copy(argsCopy, args);
 
     void * param = va_arg(args, void *);
-    ENSURE_HLC_INIT;
     int ret = hlc_nic_ioctl(fd, op, param);
     va_end(args);
     if (ret < 0) {

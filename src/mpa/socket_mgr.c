@@ -6,7 +6,9 @@
 #include <string.h>
 #include <unistd.h>
 #include <stdint.h>
+#include <errno.h>
 #include <sys/epoll.h>
+#include <sys/resource.h>
 #include "common.h"
 #include "log.h"
 #include "thread_lock.h"
@@ -29,10 +31,32 @@ RETURN_CODE SocketMgrInit(void)
         return HLC_ERR;
     }
 
-    uint32_t fdCap = g_hlcConfig->maxSystemFd;
     if (g_socketMgr.table != NULL) {
         HLC_LOG_INFO("SocketMgr: socketTable has been inited, skip.");
         return HLC_OK;
+    }
+
+    uint32_t fdCap = g_hlcConfig->maxSystemFd;
+    if (fdCap == 0) {
+        HLC_LOG_ERROR("SocketMgr: init socketTable failed, maxSystemFd=%u is invalid(zero).", fdCap);
+        return HLC_ERR;
+    }
+
+    // 与 sizeof(Socket*) 相乘前的溢出防御，避免小端分配成功后循环越界写
+    if (fdCap > (SIZE_MAX / sizeof(Socket*))) {
+        HLC_LOG_ERROR("SocketMgr: init socketTable failed, maxSystemFd=%u exceeds SIZE_MAX/sizeof(Socket*).", fdCap);
+        return HLC_ERR;
+    }
+
+    struct rlimit rlim;
+    if (getrlimit(RLIMIT_NOFILE, &rlim) != 0) {
+        HLC_LOG_ERROR("SocketMgr: init socketTable failed, getrlimit(RLIMIT_NOFILE) failed, errno=%d.", errno);
+        return HLC_ERR;
+    }
+    if ((uint64_t)fdCap > (uint64_t)rlim.rlim_max) {
+        HLC_LOG_ERROR("SocketMgr: init socketTable failed, maxSystemFd=%u exceeds RLIMIT_NOFILE rlim_max=%lu.", fdCap,
+            (unsigned long)rlim.rlim_max);
+        return HLC_ERR;
     }
 
     g_socketMgr.capacity = fdCap;
@@ -122,20 +146,29 @@ int MpaCloseFd(int fd)
         return HLC_OK;
     }
 
+    // TCP/UDP: 与epoll分支同理,持表锁置quit、等待poll/select等读者的在途引用(cnt)归零后置空table,
+    // 保证读者拿到引用后cnt>0时不会观察到socket已被释放(UAF); 函数级LOCK_GUARD(sock->lock)已占用宏内
+    // 固定变量名_mtxPtr, 此处手动lock/unlock, 本块无提前返回路径, 手动加解锁安全
+    pthread_mutex_lock(&g_socketMgr.lock);
+    ATOMIC_STORE(sock->quit, true);
+    while (ATOMIC_LOAD(sock->cnt) > 0) {
+        usleep(WAIT_UNLOCK_TIME_US);
+    }
+    g_socketMgr.table[fd] = NULL;
+    pthread_mutex_unlock(&g_socketMgr.lock);
+
     if (sock->type == SOCKET_TYPE_UDP) {
         ret = UdpClose(GET_UDP_SOCKET(sock));
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Failed to close udp socket.");
         }
-        hlc_nic_close(fd);
     } else {
         ret = TcpSocketClose(GET_TCP_SOCKET(sock));
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Failed to close tcp socket.");
         }
-        hlc_nic_close(fd);
     }
-    g_socketMgr.table[fd] = NULL;
+    hlc_nic_close(fd);
     DestroyFdStats(fd);
     return ret;
 }

@@ -77,7 +77,15 @@ STATIC void PollEventProcess(struct pollfd *fds, nfds_t nfds, int *rdCnt, const 
             HLC_LOG_ERROR("Invalid fd in poll fds, fd=%d.", fd);
             continue;
         }
+        // 表锁内取引用并递增生命周期引用计数, 与关闭侧“持表锁置quit+等cnt归零+置空table”互斥,
+        // 保证读者拿到引用后(cnt>0)关闭线程不会并发free该socket(UAF)
+        pthread_mutex_lock(&g_socketMgr.lock);
         Socket *socket = g_socketMgr.table[fd];
+        if (socket != NULL) {
+            ATOMIC_ADD(socket->cnt, 1);
+        }
+        pthread_mutex_unlock(&g_socketMgr.lock);
+
         if (socket == NULL) {
             struct timespec timeout = {.tv_sec = 0, .tv_nsec = 0};
             int ret = hlc_nic_ppoll(&fds[i], 1, &timeout, sigmask);
@@ -92,6 +100,7 @@ STATIC void PollEventProcess(struct pollfd *fds, nfds_t nfds, int *rdCnt, const 
         if (fds[i].events & POLLIN) {
             int ret = PollInEventProcess(socket);
             if (UNLIKELY(ret == HLC_ERR)) {
+                ATOMIC_SUB(socket->cnt, 1);
                 HLC_LOG_ERROR("Invalid fd in poll fds, fd=%d.", fd);
                 continue;
             }
@@ -102,6 +111,7 @@ STATIC void PollEventProcess(struct pollfd *fds, nfds_t nfds, int *rdCnt, const 
                 fds[i].revents &= ~POLLIN;
             }
         }
+        ATOMIC_SUB(socket->cnt, 1);
     }
 }
 
