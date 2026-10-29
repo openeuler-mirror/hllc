@@ -2348,33 +2348,35 @@ static RETURN_CODE UbrTrxFreeLocalShm(UbrTrx *trx)
     return firstErr;
 }
 
-static RETURN_CODE UbrTrxFreeRemoteShm(UbrTrx *trx)
+static RETURN_CODE UbrTrxFreeSingleRemoteShm(SHM *shm, RETURN_CODE *firstErr)
 {
-    RETURN_CODE rc = HLC_OK;
-    size_t nameLen = strlen(trx->remoteShm.name);
-    if (!(nameLen <= 0 || nameLen > SHM_MAX_NAME_LEN || trx->remoteShm.len <= 0)) {
-        rc = ShmFree(&trx->remoteShm);
-    }
-    if (rc != HLC_OK) {
-        if (rc != SHM_ERR_RESOURCE_ATTACHED && rc != SHM_ERR_NOT_FOUND) {
-            HLC_LOG_ERROR("Wait for %s remote shm free fail, rc=%d", trx->remoteShm.name, rc);
-            return HLC_ERR;
-        }
-        HLC_LOG_INFO("Wait for %s remote free shm.", trx->remoteShm.name);
+    size_t nameLen = strlen(shm->name);
+    if (UNLIKELY(nameLen == 0 || nameLen > SHM_MAX_NAME_LEN || shm->len == 0)) {
+        return HLC_OK;
     }
 
-    nameLen = strlen(trx->remoteMetaShm.name);
-    if (!(nameLen <= 0 || nameLen > SHM_MAX_NAME_LEN || trx->remoteMetaShm.len <= 0)) {
-        rc = ShmFree(&trx->remoteMetaShm);
-    }
-    if (rc != HLC_OK) {
-        if (rc != SHM_ERR_RESOURCE_ATTACHED && rc != SHM_ERR_NOT_FOUND) {
-            HLC_LOG_ERROR("Wait for %s remote shm free fail, rc=%d", trx->remoteMetaShm.name, rc);
-            return HLC_ERR;
+    RETURN_CODE rc = ShmFree(shm);
+    if (UNLIKELY(rc != HLC_OK)) {
+        if (rc == SHM_ERR_RESOURCE_ATTACHED || rc == SHM_ERR_NOT_FOUND) {
+            HLC_LOG_INFO("Wait for %s remote free shm.", shm->name);
+        } else {
+            HLC_LOG_ERROR("Wait for %s remote shm free fail, rc=%d", shm->name, rc);
+            if (*firstErr == HLC_OK) {
+                *firstErr = rc;
+            }
         }
-        HLC_LOG_INFO("Wait for %s remote free shm.", trx->remoteMetaShm.name);
     }
     return rc;
+}
+
+static RETURN_CODE UbrTrxFreeRemoteShm(UbrTrx *trx)
+{
+    RETURN_CODE firstErr = HLC_OK;
+
+    (void)UbrTrxFreeSingleRemoteShm(&trx->remoteShm, &firstErr);
+    (void)UbrTrxFreeSingleRemoteShm(&trx->remoteMetaShm, &firstErr);
+
+    return firstErr;
 }
 
 RETURN_CODE UbrTrxFreeShm(UbrTrx *trx)
