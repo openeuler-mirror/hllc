@@ -46,7 +46,15 @@ static RETURN_CODE ValidateLogLevel(const char *key, const void *value, const in
 static RETURN_CODE ValidateConfig(const char *key)
 {
     if (strcmp(key, "hlc_max_port") == 0 && g_hlcConfig->hlcMinPort > g_hlcConfig->hlcMaxPort) {
-        HLC_LOG_ERROR("hlc_min_port less than hlc_max_port");
+        HLC_LOG_ERROR("hlc_min_port greater than hlc_max_port");
+        return HLC_ERR;
+    }
+    if (strcmp(key, "hlc_tcp_max_port") == 0 && g_hlcConfig->hlcTcpMinPort > g_hlcConfig->hlcTcpMaxPort) {
+        HLC_LOG_ERROR("hlc_tcp_min_port greater than hlc_tcp_max_port");
+        return HLC_ERR;
+    }
+    if (strcmp(key, "max_random_port") == 0 && g_hlcConfig->minRandomPort > g_hlcConfig->maxRandomPort) {
+        HLC_LOG_ERROR("min_random_port greater than max_random_port");
         return HLC_ERR;
     }
     return HLC_OK;

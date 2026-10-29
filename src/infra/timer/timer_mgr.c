@@ -525,6 +525,9 @@ void CloseTimerFd(uint32_t fd)
 void TimerModuleDestroy(void)
 {
     uint32_t maxFd = g_hlcConfig->maxSystemFd;
+    /* 先置停止标志，使 epoll 线程在处理完当前事件后退出，销毁期间不再派发新的回调 */
+    g_timerModuleInitialized = 0;
+
     if (g_timerFdCtxMap) {
         for (uint32_t fd = 0; fd < maxFd; fd++) {
             if (g_timerFdCtxMap[fd].status != TIMER_CONTEXT_NOT_USING) {
@@ -532,10 +535,14 @@ void TimerModuleDestroy(void)
             }
         }
     }
-    (void)sys_close(g_epollFd);
-    g_epollFd = -1;
+
+    /* 关闭 epoll fd 唤醒阻塞在 epoll_wait 上的线程(返回 EBADF 后退出)，避免 join 悬挂 */
+    if (g_epollFd != -1) {
+        (void)sys_close(g_epollFd);
+        g_epollFd = -1;
+    }
     g_totalTimerNum = 0;
-    g_timerModuleInitialized = 0;
+
     int32_t ret = pthread_join(g_epollExecuteThread, NULL);
     if (ret != EOK) {
         HLC_LOG_ERROR("Failed to join pthread, during destroying timer module. ret=%d.", ret);
