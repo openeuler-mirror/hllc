@@ -355,7 +355,7 @@ void *TimerEpoll(void *args)
             RETURN_CODE ret = ExecuteCallback(timerFd);
             if (ret != HLC_OK) {
                 HLC_LOG_ERROR("Failed execute callback ret=%d.", ret);
-                DeleteTimerInner((uint32_t)timerFd);
+                DeleteTimerSafe((uint32_t)timerFd);
                 continue;
             }
         }
