@@ -42,11 +42,11 @@ RETURN_CODE SocketMgrInit(void)
         return HLC_ERR;
     }
 
-    // 与 sizeof(Socket*) 相乘前的溢出防御，避免分配成功后循环越界写。
-    // 64位下 size_t 为64bit, fdCap(uint32)*8 最大为 2^35 不可能溢出, 故用编译期常量
-    // sizeof(size_t) <= sizeof(uint32_t) 短路此检查, 仅对 32 位 size_t 生效,
-    // 同时避免 64 位下该比较恒为 false 触发 -Werror=type-limits
-    if (sizeof(size_t) <= sizeof(uint32_t) && fdCap > (SIZE_MAX / sizeof(Socket*))) {
+    // 与 sizeof(Socket*) 相乘前的溢出防御，避免 malloc 小分配成功后循环越界写。
+    // 采用"乘积/单位 反推回绕"判断乘法溢出: 基于运行时值求值, 非编译期常量判定,
+    // 不会触发 -Werror=type-limits, 对 32/64 位 size_t 均正确
+    size_t sockPtrTableLen = (size_t)fdCap * sizeof(Socket*);
+    if (sockPtrTableLen / sizeof(Socket*) != (size_t)fdCap) {
         HLC_LOG_ERROR("SocketMgr: init socketTable failed, maxSystemFd=%u exceeds SIZE_MAX/sizeof(Socket*).", fdCap);
         return HLC_ERR;
     }
@@ -63,7 +63,7 @@ RETURN_CODE SocketMgrInit(void)
     }
 
     g_socketMgr.capacity = fdCap;
-    g_socketMgr.table = (Socket**)malloc(fdCap * sizeof(Socket*));
+    g_socketMgr.table = (Socket**)malloc(sockPtrTableLen);
     if (g_socketMgr.table == NULL) {
         HLC_LOG_ERROR("SocketMgr: init socketTable failed, malloc table memory failed.");
         return HLC_ERR;
