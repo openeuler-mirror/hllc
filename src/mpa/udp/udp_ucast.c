@@ -203,11 +203,21 @@ void *AcceptNewConnection(void *args)
 
 RETURN_CODE FillRemoteIpToRdlist(UdpSocket *sock, UdpTrxRdlist *rdlist)
 {
-    // remoteIp 和 port可以确保合法，无需校验
+    // 校验port以及ip均在配置范围内，避免下溢/上溢成越界索引
     uint16_t realPort = ntohs(((const struct sockaddr_in *)&sock->sock.remoteAddr)->sin_port);
-    uint32_t portIndex = realPort - g_hlcConfig->hlcMinPort;
-    uint32_t ipIndex = (uint32_t)IPV4Offset(g_hlcConfig->minRemoteIp.addr.s_addr,
+    if (realPort < g_hlcConfig->hlcMinPort ||
+        (uint32_t)(realPort - g_hlcConfig->hlcMinPort) >= sock->trxTable.portRangeSize) {
+        HLC_LOG_ERROR("Remote port %u is out of range.", (uint32_t)realPort);
+        return HLC_ERR;
+    }
+    int64_t ipOffset = IPV4Offset(g_hlcConfig->minRemoteIp.addr.s_addr,
         ((const struct sockaddr_in *)&sock->sock.remoteAddr)->sin_addr.s_addr);
+    if (ipOffset < 0 || (uint64_t)ipOffset >= sock->trxTable.ipAddrRangeSize) {
+        HLC_LOG_ERROR("Remote ip is out of range.");
+        return HLC_ERR;
+    }
+    uint32_t portIndex = realPort - g_hlcConfig->hlcMinPort;
+    uint32_t ipIndex = (uint32_t)ipOffset;
     return FillRdList(ipIndex, portIndex, sock, rdlist);
 }
 

@@ -216,6 +216,10 @@ UdpTrxComponent *GetTrxComponent(const UdpSocket *sock, const struct sockaddr *a
             return NULL;
         }
     }
+    if (portOffset >= sock->trxTable.portRangeSize) {
+        HLC_LOG_ERROR("Port offset %u exceeds trx table size.", (uint32_t)portOffset);
+        return NULL;
+    }
     if (ipOffset >= sock->trxTable.ipAddrRangeSize) {
         HLC_LOG_ERROR("IP offset exceeds trx table size.");
         return NULL;
