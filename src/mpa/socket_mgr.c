@@ -42,8 +42,11 @@ RETURN_CODE SocketMgrInit(void)
         return HLC_ERR;
     }
 
-    // 与 sizeof(Socket*) 相乘前的溢出防御，避免小端分配成功后循环越界写
-    if (fdCap > (SIZE_MAX / sizeof(Socket*))) {
+    // 与 sizeof(Socket*) 相乘前的溢出防御，避免分配成功后循环越界写。
+    // 64位下 size_t 为64bit, fdCap(uint32)*8 最大为 2^35 不可能溢出, 故用编译期常量
+    // sizeof(size_t) <= sizeof(uint32_t) 短路此检查, 仅对 32 位 size_t 生效,
+    // 同时避免 64 位下该比较恒为 false 触发 -Werror=type-limits
+    if (sizeof(size_t) <= sizeof(uint32_t) && fdCap > (SIZE_MAX / sizeof(Socket*))) {
         HLC_LOG_ERROR("SocketMgr: init socketTable failed, maxSystemFd=%u exceeds SIZE_MAX/sizeof(Socket*).", fdCap);
         return HLC_ERR;
     }
