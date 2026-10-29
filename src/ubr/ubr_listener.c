@@ -69,46 +69,37 @@ RETURN_CODE UbrListenerDestroy(UbrListener *listener)
 
 STATIC RETURN_CODE CheckListenerAcceptParam(UbrListener *listener, UbrListenerData *curlistenerData)
 {
-    if (UNLIKELY(listener == NULL || listener->listenerShm.addr == NULL)) {
-        HLC_LOG_ERROR("The listener is null.");
-        return HLC_ERR;
-    }
-    if (UNLIKELY(curlistenerData == NULL)) {
-        HLC_LOG_ERROR("The curlistenerData pointer is null.");
+    if (UNLIKELY(listener == NULL || listener->listenerShm.addr == NULL || curlistenerData == NULL)) {
+        HLC_LOG_ERROR("Invalid listener or curlistenerData.");
         return HLC_ERR;
     }
     LOCK_GUARD(listener->listenerLock);
     uint32_t readListenCurPos = listener->readListenCurPos;
-    for (uint32_t i = 0; i< ALL_NODE_NUM; i++) {
+    for (uint32_t i = 0; i < ALL_NODE_NUM; i++) {
         uint8_t idx = (readListenCurPos + i) % ALL_NODE_NUM;
         UbrListenerData *listenerData = (UbrListenerData *)listener->listenerShm.addr + idx;
         if (listenerData->flag == UBR_MSG_CHUNK_NONE) {
             continue;
         }
-
         if (UNLIKELY(listenerData->name == NULL)) {
             HLC_LOG_ERROR("The request has no ubr name.");
-            // 消费坏条目(清flag与epoll位图), 避免accept反复扫描同一坏条目导致无限自旋/空转
             listenerData->flag = UBR_MSG_CHUNK_NONE;
             listener->epListenerBits &= ~(1U << idx);
             continue;
         }
         if (UNLIKELY(listenerData->len == 0)) {
             HLC_LOG_ERROR("The request trx shared memory length is 0.");
-            // 消费坏条目(清flag与epoll位图), 避免accept反复扫描同一坏条目导致无限自旋/空转
             listenerData->flag = UBR_MSG_CHUNK_NONE;
             listener->epListenerBits &= ~(1U << idx);
             continue;
         }
         if (UNLIKELY(listenerData->len > (size_t)DATA_QUEUE_MAX_SIZE * MB_TO_BYTE)) {
             HLC_LOG_ERROR("The request trx shared memory length=%zu exceeds the maximum.", listenerData->len);
-            // 消费坏条目(清flag与epoll位图), 避免accept反复扫描同一坏条目导致无限自旋/空转
             listenerData->flag = UBR_MSG_CHUNK_NONE;
             listener->epListenerBits &= ~(1U << idx);
             continue;
         }
         listenerData->flag = UBR_MSG_CHUNK_NONE;
-
         int rc = strncpy_s(curlistenerData->name, SHM_MAX_NAME_BUFF_LEN, listenerData->name, SHM_MAX_NAME_BUFF_LEN - 1);
         if (rc != 0) {
             HLC_LOG_ERROR("Copy local shared memory name failed, rc=%d.", rc);

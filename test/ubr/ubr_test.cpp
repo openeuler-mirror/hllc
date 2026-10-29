@@ -689,6 +689,9 @@ TEST_F(UbrTest, TEST_UBR_LISTENER_ACCEPT_FAIL) {
     ld[0].flag = UBR_MSG_CHUNK_EXIST;
     EXPECT_EQ(UbrListenerAccept(&lst, 0, &ubrTrx, UBR_TRX), HLC_RETRY);
     ld[0].len = 1;
+    // 上一轮accept中CheckListenerAcceptParam已消费该条目(flag被重置为UBR_MSG_CHUNK_NONE)，需恢复flag
+    // 以让后续用例真正走到ShmRemoteMalloc失败分支，否则会提前返回HLC_RETRY(-2)
+    ld[0].flag = UBR_MSG_CHUNK_EXIST;
     stub.set(ShmRemoteMalloc, ShmRemoteMallocStub);
     EXPECT_EQ(UbrListenerAccept(&lst, 0, &ubrTrx, UBR_TRX), HLC_ERR);
     stub.reset(ShmRemoteMalloc);
