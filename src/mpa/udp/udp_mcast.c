@@ -706,6 +706,10 @@ static void *MulticastAcceptNewConnection(void *args)
     MultitAccept *accept = (MultitAccept *)args;
     UdpSocket *udpSock = accept->sock;
     uint32_t ipIndex = accept->ipIndex;
+    if (udpSock->multicastListener == NULL) {
+        HLC_LOG_ERROR("Multicast listener is NULL, fd=%d", udpSock->sock.fd);
+        return NULL;
+    }
     RETURN_CODE ret = TryAccept(udpSock->multicastListener[ipIndex].listener, udpSock, ACCEPT_RETRY, MP_JOINED);
     if (ret == HLC_RETRY) {
         HLC_LOG_WARN_LIMIT("Failed to accept a connection after %d tries.", ACCEPT_RETRY);
