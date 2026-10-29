@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-#define SHM_IPC_MODE 0666
+#define SHM_IPC_MODE 0600 /* 收紧共享内存权限，仅创建者（同 uid 对端）可读写，防第三方进程打开伪造/接管 */
 
 RETURN_CODE IpcShmLocalMalloc(SHM *shm);
 RETURN_CODE IpcShmMunmap(SHM *shm);

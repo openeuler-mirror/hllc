@@ -74,6 +74,9 @@ RETURN_CODE InitUdpSocketTrxTable(UdpTrxTable *trxTable)
     // 获取port大小
     size_t portRangeSize = (size_t)(g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1);
     size_t ipAddrRangeSize = (size_t)(g_hlcConfig->udpRemoteIpRangeSize + g_hlcConfig->udpMulticastIpRangeSize);
+    // 初始化字段
+    trxTable->portRangeSize = portRangeSize;
+    trxTable->ipAddrRangeSize = ipAddrRangeSize;
     // 申请空间UdpTrxCompoent*[portRangeSize]
     trxTable->components = (UdpTrxComponent**)calloc(portRangeSize, sizeof(UdpTrxComponent*));
     if (trxTable->components == NULL) {
@@ -95,10 +98,7 @@ RETURN_CODE InitUdpSocketTrxTable(UdpTrxTable *trxTable)
         HLC_LOG_ERROR("Allocate udp socket trx table's port access bitmap failed.");
         return HLC_ERR;
     }
-
-    // 初始化字段
-    trxTable->portRangeSize = portRangeSize;
-    trxTable->ipAddrRangeSize = ipAddrRangeSize;
+   
     trxTable->lastVersion = 0;
     ATOMIC_INIT(trxTable->version, 0);
 
@@ -195,20 +195,31 @@ const struct sockaddr* GetValidAddress(UdpSocket * const udpSock, const struct s
     return NULL;
 }
 
-UdpTrxComponent* GetTrxComponent(const UdpSocket *sock, const struct sockaddr *addr)
+UdpTrxComponent *GetTrxComponent(const UdpSocket *sock, const struct sockaddr *addr)
 {
     const struct sockaddr_in *addrIn = (const struct sockaddr_in *)addr;
 
     /* 上层需保证port合法以及配置文件中的min port合法 */
     uint16_t portOffset = ntohs(addrIn->sin_port) - (uint16_t)g_hlcConfig->hlcMinPort;
-    uint32_t ipOffset = 0;
+    uint32_t ipOffset;
     if (IsMulticastAddr(addr)) {
-        ipOffset = (uint32_t) g_hlcConfig->udpRemoteIpRangeSize +
-            (uint32_t) IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, addrIn->sin_addr.s_addr);
+        ipOffset = (uint32_t)IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, addrIn->sin_addr.s_addr);
+        if (ipOffset >= (uint32_t)g_hlcConfig->udpMulticastIpRangeSize) {
+            HLC_LOG_ERROR("Multicast IP out of range.");
+            return NULL;
+        }
+        ipOffset += (uint32_t)g_hlcConfig->udpRemoteIpRangeSize;
     } else {
-        ipOffset = (uint32_t) IPV4Offset(g_hlcConfig->minRemoteIp.addr.s_addr, addrIn->sin_addr.s_addr);
+        ipOffset = (uint32_t)IPV4Offset(g_hlcConfig->minRemoteIp.addr.s_addr, addrIn->sin_addr.s_addr);
+        if (ipOffset >= (uint32_t)g_hlcConfig->udpRemoteIpRangeSize) {
+            HLC_LOG_ERROR("Remote IP out of range.");
+            return NULL;
+        }
     }
-    // *component = &sock->trxTable.components[portOffset][ipOffset];
+    if (ipOffset >= sock->trxTable.ipAddrRangeSize) {
+        HLC_LOG_ERROR("IP offset exceeds trx table size.");
+        return NULL;
+    }
     return &sock->trxTable.components[portOffset][ipOffset];
 }
 

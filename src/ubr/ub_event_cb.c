@@ -59,6 +59,15 @@ static RETURN_CODE UbEventClearListenerResource(UbrListener *listener, ubsmem_fa
     int fd = (int)listener->listenerShm.fd;
     const char *desc = GetFaultDescString(faultType);
     HLC_LOG_INFO("Ub event callback, the fd of the faulty link is %d, faultType=%s", fd, desc);
+    if (fd < 0 || (uint32_t)fd >= g_socketMgr.capacity || g_socketMgr.table[fd] == NULL) {
+        HLC_LOG_ERROR("Invalid listener fd=%d, out of socket table capacity=%u or slot is NULL.",
+            fd, g_socketMgr.capacity);
+        return HLC_ERR;
+    }
+    if (g_socketMgr.table[fd]->type != SOCKET_TYPE_TCP_LISTEN) {
+        HLC_LOG_ERROR("Invalid socket type for listener fd=%d, type=%u.", fd, g_socketMgr.table[fd]->type);
+        return HLC_ERR;
+    }
     TcpSocket *tcpSock = GET_TCP_SOCKET(g_socketMgr.table[fd]);
     TcpListenSocket *tcpListenSock = GET_TCP_LISTEN_SOCKET(&tcpSock->sock);
     return TcpListenSocketClose(tcpListenSock);

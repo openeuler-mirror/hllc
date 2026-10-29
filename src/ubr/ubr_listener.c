@@ -94,6 +94,10 @@ STATIC RETURN_CODE CheckListenerAcceptParam(UbrListener *listener, UbrListenerDa
             HLC_LOG_ERROR("The request trx shared memory length is 0.");
             return HLC_RETRY;
         }
+        if (UNLIKELY(listenerData->len > (size_t)DATA_QUEUE_MAX_SIZE * MB_TO_BYTE)) {
+            HLC_LOG_ERROR("The request trx shared memory length=%zu exceeds the maximum.", listenerData->len);
+            return HLC_RETRY;
+        }
         listenerData->flag = UBR_MSG_CHUNK_NONE;
 
         int rc = strncpy_s(curlistenerData->name, SHM_MAX_NAME_BUFF_LEN, listenerData->name, SHM_MAX_NAME_BUFF_LEN - 1);
@@ -112,15 +116,13 @@ STATIC RETURN_CODE CheckListenerAcceptParam(UbrListener *listener, UbrListenerDa
     return HLC_RETRY;
 }
 
-STATIC RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm, SHM *localMetaShm, SHM *remoteMetaShm,
-    const UbrListenerData *listenerData)
+static RETURN_CODE MapServerTrxShm(UbrTrx *trx, SHM *localShm, SHM *remoteShm, SHM *localMetaShm, SHM *remoteMetaShm)
 {
     RETURN_CODE rc = UbrTrxMapShm(trx, localShm, remoteShm); // ubrtrx映射共享内存
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Trx map shared memory failed.");
         return rc;
     }
-
     rc = UbrTrxMapMetaShm(trx, localMetaShm, remoteMetaShm);    // ubrtrx映射Meta共享内存
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Trx map shared memory failed.");
@@ -130,20 +132,11 @@ STATIC RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm, 
     ((UbrDataStatusQMsg *)(trx->ubrRx.remoteMetaStatusQ.addr))->tail = trx->ubrRx.metaCapacity - 1;
     ((UbrDataStatusQMsg *)(trx->ubrTx.localDataStatusQ.addr))->tail = trx->ubrTx.capacity - 1;
     ((UbrDataStatusQMsg *)(trx->ubrRx.remoteDataStatusQ.addr))->tail = trx->ubrRx.capacity - 1;
+    return HLC_OK;
+}
 
-    rc = GetHlcDealMsgMaxCnt(trx->ubrRx.capacity, &trx->ubrRx.dealMsgMaxCnt);
-    if (UNLIKELY(rc != HLC_OK)) {
-        HLC_LOG_ERROR("Get hlc deal msg max cnt.");
-        return rc;
-    }
-    PrewriteUbrRx(&trx->ubrRx); // 预写本端共享内存
-    PrewriteUbrTx(&trx->ubrTx); // 预写对端共享内存
-
-    if (UNLIKELY(UbrAddTimer(trx) != HLC_OK)) {
-        HLC_LOG_ERROR("Ubr add timer failed, localName=%s.", localShm->name);
-        return HLC_ERR;
-    }
-
+static RETURN_CODE ConnectServerTrx(UbrTrx *trx, SHM *localShm, const UbrListenerData *listenerData)
+{
     uint32_t connectTimeout = listenerData->connectTimeout;
     uint32_t acceptTimeout = g_hlcConfig->connectTimeout;
     uint32_t timeout = (acceptTimeout > connectTimeout) ? connectTimeout : acceptTimeout;
@@ -166,6 +159,39 @@ STATIC RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm, 
     ((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag = UBR_STATE_CONNECTED;
     trx->ubrTx.trxState = UBR_STATE_CONNECTED;  //  设置ubrtrx状态为已连接
     trx->ubrRx.trxState = UBR_STATE_CONNECTED;
+    return HLC_OK;
+}
+
+STATIC RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm, SHM *localMetaShm, SHM *remoteMetaShm,
+    const UbrListenerData *listenerData)
+{
+    RETURN_CODE rc = MapServerTrxShm(trx, localShm, remoteShm, localMetaShm, remoteMetaShm);
+    if (UNLIKELY(rc != HLC_OK)) {
+        return rc;
+    }
+
+    rc = GetHlcDealMsgMaxCnt(trx->ubrRx.capacity, &trx->ubrRx.dealMsgMaxCnt);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Get hlc deal msg max cnt.");
+        return rc;
+    }
+    PrewriteUbrRx(&trx->ubrRx); // 预写本端共享内存
+    PrewriteUbrTx(&trx->ubrTx); // 预写对端共享内存
+
+    if (UNLIKELY(UbrInitHeartbeatFields(trx) != HLC_OK)) {  // 写入心跳令牌与会话标识，建立存活校验基础
+        HLC_LOG_ERROR("Ubr server trx init heartbeat fields failed, localName=%s.", localShm->name);
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY(UbrAddTimer(trx) != HLC_OK)) {
+        HLC_LOG_ERROR("Ubr add timer failed, localName=%s.", localShm->name);
+        return HLC_ERR;
+    }
+
+    rc = ConnectServerTrx(trx, localShm, listenerData);
+    if (UNLIKELY(rc != HLC_OK)) {
+        return rc;
+    }
     return HLC_OK;
 }
 

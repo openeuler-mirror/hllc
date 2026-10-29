@@ -209,16 +209,17 @@ ssize_t UdpSocketRecv(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag)
 ssize_t UdpSocketSendmsg(UdpSocket *udpSock, const struct msghdr *msg, int flags)
 {
     UNREFERENCE_PARAM(flags);
-    if (UNLIKELY(1 + msg->msg_iovlen > MAX_SUPPORTED_IOVEC_LEN)) {
+    // msg_iovlen为size_t无符号类型，需避免“1 + msg_iovlen”在SIZE_MAX时回绕绕过检查
+    if (UNLIKELY(msg->msg_iovlen >= MAX_SUPPORTED_IOVEC_LEN)) {
         HLC_LOG_ERROR("The iov len exceeds the max supported length. iovlen:%lu, MAX_SUPPORTED:%d",
-            1 + msg->msg_iovlen, MAX_SUPPORTED_IOVEC_LEN);
+            (unsigned long)msg->msg_iovlen, MAX_SUPPORTED_IOVEC_LEN);
         return HLC_ERR;
     }
     struct sockaddr *destAddr = msg->msg_name;
 
     struct iovec iov[MAX_SUPPORTED_IOVEC_LEN] = {0};
     size_t totalSize = 0;
-    uint32_t iovIndex = 0;
+    size_t iovIndex = 0;
     /* 目前该接口只适配了单一特殊场景，暂未考虑控制信息的存在
      * 后续需考虑iov[iovIndex].iov_base = msg->msg_control 的传输方式
      */
@@ -226,6 +227,10 @@ ssize_t UdpSocketSendmsg(UdpSocket *udpSock, const struct msghdr *msg, int flags
         iov[iovIndex].iov_base = msg->msg_iov[iovIndex].iov_base;
         iov[iovIndex].iov_len = msg->msg_iov[iovIndex].iov_len;
         totalSize += msg->msg_iov[iovIndex].iov_len;
+        if (UNLIKELY(msg->msg_iov[iovIndex].iov_len > SIZE_MAX - totalSize)) {
+            HLC_LOG_ERROR("The total send size overflows when accumulating iov length. iovIndex:%u", iovIndex);
+            return HLC_ERR;
+        }
     }
 
     if (udpSock == NULL) {
@@ -252,9 +257,10 @@ ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
         return -1;
     }
 
-    if (UNLIKELY(1 + message->msg_iovlen > MAX_SUPPORTED_IOVEC_LEN)) {
+    // msg_iovlen为size_t无符号类型，需避免“1 + msg_iovlen”在SIZE_MAX时回绕绕过检查
+    if (UNLIKELY(message->msg_iovlen >= MAX_SUPPORTED_IOVEC_LEN)) {
         HLC_LOG_ERROR("The iov len exceeds the max supported length. iovlen:%lu, MAX_SUPPORTED:%d",
-            1 + message->msg_iovlen, MAX_SUPPORTED_IOVEC_LEN);
+            (unsigned long)message->msg_iovlen, MAX_SUPPORTED_IOVEC_LEN);
         return HLC_ERR;
     }
 
@@ -265,7 +271,7 @@ ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
 
     uint64_t curVersion = 0;
     struct iovec iov[MAX_SUPPORTED_IOVEC_LEN] = {0};
-    for (uint32_t iovIndex = 0; iovIndex < message->msg_iovlen; iovIndex++) {
+    for (size_t iovIndex = 0; iovIndex < message->msg_iovlen; iovIndex++) {
         iov[iovIndex].iov_len = message->msg_iov[iovIndex].iov_len;
         iov[iovIndex].iov_base = message->msg_iov[iovIndex].iov_base;
     }
@@ -325,8 +331,16 @@ int UdpSocketRecvmmsg(UdpSocket *udpSock, struct mmsghdr *msgvec, unsigned int v
 {
     uint64_t endTime = 0;
     if (timeout != NULL) {
-        uint64_t timeoutStamp = (uint64_t)timeout->tv_sec * SEC_TO_NSEC + (uint64_t)timeout->tv_nsec;
-        endTime = GetCurNanoSeconds() + timeoutStamp;
+        if (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= SEC_TO_NSEC) {
+            errno = EINVAL;
+            return -1;
+        }
+        uint64_t now = GetCurNanoSeconds();
+        uint64_t nsec = (uint64_t)timeout->tv_nsec;
+        uint64_t remain = UINT64_MAX - now;
+        endTime = (nsec > remain || (uint64_t)timeout->tv_sec > (remain - nsec) / SEC_TO_NSEC)
+                      ? UINT64_MAX
+                      : now + (uint64_t)timeout->tv_sec * SEC_TO_NSEC + nsec;
     }
     int cnt = 0;
     for (uint32_t i = 0; i < vlen; ++i) {

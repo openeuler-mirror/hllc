@@ -17,7 +17,7 @@
 #include "sock_dispatcher.h"
 #include "socket_mgr.h"
 
-SocketMgr g_socketMgr = {NULL, 0};
+SocketMgr g_socketMgr = {NULL, 0, PTHREAD_MUTEX_INITIALIZER};
 RETURN_CODE(*g_beforeSocketClose)(Socket*) = NULL;
 RETURN_CODE(*g_afterSocketClose)(Socket*) = NULL;
 RETURN_CODE(*g_afterUdpClose)(const char *, Socket*) = NULL;
@@ -102,8 +102,13 @@ int MpaCloseFd(int fd)
     }
 
     if (sock->type == SOCKET_TYPE_EPOLL) {
-        EpollSocket *epSocket = (EpollSocket*)g_socketMgr.table[fd];
         // 2. 等待所有尝试获取锁的操作退出
+        // 持有表锁置quit、等待在途引用归零后置空并释放，与epoll_ctl/epoll_pwait的表锁内"取引用+递增cnt"互斥，
+        // 保证读者拿到引用后cnt>0时不会观察到epSocket已被释放(UAF)
+        // 此处手动lock/unlock：函数级LOCK_GUARD(sock->lock)已占用宏内固定变量名_mtxPtr，
+        // 同函数内再次展开宏会触发-Werror=shadow编译错误；本块内无提前返回路径，手动加解锁安全
+        pthread_mutex_lock(&g_socketMgr.lock);
+        EpollSocket *epSocket = (EpollSocket*)g_socketMgr.table[fd];
         ATOMIC_STORE(epSocket->ep.quit, true);
         while (ATOMIC_LOAD(epSocket->ep.cnt) > 0) {
             usleep(WAIT_UNLOCK_TIME_US);
@@ -112,6 +117,7 @@ int MpaCloseFd(int fd)
         EpollListDestroy(epSocket->ep.rdllist);
         EpollListDestroy(epSocket->ep.waitList);
         FREE_PTR(epSocket);
+        pthread_mutex_unlock(&g_socketMgr.lock);
         hlc_nic_close(fd);
         return HLC_OK;
     }

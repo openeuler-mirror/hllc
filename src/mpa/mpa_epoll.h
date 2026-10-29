@@ -58,7 +58,7 @@ typedef struct {
     EpList *waitList;
     EpList *rdllist;
     AtomicBool quit;        // true = 要求所有等待者退出
-    AtomicInt cnt;         // 记录当前想要尝试获取锁的数量
+    AtomicUint cnt;         // 记录当前想要尝试获取锁的数量
     AtomicInt sysFdCnt;    // 记录当前系统fd数量
     int epfd;
 } EventPoll;

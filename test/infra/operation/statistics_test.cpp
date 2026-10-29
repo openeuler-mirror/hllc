@@ -82,6 +82,14 @@ FILE *FOpenMock(const char *__restrict __filename, const char *__restrict __mode
     return NULL;
 }
 
+int StatOpenMock(const char *__path, int __flags, ...)
+{
+    UNREFERENCE_PARAM(__path);
+    UNREFERENCE_PARAM(__flags);
+    errno = EACCES;
+    return -1;
+}
+
 STATIC RETURN_CODE BackupStatFileMock(char* fileBaseName, const char* fileExtension)
 {
     UNREFERENCE_PARAM(fileBaseName);
@@ -259,16 +267,16 @@ TEST_F(StatisticsTest, PRINTF_UB_EVENT_FAIL) {
 测试用例描述:测试OpenAndLockFile是否符合预期
 预期结果:
 1. 模拟snprintf_s失败，返回HLC_ERR；
-2. 模拟fopen失败，返回HLC_ERR；
+2. 模拟open失败，返回HLC_ERR；
 3. 模拟pthread_mutex_lock失败，返回HLC_ERR；
 **************************************************************************** */
 TEST_F(StatisticsTest, FOPEN_FAIL) {
     const char *fileBaseName = HLC_DELAY_FILE_BASE_NAME;
     FILE* filePtr;
     Stub stub;
-    stub.set(fopen, FOpenMock);
+    stub.set(open, StatOpenMock);
     EXPECT_EQ(OpenAndLockFile(fileBaseName, &filePtr, LOCK), HLC_ERR);
-    stub.reset(fopen);
+    stub.reset(open);
 }
 
 TEST_F(StatisticsTest, PTHREAD_MUTEX_LOCK_FAIL) {

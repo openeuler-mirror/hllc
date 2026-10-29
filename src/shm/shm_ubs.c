@@ -25,7 +25,7 @@
 
 #define UBSE_CLIENT_SONAME  "libubse-client.so.1"
 #define UBSE_CLIENT_FALLBACK "/usr/lib64/libubse-client.so.1"
-#define SHM_RIGHT_MODE 0666
+#define SHM_RIGHT_MODE 0660
 #define HLC_REGION_NAME_PREFIX "HlcONE2ALLRegion"
 
 static RETURN_CODE UbsShmInterfacesLoad(void);
@@ -122,6 +122,10 @@ static RETURN_CODE CompareUbsShmRegionAttr(const ubsmem_region_attributes_t *old
         HLC_LOG_ERROR("Ubs region attr host_num changed, old=%d, new=%d.", oldAttr->host_num, newAttr->host_num);
         return HLC_ERR;
     }
+    if (oldAttr->host_num > MAX_REGION_NODE_NUM) {
+        HLC_LOG_ERROR("Ubs region attr host_num is out of range, host_num=%d.", oldAttr->host_num);
+        return HLC_ERR;
+    }
 
     for (int i = 0; i < oldAttr->host_num; i++) {
         if (oldAttr->hosts[i].affinity != newAttr->hosts[i].affinity) {
@@ -153,7 +157,8 @@ static RETURN_CODE GetCurrentRegionAttr(ubsmem_region_attributes_t *regionAttr)
 {
     ubsmem_regions_t regions = {0}; // 16 * (48 + 1) bytes, 约0.8k
     int ret = ubsmem_lookup_regions(&regions);
-    if (ret != UBSM_OK || regions.region[0].host_num <= 0) {
+    if (ret != UBSM_OK || regions.region[0].host_num <= 0 ||
+        regions.region[0].host_num > MAX_REGION_NODE_NUM) {
         HLC_LOG_ERROR("Ubs lookup share region failed, ret=%d, region.num=%d.", ret, regions.region[0].host_num);
         return HLC_ERR;
     }
@@ -530,17 +535,9 @@ RETURN_CODE UbsShmInit(void)
     return HLC_OK;
 }
 
-static RETURN_CODE EnsureUbsShmReady(void)
+static RETURN_CODE UbsShmInitSdk(void)
 {
-    if (g_ubsShmReady) {
-        return HLC_OK;
-    }
-
-    LOCK_GUARD(g_ubsShmReadyLock);
-    if (g_ubsShmReady) {
-        return HLC_OK;
-    }
-
+    ubsmem_options_t options = {};
     int ret = ubsmem_set_extern_logger(UbsMemLoggerPrint);
     if (ret != UBSM_OK) {
         HLC_LOG_ERROR("Ubs set logger failed, ret=%d.", ret);
@@ -558,7 +555,6 @@ static RETURN_CODE EnsureUbsShmReady(void)
         return HLC_ERR;
     }
 
-    ubsmem_options_t options = {};
     ret = ubsmem_init_attributes(&options);
     if (ret != UBSM_OK) {
         HLC_LOG_ERROR("Ubs shm init attributes failed, ret=%d.", ret);
@@ -571,18 +567,49 @@ static RETURN_CODE EnsureUbsShmReady(void)
         return HLC_ERR;
     }
 
+    return HLC_OK;
+}
+
+static RETURN_CODE UbsShmInitRegionAndTimer(void)
+{
     if (UNLIKELY(ubsmem_local_nid_query(&g_hlcConfig->nodeLocation) != UBSM_OK)) {
         HLC_LOG_ERROR("Get local nid failed.");
+        (void)ubsmem_finalize();
         return HLC_ERR;
     }
 
     if (CreateUbsShmRegion(g_regionName) != HLC_OK) {
         HLC_LOG_ERROR("Create Ubs region failed.");
+        (void)ubsmem_finalize();
         return HLC_ERR;
     }
 
     if (InitShmTimer(&g_shmList) != HLC_OK) {
         HLC_LOG_ERROR("Ubs shm list init failed.");
+        (void)ubsmem_finalize();
+        g_shmList = NULL;
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
+}
+
+static RETURN_CODE EnsureUbsShmReady(void)
+{
+    if (g_ubsShmReady) {
+        return HLC_OK;
+    }
+
+    LOCK_GUARD(g_ubsShmReadyLock);
+    if (g_ubsShmReady) {
+        return HLC_OK;
+    }
+
+    if (UbsShmInitSdk() != HLC_OK) {
+        return HLC_ERR;
+    }
+
+    if (UbsShmInitRegionAndTimer() != HLC_OK) {
         return HLC_ERR;
     }
 
@@ -661,7 +688,6 @@ void *UbsShmCallback(void* args)
 
         ret = ubsmem_shmem_deallocate(shm.name);
         if (ret != UBSM_OK) {
-            DeleteShmToList(shmList);
             HLC_LOG_ERROR("Ubs delete shm=\"%s\" failed, ret=%d.", shm.name, ret);
             return NULL;
         }

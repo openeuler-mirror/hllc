@@ -9,6 +9,7 @@
 #include <stdbool.h>
 #include <string.h>
 #include <sys/epoll.h>
+#include <sys/syscall.h>
 #include <stdatomic.h>
 #include "securec.h"
 #include "sock_unix.h"
@@ -328,54 +329,138 @@ static RETURN_CODE CheckTrxConnectParam(const char *listenerName, const char *lo
     return HLC_OK;
 }
 
-RETURN_CODE AcquireFileLock(const char *listenerName, int *lockFd, mode_t mode)
+static RETURN_CODE EnsureLockDirExists(void)
 {
     struct stat st;
-    if (stat(LOCK_FILE_DIR_PATH, &st) != 0 || !S_ISDIR(st.st_mode)) {
-        if (mkdir(LOCK_FILE_DIR_PATH, LOCK_FILE_DIR_MODE) == -1) {
-            HLC_LOG_ERROR("Failed to create directory.path=%s, errno= %d", LOCK_FILE_DIR_PATH, errno);
-            return HLC_ERR;
-        }
+    if (stat(LOCK_FILE_DIR_PATH, &st) == 0 && S_ISDIR(st.st_mode)) {
+        return HLC_OK;
     }
+    if (mkdir(LOCK_FILE_DIR_PATH, LOCK_FILE_DIR_MODE) == -1 && errno != EEXIST) {
+        HLC_LOG_ERROR("Failed to create directory.path=%s, errno= %d", LOCK_FILE_DIR_PATH, errno);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
 
-    char lockFilePath[LOCK_FILE_PATH_LEN] = {0};
-    int result = snprintf_s(lockFilePath, LOCK_FILE_PATH_LEN, LOCK_FILE_PATH_LEN - 1, "%s/%s%s",
+static RETURN_CODE BuildLockFilePath(const char *listenerName, char *lockFilePath, size_t lockFilePathLen)
+{
+    int result = snprintf_s(lockFilePath, lockFilePathLen, lockFilePathLen - 1, "%s/%s%s",
         LOCK_FILE_DIR_PATH, listenerName, LOCK_FILE_NAME_SUFFIX);
     if (UNLIKELY(result < 0)) {
         HLC_LOG_ERROR("Failed to generate lock file path. Path: %s, Ret: %d", lockFilePath, result);
         return HLC_ERR;
     }
+    return HLC_OK;
+}
 
-    uint64_t startTime = GetCurNanoSeconds();
-
-    *lockFd = open(lockFilePath, O_RDWR | O_CREAT | O_NONBLOCK, mode);
-    if (*lockFd == -1) {
-        if (errno == EACCES || errno == EPERM) {
-            if (unlink(lockFilePath) == 0) {
-                HLC_LOG_ERROR("Removed lock file due to permission issues. Path: %s", lockFilePath);
-            } else {
-                HLC_LOG_ERROR("Failed to remove lock file. Path: %s, Errno: %d", lockFilePath, errno);
-            }
+/* 打开锁文件：权限受限视为被占用并重试，超时兜底返回 HLC_ERR_TIMEOUT */
+static RETURN_CODE OpenLockFile(const char *lockFilePath, int *lockFd, mode_t mode, uint64_t startTime)
+{
+    for (;;) {
+        *lockFd = open(lockFilePath, O_RDWR | O_CREAT | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC, mode);
+        if (*lockFd != -1) {
+            return HLC_OK;
         }
-        HLC_LOG_ERROR("Failed to open lock file. Path: %s, Errno: %d", lockFilePath, errno);
+        if (errno != EACCES && errno != EPERM) {
+            HLC_LOG_ERROR("Failed to open lock file. Path: %s, Errno: %d", lockFilePath, errno);
+            return HLC_ERR;
+        }
+        /* 不再 unlink：锁文件可能被其他合法进程以更高权限持有，删除会破坏其互斥语义；
+         * 也防止攻击者制造权限错误诱导本端删除有效锁文件。按“占用”等待并重试，超时兜底 */
+        HLC_LOG_INFO_LIMIT("Lock file permission restricted, treat as occupied and retry. Path: %s", lockFilePath);
+        if (HasTimedOut(startTime, g_hlcConfig->connectTimeout) != HLC_OK) {
+            HLC_LOG_ERROR("Acquire Lock failed (permission) task time out. Path: %s", lockFilePath);
+            *lockFd = -1;
+            return HLC_ERR_TIMEOUT;
+        }
+    }
+}
+
+static RETURN_CODE CheckOpenLockFileType(int lockFd, const char *lockFilePath, struct stat *stOpened)
+{
+    if (fstat(lockFd, stOpened) != 0 || !S_ISREG(stOpened->st_mode)) {
+        HLC_LOG_ERROR("Lock file is not a regular file. Path: %s", lockFilePath);
         return HLC_ERR;
     }
+    return HLC_OK;
+}
 
-    while (flock(*lockFd, LOCK_EX | LOCK_NB) != 0) {
+static RETURN_CODE AcquireFlockWithTimeout(int lockFd, const char *lockFilePath, uint64_t startTime)
+{
+    while (flock(lockFd, LOCK_EX | LOCK_NB) != 0) {
         if (errno != EWOULDBLOCK) {
             HLC_LOG_ERROR("Failed to acquire lock. Path: %s, Errno: %d", lockFilePath, errno);
-            (void)sys_close(*lockFd);
-            *lockFd = -1;
             return HLC_ERR;
         }
         HLC_LOG_INFO_LIMIT("Resource locked by another process. Try again later.");
         if (HasTimedOut(startTime, g_hlcConfig->connectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("Aquire Lock failed, task time out.");
-            (void)sys_close(*lockFd);
-            *lockFd = -1;
             return HLC_ERR_TIMEOUT;
         }
         usleep(1);
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE VerifyLockNotReplaced(const char *lockFilePath, const struct stat *stOpened, uint64_t startTime)
+{
+    struct stat stPath;
+    if (stat(lockFilePath, &stPath) == 0 &&
+        stPath.st_dev == stOpened->st_dev && stPath.st_ino == stOpened->st_ino) {
+        return HLC_OK;
+    }
+    /* open->flock 窗口内文件被替换/删除，锁到旧 inode 会使互斥失效，关闭后重试 */
+    HLC_LOG_ERROR("Lock file replaced during acquisition, retry. Path: %s", lockFilePath);
+    if (HasTimedOut(startTime, g_hlcConfig->connectTimeout) != HLC_OK) {
+        return HLC_ERR_TIMEOUT;
+    }
+    return HLC_ERR;
+}
+
+RETURN_CODE AcquireFileLock(const char *listenerName, int *lockFd, mode_t mode)
+{
+    RETURN_CODE rc = EnsureLockDirExists();
+    if (UNLIKELY(rc != HLC_OK)) {
+        return rc;
+    }
+
+    char lockFilePath[LOCK_FILE_PATH_LEN] = {0};
+    rc = BuildLockFilePath(listenerName, lockFilePath, LOCK_FILE_PATH_LEN);
+    if (UNLIKELY(rc != HLC_OK)) {
+        return rc;
+    }
+
+    uint64_t startTime = GetCurNanoSeconds();
+    struct stat stOpened;
+    *lockFd = -1;
+
+retry_open:
+    rc = OpenLockFile(lockFilePath, lockFd, mode, startTime);
+    if (UNLIKELY(rc != HLC_OK)) {
+        return rc;
+    }
+    rc = CheckOpenLockFileType(*lockFd, lockFilePath, &stOpened);
+    if (UNLIKELY(rc != HLC_OK)) {
+        (void)sys_close(*lockFd);
+        *lockFd = -1;
+        return rc;
+    }
+    rc = AcquireFlockWithTimeout(*lockFd, lockFilePath, startTime);
+    if (UNLIKELY(rc != HLC_OK)) {
+        (void)sys_close(*lockFd);
+        *lockFd = -1;
+        return rc;
+    }
+    rc = VerifyLockNotReplaced(lockFilePath, &stOpened, startTime);
+    if (UNLIKELY(rc == HLC_ERR)) {
+        (void)sys_close(*lockFd);
+        *lockFd = -1;
+        goto retry_open;
+    }
+    if (UNLIKELY(rc != HLC_OK)) {
+        (void)sys_close(*lockFd);
+        *lockFd = -1;
+        return rc;
     }
 
     return HLC_OK;
@@ -458,6 +543,48 @@ RETURN_CODE UbrMapRemoteShmAddTimer(SHM *localTrxShm, UbrTrx *trx, const char *l
     return HLC_OK;
 }
 
+static uint32_t GenHlcRandom(void)
+{
+    uint32_t value = 0;
+    ssize_t ret = syscall(SYS_getrandom, &value, sizeof(value), 0);
+    if (ret == (ssize_t)sizeof(value)) {
+        return value;
+    }
+    /* 兜底：无法获取系统随机数时，退化为 时间戳+pid+地址 混淆 */
+    value = (uint32_t)getpid() ^ (uint32_t)GetCurNanoSeconds() ^ (uint32_t)(uintptr_t)&value;
+    return value;
+}
+
+RETURN_CODE UbrInitHeartbeatFields(UbrTrx *trx)
+{
+    if (UNLIKELY(trx == NULL)) {
+        HLC_LOG_ERROR("Init heartbeat fields failed, trx is null.");
+        return HLC_ERR;
+    }
+    UbrDataStatusQMsg *localStatus = (UbrDataStatusQMsg *)trx->ubrTx.localDataStatusQ.addr;
+    UbrDataStatusQMsg *remoteStatus = (UbrDataStatusQMsg *)trx->ubrRx.remoteDataStatusQ.addr;
+    if (UNLIKELY(localStatus == NULL || remoteStatus == NULL)) {
+        HLC_LOG_ERROR("Init heartbeat fields failed, datastatus is NULL.");
+        return HLC_ERR;
+    }
+
+    /* 会话标识：本端生成随机值写入对端 status 区并保存副本，
+     * 心跳校验“对端区仍是本会话”以识别对端共享内存被重建/接管，防数据混淆 */
+    uint32_t sessId = GenHlcRandom();
+    trx->ubrTx.sessionId = sessId;
+    __atomic_store_n(&remoteStatus->sessionId, sessId, __ATOMIC_RELEASE);
+
+    /* 心跳挑战令牌：写入本端 status 区，对端持续回显 hbReply，本端据此校验对端存活 */
+    uint8_t token = (uint8_t)(GenHlcRandom() & 0xFF);
+    if (token == 0) {
+        token = 0x5A;  // 避免 0 值导致“保护未启用”分支
+    }
+    trx->ubrTx.hbLocalToken = token;
+    __atomic_store_n(&localStatus->hbToken, token, __ATOMIC_RELEASE);
+    __atomic_store_n(&localStatus->hbReply, 0, __ATOMIC_RELEASE);  // 清空历史回显
+    return HLC_OK;
+}
+
 static inline void CopyByte(UbrTrx *trx, int8_t *dst, int8_t *src)
 {
     if (UNLIKELY(trx->isLocal == 1)) {
@@ -532,6 +659,12 @@ STATIC RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
     ((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag = UBR_STATE_CONNECTED;
     trx->ubrTx.trxState = UBR_STATE_CONNECTED; // 设置ubrtrx状态为已连接
     trx->ubrRx.trxState = UBR_STATE_CONNECTED;
+
+    rc = UbrInitHeartbeatFields(trx);  // 写入心跳令牌与会话标识，建立存活校验基础
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Ubr trx init heartbeat fields failed, local name=%s.", localName);
+        return rc;
+    }
 
     ShmRemoteFree(listenerQShm); // 解除映射listenerQ
     AcquireLinkInfoToMgr(listenerQShm->name, trx);
@@ -1238,6 +1371,10 @@ ssize_t UbrTrxWritev(UbrTrx *trx, const struct iovec *iov, int iovcnt)
     }
     size_t bufLen = 0;
     for (int i = 0; i < iovcnt; i++) {
+        if (UNLIKELY(iov[i].iov_len > SIZE_MAX - bufLen)) {
+            HLC_LOG_ERROR("Writev iov len overflow when accumulating. index=%d, iovLen=%zu.", i, iov[i].iov_len);
+            return HLC_ERR;
+        }
         bufLen += iov[i].iov_len;
     }
     if (UNLIKELY(bufLen > (size_t)UINT32_MAX)) {
@@ -1354,6 +1491,10 @@ ssize_t UbrTrxReadvBlockModeInline(UbrTrx *trx, const struct iovec *iov, int iov
 
     size_t remainBufLen = 0;
     for (int i = 0; i < iovcnt; i++) {
+        if (UNLIKELY(remainBufLen > SIZE_MAX - iov[i].iov_len)) {
+            HLC_LOG_ERROR("Readv iov total length overflow, iovcnt=%d.", iovcnt);
+            return HLC_ERR;
+        }
         remainBufLen += iov[i].iov_len;
     }
 
@@ -1601,10 +1742,10 @@ void *UbrAsynClearCallback(void *args)
 #endif
     PrintfCloseDelay((uint32_t)trx->remoteShm.fd, UBR_CLOSE_LATENCY);
 
+    ReleaseLinkInfoFromMgr(trx);
     if (UNLIKELY(ReleaseUbrTrxFromMgr(trx) != HLC_OK)) {
         HLC_LOG_ERROR("Trx close, release shm %s trx failed.", trx->localShm.name);
     }
-    ReleaseLinkInfoFromMgr(trx);
 #ifndef UT
     ATOMIC_SUB(g_ubrAsyncClearNum, 1);
 #endif
@@ -1691,6 +1832,13 @@ static RETURN_CODE UbrTrxCloseCheck(UbrTrx *trx)
 RETURN_CODE UbrTrxClose(UbrTrx *trx)
 {
     if (UNLIKELY(UbrTrxCloseCheck(trx) != HLC_OK)) {
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY(trx->ubrRx.remoteTxEventQ.addr == NULL ||
+                 trx->ubrTx.remoteRxEventQ.addr == NULL ||
+                 trx->ubrRx.localRxEventQ.addr == NULL)) {
+        HLC_LOG_ERROR("Trx close failed, EventQ addr is NULL, trx local name=%s.", trx->localShm.name);
         return HLC_ERR;
     }
 
@@ -1816,6 +1964,15 @@ static RETURN_CODE UbrTrxCallbackCheck(UbrTrx *trx)
     return HLC_OK;
 }
 
+static void CopyTrxRemoteShmName(const UbrTrx *trx, char *remoteShmName)
+{
+    if (strncpy_s(remoteShmName, SHM_MAX_NAME_BUFF_LEN,
+        trx->remoteShm.name, SHM_MAX_NAME_BUFF_LEN - 1) != 0) {
+        HLC_LOG_ERROR("Trx close callback copy remote shm name failed, name=%s.", trx->localShm.name);
+        remoteShmName[0] = '\0';
+    }
+}
+
 void *UbrTrxCloseCallback(void *args)
 {
     UbrTrx *trx = (UbrTrx *)args;
@@ -1832,17 +1989,24 @@ void *UbrTrxCloseCallback(void *args)
     if (trx->type == TCP_TRX && g_beforeSocketClose != NULL) {
         g_beforeSocketClose(trx->callbackArgs);
     }
+    UbrTrxType trxType = trx->type;
+    Socket *callbackArgs = (Socket *)trx->callbackArgs;
+    char remoteShmName[SHM_MAX_NAME_BUFF_LEN];
+    CopyTrxRemoteShmName(trx, remoteShmName);
+
     do {
-        if (ATOMIC_LOAD(trx->closeCnt) == 0) {
+        int expected = ATOMIC_LOAD(trx->closeCnt);
+        while (expected > 0 &&
+            !ATOMIC_COMPARE_EXCHANGE_STRONG(trx->closeCnt, expected, expected - 1)) { // 基于最新值重试
+        }
+        if (expected == 0) {
             HLC_LOG_ERROR_LIMIT("Trx close callback failed, exist other closing call, name=%s", trx->localShm.name);
             break;
         }
-        ATOMIC_SUB(trx->closeCnt, 1);
-
         uint64_t startTime = GetCurNanoSeconds();
 
         if (localTxEventQ->flag == UBR_STATE_CONNECTED || ATOMIC_LOAD(trx->closeCnt) == 1) {
-            localTxEventQ->flag = UBR_STATE_CLOSED;  // 本端要关闭了，停止send，但是可以继续接收
+            localTxEventQ->flag = UBR_STATE_CLOSED; // 本端要关闭了，停止send，但是可以继续接收
             trx->ubrTx.trxState = UBR_STATE_CLOSED;
         }
         UbrEventQMsg *remoteRxEventQ = (UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr;
@@ -1850,20 +2014,19 @@ void *UbrTrxCloseCallback(void *args)
             HLC_LOG_ERROR("Trx close callback failed, %s remoteRxEventQ is NULL.", trx->localShm.name);
             break;
         }
-        remoteRxEventQ->flag = UBR_STATE_CLOSED;  // 告诉对端，本端不发了
+        remoteRxEventQ->flag = UBR_STATE_CLOSED; // 告诉对端，本端不发了
         if (UNLIKELY(ClearTrxResource(trx, startTime, UBR_CALL_BACK_CLOSE) != HLC_OK)) {
             HLC_LOG_ERROR("Trx close callback failed, %s clear trx resource failed.", trx->localShm.name);
             break;
         }
     } while (0);
-    if (trx->type == TCP_TRX && g_afterSocketClose != NULL) {
-        g_afterSocketClose(trx->callbackArgs);
-    }
 
-    if (trx->type == UDP_TRX && g_afterUdpClose != NULL) {
-        g_afterUdpClose(trx->remoteShm.name, trx->callbackArgs);
+    if (trxType == TCP_TRX && g_afterSocketClose != NULL) {
+        g_afterSocketClose(callbackArgs);
     }
-
+    if (trxType == UDP_TRX && g_afterUdpClose != NULL) {
+        g_afterUdpClose(remoteShmName, callbackArgs);
+    }
     return NULL;
 }
 
@@ -1898,13 +2061,13 @@ RETURN_CODE UbrAddHBTimer(UbrTrx *trx)
         return HLC_ERR;
     }
 
-    FILE *fp = fopen(hbFilePath, "w");
-    if (UNLIKELY(fp == NULL)) {
-        HLC_LOG_ERROR("Failed to open file %s.", hbFilePath);
+    int hbFd = open(hbFilePath, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0644);
+    if (UNLIKELY(hbFd < 0)) {
+        HLC_LOG_ERROR("Failed to open file %s, errno=%d.", hbFilePath, errno);
         DeleteTimerSafe((uint32_t)trx->hbTimerFd);
         return HLC_ERR;
     }
-    (void)fclose(fp);
+    (void)close(hbFd);
     HLC_LOG_INFO("HLC create heartbeat timer, timerFd=%d, shmName=%s", timerFd, trx->localShm.name);
     return HLC_OK;
 }
@@ -1993,24 +2156,38 @@ void *UbrTrxHBCallback(void *args)
         return NULL;
     }
 
-    remoteDataStatus->heartBeat = 1;  // 告知对端，本端存活
     int fd = (int)trx->localShm.fd;
-    char *hbFilePath = GetTimerFdCtxStatFilePath(trx->hbTimerFd);
-    uint8_t localHbFlag = localDataStatus->heartBeat;
-    PrintHeartbeatInfo(hbFilePath, "Hlc heartbeat, send heartbeat flag over. "
-        "localHbFlag=%u, fd=%d, hbTimerFd=%d, shmName=%s", localHbFlag, fd, trx->hbTimerFd, trx->localShm.name);
-    if (localHbFlag == 1) {              // 感知对端存活状态
-        localDataStatus->heartBeat = 0;  // 重置本端心跳状态
-        trx->ubrTx.hbRetryCnt = 0;       // 重置本端重试次数
+    /* 会话标识校验：对端 status 区必须仍是本会话建连时写入的 sessionId，
+     * 否则说明对端共享内存被重建/新会话接管，禁止继续按本会话处理（防数据混淆） */
+    bool sessionBroken = (trx->ubrTx.sessionId != 0) &&
+        (__atomic_load_n(&remoteDataStatus->sessionId, __ATOMIC_ACQUIRE) != trx->ubrTx.sessionId);
+
+    /* 心跳应答：回显对端挑战令牌，对端据此确认本端存活 */
+    uint8_t peerToken = __atomic_load_n(&remoteDataStatus->hbToken, __ATOMIC_ACQUIRE);
+    if (!sessionBroken) {
+        __atomic_store_n(&remoteDataStatus->hbReply, peerToken, __ATOMIC_RELEASE);
+    }
+
+    /* 存活校验：本端 status 区的回显必须等于建连时写入的挑战令牌。
+     * 攻击者无法仅靠“置 1/固定值”构造匹配回显，因为令牌由随机数生成 */
+    bool hbOk = (trx->ubrTx.hbLocalToken == 0) ||
+        (__atomic_load_n(&localDataStatus->hbReply, __ATOMIC_ACQUIRE) == trx->ubrTx.hbLocalToken);
+    if (!sessionBroken && hbOk) {
+        trx->ubrTx.hbRetryCnt = 0;  // 对端存活，重置重试次数
+        char *hbFilePath = GetTimerFdCtxStatFilePath(trx->hbTimerFd);
+        PrintHeartbeatInfo(hbFilePath, "Hlc heartbeat, peer is alive, token=%u, fd=%d, hbTimerFd=%d, shmName=%s",
+            trx->ubrTx.hbLocalToken, fd, trx->hbTimerFd, trx->localShm.name);
         return NULL;
     }
 
     ++trx->ubrTx.hbRetryCnt;
     if (trx->ubrTx.hbRetryCnt <= g_hlcConfig->hbRetryCnt) {
+        HLC_LOG_ERROR_LIMIT("Heartbeat from peer is invalid, fd=%d, hbFail=%u, name=%s.",
+            fd, trx->ubrTx.hbRetryCnt, trx->localShm.name);
         return NULL;
     }
 
-    HLC_LOG_INFO("Hlc heartbeat, start to clear trx resource. fd=%d, hbTimerFd=%d, shmName=%s",
+    HLC_LOG_ERROR_LIMIT("Hlc heartbeat timeout, clear trx resource. fd=%d, hbTimerFd=%d, shmName=%s",
         fd, trx->hbTimerFd, trx->localShm.name);
     ATOMIC_ADD(g_ubrAsyncClearNum, 1);
     UbrPassiveClearTrx(trx, fd, UBR_HEARTBEAT);
@@ -2212,18 +2389,20 @@ RETURN_CODE UbrTrxFreeShm(UbrTrx *trx)
         return HLC_ERR;
     }
 
+    // 本地 shm 释放失败后仍继续释放远端 shm，避免远端 shared memory 资源泄漏
     RETURN_CODE rc = UbrTrxFreeLocalShm(trx);
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Ubr free local shm failed, shmName=%s", trx->localShm.name);
-        return rc;
     }
 
-    rc = UbrTrxFreeRemoteShm(trx);
-    if (UNLIKELY(rc != HLC_OK)) {
+    RETURN_CODE remoteRc = UbrTrxFreeRemoteShm(trx);
+    if (UNLIKELY(remoteRc != HLC_OK)) {
         HLC_LOG_ERROR("Ubr free remote shm failed, shmName=%s", trx->remoteShm.name);
-        return rc;
+        if (rc == HLC_OK) {
+            rc = remoteRc;
+        }
     }
-    return HLC_OK;
+    return rc;
 }
 
 static void PreWriteAddr(uint8_t *addr, size_t len)
