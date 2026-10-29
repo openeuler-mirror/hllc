@@ -53,5 +53,45 @@ typedef struct {
     pthread_mutex_t lock;
     AtomicBool quit;    // true = 要求所有持有引用的读者退出
     AtomicUint cnt;     // 生命周期引用计数: 记录在途读者数量, 关闭侧等待归零后再free, 防UAF
+#ifdef __cplusplus
+    // C++ 下 Socket 须保持可拷贝(现有代码存在整结构体拷贝, 如 TcpComSocketCreate/TcpListenSocketCreate 及
+    // gtest 用例), 但 std::atomic 成员默认拷贝已被 delete, 故显式提供拷贝构造/赋值:
+    // 非原子成员逐成员拷贝, 原子成员经 load/store 拷贝, 语义与 C 下位拷贝一致(创建期初值拷贝)
+    Socket(const Socket &other)
+        : status(other.status), sflag(other.sflag), type(other.type), bgErrno(other.bgErrno), fd(other.fd),
+          domain(other.domain), closeFlag(other.closeFlag), reuseFlag(other.reuseFlag),
+          sntTimeout(other.sntTimeout), rcvTimeout(other.rcvTimeout),
+          localAddr(other.localAddr), localAddrLen(other.localAddrLen),
+          remoteAddr(other.remoteAddr), remoteAddrLen(other.remoteAddrLen),
+          closeType(other.closeType), refCount(other.refCount), lock(other.lock),
+          quit(other.quit.load()), cnt(other.cnt.load())
+    {
+    }
+    Socket &operator=(const Socket &other)
+    {
+        if (this != &other) {
+            status = other.status;
+            sflag = other.sflag;
+            type = other.type;
+            bgErrno = other.bgErrno;
+            fd = other.fd;
+            domain = other.domain;
+            closeFlag = other.closeFlag;
+            reuseFlag = other.reuseFlag;
+            sntTimeout = other.sntTimeout;
+            rcvTimeout = other.rcvTimeout;
+            localAddr = other.localAddr;
+            localAddrLen = other.localAddrLen;
+            remoteAddr = other.remoteAddr;
+            remoteAddrLen = other.remoteAddrLen;
+            closeType = other.closeType;
+            refCount = other.refCount;
+            lock = other.lock;
+            quit.store(other.quit.load());
+            cnt.store(other.cnt.load());
+        }
+        return *this;
+    }
+#endif
 } Socket; // socket的父类
 #endif // SOCKET_DEF_H_
