@@ -961,7 +961,7 @@ TEST_F(EpollTest, TEST_EPOLL_BRANCH_COVER) {
     int fd = 1;
     g_socketMgr.table[epfd] = nullptr;
     g_socketMgr.table[fd] = nullptr;
-    ASSERT_EQ(EpollCtl(epfd, 0, fd, nullptr), HLC_ERR);
+    ASSERT_EQ(EpollCtl(epfd, 0, fd, nullptr, nullptr), HLC_ERR);
 
     EpList *epList = EpollListInit();
     EpollSocket epSocket;
@@ -977,7 +977,7 @@ TEST_F(EpollTest, TEST_EPOLL_BRANCH_COVER) {
     g_socketMgr.table[fd] = &(tcpComSock.sock.sock);
     struct epoll_event event;
     stub.set(EpollListReplace, ReturnOk);
-    EpollCtl(epfd, EPOLL_CTL_MOD, fd, &event);
+    EpollCtl(epfd, EPOLL_CTL_MOD, fd, &(tcpComSock.sock.sock), &event);
     stub.reset(EpollListReplace);
 
     EpItem epItem;

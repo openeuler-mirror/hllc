@@ -88,15 +88,24 @@ STATIC RETURN_CODE CheckListenerAcceptParam(UbrListener *listener, UbrListenerDa
 
         if (UNLIKELY(listenerData->name == NULL)) {
             HLC_LOG_ERROR("The request has no ubr name.");
-            return HLC_RETRY;
+            // 消费坏条目(清flag与epoll位图), 避免accept反复扫描同一坏条目导致无限自旋/空转
+            listenerData->flag = UBR_MSG_CHUNK_NONE;
+            listener->epListenerBits &= ~(1U << idx);
+            continue;
         }
         if (UNLIKELY(listenerData->len == 0)) {
             HLC_LOG_ERROR("The request trx shared memory length is 0.");
-            return HLC_RETRY;
+            // 消费坏条目(清flag与epoll位图), 避免accept反复扫描同一坏条目导致无限自旋/空转
+            listenerData->flag = UBR_MSG_CHUNK_NONE;
+            listener->epListenerBits &= ~(1U << idx);
+            continue;
         }
         if (UNLIKELY(listenerData->len > (size_t)DATA_QUEUE_MAX_SIZE * MB_TO_BYTE)) {
             HLC_LOG_ERROR("The request trx shared memory length=%zu exceeds the maximum.", listenerData->len);
-            return HLC_RETRY;
+            // 消费坏条目(清flag与epoll位图), 避免accept反复扫描同一坏条目导致无限自旋/空转
+            listenerData->flag = UBR_MSG_CHUNK_NONE;
+            listener->epListenerBits &= ~(1U << idx);
+            continue;
         }
         listenerData->flag = UBR_MSG_CHUNK_NONE;
 

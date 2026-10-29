@@ -510,10 +510,10 @@ static int DataCheck(char *sendBuf, uint32_t buflen, char *recvBuf, int recvLen)
             printf("Data check error.\n");
             printf("Error data: send ascii=%d, recv ascii=%d, idx=%d\n", sendBuf[i], recvBuf[i], i);
             printf("Send total data:\n");
-            printf("%s\n", sendBuf);
+            printf("%.*s\n", (int)buflen, sendBuf);
             printf("Send buffer len: %d\n", buflen);
             printf("Recv total data:\n");
-            printf("%s\n", recvBuf);
+            printf("%.*s\n", recvLen, recvBuf);
             printf("Recv len: %d\n", recvLen);
             return HLC_ERR;
         }
