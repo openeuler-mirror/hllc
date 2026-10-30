@@ -781,9 +781,11 @@ static inline void HlcDoDup(int oldfd, int newfd)
     if (g_socketMgr.table == NULL || IsFdOutOfCapacity(oldfd) || IsFdOutOfCapacity(newfd)) {
         return;
     }
+    // refCount++与table挂载在表锁(独立于对象的锁)内完成，与MpaCloseFd的refCount--/置空互斥：
+    // 避免并发close/dup对已释放对象递增引用；不再使用随对象释放的嵌入式sock->lock
+    LOCK_GUARD(g_socketMgr.lock);
     Socket *sock = g_socketMgr.table[oldfd];
     if (sock != NULL) {
-        LOCK_GUARD(sock->lock);
         sock->refCount++;
         g_socketMgr.table[newfd] = sock;
     }
