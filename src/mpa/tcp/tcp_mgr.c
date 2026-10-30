@@ -20,6 +20,7 @@
 #include "tcp_socket_def.h"
 #include "ubr_trx.h"
 #include "ubr_listener.h"
+#include "ubr_mgr.h"
 #include "statistics.h"
 #include "port_mgr.h"
 #include "sock_dispatcher.h"
@@ -137,6 +138,7 @@ RETURN_CODE TcpListenSocketCreate(TcpSocket *tcpSock)
         errno = ENOMEM;
         HLC_LOG_ERROR("Failed to allocate memory for TcpListenSocket (fd=%d, errno=%d %s)",
             tcpSock->sock.fd, errno, strerror(errno));
+        (void)UbrListenerDestroy(listener);
         return HLC_ERR;
     }
     tcpListenSock->listener = listener;
@@ -146,6 +148,7 @@ RETURN_CODE TcpListenSocketCreate(TcpSocket *tcpSock)
     tcpListenSock->sock.sock.status = SOCKET_STATUS_LISTENED;
     RETURN_CODE rc = InsertSocket(&tcpListenSock->sock.sock);
     if (UNLIKELY(rc != HLC_OK)) {
+        (void)UbrListenerDestroy(tcpListenSock->listener);
         FREE_PTR(tcpListenSock);
         return rc;
     }
@@ -311,6 +314,9 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
             HLC_LOG_ERROR("Accept failed to create new socket (fd=%d, errno=%d %s)",
                 fd, errno, strerror(errno));
             hlc_nic_close(fd);
+            // UbrTrxClose 走完整关闭流程：删除 close/heartbeat 定时器、通知对端、
+            // 释放共享内存、link info 与 trx 槽位，避免资源泄漏及心跳定时器访问已释放内存
+            (void)UbrTrxClose(ubrTrxPtr);
             return -1;
         }
         // 填充socket addr, 如果参数合法才填充
@@ -582,6 +588,8 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
             HLC_LOG_ERROR("Failed to create TcpComSocket (fd=%d, errno=%d %s)",
                 tcpSock->sock.fd, errno, strerror(errno));
             tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
+            // UbrTrxConnect 已成功分配 trx，失败时需关闭并释放，避免 trx 资源泄漏
+            (void)UbrTrxClose(trx);
             return HLC_ERR;
         }
         // 创建成功时,拷贝

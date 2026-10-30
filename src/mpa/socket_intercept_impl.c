@@ -1309,12 +1309,13 @@ HLC_INTERCEPT(int, getpeername, (int fd, struct sockaddr *addr, socklen_t *__res
 
 HLC_INTERCEPT(int, ioctl, (int fd, unsigned long int op, ...))
 {
+    // 先完成初始化检查，避免 ENSURE_HLC_INIT 提前返回时 va_list 未调用 va_end 造成资源泄漏
+    ENSURE_HLC_INIT;
     va_list args, argsCopy;
     va_start(args, op);
     va_copy(argsCopy, args);
 
     void * param = va_arg(args, void *);
-    ENSURE_HLC_INIT;
     int ret = hlc_nic_ioctl(fd, op, param);
     va_end(args);
     if (ret < 0) {
