@@ -51,6 +51,7 @@ int EpollCreate(int epfd)
     ATOMIC_INIT(epSocket->ep.cnt, 0);
     ATOMIC_INIT(epSocket->ep.quit, false);
     ATOMIC_INIT(epSocket->ep.sysFdCnt, 0);
+    ATOMIC_INIT(epSocket->sock.epInUse, 0);
     epSocket->sock.refCount = 1;
     int rc = pthread_mutex_init(&epSocket->sock.lock, NULL);
     if (UNLIKELY(rc != 0)) {
@@ -62,6 +63,8 @@ int EpollCreate(int epfd)
         FREE_PTR(epSocket);
         return HLC_ERR;
     }
+    // 写表需持表锁, 与epoll_ctl/prepare的表锁读取、close的表锁内置空互斥, 避免数据竞争
+    LOCK_GUARD(g_socketMgr.lock);
     g_socketMgr.table[epfd] = &(epSocket->sock);
     return HLC_OK;
 }
@@ -86,7 +89,7 @@ int EpollCtlSysFd(int epfd, int op)
     return HLC_OK;
 }
 
-int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
+int EpollCtl(int epfd, int op, int fd, Socket *targetSocket, struct epoll_event *event)
 {
     if (UNLIKELY(g_socketMgr.table[epfd] == NULL)) {
         HLC_LOG_ERROR("Hlc epoll ctl input invalid epfd, epoll fd=%d.", epfd);
@@ -119,9 +122,10 @@ int EpollCtl(int epfd, int op, int fd, struct epoll_event *event)
                 HLC_LOG_ERROR("Hlc epoll ctl modify invalid fd. epoll fd=%d, ctl fd=%d.", epfd, fd);
                 return rc;
             }
-            Socket *socket = g_socketMgr.table[fd];
-            if (socket != NULL && (socket->type == SOCKET_TYPE_TCP_CLIENT || socket->type == SOCKET_TYPE_TCP_SERVER)) {
-                TcpComSocket *tcpComm = GET_TCP_COM_SOCKET(socket);
+            // 使用调用方在表锁内获取的引用, 不再锁外重读table[fd], 避免与close并发释放socket导致UAF
+            if (targetSocket != NULL &&
+                (targetSocket->type == SOCKET_TYPE_TCP_CLIENT || targetSocket->type == SOCKET_TYPE_TCP_SERVER)) {
+                TcpComSocket *tcpComm = GET_TCP_COM_SOCKET(targetSocket);
                 if (tcpComm->trx != NULL) {
                     tcpComm->trx->ubrTx.epLastCap = 0;
                 }

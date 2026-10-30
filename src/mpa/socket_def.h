@@ -10,6 +10,7 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include "common.h"
 #include "ubr_listener.h"
 #include "ubr_trx.h"
 
@@ -49,6 +50,7 @@ typedef struct {
     socklen_t remoteAddrLen;
     UbrCloseType closeType;     // 标识断链是主动发起的，还是由对端发起的; ep只在对端发起断链才触发本端的读事件
     int32_t refCount;
+    AtomicInt epInUse;  // epoll_ctl等持有的在途引用计数; close需等待其归零后才释放socket, 避免并发UAF
     pthread_mutex_t lock;
 } Socket; // socket的父类
 #endif // SOCKET_DEF_H_
