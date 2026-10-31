@@ -979,7 +979,7 @@ static void *DoTcpAccept(void *argc)
 static RETURN_CODE StartAcceptConcurrent(int serverfd, int threadNum)
 {
     printf("StartAcceptConcurrent, serverfd=%d, threadNum=%d.\n", serverfd, threadNum);
-    if (threadNum <= 0) {
+    if (threadNum <= 0 || threadNum > MAX_ACCEPT_CONCURRENT_THREAD_NUM) {
         return HLC_ERR;
     }
     for (int i = 0; i < threadNum; i++) {
@@ -1057,8 +1057,8 @@ void ExecuteClose(int argc, char *argv[])
         printf("Invalid arg num.\n");
         return;
     }
-    int fd = atoi(argv[1]); // 第一个参数为fd, 约束为数字, 暂不做校验
-    if (fd < 0 || fd >= FD_SETSIZE) {
+    int fd = 0;
+    if (StrToInt(argv[1], &fd) != HLC_OK || fd < 0 || fd >= FD_SETSIZE) {
         printf("Invalid fd=%d, out of range [0, %d).\n", fd, FD_SETSIZE);
         return;
     }
@@ -1104,8 +1104,16 @@ void ExecuteShutdown(int argc, char *argv[])
         return;
     }
 
-    int fd = atoi(argv[1]);
-    int how = atoi(argv[2]);
+    int fd = 0;
+    int how = 0;
+    if (StrToInt(argv[1], &fd) != HLC_OK || fd < 0 || fd >= FD_SETSIZE) {
+        printf("Invalid argument: \"%s\".\n", argv[1]);
+        return;
+    }
+    if (StrToInt(argv[ARGS_NUM_2], &how) != HLC_OK || how < 0 || how > 2) {
+        printf("Invalid argument: \"%s\", valid range [0, 2].\n", argv[ARGS_NUM_2]);
+        return;
+    }
     int rc = 0;
 
     if (g_muxerTimeout == -1) {
@@ -2384,13 +2392,13 @@ void ExecuteTimeout(int argc, char *argv[])
         return;
     }
     int ret = 0;
-    if (argv[1] == NULL || argv[1][0] == '\0' || !isdigit(argv[1][0]) ||
-        argv[ARGS_NUM_2] == NULL || argv[ARGS_NUM_2][0] == '\0' || !isdigit(argv[ARGS_NUM_2][0])) {
+    int timeout = 0;
+    int timeoutType = 0;
+    if (StrToInt(argv[1], &timeoutType) != HLC_OK || timeoutType < 0 ||
+        StrToInt(argv[ARGS_NUM_2], &timeout) != HLC_OK || timeout < 0) {
         printf("Invalid input\n");
         return;
     }
-    int timeout = atoi(argv[ARGS_NUM_2]);
-    int timeoutType = atoi(argv[1]);
     ret = UbrSetTimeout(timeoutType, timeout);
     if (ret != HLC_OK) {
         printf("Set timeout failed.\n");
@@ -2405,9 +2413,10 @@ void ExecuteSetStandby(int argc, char *argv[])
         printf("Invalid arg num.\n");
         return;
     }
-    int activeFd = atoi(argv[1]);
-    int standbyFd = atoi(argv[ARGS_NUM_2]);
-    if (activeFd < 0 || activeFd >= FD_SETSIZE || standbyFd < 0 || standbyFd >= FD_SETSIZE) {
+    int activeFd = 0;
+    int standbyFd = 0;
+    if (StrToInt(argv[1], &activeFd) != HLC_OK || StrToInt(argv[ARGS_NUM_2], &standbyFd) != HLC_OK ||
+        activeFd < 0 || activeFd >= FD_SETSIZE || standbyFd < 0 || standbyFd >= FD_SETSIZE) {
         printf("Invalid fd.\n");
         return;
     }

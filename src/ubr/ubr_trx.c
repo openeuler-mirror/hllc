@@ -110,6 +110,11 @@ STATIC RETURN_CODE UbrTrxMapLocalShm(UbrTrx *trx, SHM *localShm)
     trx->ubrTx.localDataStatusQ.len = UBR_DATASTATUSQ_LEN;
     size_t addrAlignedOffset = Aligned64Offset(localShm->addr + DATAQ_ADDR_OFFSET);  // assert offset+base < len
     HLC_DEBUG_LOG("UbrRx's localDataQ address will aligned with offset=%zu.", addrAlignedOffset);
+    if (UNLIKELY(localShm->len < (size_t)DATAQ_ADDR_OFFSET + addrAlignedOffset)) {
+        HLC_LOG_ERROR("Trx map local shared memory failed, shm len=%zu less than data queue offset=%zu, trx name=%s.",
+            localShm->len, (size_t)DATAQ_ADDR_OFFSET + addrAlignedOffset, localShm->name);
+        return HLC_ERR;
+    }
     trx->ubrRx.localDataQ.addr = localShm->addr + DATAQ_ADDR_OFFSET + addrAlignedOffset;
     trx->ubrRx.localDataQ.len = localShm->len - DATAQ_ADDR_OFFSET - addrAlignedOffset;
     trx->ubrRx.capacity = (uint32_t)(trx->ubrRx.localDataQ.len / UBR_MSG_DATA_CHUNK_SIZE);
@@ -247,6 +252,11 @@ STATIC RETURN_CODE UbrTrxMapRemoteMetaShm(UbrTrx *trx, SHM *remoteMetaShm)
     trx->ubrRx.remoteMetaStatusQ.addr = remoteMetaShm->addr + METASTATUSQ_ADDR_OFFSET;
     trx->ubrRx.remoteMetaStatusQ.len = UBR_METASTATUSQ_LEN;
     size_t addrAlignedOffset = Aligned64Offset(remoteMetaShm->addr + METAQ_ADDR_OFFSET);
+    if (UNLIKELY(remoteMetaShm->len < (size_t)METAQ_ADDR_OFFSET + addrAlignedOffset)) {
+        HLC_LOG_ERROR("Trx map remote meta shared memory failed, shm len=%zu less than meta queue offset=%zu, trx name=%s.",
+            remoteMetaShm->len, (size_t)METAQ_ADDR_OFFSET + addrAlignedOffset, remoteMetaShm->name);
+        return HLC_ERR;
+    }
     trx->ubrTx.remoteMetaQ.addr = remoteMetaShm->addr + METAQ_ADDR_OFFSET + addrAlignedOffset;
     trx->ubrTx.remoteMetaQ.len = remoteMetaShm->len - METAQ_ADDR_OFFSET - addrAlignedOffset;
     trx->ubrTx.metaCapacity = (uint32_t)(trx->ubrTx.remoteMetaQ.len / UBR_MSG_DATA_CHUNK_SIZE);
@@ -1706,6 +1716,7 @@ ssize_t UbrTrxReadvBlockMode(UbrTrx *trx, const struct iovec *iov, int iovcnt)
         if (flag != UBR_MSG_CHUNK_NONE) {
             break;
         }
+        asm volatile("yield");
     }
 
     // 如果最高位是 1（MultiBlock 模式），循环读取多个Meta块
@@ -1824,6 +1835,8 @@ static RETURN_CODE UbrTrxCloseCheck(UbrTrx *trx)
 
     if (UNLIKELY(trx->ubrTx.localTxEventQ.addr == NULL)) {
         HLC_LOG_ERROR("Trx close failed, localTxEventQ addr is NULL, trx local name=%s.", trx->localShm.name);
+        // 已通过 CAS 获取关闭权限，错误返回前需恢复 closeCnt，避免该 trx 永远无法再进入关闭清理流程
+        ATOMIC_STORE(trx->closeCnt, MAX_CLOSE_COUNT);
         return HLC_ERR;
     }
     return HLC_OK;
@@ -2303,7 +2316,7 @@ RETURN_CODE IsUbrTrxWriteable(UbrTrx *trx, uint32_t epEvent)
 
 RETURN_CODE UbrSetTimeout(UbrTaskStep taskType, int timeout)
 {
-    if (taskType >= UBR_TASK_STEP_NUM || timeout < 0) {
+    if (taskType < 0 || taskType >= UBR_TASK_STEP_NUM || timeout < 0) {
         HLC_LOG_ERROR("Set timeout failed, invalid task type.");
         return HLC_ERR;
     }

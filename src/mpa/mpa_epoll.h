@@ -73,7 +73,7 @@ typedef struct {
 
 int EpollCreate(int epfd);
 int EpollCtlSysFd(int epfd, int op);
-int EpollCtl(int epfd, int op, int fd, struct epoll_event *event);
+int EpollCtl(int epfd, int op, int fd, Socket *targetSocket, struct epoll_event *event);
 int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout, const sigset_t *sigmask);
 
 EpList *EpollListInit(void);
