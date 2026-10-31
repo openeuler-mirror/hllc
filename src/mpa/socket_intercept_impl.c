@@ -407,6 +407,8 @@ HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
         }
         return HLC_ERR;
     }
+    // 写表需持表锁, 与epoll_ctl/prepare的表锁读取、close的表锁内置空互斥, 避免数据竞争
+    LOCK_GUARD(g_socketMgr.lock);
     g_socketMgr.table[fd] = sock;
     return fd;
 }
@@ -906,7 +908,7 @@ HLC_INTERCEPT(int, epoll_create1, (int flags))
 }
 
 static RETURN_CODE PrepareEpollCtl(int epfd, int op, int fd, struct epoll_event *event,
-    EpollSocket **epSocket, int *fdNeedHandle)
+    EpollSocket **epSocket, Socket **targetSocket, int *fdNeedHandle)
 {
     if (UNLIKELY(epfd < 0 || (uint32_t)epfd >= g_socketMgr.capacity ||
         fd < 0 || (uint32_t)fd >= g_socketMgr.capacity)) {
@@ -933,8 +935,15 @@ static RETURN_CODE PrepareEpollCtl(int epfd, int op, int fd, struct epoll_event 
     }
     *epSocket = GET_EPOLL_SOCKET(socket);
     if (*epSocket != NULL) {
-        *fdNeedHandle = (g_socketMgr.table[fd] == NULL);
+        // 表锁内一次性读取并固定决策基准: targetSocket(目标fd的socket, 可能为NULL)
+        // 与fdNeedHandle同源于同一次表锁内读取, 锁外不再重读table[fd], 避免TOCTOU与UAF
+        *targetSocket = g_socketMgr.table[fd];
+        *fdNeedHandle = (*targetSocket == NULL);
         ATOMIC_ADD((*epSocket)->ep.cnt, 1);
+        if (*targetSocket != NULL) {
+            // 对目标socket取引用, close(含epoll fd作为target)会等待引用归零后再释放
+            ATOMIC_ADD((*targetSocket)->epInUse, 1);
+        }
     }
     return HLC_OK;
 }
@@ -943,8 +952,9 @@ HLC_INTERCEPT(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *eve
 {
     ENSURE_HLC_INIT;
     EpollSocket *epSocket = NULL;
+    Socket *targetSocket = NULL;
     int fdNeedHandle = 0;
-    if (PrepareEpollCtl(epfd, op, fd, event, &epSocket, &fdNeedHandle) != HLC_OK) {
+    if (PrepareEpollCtl(epfd, op, fd, event, &epSocket, &targetSocket, &fdNeedHandle) != HLC_OK) {
         return HLC_ERR;
     }
     if (epSocket == NULL) {
@@ -959,8 +969,12 @@ HLC_INTERCEPT(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *eve
         errno = EBADF;
         rc = HLC_ERR;
     } else {
-        rc = (g_socketMgr.table[fd] == NULL) ?
-            EpollCtlSysFd(epfd, op) : EpollCtl(epfd, op, fd, event);
+        // 使用表锁内获取的targetSocket引用作决策, 不使用锁外重读table[fd], 保持与fdNeedHandle一致
+        rc = (targetSocket == NULL) ?
+            EpollCtlSysFd(epfd, op) : EpollCtl(epfd, op, fd, targetSocket, event);
+    }
+    if (targetSocket != NULL) {
+        ATOMIC_SUB(targetSocket->epInUse, 1);
     }
     ATOMIC_SUB(epSocket->ep.cnt, 1);
     return rc;
@@ -1295,6 +1309,7 @@ HLC_INTERCEPT(int, getpeername, (int fd, struct sockaddr *addr, socklen_t *__res
 
 HLC_INTERCEPT(int, ioctl, (int fd, unsigned long int op, ...))
 {
+    // 先完成初始化检查，避免 ENSURE_HLC_INIT 提前返回时 va_list 未调用 va_end 造成资源泄漏
     ENSURE_HLC_INIT;
     va_list args, argsCopy;
     va_start(args, op);

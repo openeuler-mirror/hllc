@@ -50,6 +50,7 @@ typedef struct Socket {
     socklen_t remoteAddrLen;
     UbrCloseType closeType;     // 标识断链是主动发起的，还是由对端发起的; ep只在对端发起断链才触发本端的读事件
     int32_t refCount;
+    AtomicInt epInUse;  // epoll_ctl等持有的在途引用计数; close需等待其归零后才释放socket, 避免并发UAF
     pthread_mutex_t lock;
     AtomicBool quit;    // true = 要求所有持有引用的读者退出
     AtomicUint cnt;     // 生命周期引用计数: 记录在途读者数量, 关闭侧等待归零后再free, 防UAF

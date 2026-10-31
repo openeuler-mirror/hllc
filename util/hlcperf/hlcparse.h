@@ -128,6 +128,7 @@ typedef struct {
     volatile bool isRunning;
 } TokenBucket;
 #define TOKEN_BUCKET_FILL_INTERVAL_THRESHOLD 10000UL // 10ms
+#define TOKEN_BUCKET_CAPACITY_MAX 100000000           // IOPS/capacity 上限，防止乘法回绕与忙等
 
 /**
  * @brief 令牌桶初始化

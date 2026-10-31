@@ -123,7 +123,10 @@ int MpaCloseFd(int fd)
     HLC_LOG_INFO("hlc_close, fd=%d, sock_type=%d, sock_refCount=%d", fd, sock->type, sock->refCount);
     sock->refCount--;
     if (sock->refCount > 0) {
+        // 手动加解锁: 本函数已有函数级LOCK_GUARD(sock->lock)占用_mtxPtr, 不能二次展开锁宏
+        pthread_mutex_lock(&g_socketMgr.lock);
         g_socketMgr.table[fd] = NULL;
+        pthread_mutex_unlock(&g_socketMgr.lock);
         DestroyFdStats(fd);
         return ret;
     }
@@ -137,7 +140,7 @@ int MpaCloseFd(int fd)
         pthread_mutex_lock(&g_socketMgr.lock);
         EpollSocket *epSocket = (EpollSocket*)g_socketMgr.table[fd];
         ATOMIC_STORE(epSocket->ep.quit, true);
-        while (ATOMIC_LOAD(epSocket->ep.cnt) > 0) {
+        while (ATOMIC_LOAD(epSocket->ep.cnt) > 0 || ATOMIC_LOAD(epSocket->sock.epInUse) > 0) {
             usleep(WAIT_UNLOCK_TIME_US);
         }
         g_socketMgr.table[fd] = NULL;
@@ -149,15 +152,13 @@ int MpaCloseFd(int fd)
         return HLC_OK;
     }
 
-    // TCP/UDP: 与epoll分支同理,持表锁置quit、等待poll/select等读者的在途引用(cnt)归零后置空table,
-    // 保证读者拿到引用后cnt>0时不会观察到socket已被释放(UAF); 函数级LOCK_GUARD(sock->lock)已占用宏内
-    // 固定变量名_mtxPtr, 此处手动lock/unlock, 本块无提前返回路径, 手动加解锁安全
+    // 表锁内置空并等待epoll在途引用归零后再释放socket资源(与epoll分支的quit+cnt机制同源),
+    // 避免epoll_ctl(尤其EPOLL_CTL_MOD)并发触碰已关闭/释放的socket(UAF); 手动加解锁原因同上
     pthread_mutex_lock(&g_socketMgr.lock);
-    ATOMIC_STORE(sock->quit, true);
-    while (ATOMIC_LOAD(sock->cnt) > 0) {
+    g_socketMgr.table[fd] = NULL;
+    while (ATOMIC_LOAD(sock->epInUse) > 0) {
         usleep(WAIT_UNLOCK_TIME_US);
     }
-    g_socketMgr.table[fd] = NULL;
     pthread_mutex_unlock(&g_socketMgr.lock);
 
     if (sock->type == SOCKET_TYPE_UDP) {
@@ -171,7 +172,6 @@ int MpaCloseFd(int fd)
             HLC_LOG_ERROR("Failed to close tcp socket.");
         }
     }
-    hlc_nic_close(fd);
     DestroyFdStats(fd);
     return ret;
 }
