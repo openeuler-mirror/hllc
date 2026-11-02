@@ -299,6 +299,52 @@ STATIC int EpOutEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket
     }
 }
 
+/* 处理 waitList 中的无效 fd：重新加回 sys epoll，然后从 waitList 移除节点 */
+static void EpollHandleInvalidFd(EventPoll *eventPoll, EpListNode *curNode, int fd)
+{
+    HLC_LOG_WARN("Invalid fd in epoll wait list, epfd=%d, fd=%d, data=%016llx",
+                 eventPoll->epfd, fd, curNode->epItem.event.data.u64);
+
+    struct epoll_event event = {0};
+    event.events = curNode->epItem.event.events;
+    event.data = curNode->epItem.event.data;
+    int rc = hlc_nic_epoll_ctl(eventPoll->epfd, EPOLL_CTL_ADD, fd, &event);
+    HLC_LOG_INFO("sys_epoll_ctl .fd = %d, rc = %d, event=%u", fd, rc, event.events);
+
+    (void)EpollListRemove(eventPoll->waitList, fd);
+}
+
+/* 处理单个节点的 EPOLLIN / EPOLLOUT / EPOLLHUP 事件 */
+static void EpollProcessEvents(EventPoll *eventPoll, EpListNode *curNode,
+                               Socket *socket, int fd)
+{
+    if (curNode->epItem.event.events & EPOLLIN) {
+        RETURN_CODE rc = EpInEventProcess(eventPoll, curNode->epItem, socket);
+        if (rc == HLC_ERR) {
+            HLC_LOG_WARN("Invalid fd in epoll wait list, epfd=%d, fd=%d.", eventPoll->epfd, fd);
+            curNode->status = EPOLL_NODE_FREE;
+            return;
+        } else if (rc == MPA_MUXER_DEL_CURNODE) {
+            (void)EpollListRemove(eventPoll->waitList, fd);
+            return;
+        }
+    }
+    if (curNode->epItem.event.events & EPOLLOUT) {
+        RETURN_CODE rc = EpOutEventProcess(eventPoll, curNode->epItem, socket);
+        if (rc == HLC_ERR) {
+            HLC_LOG_WARN("Invalid fd in epoll wait list, epfd=%d, fd=%d.", eventPoll->epfd, fd);
+            curNode->status = EPOLL_NODE_FREE;
+            return;
+        } else if (rc == MPA_MUXER_DEL_CURNODE) {
+            (void)EpollListRemove(eventPoll->waitList, fd);
+            return;
+        }
+    }
+    if (curNode->epItem.event.events & EPOLLHUP) {
+        HLC_LOG_WARN_LIMIT("EPOLLHUP is not supported, fd=%d", fd);
+    }
+}
+
 STATIC void HlcEpollProcess(EventPoll *eventPoll)
 {
     SPIN_LOCK_GUARD(eventPoll->waitList->spinLock);
@@ -307,46 +353,24 @@ STATIC void HlcEpollProcess(EventPoll *eventPoll)
     for (; curNode != eventPoll->waitList->tail; curNode = nextNode) {
         nextNode = curNode->next;
         int fd = curNode->epItem.fd;
+        // 与MpaCloseFd协调: close在表锁内置空table[fd]并等待epInUse归零后才释放socket。
+        // 此处必须在表锁内读取table[fd]并递增epInUse取得在途引用, 否则close可能并发释放
+        // 后置空前的socket, 造成已释放指针的解引用(UAF)。释放引用在循环体末尾统一进行。
+        pthread_mutex_lock(&g_socketMgr.lock);
         Socket *socket = g_socketMgr.table[fd];
+        if (socket != NULL) {
+            ATOMIC_ADD(socket->epInUse, 1);
+        }
+        pthread_mutex_unlock(&g_socketMgr.lock);
         if (socket == NULL) {
-            HLC_LOG_WARN("Invalid fd in epoll wait list, epfd=%d, fd=%d, data=%016llx", eventPoll->epfd, fd,
-                curNode->epItem.event.data.u64);
-            struct epoll_event event = {0};
-            event.events = curNode->epItem.event.events;
-            event.data = curNode->epItem.event.data;
-            int rc = hlc_nic_epoll_ctl(eventPoll->epfd, EPOLL_CTL_ADD, fd, &event);
-            HLC_LOG_INFO("sys_epoll_ctl .fd = %d, rc = %d, event=%u", fd, rc, event.events);
-            (void)EpollListRemove(eventPoll->waitList, fd);
+            EpollHandleInvalidFd(eventPoll, curNode, fd);
             continue;
         }
-        if (curNode->status == EPOLL_NODE_FREE) {
-            continue;
+        if (curNode->status != EPOLL_NODE_FREE) {
+            EpollProcessEvents(eventPoll, curNode, socket, fd);
         }
-        if (curNode->epItem.event.events & EPOLLIN) {
-            RETURN_CODE rc = EpInEventProcess(eventPoll, curNode->epItem, socket);
-            if (rc == HLC_ERR) {
-                HLC_LOG_WARN("Invalid fd in epoll wait list, epfd=%d, fd=%d.", eventPoll->epfd, fd);
-                curNode->status = EPOLL_NODE_FREE;
-                continue;
-            } else if (rc == MPA_MUXER_DEL_CURNODE) {
-                (void)EpollListRemove(eventPoll->waitList, fd);
-                continue;
-            }
-        }
-        if (curNode->epItem.event.events & EPOLLOUT) {
-            RETURN_CODE rc = EpOutEventProcess(eventPoll, curNode->epItem, socket);
-            if (rc == HLC_ERR) {
-                HLC_LOG_WARN("Invalid fd in epoll wait list, epfd=%d, fd=%d.", eventPoll->epfd, fd);
-                curNode->status = EPOLL_NODE_FREE;
-                continue;
-            } else if (rc == MPA_MUXER_DEL_CURNODE) {
-                (void)EpollListRemove(eventPoll->waitList, fd);
-                continue;
-            }
-        }
-        if (curNode->epItem.event.events & EPOLLHUP) {
-            HLC_LOG_WARN_LIMIT("EPOLLHUP is not supported, fd=%d", fd);
-        }
+        // 处理完毕释放途中引用; 原子递减无需持表锁, 不会与close持表锁等待epInUse归零互锁
+        ATOMIC_SUB(socket->epInUse, 1);
     }
 }
 
