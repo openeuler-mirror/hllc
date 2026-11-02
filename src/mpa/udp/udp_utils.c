@@ -197,10 +197,29 @@ const struct sockaddr* GetValidAddress(UdpSocket * const udpSock, const struct s
 
 UdpTrxComponent *GetTrxComponent(const UdpSocket *sock, const struct sockaddr *addr)
 {
+    if (UNLIKELY(sock == NULL || addr == NULL || sock->trxTable.components == NULL)) {
+        HLC_LOG_ERROR("Invalid input param, sock/addr/trxTable is NULL.");
+        return NULL;
+    }
     const struct sockaddr_in *addrIn = (const struct sockaddr_in *)addr;
+    if (UNLIKELY(addrIn->sin_family != AF_INET)) {
+        HLC_LOG_ERROR("Unsupported address family. family=%u.", addrIn->sin_family);
+        return NULL;
+    }
 
-    /* 上层需保证port合法以及配置文件中的min port合法 */
-    uint16_t portOffset = ntohs(addrIn->sin_port) - (uint16_t)g_hlcConfig->hlcMinPort;
+    /* 端口可能来自对端报文/共享内存，先校验再计算偏移，避免 uint16 减法下溢成极大索引越界 */
+    uint16_t port = ntohs(addrIn->sin_port);
+    if (UNLIKELY(port < g_hlcConfig->hlcMinPort || port > g_hlcConfig->hlcMaxPort)) {
+        HLC_LOG_ERROR("Port %u out of range [%u, %u].", port, g_hlcConfig->hlcMinPort, g_hlcConfig->hlcMaxPort);
+        return NULL;
+    }
+    size_t portOffset = (size_t)port - (size_t)g_hlcConfig->hlcMinPort;
+    if (UNLIKELY(portOffset >= sock->trxTable.portRangeSize)) {
+        HLC_LOG_ERROR("Port offset %zu exceeds trx table port range size %zu.", portOffset,
+            sock->trxTable.portRangeSize);
+        return NULL;
+    }
+
     uint32_t ipOffset;
     if (IsMulticastAddr(addr)) {
         ipOffset = (uint32_t)IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, addrIn->sin_addr.s_addr);
@@ -574,23 +593,36 @@ cleanup:
     return ret;
 }
 
+#define SHM_NAME_ALLOWED_CHARS "HLCS_0123456789ABCDEFabcdef:_"  // 前缀HLC_/S/C后缀 + IP hex(C0A80101:1F90) + 下划线
+#define SHM_NAME_MAX_SEPARATOR_CNT 10                        // 名称段字段数量上限，防极端长度输入
+
 RETURN_CODE CheckMemNameFormat(const char *name, UDP_TRX_TYPE type)
 {
     if (UNLIKELY(name == NULL)) {
         HLC_LOG_ERROR("Invalid param.");
         return HLC_ERR;
     }
+    size_t nameLen = strlen(name);
+    if (UNLIKELY(nameLen == 0 || nameLen > (size_t)SHM_MAX_NAME_LEN)) {
+        HLC_LOG_ERROR("Invalid shm name length=%zu, which is not between 1 and %d. name:%s.",
+            nameLen, SHM_MAX_NAME_LEN, name);
+        return HLC_ERR;
+    }
     uint32_t separatorCnt = 0;
-    const char *p = name;
-    for (; *p != '\0'; p++) {
+    for (const char *p = name; *p != '\0'; p++) {
         if (*p == '_') {
             separatorCnt++;
+            continue;
+        }
+        if (UNLIKELY(strchr(SHM_NAME_ALLOWED_CHARS, *p) == NULL)) {
+            HLC_LOG_ERROR("Invalid char '%c' in shm name. name:%s.", *p, name);
+            return HLC_ERR;
         }
     }
     uint32_t minSeparatorCnt = (type == UDP_TRX_TYPE_MULTICAST) ? 3 : 2;
-    if (separatorCnt < minSeparatorCnt) {
-        HLC_LOG_ERROR("Invalid shm name format, separator count=%u, min=%u. name:%s.",
-            separatorCnt, minSeparatorCnt, name);
+    if (UNLIKELY(separatorCnt < minSeparatorCnt || separatorCnt > SHM_NAME_MAX_SEPARATOR_CNT)) {
+        HLC_LOG_ERROR("Invalid shm name format, separator count=%u, range=[%u, %u]. name:%s.",
+            separatorCnt, minSeparatorCnt, SHM_NAME_MAX_SEPARATOR_CNT, name);
         return HLC_ERR;
     }
     return HLC_OK;
