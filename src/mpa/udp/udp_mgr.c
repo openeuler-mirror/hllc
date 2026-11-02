@@ -147,7 +147,7 @@ RETURN_CODE UdpSocketConnect(UdpSocket *udpSock, const struct sockaddr *addr, so
     if ((offset < 0 || offset >= g_hlcConfig->udpRemoteIpRangeSize) &&
         (offsetM < 0 || offsetM >= g_hlcConfig->udpMulticastIpRangeSize)) {
         errno = EINVAL;
-        HLC_LOG_ERROR("Remote ip is out of range.");
+        HLC_LOG_ERROR("Remote ip is out of range, fd=%d.", udpSock->sock.fd);
         return HLC_ERR;
     }
 
@@ -161,7 +161,7 @@ RETURN_CODE UdpSocketConnect(UdpSocket *udpSock, const struct sockaddr *addr, so
 
     errno_t err = memcpy_s(&udpSock->sock.remoteAddr, sizeof(udpSock->sock.remoteAddr), addr, addrLen);
     if (UNLIKELY(err != EOK)) {
-        HLC_LOG_ERROR("Failed to store addr to remote addr. errno=%d.", err);
+        HLC_LOG_ERROR("Failed to store addr to remote addr. errno=%d, fd=%d.", err, udpSock->sock.fd);
         return HLC_ERR;
     }
     udpSock->sock.remoteAddrLen = addrLen;
@@ -182,13 +182,14 @@ ssize_t UdpSocketSendTo(UdpSocket * const udpSock, const uint8_t *buf, const siz
 {
     if (UNLIKELY(udpSock == NULL)) {
         errno = EBADF;
-        HLC_LOG_ERROR("Invalid socket.");
+        HLC_LOG_ERROR("Invalid socket, udpSock is NULL.");
         return -1;
     }
 
     if (UNLIKELY(size > UDP_MAX_PACK_SIZE)) {
         errno = EMSGSIZE;
-        HLC_LOG_ERROR("The package size is too large, size=%lu, limit=%u. fd=%d", size, UDP_MAX_PACK_SIZE);
+        HLC_LOG_ERROR("The package size is too large, size=%lu, limit=%u, fd=%d.",
+            size, UDP_MAX_PACK_SIZE, udpSock->sock.fd);
         return -1;
     }
 
@@ -249,7 +250,7 @@ ssize_t UdpSocketSendmsg(UdpSocket *udpSock, const struct msghdr *msg, int flags
 
     if (udpSock == NULL) {
         errno = EBADF;
-        HLC_LOG_ERROR("Invalid socket.");
+        HLC_LOG_ERROR("Invalid socket, udpSock is NULL.");
         return -1;
     }
 
@@ -267,7 +268,7 @@ ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
     UNREFERENCE_PARAM(flags);
     if (udpSock == NULL) {
         errno = EBADF;
-        HLC_LOG_ERROR("Invalid socket.");
+        HLC_LOG_ERROR("Invalid socket, udpSock is NULL.");
         return -1;
     }
 
@@ -305,7 +306,7 @@ ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
         }
         if (curVersion != udpSock->trxTable.lastVersion) {
             if ((ret = ConstructRdList(udpSock, RD_NORMAL)) != HLC_OK) {
-                HLC_LOG_ERROR("Failed to re-scan rd list. ret=%d", ret);
+                HLC_LOG_ERROR("Failed to re-scan rd list. ret=%d, fd=%d.", ret, udpSock->sock.fd);
                 return -1;
             }
             udpSock->trxTable.lastVersion = curVersion;
@@ -400,7 +401,7 @@ ssize_t UdpSocketRecvfrom(UdpSocket *udpSocket, uint8_t *buf, size_t size, int f
     UNREFERENCE_PARAM(flag);
     if (udpSocket == NULL) {
         errno = EBADF;
-        HLC_LOG_ERROR("Invalid socket.");
+        HLC_LOG_ERROR("Invalid socket, udpSocket is NULL.");
         return -1;
     }
     RETURN_CODE ret = UdpAutoBind(udpSocket);
@@ -412,7 +413,7 @@ scann:
     while ((curVersion = udpSocket->trxTable.version) == 0) {
         if (UNLIKELY(udpSocket == NULL || udpSocket->sock.status >= SOCKET_STATUS_CLOSING)) {
             errno = EBADF;
-            HLC_LOG_ERROR("Udp recvfrom fail, socket fd=%d is null or closing, errno=%d.", udpSocket->sock.fd,
+            HLC_LOG_ERROR("Udp recvfrom fail, socket fd=%d is null or closing, errno=%d.",
                 udpSocket == NULL ? -1 : udpSocket->sock.fd, errno);
             return -1;
         }
@@ -424,7 +425,7 @@ scann:
     if (curVersion != udpSocket->trxTable.lastVersion) {
         ret = ConstructRdList(udpSocket, RD_NORMAL);
         if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Failed to re-scan rd list. ret=%d", ret);
+            HLC_LOG_ERROR("Failed to re-scan rd list. ret=%d, fd=%d", ret, udpSocket->sock.fd);
             return HLC_ERR;
         }
         udpSocket->trxTable.lastVersion = curVersion;
@@ -472,7 +473,7 @@ RETURN_CODE UdpSetSockOpt(UdpSocket * const udpSocket, int level, int optionName
         }
         RETURN_CODE ret = LeaveMulticastGroup(udpSocket, (const struct ip_mreq *)optionValue);
         if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Failed to leave multicast group.");
+            HLC_LOG_ERROR("Failed to leave multicast group, fd=%d, ret=%d.", udpSocket->sock.fd, ret);
             return ret;
         }
     } else if (optionName == IP_ADD_MEMBERSHIP) {
@@ -482,7 +483,7 @@ RETURN_CODE UdpSetSockOpt(UdpSocket * const udpSocket, int level, int optionName
         }
         RETURN_CODE ret = JoinMulticastGroup(udpSocket, (const struct ip_mreq *)optionValue);
         if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Failed to join multicast group.");
+            HLC_LOG_ERROR("Failed to join multicast group, fd=%d, ret=%d.", udpSocket->sock.fd, ret);
             return ret;
         }
     } else if (optionName == SO_REUSEADDR) {
@@ -504,16 +505,17 @@ RETURN_CODE UdpSetSockOpt(UdpSocket * const udpSocket, int level, int optionName
 void *UdpAsyncClearCallback(void *args)
 {
     UdpSocket* udpSocket = (UdpSocket *)args;
+    int fd = udpSocket->sock.fd;
     // 删除UdpSocket内部资源: rdlist, trxTable, MulticastTable
     DestroyUdpSocket(udpSocket);
     RETURN_CODE ret = CloseUdpSocketListener(udpSocket);
     if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Failed to cleanup udp socket listeners.");
+        HLC_LOG_ERROR("Failed to cleanup udp socket listeners, fd=%d.", fd);
     }
 
     ret = CloseUdpMultiListener(udpSocket);
     if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Failed to cleanup udp socket listeners.");
+        HLC_LOG_ERROR("Failed to cleanup udp socket multicast listeners, fd=%d.", fd);
     }
 
     ATOMIC_SUB(g_ubrAsyncClearNum, 1);
@@ -738,12 +740,12 @@ RETURN_CODE UdpClose(UdpSocket *udpSocket)
         DestroyUdpSocket(udpSocket);
         RETURN_CODE ret = CloseUdpSocketListener(udpSocket);
         if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Failed to cleanup udp socket listeners.");
+            HLC_LOG_ERROR("Failed to cleanup udp socket listeners, fd=%d.", udpSocket->sock.fd);
         }
 
         ret = CloseUdpMultiListener(udpSocket);
         if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Failed to cleanup udp socket multicast listeners.");
+            HLC_LOG_ERROR("Failed to cleanup udp socket multicast listeners, fd=%d.", udpSocket->sock.fd);
         }
         udpSocket->sock.status = SOCKET_STATUS_CLOSED;
         FREE_PTR(udpSocket);
@@ -769,7 +771,7 @@ RETURN_CODE CloseUdpSocketListener(UdpSocket * const udpSocket)
         }
 
         if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Failed to destroy listener. ret=%d.", ret);
+            HLC_LOG_ERROR("Failed to destroy listener. ret=%d, fd=%d.", ret, udpSocket->sock.fd);
         }
         udpSocket->listener = NULL;
     }
@@ -871,7 +873,7 @@ RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket)
 
     UdpTrxComponent *component = GetTrxComponent(udpSocket, &remoteAddr);
     if (UNLIKELY(component == NULL)) {
-        HLC_LOG_ERROR("Failed to get component.");
+        HLC_LOG_ERROR("Failed to get component, fd=%d.", udpSocket->sock.fd);
         return HLC_ERR;
     }
     UbrTrx **trxList = component->trxlist;

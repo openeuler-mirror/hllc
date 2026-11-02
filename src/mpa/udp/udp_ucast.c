@@ -181,7 +181,7 @@ RETURN_CODE StartAcceptTimer(UdpSocket *sock)
 
     int32_t timerFd = TimerStart(&time, AcceptNewConnection, (void *)sock, NULL);
     if (timerFd < 0) {
-        HLC_LOG_ERROR("Failed to start accept timer. errno=%d", errno);
+        HLC_LOG_ERROR("Failed to start accept timer. errno=%d, fd=%d.", errno, sock->sock.fd);
         return HLC_ERR;
     }
     sock->listenerTimerFd = (uint32_t)timerFd;
@@ -195,7 +195,7 @@ void *AcceptNewConnection(void *args)
     if (ret == HLC_RETRY) {
         HLC_LOG_WARN_LIMIT("Failed to accept a connection after %d tries.", ACCEPT_RETRY);
     } else if (ret == HLC_ERR) {
-        HLC_LOG_ERROR("Internal error when accept a new connection");
+        HLC_LOG_ERROR("Internal error when accept a new connection, fd=%d.", udpSock->sock.fd);
         return NULL;
     }
     return NULL;
@@ -238,7 +238,7 @@ ssize_t UnicastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr,
             return -1;
         }
     } else if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Error occured when finding trx");
+        HLC_LOG_ERROR("Error occured when finding trx, fd=%d.", sock->sock.fd);
         errno = EINVAL;
         return -1;
     }
@@ -249,7 +249,7 @@ ssize_t UnicastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr,
         return totalSize;
     }
     if (UNLIKELY(sendSize < 0)) {
-        HLC_LOG_ERROR("Failed to send the message. ret=%ld", sendSize);
+        HLC_LOG_ERROR("Failed to send the message. ret=%ld, fd=%d.", sendSize, sock->sock.fd);
         return -1;
     }
     return sendSize;
@@ -290,7 +290,7 @@ ssize_t UnicastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t si
             return -1;
         }
     } else if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Error occured when finding trx");
+        HLC_LOG_ERROR("Error occured when finding trx, fd=%d.", sock->sock.fd);
         errno = EINVAL;
         return -1;
     }
@@ -301,7 +301,7 @@ ssize_t UnicastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t si
         return (ssize_t) size;
     }
     if (UNLIKELY(sendSize < 0)) {
-        HLC_LOG_ERROR("Failed to send the message. ret=%d", sendSize);
+        HLC_LOG_ERROR("Failed to send the message. ret=%d, fd=%d.", sendSize, sock->sock.fd);
         return -1;
     }
 

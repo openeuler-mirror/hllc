@@ -171,7 +171,7 @@ RETURN_CODE UdpAutoBind(UdpSocket *sock)
     addrIn.sin_port = htons(0);
     int ret = BindAddrToSocket(&sock->sock, *(struct sockaddr *)&addrIn);
     if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Failed to bind addr to socket, ret =%d.", ret);
+        HLC_LOG_ERROR("Failed to bind addr to socket, ret =%d, fd=%d.", ret, sock->sock.fd);
         return HLC_ERR;
     }
     sock->sock.status = SOCKET_STATUS_BIND;
@@ -270,7 +270,7 @@ RETURN_CODE Index2Ip(uint32_t ipIndex, uint32_t portIndex, struct sockaddr *addr
 RETURN_CODE FillRdList(uint32_t ipIndex, uint32_t portIndex, const UdpSocket *sock, UdpTrxRdlist *rdList)
 {
     if (rdList->size >= UDP_TRX_READLIST_CAP) {
-        HLC_LOG_ERROR("Reaches the maxium of rdlist.");
+        HLC_LOG_ERROR("Reaches the maxium of rdlist, fd=%d.", sock->sock.fd);
         return MPA_UDP_RDLIST_FULL;
     }
     UdpTrxComponent *component = &sock->trxTable.components[portIndex][ipIndex];
@@ -285,7 +285,7 @@ RETURN_CODE FillRdList(uint32_t ipIndex, uint32_t portIndex, const UdpSocket *so
     if (component->type == UDP_TRX_TYPE_NORMAL) {
         ret = Index2Ip(ipIndex, portIndex, &rdList->components[rdList->size].remoteAddr);
         if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Failed to constuct sockaddr from indexes. ret=%d.", ret);
+            HLC_LOG_ERROR("Failed to constuct sockaddr from indexes. ret=%d, fd=%d.", ret, sock->sock.fd);
             return HLC_ERR;
         }
         rdList->components[rdList->size++].trx = component->trxlist[0];
@@ -293,7 +293,7 @@ RETURN_CODE FillRdList(uint32_t ipIndex, uint32_t portIndex, const UdpSocket *so
         /* 如果已加入该组播域，需要把所有node对应port trx加入 rdlist中 */
         for (uint8_t trxIndex = 0; trxIndex < MAX_NODE_NUM; trxIndex++) {
             if (UNLIKELY(rdList->size >= UDP_TRX_READLIST_CAP)) {
-                HLC_LOG_ERROR("Reaches the maxium of rdlist.");
+                HLC_LOG_ERROR("Reaches the maxium of rdlist, fd=%d.", sock->sock.fd);
                 return MPA_UDP_RDLIST_FULL;
             }
             if (component->trxlist[trxIndex] != NULL) {
@@ -316,7 +316,7 @@ RETURN_CODE ConstructRdList(UdpSocket *sock, RdListType type)
 
     rdlist->components = (UdpRdListComponent *)calloc(UDP_TRX_READLIST_CAP, sizeof(UdpRdListComponent));
     if (rdlist->components == NULL) {
-        HLC_LOG_ERROR("Failed to calloc ubr trx array for rdlist. errno=%d.", errno);
+        HLC_LOG_ERROR("Failed to calloc ubr trx array for rdlist. errno=%d, fd=%d.", errno, sock->sock.fd);
         return HLC_ERR;
     }
     RETURN_CODE ret = HLC_ERR;
@@ -326,7 +326,7 @@ RETURN_CODE ConstructRdList(UdpSocket *sock, RdListType type)
         baseIndex = (uint32_t)g_hlcConfig->udpRemoteIpRangeSize;
         ret = FillRemoteIpToRdlist(sock, rdlist);
         if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Failed to fill rdList. ret=%d", ret);
+            HLC_LOG_ERROR("Failed to fill rdList. ret=%d, fd=%d.", ret, sock->sock.fd);
         }
     }
 
@@ -337,7 +337,7 @@ RETURN_CODE ConstructRdList(UdpSocket *sock, RdListType type)
                 break;
             }
             if (ret != HLC_OK) {
-                HLC_LOG_ERROR("Failed to fill rdList. ret=%d", ret);
+                HLC_LOG_ERROR("Failed to fill rdList. ret=%d, fd=%d.", ret, sock->sock.fd);
                 return HLC_ERR;
             }
         }
@@ -397,7 +397,8 @@ RETURN_CODE UdpTrxConnect(UdpSocket * const udpSock, const char *remoteIpHex, co
         }
 
         if (UNLIKELY(res < 0)) {
-            HLC_LOG_ERROR("Copy client localTrx shared memory name failed, localName=%s, ret=%d.", connectShmName, res);
+            HLC_LOG_ERROR("Copy client localTrx shared memory name failed, localName=%s, ret=%d, fd=%d.",
+                connectShmName, res, udpSock->sock.fd);
             continue;
         }
 
@@ -408,7 +409,8 @@ RETURN_CODE UdpTrxConnect(UdpSocket * const udpSock, const char *remoteIpHex, co
         }
 
         if (UNLIKELY(res < 0)) {
-            HLC_LOG_ERROR("Copy listener shared memory name failed, name=%s, ret=%d.", listenerName, res);
+            HLC_LOG_ERROR("Copy listener shared memory name failed, name=%s, ret=%d, fd=%d.",
+                listenerName, res, udpSock->sock.fd);
             continue;
         }
 
@@ -472,7 +474,7 @@ ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov, int io
         ++cnt;
         recvSize = UbrTrxRecvmsg(trx, iov, iovcnt);
         if (UNLIKELY(recvSize < 0 && recvSize != HLC_RETRY)) {
-            HLC_LOG_ERROR("Failed to recv from trx ret:%ld", recvSize);
+            HLC_LOG_ERROR("Failed to recv from trx ret:%ld, fd=%d.", recvSize, udpSocket->sock.fd);
             return -1;
         }
         if (recvSize > 0 && srcAddr != NULL && FillUdpSrcSockAddr(srcAddr, addrLen, curComponent) != 0) {
@@ -522,7 +524,7 @@ ssize_t FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
         ++cnt;
         recvSize = UbrTrxRecv(trx, buf, (uint32_t)size);
         if (UNLIKELY(recvSize < 0 && recvSize != HLC_RETRY)) {
-            HLC_LOG_ERROR("Failed to recv from trx ret:%d", recvSize);
+            HLC_LOG_ERROR("Failed to recv from trx ret:%d, fd=%d.", recvSize, udpSocket->sock.fd);
             return -1;
         }
         if (recvSize > 0 && srcAddr != NULL && FillUdpSrcSockAddr(srcAddr, addrLen, curComponent) != 0) {
@@ -632,7 +634,7 @@ static RETURN_CODE HandleAcceptTrx(UdpSocket * const udpSock, UbrTrx *ubrTrx, ui
         UDP_TRX_TYPE_NORMAL : UDP_TRX_TYPE_MULTICAST;
     RETURN_CODE ret = CheckMemNameFormat(ubrTrx->remoteShm.name, trxType);
     if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Invalid shm name format. name=%s.", ubrTrx->remoteShm.name);
+        HLC_LOG_ERROR("Invalid shm name format. name=%s, fd=%d.", ubrTrx->remoteShm.name, udpSock->sock.fd);
         UbrTrxClose(ubrTrx);
         return HLC_ERR;
     }
@@ -645,7 +647,7 @@ static RETURN_CODE HandleAcceptTrx(UdpSocket * const udpSock, UbrTrx *ubrTrx, ui
         ret = GetMulticastIpFromMemName(ubrTrx->remoteShm.name, &remoteAddr);
     }
     if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Failed to get addr from memory name. ret=%d.", ret);
+        HLC_LOG_ERROR("Failed to get addr from memory name. ret=%d, fd=%d.", ret, udpSock->sock.fd);
         UbrTrxClose(ubrTrx);
         return HLC_ERR;
     }

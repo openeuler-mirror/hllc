@@ -328,8 +328,8 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
         }
         if (status != HLC_OK || ubrTrxPtr == NULL) {
             errno = (status == HLC_ERR_TIMEOUT) ? ETIMEDOUT : ECONNABORTED;
-            HLC_LOG_ERROR("Accept failed with status=%d (system_errno=%d %s)",
-                status, errno, strerror(errno));
+            HLC_LOG_ERROR("Accept failed with status=%d (system_errno=%d %s), parent_fd=%d, new_fd=%d.",
+                status, errno, strerror(errno), tcpSock->sock.fd, fd);
             hlc_nic_close(fd);
             return -1;
         }
@@ -344,7 +344,7 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
         TcpSocket *connSock = GET_TCP_SOCKET(g_socketMgr.table[fd]);
         if (FillSockAddrByShmName(&connSock->sock.remoteAddr, &connSock->sock.remoteAddrLen,
             ubrTrxPtr->remoteShm.name + SHM_NAME_PREFIX_LENGTH) != HLC_OK) {
-            HLC_LOG_ERROR("Failed to store addr to remote addr.");
+            HLC_LOG_ERROR("Failed to store addr to remote addr, fd=%d.", fd);
             // 失败时统一清理已分配的fd、TcpComSocket及UbrTrx资源，避免fd与内存泄漏
             (void)MpaCloseFd(fd);
             return HLC_ERR;
@@ -548,8 +548,8 @@ static RETURN_CODE HandleConnectStatus(TcpSocket *tcpSock)
         return HLC_ERR;
     }
     if (status != SOCKET_STATUS_CREATED && status != SOCKET_STATUS_BIND) {
-        HLC_LOG_ERROR("Invalid socket state for connect: %d (expected CREATED(%d) or BIND(%d))",
-            status, SOCKET_STATUS_CREATED, SOCKET_STATUS_BIND);
+        HLC_LOG_ERROR("Invalid socket state for connect: %d (expected CREATED(%d) or BIND(%d)), fd=%d.",
+            status, SOCKET_STATUS_CREATED, SOCKET_STATUS_BIND, tcpSock->sock.fd);
         errno = EBADF;
         return HLC_ERR;
     }
@@ -593,7 +593,8 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
         }
         if (status != HLC_OK || trx == NULL) {
             errno = ECONNREFUSED;
-            HLC_LOG_ERROR("Connect failed with status=%d (system_errno=%d %s)", status, errno, strerror(errno));
+            HLC_LOG_ERROR("Connect failed with status=%d (system_errno=%d %s), fd=%d.",
+                status, errno, strerror(errno), tcpSock->sock.fd);
             return HLC_ERR;
         }
         tcpSock->sock.status = SOCKET_STATUS_CONNECTED;
@@ -610,7 +611,7 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
         TcpSocket *tableSock = GET_TCP_SOCKET(g_socketMgr.table[tcpSock->sock.fd]);
         errno_t err = memcpy_s(&tableSock->sock.remoteAddr, sizeof(tableSock->sock.remoteAddr), addr, addrLen);
         if (UNLIKELY(err != EOK)) {
-            HLC_LOG_ERROR("Failed to store addr to remote addr. errno=%d.", err);
+            HLC_LOG_ERROR("Failed to store addr to remote addr. errno=%d, fd=%d.", err, tcpSock->sock.fd);
             FREE_PTR(tcpSock);
             return HLC_ERR;
         }
@@ -807,7 +808,7 @@ static RETURN_CODE TcpCloseSocketByType(TcpSocket *tcpSock, int fd)
             break;
         }
         default:{
-            HLC_LOG_ERROR("Unsupported Tcp socket type for close: %d", tcpSock->sock.type);
+            HLC_LOG_ERROR("Unsupported Tcp socket type for close: %d, fd=%d.", tcpSock->sock.type, tcpSock->sock.fd);
             ret = HLC_ERR;
         }
     }
@@ -847,13 +848,13 @@ RETURN_CODE TcpSocketShutdown(TcpSocket *tcpSock, int how)
     TcpComSocket *tcpComSock = GET_TCP_COM_SOCKET(&tcpSock->sock);
 
     if (UNLIKELY(tcpComSock == NULL || tcpComSock->sock.sock.status >= SOCKET_STATUS_CLOSING)) {
-        HLC_LOG_ERROR("Tcp socket shutdown failed, socket is already closing or closed.");
+        HLC_LOG_ERROR("Tcp socket shutdown failed, socket is already closing or closed, fd=%d.", tcpSock->sock.fd);
         errno = EBADF;
         return HLC_ERR;
     }
 
     if (UNLIKELY(tcpComSock->trx == NULL)) {
-        HLC_LOG_ERROR("Tcp socket shutdown failed, trx is null.");
+        HLC_LOG_ERROR("Tcp socket shutdown failed, trx is null, fd=%d.", tcpSock->sock.fd);
         errno = ENOTCONN;
         return HLC_ERR;
     }
@@ -867,7 +868,7 @@ static RETURN_CODE WaitConnectingForSendRecv(Socket *innerSock, int isNonBlock)
 {
     if (isNonBlock) { // 非阻塞模式
         errno = innerSock->bgErrno ? innerSock->bgErrno : EAGAIN; // 重试，正在建立连接
-        HLC_LOG_ERROR("Tcp socket has not been connected, err=%d.", errno);
+        HLC_LOG_ERROR("Tcp socket has not been connected, err=%d, fd=%d.", errno, innerSock->fd);
         return HLC_ERR;
     }
     while (innerSock->status == SOCKET_STATUS_CONNECTING) { // 等待建链完成
@@ -875,11 +876,11 @@ static RETURN_CODE WaitConnectingForSendRecv(Socket *innerSock, int isNonBlock)
     }
     if (innerSock->status != SOCKET_STATUS_CONNECTED) {
         errno = EPIPE;
-        HLC_LOG_ERROR("Socket connect failed, err=%d", errno);
+        HLC_LOG_ERROR("Socket connect failed, err=%d, fd=%d.", errno, innerSock->fd);
         return HLC_ERR;
     } else if (innerSock->bgErrno != 0) {
         errno = innerSock->bgErrno;
-        HLC_LOG_ERROR("Socket connect failed, err=%d.", errno);
+        HLC_LOG_ERROR("Socket connect failed, err=%d, fd=%d.", errno, innerSock->fd);
         return HLC_ERR;
     }
     return HLC_OK;
@@ -958,11 +959,11 @@ ssize_t TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
         rc = UbrTrxSend(sock->trx, buf, (uint32_t)buflen);
         if (UNLIKELY(rc == HLC_ERR)) {
             if (sock->trx->ubrTx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
-                HLC_LOG_WARN("Non-blocking send msg is failed, connection reset by peer.");
+                HLC_LOG_WARN("Non-blocking send msg is failed, connection reset by peer, fd=%d.", innerSock->fd);
                 errno = ECONNRESET;
                 return HLC_ERR;
             }
-            HLC_LOG_ERROR("Non-blocking send msg is failed, broken pipe.");
+            HLC_LOG_ERROR("Non-blocking send msg is failed, broken pipe, fd=%d.", innerSock->fd);
             errno = EPIPE;
             return HLC_ERR;
         } else if (UNLIKELY(rc == HLC_RETRY)) {
@@ -978,7 +979,7 @@ ssize_t TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
     uint32_t sendSleepTime = 1;
     while ((rc = UbrTrxSend(sock->trx, buf, (uint32_t)buflen)) == HLC_RETRY) {
         if (sock->trx->ubrTx.trxState == UBR_STATE_SHUTDOWN) {
-            HLC_LOG_INFO("Send failed due to local SHUT_WR, return EPIPE.");
+            HLC_LOG_INFO("Send failed due to local SHUT_WR, return EPIPE, fd=%d.", innerSock->fd);
             errno = EPIPE;
             return HLC_ERR;
         }
@@ -996,11 +997,11 @@ ssize_t TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
     }
     if (UNLIKELY(rc == HLC_ERR)) {
         if (sock->trx->ubrTx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
-            HLC_LOG_WARN("Send msg failed, connection reset by peer.");
+            HLC_LOG_WARN("Send msg failed, connection reset by peer, fd=%d.", innerSock->fd);
             errno = ECONNRESET;
             return HLC_ERR;
         }
-        HLC_LOG_ERROR("Send msg failed, broken pipe.");
+        HLC_LOG_ERROR("Send msg failed, broken pipe, fd=%d.", innerSock->fd);
         errno = EPIPE;
         return HLC_ERR;
     }
@@ -1041,11 +1042,11 @@ ssize_t TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags)
 
     if (UNLIKELY(rc == HLC_ERR)) {
         if (sock->trx->ubrRx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
-            HLC_LOG_WARN("Recv msg is failed, connection reset by peer.");
+            HLC_LOG_WARN("Recv msg is failed, connection reset by peer, fd=%d.", innerSock->fd);
             errno = ECONNRESET;
             return 0;
         }
-        HLC_LOG_ERROR("Recv msg is failed, broken pipe.");
+        HLC_LOG_ERROR("Recv msg is failed, broken pipe, fd=%d.", innerSock->fd);
         errno = EPIPE;
         return HLC_ERR;
     }
@@ -1083,11 +1084,11 @@ ssize_t TcpWritev(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
         rc = UbrTrxWritev(sock->trx, iov, iovcnt);
         if (UNLIKELY(rc == HLC_ERR)) {
             if (sock->trx->ubrTx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
-                HLC_LOG_WARN("Non-blocking writev msg is failed, connection reset by peer.");
+                HLC_LOG_WARN("Non-blocking writev msg is failed, connection reset by peer, fd=%d.", innerSock->fd);
                 errno = ECONNRESET;
                 return HLC_ERR;
             }
-            HLC_LOG_ERROR("Non-blocking writev msg is failed, broken pipe.");
+            HLC_LOG_ERROR("Non-blocking writev msg is failed, broken pipe, fd=%d.", innerSock->fd);
             errno = EPIPE;
             return HLC_ERR;
         } else if (UNLIKELY(rc == HLC_RETRY)) {
@@ -1102,7 +1103,7 @@ ssize_t TcpWritev(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
     uint32_t writevSleepTime = 1;
     while ((rc = UbrTrxWritev(sock->trx, iov, iovcnt)) == HLC_RETRY) {
         if (sock->trx->ubrTx.trxState == UBR_STATE_SHUTDOWN) {
-            HLC_LOG_INFO("Send failed due to local SHUT_WR, return EPIPE.");
+            HLC_LOG_INFO("Send failed due to local SHUT_WR, return EPIPE, fd=%d.", innerSock->fd);
             errno = EPIPE;
             return HLC_ERR;
         }
@@ -1118,11 +1119,11 @@ ssize_t TcpWritev(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
     }
     if (UNLIKELY(rc == HLC_ERR)) {
         if (sock->trx->ubrTx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
-            HLC_LOG_WARN("Writev msg is failed, connection reset by peer.");
+            HLC_LOG_WARN("Writev msg is failed, connection reset by peer, fd=%d.", innerSock->fd);
             errno = ECONNRESET;
             return HLC_ERR;
         }
-        HLC_LOG_ERROR("Writev msg is failed, broken pipe.");
+        HLC_LOG_ERROR("Writev msg is failed, broken pipe, fd=%d.", innerSock->fd);
         errno = EPIPE;
         return HLC_ERR;
     }
@@ -1164,11 +1165,11 @@ ssize_t TcpReadv(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
 
     if (UNLIKELY(rc == HLC_ERR)) {
         if (sock->trx->ubrRx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
-            HLC_LOG_WARN("Readv msg is failed, connection reset by peer.");
+            HLC_LOG_WARN("Readv msg is failed, connection reset by peer, fd=%d.", innerSock->fd);
             errno = ECONNRESET;
             return 0;
         }
-        HLC_LOG_ERROR("Readv msg is failed, broken pipe.");
+        HLC_LOG_ERROR("Readv msg is failed, broken pipe, fd=%d.", innerSock->fd);
         errno = EPIPE;
         return HLC_ERR;
     }
@@ -1181,7 +1182,7 @@ ssize_t TcpSendmsg(TcpComSocket *sock, const struct msghdr *message, int flags)
 
     if (sock == NULL) {
         errno = EBADF;
-        HLC_LOG_ERROR("Invalid socket.");
+        HLC_LOG_ERROR("Invalid socket, sock is NULL.");
         return -1;
     }
 
@@ -1209,7 +1210,7 @@ ssize_t TcpRecvmsg(TcpComSocket *sock, struct msghdr *message, int flags)
     UNREFERENCE_PARAM(flags);
     if (sock == NULL) {
         errno = EBADF;
-        HLC_LOG_ERROR("Invalid socket.");
+        HLC_LOG_ERROR("Invalid socket, sock is NULL.");
         return -1;
     }
 

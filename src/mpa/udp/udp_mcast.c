@@ -237,7 +237,8 @@ STATIC RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
 
     retCode = ConstructNamesForConnect(multicastAddr, &sock->sock.localAddr, remoteName, memName, nodeIndex + 1);
     if (retCode != HLC_OK) {
-        HLC_LOG_ERROR("Failed to construct mem names for connection, ret=%d.", retCode);
+        HLC_LOG_ERROR("Failed to construct mem names for connection, ret=%d, fd=%d, node=%d.",
+            retCode, sock->sock.fd, nodeIndex + 1);
         return HLC_ERR;
     }
 
@@ -249,7 +250,7 @@ STATIC RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
     UbrTrx *ubrTrx = NULL;
     retCode = UdpTrxConnect(sock, remoteName, memName, &ubrTrx, shmNameFlag);
     if (retCode != HLC_OK) {
-        HLC_LOG_ERROR("Failed to connect with node %d, retcode=%d", nodeIndex + 1, retCode);
+        HLC_LOG_ERROR("Failed to connect with node %d, retcode=%d, fd=%d.", nodeIndex + 1, retCode, sock->sock.fd);
         if (retCode == HLC_ERR_TIMEOUT) { // 超时返回时，为不影响其他正常节点通信，在后台持续尝试建链
             sock->multitConnect[offset].connectedStatus = UDP_MULTI_CONNECTING;
             UdpSocketConnectTimer(sock, multicastAddr, nodeIndex, offset, shmNameFlag);
@@ -259,7 +260,7 @@ STATIC RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
 
     retCode = AddTrx(sock, multicastAddr, ubrTrx, MP_NOT_JOINED);
     if (retCode != HLC_OK) {
-        HLC_LOG_ERROR("Failed to add trx to container. rc=%d.", retCode);
+        HLC_LOG_ERROR("Failed to add trx to container. rc=%d, fd=%d, node=%d.", retCode, sock->sock.fd, nodeIndex + 1);
         UbrTrxClose(ubrTrx);
         sock->multitConnect[offset].connectedStatus = UDP_MULTI_CONNECTING;
         UdpSocketConnectTimer(sock, multicastAddr, nodeIndex, offset, shmNameFlag);
@@ -347,7 +348,7 @@ void *MulticastConnect(void *args)
     RETURN_CODE ret = ConstructNamesForConnect(connect->multicastAddr,
         &sock->sock.localAddr, remoteName, memName, nodeIndex + 1);
     if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Failed to construct mem names for connection, ret=%d.", ret);
+        HLC_LOG_ERROR("Failed to construct mem names for connection, ret=%d, fd=%d.", ret, sock->sock.fd);
         return NULL;
     }
 
@@ -357,7 +358,7 @@ void *MulticastConnect(void *args)
 
     ret = AddTrx(sock, multicastAddr, ubrTrx, MP_NOT_JOINED);
     if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Failed to add trx to container. rc=%d.", ret);
+        HLC_LOG_ERROR("Failed to add trx to container. rc=%d, fd=%d.", ret, sock->sock.fd);
         UbrTrxClose(ubrTrx);
         return NULL;
     }
@@ -427,7 +428,8 @@ ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t 
     if (ipRangeIndex < 0 || ipRangeIndex >= g_hlcConfig->udpMulticastIpRangeSize) {
         errno = EINVAL;
         HLC_LOG_ERROR("Multicast ip need to be in range of min_remote_multicast_ip '%s' "
-            "and max_remote_multicast_ip '%s'.", g_hlcConfig->minMulticastIp.ip, g_hlcConfig->maxMulticastIp.ip);
+            "and max_remote_multicast_ip '%s', fd=%d.",
+            g_hlcConfig->minMulticastIp.ip, g_hlcConfig->maxMulticastIp.ip, sock->sock.fd);
         return HLC_ERR;
     }
     const size_t rangeIndex = (size_t)g_hlcConfig->udpRemoteIpRangeSize + (size_t)ipRangeIndex;
@@ -444,7 +446,8 @@ ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t 
         int sendSize = UbrTrxSend(trx, buf, (uint32_t)size);
         if (sendSize == HLC_RETRY) {
             errno = EAGAIN;
-            HLC_LOG_ERROR_LIMIT("Failed to send message. Dataq is probably full. ret=%d, errno=%d", sendSize, errno);
+            HLC_LOG_ERROR_LIMIT("Failed to send message. Dataq is probably full. ret=%d, errno=%d, fd=%d.",
+                sendSize, errno, sock->sock.fd);
             return HLC_ERR;
         }
 
@@ -471,7 +474,8 @@ ssize_t MulticastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr,
     if (ipRangeIndex < 0 || ipRangeIndex >= g_hlcConfig->udpMulticastIpRangeSize) {
         errno = EINVAL;
         HLC_LOG_ERROR("Multicast ip need to be in range of min_remote_multicast_ip '%s' "
-            "and max_remote_multicast_ip '%s'.", g_hlcConfig->minMulticastIp.ip, g_hlcConfig->maxMulticastIp.ip);
+            "and max_remote_multicast_ip '%s', fd=%d.",
+            g_hlcConfig->minMulticastIp.ip, g_hlcConfig->maxMulticastIp.ip, sock->sock.fd);
         return HLC_ERR;
     }
     const size_t rangeIndex = (size_t)g_hlcConfig->udpRemoteIpRangeSize + (size_t)ipRangeIndex;
@@ -495,7 +499,7 @@ ssize_t MulticastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr,
         UbrTrx *trx = sock->trxTable.components[portIndex][rangeIndex].trxlist[nodeIndex];
         ssize_t sendSize = UbrTrxSendmsg(trx, iov, iovcnt);
         if (sendSize < 0) {
-            HLC_LOG_ERROR("Failed to send. ubrId=%lu ret=%ld.", trx->ubrId, sendSize);
+            HLC_LOG_ERROR("Failed to send. ubrId=%lu ret=%ld, fd=%d.", trx->ubrId, sendSize, sock->sock.fd);
             continue;
         }
         successFlag = 1;
@@ -512,7 +516,7 @@ static RETURN_CODE UdpMultiListenerCreate(UdpSocket * const sock, struct sockadd
     SockAddr2IpHexStr((struct sockaddr *)addrIn, multiIpStr, MAX_IP_PORT_STR_LEN);
     int ret = sprintf_s(listenerName, SHM_MAX_NAME_LEN, "%s_%u", multiIpStr, g_hlcConfig->nodeLocation);
     if (ret < 0) {
-        HLC_LOG_ERROR("Failed to construct multicast listener name.");
+        HLC_LOG_ERROR("Failed to construct multicast listener name, fd=%d.", sock->sock.fd);
         return HLC_ERR;
     }
 
@@ -521,7 +525,7 @@ static RETURN_CODE UdpMultiListenerCreate(UdpSocket * const sock, struct sockadd
         for (uint32_t idx = 1; idx <= g_hlcConfig->reuseTimes; idx++) {
             ret = sprintf_s(listenerName, SHM_MAX_NAME_LEN, "%s_%u_%u", multiIpStr, g_hlcConfig->nodeLocation, idx);
             if (ret < 0) {
-                HLC_LOG_ERROR("Failed to construct multicast listener name.");
+                HLC_LOG_ERROR("Failed to construct multicast listener name, fd=%d, idx=%u.", sock->sock.fd, idx);
                 return HLC_ERR;
             }
             listener = UbrListenerCreate(listenerName, (uint32_t)sock->sock.fd);
@@ -534,7 +538,7 @@ static RETURN_CODE UdpMultiListenerCreate(UdpSocket * const sock, struct sockadd
     }
 
     if (listener == NULL) {
-        HLC_LOG_ERROR("Failed to create multicast listener.");
+        HLC_LOG_ERROR("Failed to create multicast listener, fd=%d.", sock->sock.fd);
         return HLC_ERR;
     }
 
@@ -555,7 +559,7 @@ static RETURN_CODE BuildMulticastAddrIn(const struct ip_mreq *mreq, const UdpSoc
 {
     *addrIn = (struct sockaddr_in *)calloc(1, sizeof(struct sockaddr_in));
     if (*addrIn == NULL) {
-        HLC_LOG_ERROR("Failed to allocate memory for sockaddr_in.");
+        HLC_LOG_ERROR("Failed to allocate memory for sockaddr_in, fd=%d.", sock->sock.fd);
         return HLC_ERR;
     }
     (*addrIn)->sin_family = AF_INET;
@@ -632,7 +636,7 @@ RETURN_CODE JoinMulticastGroup(UdpSocket * const sock, const struct ip_mreq * mr
         return HLC_ERR;
     }
     if (UNLIKELY(sock->multicastListener[ipRangeIndex].listener != NULL)) {
-        HLC_LOG_WARN("Already joined a multicast group.");
+        HLC_LOG_WARN("Already joined a multicast group. fd=%d", sock->sock.fd);
         FREE_PTR(addrIn);
         return HLC_OK;
     }
@@ -680,7 +684,7 @@ RETURN_CODE LeaveMulticastGroup(UdpSocket * const sock, const struct ip_mreq * m
     SockAddr2IpHexStr((struct sockaddr *)addrIn, multicastIpStr, MAX_IP_PORT_STR_LEN);
     FREE_PTR(addrIn);
     if (UNLIKELY(sock->multicastListener == NULL || sock->multicastListener[ipRangeIndex].listener == NULL)) {
-        HLC_LOG_ERROR("Not joined the multicast group. ip = %s", multicastIpStr);
+        HLC_LOG_ERROR("Not joined the multicast group. ip = %s, fd=%d.", multicastIpStr, sock->sock.fd);
         errno = ENOENT;
         return HLC_ERR;
     }
@@ -706,7 +710,7 @@ static void *MulticastAcceptNewConnection(void *args)
     if (ret == HLC_RETRY) {
         HLC_LOG_WARN_LIMIT("Failed to accept a connection after %d tries.", ACCEPT_RETRY);
     } else if (ret == HLC_ERR) {
-        HLC_LOG_ERROR("Internal error when accept a new connection");
+        HLC_LOG_ERROR("Internal error when accept a new connection, fd=%d.", udpSock->sock.fd);
         return NULL;
     }
 
@@ -732,7 +736,7 @@ static RETURN_CODE StartMulticastAcceptTimer(UdpSocket *sock, uint32_t ipIndex)
     accept->ipIndex = ipIndex;
     int32_t timerFd = TimerStart(&time, MulticastAcceptNewConnection, (void *)accept, ParamFreeProc);
     if (timerFd < 0) {
-        HLC_LOG_ERROR("Failed to start accept timer. errno=%d", errno);
+        HLC_LOG_ERROR("Failed to start accept timer. errno=%d, fd=%d.", errno, sock->sock.fd);
         FREE_PTR(accept);
         return HLC_ERR;
     }
@@ -760,7 +764,7 @@ static RETURN_CODE StartMulticastNotifyTimer(UdpSocket *sock, uint32_t ipIndex, 
 
     int32_t notifierFd = TimerStart(&time, MulticastNotifyProc, addrIn, ParamFreeProc);
     if (notifierFd < 0) {
-        HLC_LOG_ERROR("Failed to create notifier timer. ret=%d, errno=%d.", notifierFd, errno);
+        HLC_LOG_ERROR("Failed to create notifier timer. ret=%d, errno=%d, fd=%d.", notifierFd, errno, sock->sock.fd);
         return HLC_ERR;
     }
 
