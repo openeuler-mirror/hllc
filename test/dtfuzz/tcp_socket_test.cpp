@@ -58,7 +58,8 @@ TEST_F(DtfuzzTcpTest, TCP_SOCKET_BIND_DTFUZZ) {
     {
         printf("\r%d", fuzzSeed + fuzzi);
 
-        uint32_t port = *(uint32_t *)DT_SetGetNumberRangeV3(0, g_hlcConfig->hlcMinPort, 0, 65535, (char *)"port");
+        uint32_t port = *(uint32_t *)DT_SetGetNumberRangeV3(0,
+            g_hlcConfig->hlcTcpPort.arrayList.portArray[0].minPort, 0, 65535, (char *)"port");
         uint32_t addrAny = *(uint32_t *)DT_SetGetNumberRangeV3(1, 0, 0, 1, (char *)"addrAny");
         uint32_t nullAddr = *(uint32_t *)DT_SetGetNumberRangeV3(2, 0, 0, 1, (char *)"nullAddr");
 
@@ -168,7 +169,8 @@ TEST_F(DtfuzzTcpTest, TCP_SOCKET_CONNECT_DTFUZZ) {
     {
         printf("\r%d", fuzzSeed + fuzzi);
 
-        uint32_t port = *(uint32_t *)DT_SetGetNumberRangeV3(0, g_hlcConfig->hlcMinPort, 0, 65535, (char *)"port");
+        uint32_t port = *(uint32_t *)DT_SetGetNumberRangeV3(0,
+            g_hlcConfig->hlcTcpPort.arrayList.portArray[0].minPort, 0, 65535, (char *)"port");
         uint32_t addrAny = *(uint32_t *)DT_SetGetNumberRangeV3(1, 0, 0, 1, (char *)"addrAny");
         uint32_t nullAddr = *(uint32_t *)DT_SetGetNumberRangeV3(2, 0, 0, 1, (char *)"nullAddr");
 
@@ -196,7 +198,8 @@ TEST_F(DtfuzzTcpTest, TCP_SOCKET_ACCEPT_DTFUZZ) {
     {
         printf("\r%d", fuzzSeed + fuzzi);
 
-        uint32_t port = *(uint32_t *)DT_SetGetNumberRangeV3(0, g_hlcConfig->hlcMinPort, 0, 65535, (char *)"port");
+        uint32_t port = *(uint32_t *)DT_SetGetNumberRangeV3(0,
+            g_hlcConfig->hlcTcpPort.arrayList.portArray[0].minPort, 0, 65535, (char *)"port");
         uint32_t addrAny = *(uint32_t *)DT_SetGetNumberRangeV3(1, 0, 0, 1, (char *)"addrAny");
         uint32_t nullAddr = *(uint32_t *)DT_SetGetNumberRangeV3(2, 0, 0, 1, (char *)"nullAddr");
 

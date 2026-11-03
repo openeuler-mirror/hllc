@@ -38,10 +38,9 @@ static RETURN_CODE BindTcpPort(int fd, Socket *sock, struct sockaddr_in *addrIn)
         return MemcpyForAddr(sock, addrIn);
     }
     // 未指定port，自动分配
-    uint32_t minPort = g_hlcConfig->minRandomPort;
-    uint32_t maxPort = g_hlcConfig->maxRandomPort;
-    for (uint32_t port = minPort; port <= maxPort; port++) {
-        addrIn->sin_port = htons((uint16_t)port);
+    for (uint16_t port = (uint16_t)g_hlcConfig->randomPort.minPort;
+        port <= (uint16_t)g_hlcConfig->randomPort.maxPort; port++) {
+        addrIn->sin_port = htons(port);
         int ret = hlc_nic_bind(fd, (struct sockaddr *)addrIn, sizeof(*addrIn));
         if (ret < 0) {
             continue;
@@ -90,10 +89,9 @@ static RETURN_CODE BindUdpPort(int fd, Socket *sock, struct sockaddr_in *addrIn)
         return HLC_OK;
     }
     // 未指定port，自动分配
-    uint32_t minPort = g_hlcConfig->minRandomPort;
-    uint32_t maxPort = g_hlcConfig->maxRandomPort;
-    for (uint32_t port = minPort; port <= maxPort; port++) {
-        addrIn->sin_port = htons((uint16_t)port);
+    for (uint16_t port = (uint16_t)g_hlcConfig->randomPort.minPort;
+        port <= (uint16_t)g_hlcConfig->randomPort.maxPort; port++) {
+        addrIn->sin_port = htons(port);
         if (PreUdpListen(sock, addrIn) != HLC_OK) {
             continue;
         }
