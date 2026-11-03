@@ -24,7 +24,7 @@ typedef struct {
 } MulticastStatus;
 
 #define MULTICAST_STATUS_CAP (8 * 1024 * 256 * 2)
-#define MAX_MULTICAST_STATUS_TABLE_SIZE (sizeof(MulticastStatus) * MULTICAST_STATUS_CAP)
+#define MAX_MULTICAST_STATUS_TABLE_SIZE (sizeof(MulticastStatus) + (size_t)MULTICAST_STATUS_CAP * sizeof(uint8_t))
 
 typedef struct {
     MulticastStatus *statusTableAddr;   // shm addr
@@ -114,6 +114,7 @@ typedef struct {
     UdpTrxRdlist epollRdList;
     UdpTrxTable trxTable;
     uint8_t connectedAddrSet;
+    uint8_t multicastLoop; // IP_MULTICAST_LOOP, 1: 开启组播回环, 0: 关闭组播回环
 } UdpSocket;
 
 typedef struct {

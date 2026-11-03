@@ -72,7 +72,7 @@ RETURN_CODE InitUdpSocketTrxTable(UdpTrxTable *trxTable)
     }
 
     // 获取port大小
-    size_t portRangeSize = (size_t)(g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1);
+    size_t portRangeSize = (size_t)g_hlcConfig->udpTotalPorts;
     size_t ipAddrRangeSize = (size_t)(g_hlcConfig->udpRemoteIpRangeSize + g_hlcConfig->udpMulticastIpRangeSize);
     // 初始化字段
     trxTable->portRangeSize = portRangeSize;
@@ -189,7 +189,7 @@ const struct sockaddr* GetValidAddress(UdpSocket * const udpSock, const struct s
     if (destAddr == NULL) { return &udpSock->sock.remoteAddr; }
 
     uint16_t port = ntohs(((const struct sockaddr_in*)destAddr)->sin_port);
-    if (port >= g_hlcConfig->hlcMinPort && port <= g_hlcConfig->hlcMaxPort) { return destAddr; }
+    if (IsPortIntercepted(port, SOCKET_TYPE_UDP)) { return destAddr; }
 
     errno = EINVAL;
     return NULL;
@@ -197,11 +197,17 @@ const struct sockaddr* GetValidAddress(UdpSocket * const udpSock, const struct s
 
 UdpTrxComponent *GetTrxComponent(const UdpSocket *sock, const struct sockaddr *addr)
 {
+    if (UNLIKELY(sock == NULL || addr == NULL || sock->trxTable.components == NULL)) {
+        HLC_LOG_ERROR("Invalid input param, sock/addr/trxTable is NULL.");
+        return NULL;
+    }
     const struct sockaddr_in *addrIn = (const struct sockaddr_in *)addr;
-
-    /* 上层需保证port合法以及配置文件中的min port合法 */
-    uint16_t portOffset = ntohs(addrIn->sin_port) - (uint16_t)g_hlcConfig->hlcMinPort;
-    uint32_t ipOffset;
+    if (UNLIKELY(addrIn->sin_family != AF_INET)) {
+        HLC_LOG_ERROR("Unsupported address family. family=%u.", addrIn->sin_family);
+        return NULL;
+    }
+    uint16_t portOffset = (uint16_t)GetPortOffset(ntohs(addrIn->sin_port));
+    uint32_t ipOffset = 0;
     if (IsMulticastAddr(addr)) {
         ipOffset = (uint32_t)IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, addrIn->sin_addr.s_addr);
         if (ipOffset >= (uint32_t)g_hlcConfig->udpMulticastIpRangeSize) {
@@ -235,7 +241,7 @@ RETURN_CODE Index2Ip(uint32_t ipIndex, uint32_t portIndex, struct sockaddr *addr
         }
 
         addrIn->sin_addr.s_addr += htonl(ipIndex);
-        addrIn->sin_port = htons((uint16_t)g_hlcConfig->hlcMinPort + (uint16_t)portIndex);
+        addrIn->sin_port = htons(GetRealPortFromIndex(portIndex));
         return HLC_OK;
     }
     if (inet_pton(AF_INET, g_hlcConfig->minRemoteIp.ip, &addrIn->sin_addr) != 1) {
@@ -243,7 +249,7 @@ RETURN_CODE Index2Ip(uint32_t ipIndex, uint32_t portIndex, struct sockaddr *addr
         return HLC_ERR;
     }
     addrIn->sin_addr.s_addr += htonl(ipIndex);
-    addrIn->sin_port = htons((uint16_t)g_hlcConfig->hlcMinPort + (uint16_t)portIndex);
+    addrIn->sin_port = htons(GetRealPortFromIndex(portIndex));
     return HLC_OK;
 }
 
@@ -363,10 +369,7 @@ RETURN_CODE UdpTrxConnect(UdpSocket * const udpSock, const char *remoteIpHex, co
     uint32_t localReuse = ((shmNameFlag & UDP_SHM_LOCAL_REUSE) == 0) ? 0 : 1;
     uint32_t remoteReuse = ((shmNameFlag & UDP_SHM_REMOTE_REUSE) == 0) ? 0 : 1;
     UbrTrxType type = ((shmNameFlag & UDP_SHM_MULTICAST) == 0) ? UDP_TRX : UDP_QUICK_TRX; // 组播场景首次建链需快速响应
-    uint32_t reuseTimes = g_hlcConfig->reuseTimes;
-    if (remoteReuse == 0) {
-        reuseTimes = 0;
-    }
+    uint32_t reuseTimes = remoteReuse == 0 ? 0 : g_hlcConfig->reuseTimes;
 
     for (uint32_t idx = 0; idx <= reuseTimes; idx++) {
         char connectShmName[SHM_MAX_NAME_BUFF_LEN];
@@ -574,23 +577,36 @@ cleanup:
     return ret;
 }
 
+#define SHM_NAME_ALLOWED_CHARS "HLCS_0123456789ABCDEFabcdef:_"  // 前缀HLC_/S/C后缀 + IP hex(C0A80101:1F90) + 下划线
+#define SHM_NAME_MAX_SEPARATOR_CNT 10                        // 名称段字段数量上限，防极端长度输入
+
 RETURN_CODE CheckMemNameFormat(const char *name, UDP_TRX_TYPE type)
 {
     if (UNLIKELY(name == NULL)) {
         HLC_LOG_ERROR("Invalid param.");
         return HLC_ERR;
     }
+    size_t nameLen = strlen(name);
+    if (UNLIKELY(nameLen == 0 || nameLen > (size_t)SHM_MAX_NAME_LEN)) {
+        HLC_LOG_ERROR("Invalid shm name length=%zu, which is not between 1 and %d. name:%s.",
+            nameLen, SHM_MAX_NAME_LEN, name);
+        return HLC_ERR;
+    }
     uint32_t separatorCnt = 0;
-    const char *p = name;
-    for (; *p != '\0'; p++) {
+    for (const char *p = name; *p != '\0'; p++) {
         if (*p == '_') {
             separatorCnt++;
+            continue;
+        }
+        if (UNLIKELY(strchr(SHM_NAME_ALLOWED_CHARS, *p) == NULL)) {
+            HLC_LOG_ERROR("Invalid char '%c' in shm name. name:%s.", *p, name);
+            return HLC_ERR;
         }
     }
     uint32_t minSeparatorCnt = (type == UDP_TRX_TYPE_MULTICAST) ? 3 : 2;
-    if (separatorCnt < minSeparatorCnt) {
-        HLC_LOG_ERROR("Invalid shm name format, separator count=%u, min=%u. name:%s.",
-            separatorCnt, minSeparatorCnt, name);
+    if (UNLIKELY(separatorCnt < minSeparatorCnt || separatorCnt > SHM_NAME_MAX_SEPARATOR_CNT)) {
+        HLC_LOG_ERROR("Invalid shm name format, separator count=%u, range=[%u, %u]. name:%s.",
+            separatorCnt, minSeparatorCnt, SHM_NAME_MAX_SEPARATOR_CNT, name);
         return HLC_ERR;
     }
     return HLC_OK;
@@ -660,11 +676,7 @@ bool IsPortReuse(UdpSocket * const sock, const struct sockaddr_in *addr, bool is
     if (isLocal) {
         reuseFlag = sock->sock.reuseFlag;
     }
-    uint16_t port = ntohs(addr->sin_port);
-    if (UNLIKELY(port < g_hlcConfig->hlcMinPort || port > g_hlcConfig->hlcMaxPort)) {
-        return false;
-    }
-    uint32_t portIndex = (uint32_t)port - g_hlcConfig->hlcMinPort;
+    uint32_t portIndex = GetPortOffset(ntohs(addr->sin_port));
     return (g_reuseports[portIndex] == 1) && reuseFlag;
 }
 
@@ -680,13 +692,11 @@ RETURN_CODE InitReusePorts(size_t portRangeSize)
         return HLC_ERR;
     }
     for (uint32_t i = 0; i < g_hlcConfig->reusePorts.arraySize; i++) {
-        uint32_t reusePort = g_hlcConfig->reusePorts.arrayList.intArray[i];
-        if (UNLIKELY(reusePort < g_hlcConfig->hlcMinPort || reusePort > g_hlcConfig->hlcMaxPort)) {
-            HLC_LOG_ERROR("Reuse port %u out of range[%u, %u], skip.",
-                reusePort, g_hlcConfig->hlcMinPort, g_hlcConfig->hlcMaxPort);
-            continue;
+        uint32_t port = g_hlcConfig->reusePorts.arrayList.intArray[i];
+        uint32_t portIndex = GetPortOffset((uint16_t)port);
+        if (portIndex < portRangeSize) {
+            g_reuseports[portIndex] = 1;
         }
-        g_reuseports[reusePort - g_hlcConfig->hlcMinPort] = 1;
     }
     return HLC_OK;
 }

@@ -114,9 +114,11 @@ void SocketMgrDeInit(void)
 int MpaCloseFd(int fd)
 {
     RETURN_CODE ret = HLC_OK;
-    // 并发close(epfd)修复: per-socket的sock->lock随socket一起释放, 释放后仍可能被
-    // LOCK_GUARD清理去解锁/被另一close线程唤醒使用, 造成已释放锁上的操作(UAF)。
-    // 统一改用全局表锁g_socketMgr.lock串行化close/dup对refCount与table的读写。
+    // 并发close(epfd)修复: per-socket的sock->lock随socket一起释放, 在释放后仍可能被
+    // LOCK_GUARD的cleanup去解锁/被另一close线程阻塞后唤醒使用, 造成已释放锁上的操作(UAF)。
+    // 此处统一改用全局表锁g_socketMgr.lock(生命周期覆盖所有socket)串行化close/dup对
+    // refCount与table的读写: 先取表锁再读table[fd], 保证后到线程读到table[fd]==NULL直接返回,
+    // 不再触碰可能已被首个close释放的socket。
     pthread_mutex_lock(&g_socketMgr.lock);
     Socket *sock = g_socketMgr.table[fd];
     if (sock == NULL) {
@@ -135,6 +137,8 @@ int MpaCloseFd(int fd)
     }
 
     if (sock->type == SOCKET_TYPE_EPOLL) {
+        // 持表锁置quit、等待在途引用归零后置空并释放，与epoll_ctl/epoll_pwait的表锁内"取引用+递增cnt"互斥，
+        // 保证读者拿到引用后cnt>0时不会观察到epSocket已被释放(UAF); 已持有表锁, 直接沿用sock
         EpollSocket *epSocket = (EpollSocket*)sock;
         ATOMIC_STORE(epSocket->ep.quit, true);
         while (ATOMIC_LOAD(epSocket->ep.cnt) > 0 || ATOMIC_LOAD(epSocket->sock.epInUse) > 0) {

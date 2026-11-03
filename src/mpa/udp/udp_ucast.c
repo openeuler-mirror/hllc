@@ -205,7 +205,7 @@ RETURN_CODE FillRemoteIpToRdlist(UdpSocket *sock, UdpTrxRdlist *rdlist)
 {
     // remoteIp 和 port可以确保合法，无需校验
     uint16_t realPort = ntohs(((const struct sockaddr_in *)&sock->sock.remoteAddr)->sin_port);
-    uint32_t portIndex = realPort - g_hlcConfig->hlcMinPort;
+    uint32_t portIndex = GetPortOffset(realPort);
     uint32_t ipIndex = (uint32_t)IPV4Offset(g_hlcConfig->minRemoteIp.addr.s_addr,
         ((const struct sockaddr_in *)&sock->sock.remoteAddr)->sin_addr.s_addr);
     return FillRdList(ipIndex, portIndex, sock, rdlist);

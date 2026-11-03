@@ -44,6 +44,7 @@ static RETURN_CODE InitUdpSocket(UdpSocket *sock, int fd, int domain, int sflag)
     sock->sock.domain = domain;
     sock->sock.remoteAddrLen = 0;
     sock->sock.reuseFlag = 0;
+    sock->multicastLoop = 1; // 默认开启组播回环
     sock->reuseIndex = 0;
     ((struct sockaddr_in *)&sock->sock.localAddr)->sin_family = AF_INET;
     (void)inet_pton(AF_INET, g_hlcConfig->ip, &((struct sockaddr_in *)&sock->sock.localAddr)->sin_addr);
@@ -452,6 +453,14 @@ RETURN_CODE UdpSetSockOpt(UdpSocket * const udpSocket, int level, int optionName
     } else if (optionName == SO_REUSEADDR) {
         int isReuseAddr = ((*(const int*)optionValue) == 1);
         udpSocket->sock.reuseFlag = isReuseAddr;
+    } else if (optionName == IP_MULTICAST_LOOP) {
+        if (UNLIKELY(optionValue == NULL || optionLen < (socklen_t)sizeof(int))) {
+            HLC_LOG_ERROR("Failed to set IP_MULTICAST_LOOP, option_value or option_len is invalid. fd=%d",
+                udpSocket->sock.fd);
+            errno = EINVAL;
+            return HLC_ERR;
+        }
+        udpSocket->multicastLoop = (*(const int *)optionValue) != 0 ? 1 : 0;
     }
     return HLC_OK;
 }
