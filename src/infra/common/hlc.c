@@ -22,6 +22,19 @@
 #include "sock_dispatcher.h"
 #include "hlc_startup.h"
 #include "hlc.h"
+#include "dump_mgr.h"
+
+
+/* HLC 生命周期接入层：诊断初始化失败（DUMP_ERROR）仅禁用诊断并告警，
+ * 不将 DUMP_ERROR 作为整个 HLC 启动失败向上传播（hlc_dump_design V1.1）。 */
+static RETURN_CODE DumpInitStep(void)
+{
+    DumpRetCode ret = DumpInit();
+    if (ret != DUMP_OK) {
+        HLC_LOG_WARN("Dump init not ok(ret=%d), diagnosis stays disabled, HLC continues.", (int)ret);
+    }
+    return HLC_OK;
+}
 
 #define HLC_FINI_WAIT_TIMEOUT_SEC 5
 
