@@ -202,8 +202,7 @@ void *AcceptNewConnection(void *args)
 }
 
 RETURN_CODE FillRemoteIpToRdlist(UdpSocket *sock, UdpTrxRdlist *rdlist)
-{
-    
+{   
     // 校验port以及ip均在配置范围内，避免下溢/上溢成越界索引
     uint16_t realPort = ntohs(((const struct sockaddr_in *)&sock->sock.remoteAddr)->sin_port);
     if (UNLIKELY(g_hlcConfig == NULL || g_hlcConfig->udpPortMapping == NULL ||

@@ -152,10 +152,10 @@ RETURN_CODE UdpSocketConnect(UdpSocket *udpSock, const struct sockaddr *addr, so
     }
 
     uint16_t remotePort = ntohs(((const struct sockaddr_in *)addr)->sin_port);
-    if (remotePort < g_hlcConfig->hlcMinPort || remotePort > g_hlcConfig->hlcMaxPort) {
+    if (UNLIKELY(g_hlcConfig == NULL || g_hlcConfig->udpPortMapping == NULL ||
+        g_hlcConfig->udpPortMapping[remotePort] >= udpSock->trxTable.portRangeSize)) {
         errno = EINVAL;
-        HLC_LOG_ERROR("Remote port %u is out of range [%u, %u].", (uint32_t)remotePort,
-            g_hlcConfig->hlcMinPort, g_hlcConfig->hlcMaxPort);
+        HLC_LOG_ERROR("Remote port %u is out of range.", (uint32_t)remotePort);
         return HLC_ERR;
     }
 
