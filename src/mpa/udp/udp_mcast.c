@@ -49,10 +49,15 @@ STATIC RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
 
 size_t GetMulticastStatusTableShmSize(void)
 {
-    size_t requiredMemory = (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1) * MAX_NODE_NUM *
-        (size_t)g_hlcConfig->udpMulticastIpRangeSize * (sizeof(MulticastStatus));
-    size_t requiredBlock = (requiredMemory + SHM_ALLOC_UNIT_SIZE - 1) / SHM_ALLOC_UNIT_SIZE;
-    return requiredBlock * SHM_ALLOC_UNIT_SIZE;
+    size_t statusCount =
+        (size_t)g_hlcConfig->udpTotalPorts * MAX_NODE_NUM * (size_t)g_hlcConfig->udpMulticastIpRangeSize;
+    if (statusCount > (size_t)MULTICAST_STATUS_CAP) {
+        HLC_LOG_ERROR("Multicast status count=%zu exceeds cap=%zu.", statusCount, (size_t)MULTICAST_STATUS_CAP);
+        return 0;
+    }
+
+    size_t requiredMemory = sizeof(MulticastStatus) + statusCount * sizeof(uint8_t);
+    return ((requiredMemory + SHM_ALLOC_UNIT_SIZE - 1) / SHM_ALLOC_UNIT_SIZE) * SHM_ALLOC_UNIT_SIZE;
 }
 
 UDP_TRX_TYPE ShmType(const char *name)
@@ -88,17 +93,17 @@ uint64_t GetMulticastAddrOffset(const UdpSocket *sock, const struct sockaddr_in 
 {
     // 上层确保sock, addr非空；port/ip越界时返回UINT64_MAX，由调用方兜底
     uint16_t realPort = ntohs(addr->sin_port);
-    if (realPort < g_hlcConfig->hlcMinPort ||
-        (uint32_t)(realPort - g_hlcConfig->hlcMinPort) >= sock->trxTable.portRangeSize) {
+    if (UNLIKELY(g_hlcConfig == NULL || g_hlcConfig->udpPortMapping == NULL ||
+        g_hlcConfig->udpPortMapping[realPort] >= sock->trxTable.portRangeSize)) {
         HLC_LOG_ERROR("Multicast port %u is out of range.", (uint32_t)realPort);
         return UINT64_MAX;
     }
     int64_t ipRangeOffset = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, addr->sin_addr.s_addr);
-    if (ipRangeOffset < 0 || ipRangeOffset >= g_hlcConfig->udpMulticastIpRangeSize) {
+    if (UNLIKELY(ipRangeOffset < 0 || ipRangeOffset >= g_hlcConfig->udpMulticastIpRangeSize)) {
         HLC_LOG_ERROR("Multicast ip is out of range.");
         return UINT64_MAX;
     }
-    uint32_t portIndex = realPort - g_hlcConfig->hlcMinPort;
+    uint32_t portIndex = g_hlcConfig->udpPortMapping[realPort];
     uint32_t ipRangeIndex = (uint32_t)ipRangeOffset;
     return (ipRangeIndex * sock->trxTable.portRangeSize * MAX_NODE_NUM) + portIndex * MAX_NODE_NUM + nodeIndex;
 }
@@ -144,8 +149,7 @@ RETURN_CODE CloseUdpMultiListener(UdpSocket * const udpSocket)
 
 RETURN_CODE InitUdpSocketConnectStatusTable(MultitConnect **multicastConnectStatusTable)
 {
-    size_t size = (size_t)g_hlcConfig->udpMulticastIpRangeSize *
-        (size_t)(g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1) * MAX_NODE_NUM;
+    size_t size = (size_t)g_hlcConfig->udpMulticastIpRangeSize * (size_t)g_hlcConfig->udpTotalPorts * MAX_NODE_NUM;
     *multicastConnectStatusTable = (MultitConnect *)calloc(size, sizeof(MultitConnect));
     if (*multicastConnectStatusTable == NULL) {
         HLC_LOG_ERROR("Failed to calloc the table, errno=%d.", errno);
@@ -158,8 +162,7 @@ void DestroyUdpSocketMultitConnect(MultitConnect *multitConnect)
 {
     if (multitConnect == NULL) { return; }
     // 当前配置规格可确保size不溢出
-    size_t size = (size_t)g_hlcConfig->udpMulticastIpRangeSize *
-        (size_t)(g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1) * MAX_NODE_NUM;
+    size_t size = (size_t)g_hlcConfig->udpMulticastIpRangeSize * (size_t)g_hlcConfig->udpTotalPorts * MAX_NODE_NUM;
     for (size_t idx = 0;idx < size; idx++) {
         if (multitConnect[idx].timerFd == 0) {
             continue;
@@ -386,6 +389,17 @@ static RETURN_CODE ConstructNamesForConnect(const struct sockaddr *remoteAddr, c
     return HLC_OK;
 }
 
+static RETURN_CODE CheckMulticastSockStatus(const UdpSocket *sock)
+{
+    if (UNLIKELY(sock == NULL || sock->sock.status >= SOCKET_STATUS_CLOSING)) {
+        errno = EBADF;
+        HLC_LOG_ERROR("Failed to connect. sock is null or sock status is closing, fd=%d, errno=%d.",
+            sock == NULL ? -1 : sock->sock.fd, errno);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
 ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t size, int flags,
     const struct sockaddr *destAddr, socklen_t addrLen)
 {
@@ -400,7 +414,7 @@ ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t 
     int successFlag = 0;
     int successSendSize = 0;
     uint16_t realPort = ntohs(((const struct sockaddr_in *)destAddr)->sin_port);
-    uint32_t portIndex = realPort - g_hlcConfig->hlcMinPort;
+    uint32_t portIndex = GetPortOffset(realPort);
 
     const int64_t ipRangeIndex = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr,
         ((const struct sockaddr_in *)destAddr)->sin_addr.s_addr);
@@ -410,20 +424,17 @@ ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t 
             "and max_remote_multicast_ip '%s'.", g_hlcConfig->minMulticastIp.ip, g_hlcConfig->maxMulticastIp.ip);
         return HLC_ERR;
     }
+    const size_t rangeIndex = (size_t)g_hlcConfig->udpRemoteIpRangeSize + (size_t)ipRangeIndex;
     uint32_t offset = ((uint32_t)ipRangeIndex * (uint32_t)sock->trxTable.portRangeSize * MAX_NODE_NUM) +
         portIndex * MAX_NODE_NUM;
     for (uint32_t nodeIndex = 0; nodeIndex < MAX_NODE_NUM; nodeIndex++) {
-        if (UNLIKELY(sock == NULL || sock->sock.status >= SOCKET_STATUS_CLOSING)) {
-            errno = EBADF;
-            HLC_LOG_ERROR("Failed to connect. sock is null or sock status is closing, fd=%d, errno=%d.",
-                sock == NULL ? -1 : sock->sock.fd, errno);
+        if (UNLIKELY(CheckMulticastSockStatus(sock) != HLC_OK)) {
             return HLC_ERR;
         }
         if (MulticastUbrConnect(sock, destAddr, nodeIndex, offset + nodeIndex) != HLC_OK) {
             continue;
         }
-        UbrTrx *trx = sock->trxTable.components[portIndex][g_hlcConfig->udpRemoteIpRangeSize + (uint32_t)ipRangeIndex]
-            .trxlist[nodeIndex];
+        UbrTrx *trx = sock->trxTable.components[portIndex][rangeIndex].trxlist[nodeIndex];
         int sendSize = UbrTrxSend(trx, buf, (uint32_t)size);
         if (sendSize == HLC_RETRY) {
             errno = EAGAIN;
@@ -447,7 +458,7 @@ ssize_t MulticastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr,
     int successFlag = 0;
     ssize_t  successSendSize = 0;
     uint16_t realPort = ntohs(((const struct sockaddr_in *)destAddr)->sin_port);
-    uint32_t portIndex = realPort - g_hlcConfig->hlcMinPort;
+    uint32_t portIndex = GetPortOffset(realPort);
 
     int64_t ipRangeIndex = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr,
         ((const struct sockaddr_in *)destAddr)->sin_addr.s_addr);
@@ -457,20 +468,17 @@ ssize_t MulticastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr,
             "and max_remote_multicast_ip '%s'.", g_hlcConfig->minMulticastIp.ip, g_hlcConfig->maxMulticastIp.ip);
         return HLC_ERR;
     }
+    const size_t rangeIndex = (size_t)g_hlcConfig->udpRemoteIpRangeSize + (size_t)ipRangeIndex;
     uint32_t offset = ((uint32_t)ipRangeIndex * (uint32_t)sock->trxTable.portRangeSize * MAX_NODE_NUM) +
         portIndex * MAX_NODE_NUM;
     for (uint32_t nodeIndex = 0; nodeIndex < MAX_NODE_NUM; nodeIndex++) {
-        if (UNLIKELY(sock == NULL || sock->sock.status >= SOCKET_STATUS_CLOSING)) {
-            errno = EBADF;
-            HLC_LOG_ERROR("Failed to connect. sock is null or closing. fd=%d, errno=%d",
-                sock == NULL ? -1 : sock->sock.fd, errno);
+        if (UNLIKELY(CheckMulticastSockStatus(sock) != HLC_OK)) {
             return HLC_ERR;
         }
         if (MulticastUbrConnect(sock, destAddr, nodeIndex, offset + nodeIndex) != HLC_OK) {
             continue;
         }
-        if (sock->trxTable.components[portIndex][g_hlcConfig->udpRemoteIpRangeSize + (uint32_t)ipRangeIndex]
-            .trxlist == NULL) {
+        if (sock->trxTable.components[portIndex][rangeIndex].trxlist == NULL) {
             size_t sendSize = 0;
             for (int i = 0; i < iovcnt; i++) {
                 sendSize += iov[i].iov_len;
@@ -478,8 +486,7 @@ ssize_t MulticastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr,
             HLC_LOG_ERROR("Dropped the package. fd=%d.", sock->sock.fd);
             return (ssize_t) sendSize;
         }
-        UbrTrx *trx = sock->trxTable.components[portIndex][g_hlcConfig->udpRemoteIpRangeSize + (uint32_t)ipRangeIndex]
-            .trxlist[nodeIndex];
+        UbrTrx *trx = sock->trxTable.components[portIndex][rangeIndex].trxlist[nodeIndex];
         ssize_t sendSize = UbrTrxSendmsg(trx, iov, iovcnt);
         if (sendSize < 0) {
             HLC_LOG_ERROR("Failed to send. ubrId=%lu ret=%ld.", trx->ubrId, sendSize);
@@ -529,9 +536,73 @@ static RETURN_CODE UdpMultiListenerCreate(UdpSocket * const sock, struct sockadd
     return HLC_OK;
 }
 
-RETURN_CODE JoinMulticastGroup(UdpSocket * const sock, const struct ip_mreq * mreq)
+static RETURN_CODE CheckMulticastMreq(const struct ip_mreq *mreq)
 {
     if (UNLIKELY(mreq == NULL || !IsValidUdpRemoteMulticastSAddr(mreq->imr_multiaddr.s_addr))) {
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE BuildMulticastAddrIn(const struct ip_mreq *mreq, const UdpSocket *sock, const char *action,
+    struct sockaddr_in **addrIn, int64_t *ipRangeIndex)
+{
+    *addrIn = (struct sockaddr_in *)calloc(1, sizeof(struct sockaddr_in));
+    if (*addrIn == NULL) {
+        HLC_LOG_ERROR("Failed to allocate memory for sockaddr_in.");
+        return HLC_ERR;
+    }
+    (*addrIn)->sin_family = AF_INET;
+    (*addrIn)->sin_addr.s_addr = mreq->imr_multiaddr.s_addr;
+    struct sockaddr_in localAddr;
+    if (UNLIKELY(memcpy_s(&localAddr, sizeof(localAddr), &sock->sock.localAddr, sizeof(localAddr)) != EOK)) {
+        FREE_PTR(*addrIn);
+        return HLC_ERR;
+    }
+    (*addrIn)->sin_port = localAddr.sin_port;
+    *ipRangeIndex = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, (*addrIn)->sin_addr.s_addr);
+    if (UNLIKELY(*ipRangeIndex < 0 || *ipRangeIndex >= g_hlcConfig->udpMulticastIpRangeSize)) {
+        HLC_LOG_ERROR("Multicast ip index %ld out of range [0, %ld), reject %s. addr=0x%X.", *ipRangeIndex,
+            (long)g_hlcConfig->udpMulticastIpRangeSize, action, (*addrIn)->sin_addr.s_addr);
+        FREE_PTR(*addrIn);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static void ClearMulticastJoinedStatus(const UdpSocket *sock, int64_t ipRangeIndex, uint32_t portIndex)
+{
+    uint64_t joinedOffset = ((uint64_t)(size_t)ipRangeIndex * sock->trxTable.portRangeSize + (uint64_t)portIndex) *
+        MAX_NODE_NUM + g_hlcConfig->nodeLocation - 1;
+    if (UNLIKELY(g_statusTable == NULL || g_statusTable->statusTableAddr == NULL)) {
+        HLC_LOG_ERROR("Multicast status table is not initialized.");
+    } else if (UNLIKELY(joinedOffset >= MULTICAST_STATUS_CAP)) {
+        HLC_LOG_ERROR("Clear joined status offset out of range. offset:%llu, cap:%u.",
+            (unsigned long long)joinedOffset, MULTICAST_STATUS_CAP);
+    } else {
+        MulticastStatus *status = g_statusTable->statusTableAddr;
+        __atomic_store_n(&status->joinedStatus[joinedOffset], 0, __ATOMIC_RELAXED);
+    }
+}
+
+static void CloseMulticastTrxlist(UdpTrxComponent *component)
+{
+    if (component == NULL || component->trxlist == NULL) {
+        return;
+    }
+
+    for (uint8_t trxIndex = 0; trxIndex < MAX_NODE_NUM; trxIndex++) {
+        if (component->trxlist[trxIndex] == NULL) {
+            continue;
+        }
+        UbrTrxClose(component->trxlist[trxIndex]);
+        component->trxlist[trxIndex] = NULL;
+    }
+}
+
+RETURN_CODE JoinMulticastGroup(UdpSocket * const sock, const struct ip_mreq * mreq)
+{
+    if (UNLIKELY(CheckMulticastMreq(mreq) != HLC_OK)) {
         return HLC_ERR;
     }
     
@@ -544,22 +615,19 @@ RETURN_CODE JoinMulticastGroup(UdpSocket * const sock, const struct ip_mreq * mr
         }
     }
 
-    struct sockaddr_in *addrIn = (struct sockaddr_in *)calloc(1, sizeof(struct sockaddr_in));
-    if (addrIn == NULL) {
-        HLC_LOG_ERROR("Failed to allocate memory for sockaddr_in.");
+    struct sockaddr_in *addrIn = NULL;
+    int64_t ipRangeIndex = 0;
+    if (UNLIKELY(BuildMulticastAddrIn(mreq, sock, "join", &addrIn, &ipRangeIndex) != HLC_OK)) {
         return HLC_ERR;
     }
-    addrIn->sin_family = AF_INET;
-    addrIn->sin_addr.s_addr = mreq->imr_multiaddr.s_addr;
-    addrIn->sin_port = ((struct sockaddr_in *)&sock->sock.localAddr)->sin_port;
     if (UNLIKELY(sock->sock.status < SOCKET_STATUS_BIND)) {
         HLC_LOG_ERROR("Sock fd %d is not bind", sock->sock.fd);
         FREE_PTR(addrIn);
         return HLC_ERR;
     }
-    int64_t ipRangeIndex = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, addrIn->sin_addr.s_addr);
     if (UNLIKELY(sock->multicastListener[ipRangeIndex].listener != NULL)) {
         HLC_LOG_WARN("Already joined a multicast group.");
+        FREE_PTR(addrIn);
         return HLC_OK;
     }
 
@@ -588,21 +656,20 @@ RETURN_CODE JoinMulticastGroup(UdpSocket * const sock, const struct ip_mreq * mr
 
 RETURN_CODE LeaveMulticastGroup(UdpSocket * const sock, const struct ip_mreq * mreq)
 {
-    if (UNLIKELY(mreq == NULL || !IsValidUdpRemoteMulticastSAddr(mreq->imr_multiaddr.s_addr))) {
+    if (UNLIKELY(CheckMulticastMreq(mreq) != HLC_OK)) {
         return HLC_ERR;
     }
 
-    struct sockaddr_in *addrIn = (struct sockaddr_in *)calloc(1, sizeof(struct sockaddr_in));
-    if (addrIn == NULL) {
-        HLC_LOG_ERROR("Failed to allocate memory for sockaddr_in.");
+    struct sockaddr_in *addrIn = NULL;
+    int64_t ipRangeIndex = 0;
+    if (UNLIKELY(BuildMulticastAddrIn(mreq, sock, "leave", &addrIn, &ipRangeIndex) != HLC_OK)) {
         return HLC_ERR;
     }
     addrIn->sin_family = AF_INET;
     addrIn->sin_addr.s_addr = mreq->imr_multiaddr.s_addr;
     addrIn->sin_port = ((struct sockaddr_in *)&sock->sock.localAddr)->sin_port;
-    int64_t ipRangeIndex = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, addrIn->sin_addr.s_addr);
     uint16_t realPort = ntohs(addrIn->sin_port);
-    uint32_t portIndex = realPort - g_hlcConfig->hlcMinPort;
+    uint32_t portIndex = GetPortOffset(realPort);
     char multicastIpStr[MAX_IP_PORT_STR_LEN];
     SockAddr2IpHexStr((struct sockaddr *)addrIn, multicastIpStr, MAX_IP_PORT_STR_LEN);
     FREE_PTR(addrIn);
@@ -617,18 +684,9 @@ RETURN_CODE LeaveMulticastGroup(UdpSocket * const sock, const struct ip_mreq * m
         return ret;
     }
 
-    UdpTrxComponent *component = &sock->trxTable.components[portIndex][ipRangeIndex];
-    if (component == NULL || component->trxlist == NULL) {
-        return HLC_OK;
-    }
-
-    for (uint8_t trxIndex = 0; trxIndex < MAX_NODE_NUM; trxIndex++) {
-        if (component->trxlist[trxIndex] == NULL) {
-            continue;
-        }
-        UbrTrxClose(component->trxlist[trxIndex]);
-        component->trxlist[trxIndex] = NULL;
-    }
+    // 清理状态表中本节点在 joinedStatus 中的置位，避免 leave 后残留“假 join”导致收/发路径行为错乱
+    ClearMulticastJoinedStatus(sock, ipRangeIndex, portIndex);
+    CloseMulticastTrxlist(&sock->trxTable.components[portIndex][ipRangeIndex]);
 
     return HLC_OK;
 }
@@ -682,25 +740,19 @@ static RETURN_CODE StartMulticastNotifyTimer(UdpSocket *sock, uint32_t ipIndex, 
                               .it_value = {.tv_sec = 0, .tv_nsec = MULTICAST_NOTIFY_FREQ}};
 
     uint16_t realPort = ntohs(((const struct sockaddr_in *)&sock->sock.localAddr)->sin_port);
-    if (realPort < g_hlcConfig->hlcMinPort ||
-        (size_t)(realPort - g_hlcConfig->hlcMinPort) >= sock->trxTable.portRangeSize ||
-        ipIndex >= g_hlcConfig->udpMulticastIpRangeSize || g_hlcConfig->nodeLocation < 1 ||
-        g_hlcConfig->nodeLocation > MAX_NODE_NUM) {
-        HLC_LOG_ERROR("Invalid multicast index.");
-        return HLC_ERR;
-    }
-
-    size_t portIndex = (size_t)(realPort - g_hlcConfig->hlcMinPort);
-    size_t offset =
-        ((size_t)ipIndex * sock->trxTable.portRangeSize + portIndex) * MAX_NODE_NUM + g_hlcConfig->nodeLocation - 1;
+    uint32_t portIndex = GetPortOffset(realPort);
+    uint32_t offset = ((uint32_t)ipIndex * (uint32_t)sock->trxTable.portRangeSize * MAX_NODE_NUM) +
+        portIndex * MAX_NODE_NUM + g_hlcConfig->nodeLocation - 1;
+    // 定时器创建成功后才提交 joinedStatus 置位，失败不残留“假 join”
     MulticastStatus *status = g_statusTable->statusTableAddr;
-    status->joinedStatus[offset] = 1;
+    __atomic_store_n(&status->joinedStatus[offset], 1, __ATOMIC_RELAXED);
 
     int32_t notifierFd = TimerStart(&time, MulticastNotifyProc, addrIn, ParamFreeProc);
     if (notifierFd < 0) {
         HLC_LOG_ERROR("Failed to create notifier timer. ret=%d, errno=%d.", notifierFd, errno);
         return HLC_ERR;
     }
+
     sock->multicastListener[ipIndex].notifierFd = (uint32_t)notifierFd;
     return HLC_OK;
 }
@@ -708,7 +760,7 @@ static RETURN_CODE StartMulticastNotifyTimer(UdpSocket *sock, uint32_t ipIndex, 
 void *MulticastNotifyProc(void *args)
 {
     struct sockaddr_in *targetAddr = args;
-    uint16_t portIndex = ntohs(targetAddr->sin_port) - (uint16_t)g_hlcConfig->hlcMinPort;
+    uint32_t portIndex = GetPortOffset(ntohs(targetAddr->sin_port));
     for (uint32_t nodeLocation = 1; nodeLocation <= MAX_NODE_NUM; nodeLocation++) {
         if (nodeLocation == g_hlcConfig->nodeLocation || g_multicastShms[nodeLocation - 1].addr == NULL) {
             continue;
@@ -725,12 +777,12 @@ void *MulticastNotifyProc(void *args)
 
 static RETURN_CODE MulticastNotifyNode(uint32_t nodeLocation, uint32_t mulRangeIndex, uint32_t portIndex)
 {
-    if (g_multicastShms[nodeLocation - 1].addr == NULL) {
+    if (UNLIKELY(nodeLocation < 1 || nodeLocation > MAX_NODE_NUM) || g_multicastShms[nodeLocation - 1].addr == NULL) {
         return HLC_ERR;
     }
 
     MulticastStatus *mem = (MulticastStatus *)g_multicastShms[nodeLocation - 1].addr;
-    uint64_t offset = (mulRangeIndex * (g_hlcConfig->hlcMaxPort - g_hlcConfig->hlcMinPort + 1) * MAX_NODE_NUM) +
+    uint64_t offset = (mulRangeIndex * g_hlcConfig->udpTotalPorts * MAX_NODE_NUM) +
         portIndex * MAX_NODE_NUM + g_hlcConfig->nodeLocation - 1;
     mem->joinedStatus[offset] = 1;
 
@@ -750,17 +802,25 @@ STATIC INLINE RETURN_CODE CheckJoinedStatus(const UdpSocket *sock, uint32_t node
         return HLC_ERR;
     }
     MulticastStatus *status = g_statusTable->statusTableAddr;
+    if (sock->multicastLoop == 0 && nodeIndex == (g_hlcConfig->nodeLocation - 1)) {
+        return MPA_UDP_STATUS_NOT_JOINED;
+    }
     return status->joinedStatus[offset] == 0 ? MPA_UDP_STATUS_NOT_JOINED : HLC_OK;
 }
 static void *MulticastMapProc(void *args)
 {
     UNREFERENCE_PARAM(args);
+    if (UNLIKELY(g_statusTable == NULL || g_statusTable->statusTableAddr == NULL)) {
+        HLC_LOG_ERROR("Multicast status table is not initialized.");
+        return NULL;
+    }
     MulticastStatus *status = (MulticastStatus *)g_statusTable->statusTableAddr;
-    if (g_nodeStatus == status->nodeStatus) { // 启用HLC_UDP的节点未发生变化
+    uint32_t curNodeStatus = __atomic_load_n(&status->nodeStatus, __ATOMIC_ACQUIRE);
+    if (g_nodeStatus == curNodeStatus) { // 启用HLC_UDP的节点未发生变化
         return NULL;
     }
 
-    g_nodeStatus = status->nodeStatus;
+    g_nodeStatus = curNodeStatus;
     for (uint32_t nodeLocation = 1; nodeLocation <= MAX_NODE_NUM; nodeLocation++) { // 对集群内所有节点进行一次广播
         if (nodeLocation == g_hlcConfig->nodeLocation) {
             continue;
@@ -781,8 +841,9 @@ static void *MulticastMapProc(void *args)
             g_multicastShms[nodeLocation - 1] = shm;
         }
 
+        // 原子 RMW 提交本节点启用位，避免与其它通知/映射回调并发时读到半更新状态
         MulticastStatus *mem = (MulticastStatus *)g_multicastShms[nodeLocation - 1].addr;
-        mem->nodeStatus |= (1U << (g_hlcConfig->nodeLocation - 1));
+        (void)__atomic_fetch_or(&mem->nodeStatus, (1U << (g_hlcConfig->nodeLocation - 1)), __ATOMIC_RELAXED);
     }
     return NULL;
 }
@@ -826,6 +887,9 @@ static RETURN_CODE InitMulticastStatusTableShm(SHM *shm)
         return HLC_ERR;
     }
     shm->len = GetMulticastStatusTableShmSize();
+    if (shm->len == 0) {
+        return HLC_ERR;
+    }
     int ret = sprintf_s(shm->name, SHM_MAX_NAME_LEN, "%s_%s_%u",
         SHM_NAME_PREFIX, MULTICAST_STATUS_TABLE_NAME, g_hlcConfig->nodeLocation);
     if (ret < 0) {

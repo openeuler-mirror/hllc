@@ -87,30 +87,34 @@ void SocketMgrDeInit(void)
 int MpaCloseFd(int fd)
 {
     RETURN_CODE ret = HLC_OK;
+    // 并发close(epfd)修复: per-socket的sock->lock随socket一起释放, 在释放后仍可能被
+    // LOCK_GUARD的cleanup去解锁/被另一close线程阻塞后唤醒使用, 造成已释放锁上的操作(UAF)。
+    // 此处统一改用全局表锁g_socketMgr.lock(生命周期覆盖所有socket)串行化close/dup对
+    // refCount与table的读写: 先取表锁再读table[fd], 保证后到线程读到table[fd]==NULL直接返回,
+    // 不再触碰可能已被首个close释放的socket。
+    pthread_mutex_lock(&g_socketMgr.lock);
     Socket *sock = g_socketMgr.table[fd];
     if (sock == NULL) {
+        pthread_mutex_unlock(&g_socketMgr.lock);
         return ret;
     }
 
-    LOCK_GUARD(sock->lock);
     HLC_LOG_INFO("hlc_close, fd=%d, sock_type=%d, sock_refCount=%d", fd, sock->type, sock->refCount);
     sock->refCount--;
     if (sock->refCount > 0) {
+        // 仍有引用(dup等), 仅置空表项不释放; 表锁已持有
         g_socketMgr.table[fd] = NULL;
+        pthread_mutex_unlock(&g_socketMgr.lock);
         DestroyFdStats(fd);
         return ret;
     }
 
     if (sock->type == SOCKET_TYPE_EPOLL) {
-        // 2. 等待所有尝试获取锁的操作退出
-        // 持有表锁置quit、等待在途引用归零后置空并释放，与epoll_ctl/epoll_pwait的表锁内"取引用+递增cnt"互斥，
-        // 保证读者拿到引用后cnt>0时不会观察到epSocket已被释放(UAF)
-        // 此处手动lock/unlock：函数级LOCK_GUARD(sock->lock)已占用宏内固定变量名_mtxPtr，
-        // 同函数内再次展开宏会触发-Werror=shadow编译错误；本块内无提前返回路径，手动加解锁安全
-        pthread_mutex_lock(&g_socketMgr.lock);
-        EpollSocket *epSocket = (EpollSocket*)g_socketMgr.table[fd];
+        // 持表锁置quit、等待在途引用归零后置空并释放，与epoll_ctl/epoll_pwait的表锁内"取引用+递增cnt"互斥，
+        // 保证读者拿到引用后cnt>0时不会观察到epSocket已被释放(UAF); 已持有表锁, 直接沿用sock
+        EpollSocket *epSocket = (EpollSocket*)sock;
         ATOMIC_STORE(epSocket->ep.quit, true);
-        while (ATOMIC_LOAD(epSocket->ep.cnt) > 0) {
+        while (ATOMIC_LOAD(epSocket->ep.cnt) > 0 || ATOMIC_LOAD(epSocket->sock.epInUse) > 0) {
             usleep(WAIT_UNLOCK_TIME_US);
         }
         g_socketMgr.table[fd] = NULL;
@@ -121,6 +125,14 @@ int MpaCloseFd(int fd)
         hlc_nic_close(fd);
         return HLC_OK;
     }
+
+    // 表锁内置空并等待epoll在途引用归零后再释放socket资源(与epoll分支的quit+cnt机制同源),
+    // 避免epoll_ctl(尤其EPOLL_CTL_MOD)并发触碰已关闭/释放的socket(UAF); 表锁已持有
+    g_socketMgr.table[fd] = NULL;
+    while (ATOMIC_LOAD(sock->epInUse) > 0) {
+        usleep(WAIT_UNLOCK_TIME_US);
+    }
+    pthread_mutex_unlock(&g_socketMgr.lock);
 
     if (sock->type == SOCKET_TYPE_UDP) {
         ret = UdpClose(GET_UDP_SOCKET(sock));
@@ -135,7 +147,6 @@ int MpaCloseFd(int fd)
         }
         hlc_nic_close(fd);
     }
-    g_socketMgr.table[fd] = NULL;
     DestroyFdStats(fd);
     return ret;
 }

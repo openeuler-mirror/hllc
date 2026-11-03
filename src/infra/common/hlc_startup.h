@@ -12,7 +12,7 @@ typedef enum {
 #undef HLC_INIT_ITEM
 } HLC_INIT_LEVEL;
 #define HLC_INIT_BASE HLC_INIT_SYSCALL
-#define HLC_INIT_ALL HLC_INIT_SOCKET_MGR
+#define HLC_INIT_ALL HLC_INIT_DUMP
 
 extern HLC_INIT_LEVEL g_hlcInitLevel;
 

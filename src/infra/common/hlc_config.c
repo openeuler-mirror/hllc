@@ -3,6 +3,7 @@
  */
 
 #include <unistd.h>
+#include <stdbool.h>
 #include "ip_utils.h"
 #include "hlc_config.h"
 
@@ -31,6 +32,31 @@ static RETURN_CODE ValidateNumberRange(const char *key, const void *value, const
     return HLC_OK;
 }
 
+static RETURN_CODE ValidatePortRangeArray(const char *key, const void *value, const int minValue, const int maxValue)
+{
+    UNREFERENCE_PARAM(minValue);
+    UNREFERENCE_PARAM(maxValue);
+    const ArrayConfig *arrayConfig = (const ArrayConfig *)value;
+    if (arrayConfig->arrayList.portArray == NULL) {
+        HLC_LOG_ERROR("HLC config item %s is NULL", key);
+        return HLC_ERR;
+    }
+    for (uint32_t i = 0; i < arrayConfig->arraySize; i++) {
+        uint32_t minPort = arrayConfig->arrayList.portArray[i].minPort;
+        uint32_t maxPort = arrayConfig->arrayList.portArray[i].maxPort;
+        if (minPort > maxPort) {
+            HLC_LOG_ERROR("HLC config item %s error, minPort > maxPort at index %u", key, i);
+            return HLC_ERR;
+        }
+        if (minPort < MIN_PORT || maxPort > MAX_PORT) {
+            HLC_LOG_ERROR("HLC config item %s error, port range [%u, %u] out of bounds [%u, %u]",
+                key, minPort, maxPort, MIN_PORT, MAX_PORT);
+            return HLC_ERR;
+        }
+    }
+    return HLC_OK;
+}
+
 static RETURN_CODE ValidateLogLevel(const char *key, const void *value, const int minValue, const int maxValue)
 {
     UNREFERENCE_PARAM(minValue);
@@ -38,15 +64,6 @@ static RETURN_CODE ValidateLogLevel(const char *key, const void *value, const in
     int logLevel = *(const int*)value;
     if (logLevel < HLC_LOG_INFO_LEVEL || logLevel > HLC_LOG_NONE_LEVEL) {
         HLC_LOG_ERROR("Config item %s error, check log level %d to %d", key, HLC_LOG_INFO_LEVEL, HLC_LOG_NONE_LEVEL);
-        return HLC_ERR;
-    }
-    return HLC_OK;
-}
-
-static RETURN_CODE ValidateConfig(const char *key)
-{
-    if (strcmp(key, "hlc_max_port") == 0 && g_hlcConfig->hlcMinPort > g_hlcConfig->hlcMaxPort) {
-        HLC_LOG_ERROR("hlc_min_port less than hlc_max_port");
         return HLC_ERR;
     }
     return HLC_OK;
@@ -185,6 +202,73 @@ static RETURN_CODE CheckStringArrayItem(ConfigItem *item, cJSON *jsonValue)
     return HLC_OK;
 }
 
+static RETURN_CODE CheckGridItem(ConfigItem *item, cJSON *jsonValue)
+{
+    int arraySize = cJSON_GetArraySize(jsonValue);
+    if (arraySize <= 0) {
+        HLC_LOG_INFO("Empty array for config item=%s", item->key);
+        return HLC_OK;
+    }
+ 
+    ArrayConfig *arrayConfig = (ArrayConfig *)item->configValue;
+    arrayConfig->arrayList.portArray = (PortRange *)calloc((size_t)arraySize, sizeof(PortRange));
+    if (arrayConfig->arrayList.portArray == NULL) {
+        HLC_LOG_ERROR("Memory allocation failed for config item=%s", item->key);
+        return HLC_ERR;
+    }
+ 
+    for (int i = 0; i < arraySize; i++) {
+        cJSON *arrayItem = cJSON_GetArrayItem(jsonValue, i);
+        if (arrayItem == NULL || arrayItem->type != cJSON_Array) {
+            HLC_LOG_ERROR("Failed to get array item for config item=%s", item->key);
+            FREE_PTR(arrayConfig->arrayList.portArray);
+            return HLC_ERR;
+        }
+        
+        int subArraySize = cJSON_GetArraySize(arrayItem);
+        if (subArraySize != 1 && subArraySize != 2) { // subArraySize <= 2
+            HLC_LOG_ERROR("Sub array size must be 1 or 2 for config item=%s", item->key);
+            FREE_PTR(arrayConfig->arrayList.portArray);
+            return HLC_ERR;
+        }
+        
+        cJSON *firstItem = cJSON_GetArrayItem(arrayItem, 0);
+        if (firstItem == NULL || firstItem->type != cJSON_Number) {
+            HLC_LOG_ERROR("Invalid sub array items for config item=%s", item->key);
+            FREE_PTR(arrayConfig->arrayList.portArray);
+            return HLC_ERR;
+        }
+        
+        arrayConfig->arrayList.portArray[i].minPort = (uint32_t)firstItem->valueint;
+        if (subArraySize == 2) { // subArraySize <= 2
+            cJSON *secondItem = cJSON_GetArrayItem(arrayItem, 1);
+            if (secondItem == NULL || secondItem->type != cJSON_Number) {
+                HLC_LOG_ERROR("Invalid sub array items for config item=%s", item->key);
+                FREE_PTR(arrayConfig->arrayList.portArray);
+                return HLC_ERR;
+            }
+            arrayConfig->arrayList.portArray[i].maxPort = (uint32_t)secondItem->valueint;
+        } else {
+            arrayConfig->arrayList.portArray[i].maxPort = arrayConfig->arrayList.portArray[i].minPort;
+        }
+    }
+    arrayConfig->arraySize = (uint32_t)arraySize;
+    return HLC_OK;
+}
+ 
+static RETURN_CODE CheckIntGridType(ConfigItem *item, cJSON *jsonValue)
+{
+    if (jsonValue->type != cJSON_Array) {
+        HLC_LOG_ERROR("HLC config item error=%s", item->key);
+        return HLC_ERR;
+    }
+    if (CheckGridItem(item, jsonValue) != HLC_OK) {
+        HLC_LOG_ERROR("HLC config item=%s grid check error", item->key);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
 static RETURN_CODE CheckUint32Type(ConfigItem *item, cJSON *jsonValue)
 {
     if (jsonValue->type != cJSON_Number || jsonValue->valueint < 0) {
@@ -202,6 +286,42 @@ static RETURN_CODE CheckIntType(ConfigItem *item, cJSON *jsonValue)
         return HLC_ERR;
     }
     *(int*)item->configValue = jsonValue->valueint;
+    return HLC_OK;
+}
+
+static RETURN_CODE CheckPortRangeType(ConfigItem *item, cJSON *jsonValue)
+{
+    if (jsonValue->type != cJSON_Array) {
+        HLC_LOG_ERROR("HLC config item %s must be an array", item->key);
+        return HLC_ERR;
+    }
+    
+    int arraySize = cJSON_GetArraySize(jsonValue);
+    if (arraySize != 1 && arraySize != 2) { // arraySize <= 2
+        HLC_LOG_ERROR("HLC config item %s must have 1 or 2 elements", item->key);
+        return HLC_ERR;
+    }
+    
+    cJSON *firstItem = cJSON_GetArrayItem(jsonValue, 0);
+    if (firstItem == NULL || firstItem->type != cJSON_Number) {
+        HLC_LOG_ERROR("HLC config item %s elements must be numbers", item->key);
+        return HLC_ERR;
+    }
+    
+    PortRange *portRange = (PortRange *)item->configValue;
+    portRange->minPort = (uint32_t)firstItem->valueint;
+    
+    if (arraySize == 2) { // arraySize <= 2
+        cJSON *secondItem = cJSON_GetArrayItem(jsonValue, 1);
+        if (secondItem == NULL || secondItem->type != cJSON_Number) {
+            HLC_LOG_ERROR("HLC config item %s elements must be numbers", item->key);
+            return HLC_ERR;
+        }
+        portRange->maxPort = (uint32_t)secondItem->valueint;
+    } else {
+        portRange->maxPort = portRange->minPort;
+    }
+    
     return HLC_OK;
 }
 
@@ -257,6 +377,10 @@ static RETURN_CODE CheckConfigType(ConfigItem *item, cJSON *jsonValue)
             return CheckIntArrayType(item, jsonValue);
         case HLC_CONFIG_TYPE_STRING_ARRAY:
             return CheckStringArrayType(item, jsonValue);
+        case HLC_CONFIG_TYPE_INT_GRID:
+            return CheckIntGridType(item, jsonValue);
+        case HLC_CONFIG_TYPE_PORT_RANGE:
+            return CheckPortRangeType(item, jsonValue);
         default: {
             HLC_LOG_ERROR("Unknown type for %s", item->key);
             return HLC_ERR;
@@ -282,8 +406,7 @@ STATIC RETURN_CODE ProcessConfigItem(ConfigItem *item, cJSON **json)
         return HLC_ERR;
     }
 
-    if ((item->validator && item->validator(item->key, item->configValue, item->minValue, item->maxValue) != HLC_OK) ||
-        ValidateConfig(item->key) != HLC_OK) {
+    if (item->validator && item->validator(item->key, item->configValue, item->minValue, item->maxValue) != HLC_OK) {
         return HLC_ERR;
     }
 
@@ -292,25 +415,14 @@ STATIC RETURN_CODE ProcessConfigItem(ConfigItem *item, cJSON **json)
 
 static RETURN_CODE PortRelatedCheck(void)
 {
-    if (g_hlcConfig->minRandomPort < g_hlcConfig->hlcMinPort ||
-        g_hlcConfig->minRandomPort > g_hlcConfig->hlcMaxPort ||
-        g_hlcConfig->maxRandomPort < g_hlcConfig->hlcMinPort ||
-        g_hlcConfig->maxRandomPort > g_hlcConfig->hlcMaxPort) {
-        HLC_LOG_ERROR("Random port range [%u, %u] is out of hlc port range[%u, %u].",
-            g_hlcConfig->minRandomPort, g_hlcConfig->maxRandomPort,
-            g_hlcConfig->hlcMinPort, g_hlcConfig->hlcMaxPort);
-        return HLC_ERR;
-    }
-
     if (g_hlcConfig->reusePorts.arraySize == 0) {
         return HLC_OK;
     }
 
     for (uint32_t i = 0; i < g_hlcConfig->reusePorts.arraySize; i++) {
-        if (g_hlcConfig->reusePorts.arrayList.intArray[i] < g_hlcConfig->hlcMinPort ||
-            g_hlcConfig->reusePorts.arrayList.intArray[i] > g_hlcConfig->hlcMaxPort) {
-            HLC_LOG_ERROR("ReusePorts[%u]=%u is out of range[%u, %u]",
-                i, g_hlcConfig->reusePorts.arrayList.intArray[i], g_hlcConfig->hlcMinPort, g_hlcConfig->hlcMaxPort);
+        uint32_t port = g_hlcConfig->reusePorts.arrayList.intArray[i];
+        if (!IsPortInRange((uint16_t)port, g_hlcConfig->udpPortBitmap)) {
+            HLC_LOG_ERROR("ReusePorts[%u]=%u is not in UDP intercept range", i, port);
             return HLC_ERR;
         }
     }
@@ -367,6 +479,121 @@ static RETURN_CODE HlcConfigRelatedCheck(void)
         return HLC_ERR;
     }
 
+    return HLC_OK;
+}
+
+static void ParseDumpCpuCores(cJSON *dumpObj)
+{
+    cJSON *item = cJSON_GetObjectItem(dumpObj, "dump_cpu_cores");
+    if (item == NULL) {
+        return;
+    }
+    if (item->type != cJSON_Array) {
+        HLC_LOG_ERROR("HLC dump config item error: dump_cpu_cores must be an array, dump stays disabled.");
+        g_hlcConfig->dumpConfigValid = 0;
+        return;
+    }
+    int coreCnt = cJSON_GetArraySize(item);
+    if (coreCnt <= 0) {
+        return;
+    }
+    uint32_t *coreArray = (uint32_t *)malloc((size_t)coreCnt * sizeof(uint32_t));
+    if (coreArray == NULL) {
+        HLC_LOG_ERROR("HLC dump config item error: malloc dump_cpu_cores failed, dump stays disabled.");
+        g_hlcConfig->dumpConfigValid = 0;
+        return;
+    }
+    for (int i = 0; i < coreCnt; i++) {
+        cJSON *coreItem = cJSON_GetArrayItem(item, i);
+        if (coreItem == NULL || coreItem->type != cJSON_Number ||
+            coreItem->valueint < 0 || coreItem->valueint > CPU_CORE_MAX) {
+            HLC_LOG_ERROR("HLC dump config item error: invalid cpu core at idx=%d, "
+                "dump stays disabled.", i);
+            FREE_PTR(coreArray);
+            g_hlcConfig->dumpConfigValid = 0;
+            return;
+        }
+        coreArray[i] = (uint32_t)coreItem->valueint;
+    }
+    g_hlcConfig->dumpCpuCores.arraySize = (uint32_t)coreCnt;
+    g_hlcConfig->dumpCpuCores.arrayList.intArray = coreArray;
+}
+
+static void ParseDumpMaxFileBytes(cJSON *dumpObj)
+{
+    cJSON *item = cJSON_GetObjectItem(dumpObj, "dump_max_file_bytes");
+    if (item != NULL) {
+        if (item->type != cJSON_Number || item->valueint < DUMP_MAX_FILE_MIN_BYTES) {
+            HLC_LOG_ERROR("HLC dump config item error: dump_max_file_bytes must be >= %d, dump stays disabled.",
+                DUMP_MAX_FILE_MIN_BYTES);
+            g_hlcConfig->dumpConfigValid = 0;
+        } else {
+            g_hlcConfig->dumpMaxFileBytes = (uint32_t)item->valueint;
+        }
+    }
+}
+
+/* 解析 dump 诊断配置段（可选）：诊断配置缺失采用默认值；格式/数值非法或使用旧配置项时
+ * 告警并置 dumpConfigValid=0（保持诊断关闭），但绝不升级为整体业务配置失败（hlc_dump_design V1.1）。 */
+static RETURN_CODE ParseDumpConfig(cJSON **json)
+{
+    // 1. 默认值（缺失项采用默认值）
+    g_hlcConfig->dumpEnable = 0;
+    (void)strcpy_s(g_hlcConfig->dumpPath, MAX_FILE_PATH_LEN, DUMP_PATH_DEFAULT);
+    g_hlcConfig->dumpFlushIntervalUs = DUMP_FLUSH_INTERVAL_DEFAULT_US;
+    g_hlcConfig->dumpMaxFileBytes = DUMP_MAX_FILE_BYTES_DEFAULT;
+    g_hlcConfig->dumpCpuCores.arraySize = 0;
+    g_hlcConfig->dumpCpuCores.arrayList.intArray = NULL;
+    g_hlcConfig->dumpConfigValid = 1;
+
+    cJSON *dumpObj = cJSON_GetObjectItem(*json, "dump");
+    if (dumpObj == NULL) {
+        return HLC_OK; // 整段缺失：全部采用默认值（正常关闭）
+    }
+    if (dumpObj->type != cJSON_Object) {
+        HLC_LOG_ERROR("HLC dump config item error: dump must be an object, dump stays disabled.");
+        g_hlcConfig->dumpConfigValid = 0;
+        return HLC_OK;
+    }
+
+    // 2. 旧配置检测：dump_ring_size_bytes 与 dump_max_pkt_len 已失效（R07），出现即判无效
+    if (cJSON_GetObjectItem(dumpObj, "dump_ring_size_bytes") != NULL ||
+        cJSON_GetObjectItem(dumpObj, "dump_max_pkt_len") != NULL) {
+        HLC_LOG_ERROR("HLC dump config item error: dump_ring_size_bytes/dump_max_pkt_len are obsolete, "
+            "use DUMP_BUFFER_SIZE_BYTES instead; dump stays disabled.");
+        g_hlcConfig->dumpConfigValid = 0;
+        return HLC_OK;
+    }
+
+    // 3. dump_enable：缺省 0，仅允许 0 或 1
+    cJSON *item = cJSON_GetObjectItem(dumpObj, "dump_enable");
+    if (item != NULL) {
+        if (item->type != cJSON_Number || (item->valueint != 0 && item->valueint != 1)) {
+            HLC_LOG_ERROR("HLC dump config item error: dump_enable must be 0 or 1, dump stays disabled.");
+            g_hlcConfig->dumpConfigValid = 0;
+        } else {
+            g_hlcConfig->dumpEnable = (uint32_t)item->valueint;
+        }
+    }
+
+    // 4. dump_flush_interval_us：缺省 1000，必须 >0 且换算不溢出
+    item = cJSON_GetObjectItem(dumpObj, "dump_flush_interval_us");
+    if (item != NULL) {
+        if (item->type != cJSON_Number || item->valueint <= 0 ||
+            (uint64_t)item->valueint * USEC_TO_NSEC > (uint64_t)INT32_MAX) {
+            HLC_LOG_ERROR("HLC dump config item error: dump_flush_interval_us must be positive "
+                "and not overflow, dump stays disabled.");
+            g_hlcConfig->dumpConfigValid = 0;
+        } else {
+            g_hlcConfig->dumpFlushIntervalUs = (uint32_t)item->valueint;
+        }
+    }
+
+    // 5. dump_max_file_bytes：缺省 1GiB，须不小于 1MiB 且不溢出
+    ParseDumpMaxFileBytes(dumpObj);
+
+    // 6. dump_cpu_cores：缺省空（不绑核）；非空时每项须为有效 CPU 编号
+    ParseDumpCpuCores(dumpObj);
     return HLC_OK;
 }
 
@@ -431,6 +658,198 @@ static RETURN_CODE HlcLoadConfigFromEnv(void)
     return HLC_OK;
 }
 
+static int ComparePortRange(const void *a, const void *b)
+{
+    const PortRange *pa = (const PortRange *)a;
+    const PortRange *pb = (const PortRange *)b;
+    if (pa->minPort != pb->minPort) {
+        return (pa->minPort > pb->minPort) - (pa->minPort < pb->minPort);
+    }
+    return (pa->maxPort > pb->maxPort) - (pa->maxPort < pb->maxPort);
+}
+ 
+static RETURN_CODE MergePortRanges(ArrayConfig *arrayConfig)
+{
+    if (arrayConfig->arraySize <= 1) {
+        return HLC_OK;
+    }
+    
+    qsort(arrayConfig->arrayList.portArray, arrayConfig->arraySize, sizeof(PortRange), ComparePortRange);
+    
+    uint32_t writeIdx = 0;
+    for (uint32_t readIdx = 1; readIdx < arrayConfig->arraySize; readIdx++) {
+        if (arrayConfig->arrayList.portArray[readIdx].minPort <=
+            arrayConfig->arrayList.portArray[writeIdx].maxPort + 1) {
+            if (arrayConfig->arrayList.portArray[readIdx].maxPort >
+                arrayConfig->arrayList.portArray[writeIdx].maxPort) {
+                arrayConfig->arrayList.portArray[writeIdx].maxPort =
+                    arrayConfig->arrayList.portArray[readIdx].maxPort;
+            }
+        } else {
+            writeIdx++;
+            arrayConfig->arrayList.portArray[writeIdx] = arrayConfig->arrayList.portArray[readIdx];
+        }
+    }
+    arrayConfig->arraySize = writeIdx + 1;
+    
+    return HLC_OK;
+}
+ 
+static RETURN_CODE AllocatePortBitmaps(void)
+{
+    size_t bitmapSize = ((MAX_PORT + PORTS_PER_BYTE_MASK) >> PORTS_PER_BYTE_SHIFT);
+    g_hlcConfig->tcpPortBitmap = (uint8_t*)calloc(bitmapSize, sizeof(uint8_t));
+    if (g_hlcConfig->tcpPortBitmap == NULL) {
+        HLC_LOG_ERROR("Failed to allocate TCP port bitmap");
+        return HLC_ERR;
+    }
+    
+    g_hlcConfig->udpPortBitmap = (uint8_t*)calloc(bitmapSize, sizeof(uint8_t));
+    if (g_hlcConfig->udpPortBitmap == NULL) {
+        HLC_LOG_ERROR("Failed to allocate UDP port bitmap");
+        FREE_PTR(g_hlcConfig->tcpPortBitmap);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+ 
+static void BuildTcpPortBitmap(void)
+{
+    for (uint32_t i = 0; i < g_hlcConfig->hlcTcpPort.arraySize; i++) {
+        uint32_t minPort = g_hlcConfig->hlcTcpPort.arrayList.portArray[i].minPort;
+        uint32_t maxPort = g_hlcConfig->hlcTcpPort.arrayList.portArray[i].maxPort;
+        for (uint32_t port = minPort; port <= maxPort; port++) {
+            g_hlcConfig->tcpPortBitmap[port >> PORTS_PER_BYTE_SHIFT] |= (1 << (port & PORTS_PER_BYTE_MASK));
+        }
+    }
+}
+ 
+static uint32_t CalculateUdpInterceptedPorts(void)
+{
+    uint32_t totalPorts = 0;
+    for (uint32_t i = 0; i < g_hlcConfig->hlcUdpPort.arraySize; i++) {
+        totalPorts += (g_hlcConfig->hlcUdpPort.arrayList.portArray[i].maxPort -
+                      g_hlcConfig->hlcUdpPort.arrayList.portArray[i].minPort + 1);
+    }
+    return totalPorts;
+}
+ 
+static RETURN_CODE AllocateUdpPortMappingTables(uint32_t totalPorts)
+{
+    g_hlcConfig->udpPortMapping = (uint32_t*)calloc(MAX_PORT + 1, sizeof(uint32_t));
+    if (g_hlcConfig->udpPortMapping == NULL) {
+        HLC_LOG_ERROR("Failed to allocate port mapping table");
+        return HLC_ERR;
+    }
+    
+    g_hlcConfig->udpPortRevMapping = (uint16_t*)malloc((size_t)totalPorts * sizeof(uint16_t));
+    if (g_hlcConfig->udpPortRevMapping == NULL) {
+        HLC_LOG_ERROR("Failed to allocate port index to real mapping table");
+        FREE_PTR(g_hlcConfig->udpPortMapping);
+        return HLC_ERR;
+    }
+ 
+    errno_t res = memset_s(g_hlcConfig->udpPortMapping, MAX_PORT * sizeof(uint32_t), 0xFF, MAX_PORT * sizeof(uint32_t));
+    if (res != EOK) {
+        HLC_LOG_ERROR("Failed to initialize udpPortMapping");
+        FREE_PTR(g_hlcConfig->udpPortMapping);
+        FREE_PTR(g_hlcConfig->udpPortRevMapping);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+ 
+static void BuildUdpPortMapping(void)
+{
+    uint32_t offset = 0;
+    for (uint32_t i = 0; i < g_hlcConfig->hlcUdpPort.arraySize; i++) {
+        uint32_t minPort = g_hlcConfig->hlcUdpPort.arrayList.portArray[i].minPort;
+        uint32_t maxPort = g_hlcConfig->hlcUdpPort.arrayList.portArray[i].maxPort;
+        for (uint32_t port = minPort; port <= maxPort; port++) {
+            g_hlcConfig->udpPortMapping[port] = offset;
+            g_hlcConfig->udpPortRevMapping[offset] = (uint16_t)port;
+            g_hlcConfig->udpPortBitmap[port >> PORTS_PER_BYTE_SHIFT] |= (1 << (port & PORTS_PER_BYTE_MASK));
+            offset++;
+        }
+    }
+ 
+    for (uint32_t port = g_hlcConfig->randomPort.minPort; port <= g_hlcConfig->randomPort.maxPort; port++) {
+        g_hlcConfig->udpPortMapping[port] = offset;
+        g_hlcConfig->udpPortRevMapping[offset] = (uint16_t)port;
+        offset++;
+    }
+}
+ 
+static void SetRandomPortBitmap(void)
+{
+    for (uint32_t port = g_hlcConfig->randomPort.minPort; port <= g_hlcConfig->randomPort.maxPort; port++) {
+        g_hlcConfig->udpPortBitmap[port >> PORTS_PER_BYTE_SHIFT] |= (1 << (port & PORTS_PER_BYTE_MASK));
+        g_hlcConfig->tcpPortBitmap[port >> PORTS_PER_BYTE_SHIFT] |= (1 << (port & PORTS_PER_BYTE_MASK));
+    }
+}
+ 
+static RETURN_CODE ValidateRandomPortRange(void)
+{
+    if (g_hlcConfig->randomPort.minPort == 0 || g_hlcConfig->randomPort.maxPort == 0) {
+        return HLC_OK;
+    }
+    
+    if (g_hlcConfig->randomPort.minPort > g_hlcConfig->randomPort.maxPort) {
+        HLC_LOG_ERROR("Random port range invalid: min %u > max %u",
+            g_hlcConfig->randomPort.minPort, g_hlcConfig->randomPort.maxPort);
+        return HLC_ERR;
+    }
+    
+    for (uint32_t port = g_hlcConfig->randomPort.minPort; port <= g_hlcConfig->randomPort.maxPort; port++) {
+        if (IsPortInRange((uint16_t)port, g_hlcConfig->udpPortBitmap) ||
+            IsPortInRange((uint16_t)port, g_hlcConfig->tcpPortBitmap)) {
+            HLC_LOG_ERROR("Random port %u should not in both UDP and TCP intercept ranges", port);
+            return HLC_ERR;
+        }
+    }
+    
+    return HLC_OK;
+}
+ 
+static RETURN_CODE BuildPortMappingTable(void)
+{
+    if (MergePortRanges(&g_hlcConfig->hlcTcpPort) != HLC_OK) {
+        HLC_LOG_ERROR("Failed to merge TCP port ranges");
+        return HLC_ERR;
+    }
+    
+    if (MergePortRanges(&g_hlcConfig->hlcUdpPort) != HLC_OK) {
+        HLC_LOG_ERROR("Failed to merge UDP port ranges");
+        return HLC_ERR;
+    }
+ 
+    if (ValidateRandomPortRange() != HLC_OK) {
+        HLC_LOG_ERROR("Validate random port range failed");
+        return HLC_ERR;
+    }
+    
+    if (AllocatePortBitmaps() != HLC_OK) {
+        return HLC_ERR;
+    }
+    
+    BuildTcpPortBitmap();
+    
+    uint32_t udpPortNum = CalculateUdpInterceptedPorts();
+    uint32_t randPortNum = g_hlcConfig->randomPort.maxPort - g_hlcConfig->randomPort.minPort + 1;
+    g_hlcConfig->udpTotalPorts = udpPortNum + randPortNum;
+    
+    if (AllocateUdpPortMappingTables(g_hlcConfig->udpTotalPorts) != HLC_OK) {
+        FREE_PTR(g_hlcConfig->tcpPortBitmap);
+        FREE_PTR(g_hlcConfig->udpPortBitmap);
+        return HLC_ERR;
+    }
+    
+    BuildUdpPortMapping();
+    SetRandomPortBitmap();
+    HLC_DEBUG_LOG("Port mapping table built: udp total intercepted ports = %u", g_hlcConfig->udpTotalPorts);
+    return HLC_OK;
+}
+
 RETURN_CODE HlcConfigParse(cJSON **json)
 {
     ConfigItem configItems[] = {
@@ -449,19 +868,10 @@ RETURN_CODE HlcConfigParse(cJSON **json)
         {"bind_numa", "infra", HLC_CONFIG_TYPE_INT, &g_hlcConfig->bindNuma, 0, 0, 0, CheckNumaNum},
         {"hlc_protocol", "mpa", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->hlcProtocol, HLC_IPV4_NONE, HLC_IPV4_UDP_TCP, 0, ValidateNumberRange},
-        {"hlc_min_port", "mpa", HLC_CONFIG_TYPE_UINT32,
-            &g_hlcConfig->hlcMinPort, MIN_PORT, MAX_PORT, 0, ValidateNumberRange},
-        {"hlc_max_port", "mpa", HLC_CONFIG_TYPE_UINT32,
-            &g_hlcConfig->hlcMaxPort, MIN_PORT, MAX_PORT, 0, ValidateNumberRange},
-        {"hlc_tcp_min_port", "mpa", HLC_CONFIG_TYPE_UINT32,
-            &g_hlcConfig->hlcTcpMinPort, MIN_PORT, MAX_PORT, 0, ValidateNumberRange},
-        {"hlc_tcp_max_port", "mpa", HLC_CONFIG_TYPE_UINT32,
-            &g_hlcConfig->hlcTcpMaxPort, MIN_PORT, MAX_PORT, 0, ValidateNumberRange},
+        {"hlc_tcp_port", "mpa", HLC_CONFIG_TYPE_INT_GRID, &g_hlcConfig->hlcTcpPort, 0, 0, 0, ValidatePortRangeArray},
+        {"hlc_udp_port", "mpa", HLC_CONFIG_TYPE_INT_GRID, &g_hlcConfig->hlcUdpPort, 0, 0, 0, ValidatePortRangeArray},
+        {"hlc_random_port", "mpa", HLC_CONFIG_TYPE_PORT_RANGE, &g_hlcConfig->randomPort, 0, 0, 0, NULL},
         {"reuse_ports", "mpa", HLC_CONFIG_TYPE_INT_ARRAY, &g_hlcConfig->reusePorts, MIN_PORT, MAX_PORT, 0, NULL},
-        {"min_random_port", "mpa", HLC_CONFIG_TYPE_UINT32,
-            &g_hlcConfig->minRandomPort, MIN_PORT, MAX_PORT, 0, ValidateNumberRange},
-        {"max_random_port", "mpa", HLC_CONFIG_TYPE_UINT32,
-            &g_hlcConfig->maxRandomPort, MIN_PORT, MAX_PORT, 0, ValidateNumberRange},
         {"max_reuse_times", "mpa", HLC_CONFIG_TYPE_UINT32,  &g_hlcConfig->reuseTimes, 1, 2, 0, ValidateNumberRange},
         {"white_list", "mpa", HLC_CONFIG_TYPE_STRING_ARRAY, &g_hlcConfig->whiteList.ipList, 0, 0, IP_MAX_SIZE, NULL},
         {"white_list_switch", "mpa", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->whiteList.listSwitch,
@@ -524,29 +934,50 @@ RETURN_CODE HlcConfigParse(cJSON **json)
         return HLC_ERR;
     }
 
+    // dump 诊断配置段解析（可选，失败不升级整体配置失败）
+    if (ParseDumpConfig(json) != HLC_OK) {
+        HLC_LOG_ERROR("HLC dump config parse failed, dump stays disabled.");
+    }
+    if (BuildPortMappingTable() != HLC_OK) {
+        HLC_LOG_ERROR("Build port mapping table failed");
+        return HLC_ERR;
+    }
+
     return HLC_OK;
 }
 
-RETURN_CODE HlcConfigLoad(const char *hlcConfigPath, cJSON **json)
+static long GetHlcConfigFileLength(FILE *file)
 {
-    FILE *file = fopen(hlcConfigPath, "r");
-    if (!file) {
-        HLC_LOG_ERROR("HLC config file open failed, errno=%d, path=%s", errno, hlcConfigPath);
-        return HLC_ERR;
-    }
     if (fseek(file, 0, SEEK_END) != 0) {
         HLC_LOG_ERROR("HLC config file seek to end failed, errno=%d", errno);
-        (void)fclose(file);
-        return HLC_ERR;
+        return -1;
     }
     long length = ftell(file);
     if (length < 0) {
         HLC_LOG_ERROR("HLC config file length get failed, errno=%d", errno);
-        (void)fclose(file);
-        return HLC_ERR;
+        return -1;
     }
     if (fseek(file, 0, SEEK_SET) != 0) {
         HLC_LOG_ERROR("HLC config file seek to start failed, errno=%d", errno);
+        return -1;
+    }
+    return length;
+}
+
+RETURN_CODE HlcConfigLoad(const char *hlcConfigPath, cJSON **json)
+{
+    char realPath[PATH_MAX] = {0};
+    if (realpath(hlcConfigPath, realPath) == NULL) {
+        HLC_LOG_ERROR("HLC config path normalize failed, errno=%d", errno);
+        return HLC_ERR;
+    }
+    FILE *file = fopen(realPath, "r");
+    if (!file) {
+        HLC_LOG_ERROR("HLC config file open failed, errno=%d, path=%s", errno, realPath);
+        return HLC_ERR;
+    }
+    long length = GetHlcConfigFileLength(file);
+    if (length < 0) {
         (void)fclose(file);
         return HLC_ERR;
     }
@@ -578,6 +1009,7 @@ RETURN_CODE HlcConfigLoad(const char *hlcConfigPath, cJSON **json)
     return HLC_OK;
 }
 
+
 static RETURN_CODE HlcConfigInitMalloc(void)
 {
     g_hlcConfig = (HlcConfig *)malloc(sizeof(HlcConfig));
@@ -592,6 +1024,21 @@ static RETURN_CODE HlcConfigInitMalloc(void)
         return HLC_ERR;
     }
     return HLC_OK;
+}
+
+static const char *GetHlcConfigPath(void)
+{
+    const char *envConfigPath = getenv("HLC_CONFIG_PATH");
+    HLC_LOG_INFO("Env HLC_CONFIG_PATH=%s", envConfigPath == NULL ? "(not set)" : envConfigPath);
+    const char *configPath = HLC_CONFIG_PATH;
+    if (envConfigPath != NULL && envConfigPath[0] != '\0') {
+        configPath = envConfigPath;
+        HLC_LOG_INFO("[HLC_CONFIG_PATH] Using config path from environment.");
+    } else {
+        HLC_LOG_INFO("[HLC_CONFIG_PATH] Using default config path.");
+    }
+    HLC_LOG_INFO("[HLC_CONFIG_PATH] Selected HLC config path=%s", configPath);
+    return configPath;
 }
 
 RETURN_CODE HlcConfigInit(void)
@@ -612,7 +1059,9 @@ RETURN_CODE HlcConfigInit(void)
     }
     g_hlcConfig->maxSystemFd = (uint32_t)rlim.rlim_cur;
 
-    ret = HlcConfigLoad(HLC_CONFIG_PATH, &json);
+    /* 环境变量设置且非空时覆盖默认路径；加载失败时不回退。 */
+    const char *configPath = GetHlcConfigPath();
+    ret = HlcConfigLoad(configPath, &json);
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("HLC config load failed");
         HlcConfigFini();
@@ -661,6 +1110,13 @@ void HlcConfigFini(void)
         FREE_PTR(g_hlcConfig->blackListPorts.arrayList.intArray);
         FREE_PTR(g_hlcConfig->blackList.ipList.arrayList.ipArray);
         FREE_PTR(g_hlcConfig->whiteList.ipList.arrayList.ipArray);
+        FREE_PTR(g_hlcConfig->dumpCpuCores.arrayList.intArray);
+        FREE_PTR(g_hlcConfig->hlcTcpPort.arrayList.portArray);
+        FREE_PTR(g_hlcConfig->hlcUdpPort.arrayList.portArray);
+        FREE_PTR(g_hlcConfig->udpPortMapping);
+        FREE_PTR(g_hlcConfig->udpPortRevMapping);
+        FREE_PTR(g_hlcConfig->tcpPortBitmap);
+        FREE_PTR(g_hlcConfig->udpPortBitmap);
         FREE_PTR(g_hlcConfig);
     }
 }

@@ -18,6 +18,9 @@
 
 static SHM_TYPE g_shmType;
 
+// 共享内存最大分配长度，与配置 dataQueueSize 上限对齐(128MB)
+#define SHM_MAX_ALLOC_UNIT (((size_t)DATA_QUEUE_MAX_SIZE) * 1024 * 1024)
+
 static bool CheckInputShmParam(SHM *shm)
 {
     if (shm == NULL) {
@@ -39,6 +42,12 @@ static bool CheckInputShmParam(SHM *shm)
 
     if (shm->len < SHM_ALLOC_UNIT_SIZE || (shm->len & (SHM_ALLOC_UNIT_SIZE - 1)) != 0) {
         HLC_LOG_ERROR("Shm length=%ld need to be (1..n) * 4MB.", shm->len);
+        return false;
+    }
+
+    if (shm->len > SHM_MAX_ALLOC_UNIT) {
+        HLC_LOG_ERROR("Shm length=%ld exceeds the maximum %ld, reject to avoid resource exhaustion.",
+            shm->len, (long)SHM_MAX_ALLOC_UNIT);
         return false;
     }
 

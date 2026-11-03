@@ -97,7 +97,9 @@ static uint8_t *ConstructSendBuf(size_t size);
 
 Command g_udpCommands[] = {
     {"setmode", ExecuteUdpSetMode, "setmode [none/select/epoll/epoll1] [lt/et] [timeout]"},
-    {"setsockopt", ExecuteUdpSetSockOpt, "setsockopt [multi/normal] [multicast ip]"},
+    {"setsockopt", ExecuteUdpSetSockOpt, "setsockopt [multi] [multicast ip]\n"
+                          "                          [reuse] [on/off]\n"
+                          "                          [multiloop] [1/0]"},
     {"bind", ExecuteBind, "bind [local_ip:port]"},
     {"send", ExecuteUdpSend,
         "send [remote_ip:remote_port] [blocksize] [iops] [times]"},
@@ -184,7 +186,7 @@ static bool UdpBindParaCheck(const char *inputStr)
 {
     char ip[MAX_IP_LENGTH] = {0};
     uint16_t port = 0;
-    if ((CheckIpport(inputStr, ip, &port, 1) != HLC_OK)) {
+    if ((CheckIpport(inputStr, ip, &port, 1, SOCKET_TYPE_UDP) != HLC_OK)) {
         return false;
     }
 
@@ -310,6 +312,15 @@ void ExecuteUdpSetSockOpt(int argc, char *argv[])
         }
         printf("Set portreuse success.\n");
         return;
+    } else if (strcmp(argv[1], "multiloop") == 0) {
+        int enable = atoi(argv[2]);
+        int ret = setsockopt(g_sockfd, IPPROTO_IP, IP_MULTICAST_LOOP, &enable, sizeof(enable));
+        if (ret != 0) {
+            printf("Failed to set multiloop.\n");
+            return;
+        }
+        printf("Set multiloop success.\n");
+        return;
     } else {
         printf("Invalid sock mode, \"multi\" or \"normal\" are needed.\n");
         return;
@@ -318,59 +329,50 @@ void ExecuteUdpSetSockOpt(int argc, char *argv[])
     printf("Set socket mode to \"%s\".\n", argv[1]);
 }
 
-static int ParseUdpExchangeTimes(const char *str, uint64_t *times)
-{
-    if (str == NULL || str[0] < '0' || str[0] > '9') {
-        printf("Invalid argument times.\n");
-        return HLC_ERR;
-    }
-
-    char *endptr;
-    errno = 0;
-    unsigned long long val = strtoull(str, &endptr, DECIMAL_BASE);
-    if (errno == ERANGE || *endptr != '\0' || val > UINT64_MAX) {
-        printf("Invalid argument times.\n");
-        return HLC_ERR;
-    }
-    if (val == 0) {
-        printf("Times should be greater than 0\n");
-        return HLC_ERR;
-    }
-
-    *times = (uint64_t)val;
-    return HLC_OK;
-}
-
 static int CheckDataExchangeParam(int argc, char *argv[], UdpDataExParam *out)
 {
     if (argc != ARGS_NUM_4 && argc != ARGS_NUM_5 && argc != ARGS_NUM_6) {
         printf("Invalid arg num.\n");
-        return HLC_ERR;
+        return HLC_ERR; // 参数错误
     }
     uint32_t idx = 1;
 
     if (argc == ARGS_NUM_6) {
-        idx += 2; // argv[1]和argv[2]分别为本地、远端IP和端口
-        if (CheckIpport(argv[1], out->localIp, (uint16_t *)&out->localPort, 0) != HLC_OK ||
-            CheckIpport(argv[2], out->remoteIp, (uint16_t *)&out->remotePort, 0) != HLC_OK) {
+        idx += 2; // argc为6时，argv[1]和argv[2]为ip和端口
+        if ((CheckIpport(argv[1], out->localIp, (uint16_t*)&out->localPort,  // argv[1]为本地端ip和端口
+            0, SOCKET_TYPE_UDP) != HLC_OK) ||
+            (CheckIpport(argv[2], out->remoteIp, (uint16_t*)&out->remotePort,  // argv[2]为对端ip和端口
+                0, SOCKET_TYPE_UDP) != HLC_OK)) {
             return HLC_ERR;
         }
     } else if (argc == ARGS_NUM_5) {
-        idx += 1; // argv[1]为远端IP和端口
-        if (CheckIpport(argv[1], out->remoteIp, (uint16_t *)&out->remotePort, 0) != HLC_OK) {
+        idx += 1;
+        if ((CheckIpport(argv[1], out->remoteIp, (uint16_t*)&out->remotePort,
+            0, SOCKET_TYPE_UDP) != HLC_OK)) { // argv[1]为远端iip和端口
             return HLC_ERR;
         }
     }
 
-    if (StrToInt(argv[idx], &out->buflen) != HLC_OK || out->buflen <= 0) {
+    out->buflen = atoi(argv[idx]);
+    if (out->buflen == 0) {
         printf("buflen should be greater than 0\n");
         return HLC_ERR;
     }
-    if (StrToInt(argv[idx + 1], &out->iops) != HLC_OK || out->iops <= 0) {
-        printf("iops should be greater than 0\n");
+    out->iops = atoi(argv[idx + 1]); // argv[idx + 1]为iops
+    char *endptr;
+    errno = 0;
+    unsigned long long val = strtoull(argv[idx + 2], &endptr, DECIMAL_BASE);  // 参数4表示times
+    if (errno == ERANGE || *endptr != '\0' || val > UINT64_MAX) {
+        printf("Invalid argument times.");
         return HLC_ERR;
     }
-    return ParseUdpExchangeTimes(argv[idx + 2], &out->times);
+    out->times = (uint64_t)val;
+    if (out->times == 0) {
+        printf("Times should be greater than 0\n");
+        return HLC_ERR;
+    }
+
+    return HLC_OK;
 }
 
 void UdpDoRecvFrom(UdpDataExParam *p);
@@ -1518,7 +1520,7 @@ void ExecuteMultiRttc(int argc, char *argv[])
         return;
     }
 
-    if (CheckIpport(argv[1], arg.remoteIp, (uint16_t*)&arg.remotePort, 0) != HLC_OK) {
+    if (CheckIpport(argv[1], arg.remoteIp, (uint16_t*)&arg.remotePort, 0, SOCKET_TYPE_UDP) != HLC_OK) {
         return;
     }
 

@@ -20,6 +20,7 @@
 #include "tcp_socket_def.h"
 #include "ubr_trx.h"
 #include "ubr_listener.h"
+#include "ubr_mgr.h"
 #include "statistics.h"
 #include "port_mgr.h"
 #include "sock_dispatcher.h"
@@ -137,6 +138,7 @@ RETURN_CODE TcpListenSocketCreate(TcpSocket *tcpSock)
         errno = ENOMEM;
         HLC_LOG_ERROR("Failed to allocate memory for TcpListenSocket (fd=%d, errno=%d %s)",
             tcpSock->sock.fd, errno, strerror(errno));
+        (void)UbrListenerDestroy(listener);
         return HLC_ERR;
     }
     tcpListenSock->listener = listener;
@@ -146,6 +148,7 @@ RETURN_CODE TcpListenSocketCreate(TcpSocket *tcpSock)
     tcpListenSock->sock.sock.status = SOCKET_STATUS_LISTENED;
     RETURN_CODE rc = InsertSocket(&tcpListenSock->sock.sock);
     if (UNLIKELY(rc != HLC_OK)) {
+        (void)UbrListenerDestroy(tcpListenSock->listener);
         FREE_PTR(tcpListenSock);
         return rc;
     }
@@ -311,10 +314,15 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
             HLC_LOG_ERROR("Accept failed to create new socket (fd=%d, errno=%d %s)",
                 fd, errno, strerror(errno));
             hlc_nic_close(fd);
+            // UbrTrxClose 走完整关闭流程：删除 close/heartbeat 定时器、通知对端、
+            // 释放共享内存、link info 与 trx 槽位，避免资源泄漏及心跳定时器访问已释放内存
+            (void)UbrTrxClose(ubrTrxPtr);
             return -1;
         }
-        // 填充socket addr, 如果参数合法才填充
-        if (FillSockAddrByShmName(&tcpSock->sock.remoteAddr, &tcpSock->sock.remoteAddrLen,
+        // 填充socket addr, 如果参数合法才填充; TcpComSocketCreate 已把新连接插入 socket 表(fd),
+        // 需对表内对象填充对端地址, 而非 tcpSock(listen socket)
+        TcpSocket *connSock = GET_TCP_SOCKET(g_socketMgr.table[fd]);
+        if (FillSockAddrByShmName(&connSock->sock.remoteAddr, &connSock->sock.remoteAddrLen,
             ubrTrxPtr->remoteShm.name + SHM_NAME_PREFIX_LENGTH) != HLC_OK) {
             HLC_LOG_ERROR("Failed to store addr to remote addr.");
             // 失败时统一清理已分配的fd、TcpComSocket及UbrTrx资源，避免fd与内存泄漏
@@ -327,14 +335,14 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
         if (addr != NULL && addrLen != NULL) { // 非空才需要填充，与内核实现不一致
             copySize = (*addrLen < addrSize) ? *addrLen : addrSize;
             if (copySize > 0 &&
-                memcpy_s(addr, *addrLen, &tcpSock->sock.remoteAddr, copySize) != EOK) {
+                memcpy_s(addr, *addrLen, &connSock->sock.remoteAddr, copySize) != EOK) {
                 HLC_LOG_ERROR("Failed to fill sockaddr.");
             }
             *addrLen = (socklen_t)addrSize;
 
             if (copySize >= sizeof(struct sockaddr_in) &&
                 memcmp(&((const struct sockaddr_in *)addr)->sin_addr,
-                &((const struct sockaddr_in *)&tcpSock->sock.localAddr)->sin_addr,
+                &((const struct sockaddr_in *)&connSock->sock.localAddr)->sin_addr,
                 sizeof(((const struct sockaddr_in *)addr)->sin_addr)) == 0) {
                 ubrTrxPtr->isLocal = 1;
             }
@@ -582,16 +590,20 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
             HLC_LOG_ERROR("Failed to create TcpComSocket (fd=%d, errno=%d %s)",
                 tcpSock->sock.fd, errno, strerror(errno));
             tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
+            // UbrTrxConnect 已成功分配 trx，失败时需关闭并释放，避免 trx 资源泄漏
+            (void)UbrTrxClose(trx);
             return HLC_ERR;
         }
-        // 创建成功时,拷贝
-        errno_t err = memcpy_s(&tcpSock->sock.remoteAddr, sizeof(tcpSock->sock.remoteAddr), addr, addrLen);
+        // 创建成功时,拷贝; TcpComSocketCreate 内部已用 *tcpSock 拷贝并重新插入 socket 表,
+        // 旧 tcpSock 已脱离表, 需对表内对象填充 remoteAddr
+        TcpSocket *tableSock = GET_TCP_SOCKET(g_socketMgr.table[tcpSock->sock.fd]);
+        errno_t err = memcpy_s(&tableSock->sock.remoteAddr, sizeof(tableSock->sock.remoteAddr), addr, addrLen);
         if (UNLIKELY(err != EOK)) {
             HLC_LOG_ERROR("Failed to store addr to remote addr. errno=%d.", err);
             FREE_PTR(tcpSock);
             return HLC_ERR;
         }
-        tcpSock->sock.remoteAddrLen = addrLen;
+        tableSock->sock.remoteAddrLen = addrLen;
         FREE_PTR(tcpSock);
         return HLC_OK;
     }

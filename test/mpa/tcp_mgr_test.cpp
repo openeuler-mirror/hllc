@@ -420,26 +420,26 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST_TCP_CLOSE) {
     EXPECT_EQ(TcpSocketClose(tcpSock), HLC_ERR);
     printf("case 0 pass\n");
     tcpSock = (TcpSocket *)calloc(1, sizeof(TcpSocket));
-    tcpSock->sock = *sock;
+    (void)memcpy_s(&tcpSock->sock, sizeof(Socket), sock, sizeof(Socket));
     g_socketMgr.table[15] = &tcpSock->sock;
     tcpSock->sock.type = SOCKET_TYPE_UDP;
     EXPECT_EQ(TcpSocketClose(tcpSock), HLC_ERR);
     printf("case 1 pass\n");
 
     tcpSock = (TcpSocket *)calloc(1, sizeof(TcpSocket));
-    tcpSock->sock = *sock;
+    (void)memcpy_s(&tcpSock->sock, sizeof(Socket), sock, sizeof(Socket));
     g_socketMgr.table[15] = &tcpSock->sock;
     tcpSock->sock.type = SOCKET_TYPE_TCP;
     EXPECT_EQ(TcpSocketClose(tcpSock), HLC_OK);
     printf("case 2 pass\n");
 
     tcpSock = (TcpSocket *)calloc(1, sizeof(TcpSocket));
-    tcpSock->sock = *sock;
+    (void)memcpy_s(&tcpSock->sock, sizeof(Socket), sock, sizeof(Socket));
     tcpSock->sock.status = SOCKET_STATUS_CONNECTED;
     tcpSock->sock.type = SOCKET_TYPE_TCP_CLIENT;
 
     TcpComSocket *tcpComSock = (TcpComSocket *)calloc(1, sizeof(TcpComSocket));
-    tcpComSock->sock = *tcpSock;
+    (void)memcpy_s(&tcpComSock->sock, sizeof(TcpSocket), tcpSock, sizeof(TcpSocket));
     g_socketMgr.table[15] = &tcpComSock->sock.sock;
 
     Stub stub;
@@ -449,12 +449,12 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST_TCP_CLOSE) {
     printf("case 3 pass\n");
     stub.reset(UbrTrxClose);
 
-    tcpSock->sock = *sock;
+    (void)memcpy_s(&tcpSock->sock, sizeof(Socket), sock, sizeof(Socket));
     tcpSock->sock.status = SOCKET_STATUS_LISTENED;
     tcpSock->sock.type = SOCKET_TYPE_TCP_LISTEN;
 
     TcpListenSocket *tcpListenSock = (TcpListenSocket *)calloc(1, sizeof(TcpListenSocket));
-    tcpListenSock->sock = *tcpSock;
+    (void)memcpy_s(&tcpListenSock->sock, sizeof(TcpSocket), tcpSock, sizeof(TcpSocket));
     g_socketMgr.table[15] = &tcpListenSock->sock.sock;
 
     stub.set(UbrListenerDestroy, UbrListenerDestroyStub);
@@ -485,9 +485,9 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST_TCP_CLOSE_CALLBACK) {
     bind(15, (struct sockaddr*)&server_addr, sizeof(server_addr));
 
     TcpSocket *tcpSock = (TcpSocket *)calloc(1, sizeof(TcpSocket));
-    tcpSock->sock = *sock;
+    (void)memcpy_s(&tcpSock->sock, sizeof(Socket), sock, sizeof(Socket));
     TcpComSocket *tcpComSock = (TcpComSocket *)calloc(1, sizeof(TcpComSocket));
-    tcpComSock->sock = *tcpSock;
+    (void)memcpy_s(&tcpComSock->sock, sizeof(TcpSocket), tcpSock, sizeof(TcpSocket));
     tcpComSock->trx = NULL;
 
     EXPECT_EQ(BeforeSocketClose(NULL), HLC_ERR);

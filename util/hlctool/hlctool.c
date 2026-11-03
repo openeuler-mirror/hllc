@@ -293,6 +293,62 @@ static RETURN_CODE HlcPongSetup(const char *ip, int *fd, SHM *localShm, SHM *rem
     return HLC_OK;
 }
 
+// Pong 主轮询循环：读本端序列号并写对端，规避忙等
+static RETURN_CODE HlcPongPollLoop(SHM *localShm, SHM *remoteShm, int32_t *currSeqNum)
+{
+    while (g_runningFlag == RUNNING) {
+        // 读本端共享内存
+        int32_t seqNum = *(int32_t*)(localShm->addr + WRITE_LOCATION);
+        if (seqNum == (int32_t)LINK_DOWN) {
+            if (remoteShm->addr != NULL) {
+                *(int32_t*)(remoteShm->addr + WRITE_LOCATION) = (int32_t)LINK_RELEASE;
+                (void)ShmRemoteFree(remoteShm);  // 解映射
+            }
+            *(int32_t*)(localShm->addr + WRITE_LOCATION) = (int32_t)NO_LINK;
+            g_remoteLinkFlag = NO_LINK;
+            *currSeqNum = 0;
+            continue;
+        }
+        // 写对端共享内存
+        if (*currSeqNum < seqNum) {
+            *currSeqNum = seqNum;
+            uint32_t nextSeqNum = 0;
+            if (*currSeqNum >= INT32_MAX) {
+                nextSeqNum = (uint32_t)INT32_MAX;
+            } else {
+                nextSeqNum = (uint32_t)*currSeqNum + 1;
+            }
+            RETURN_CODE ret = WriteRemoteShm(remoteShm, nextSeqNum);
+            if (UNLIKELY(ret != HLC_OK)) {
+                continue;
+            }
+        } else {
+            // 对端未更新序列号时休眠等待，避免忙等空转占用 CPU
+            (void)usleep(SLEEP_INTERVAL);
+        }
+    }
+    return HLC_OK;
+}
+
+// Pong 收尾：写远端释放标记并等待对端确认，随后释放资源
+static void HlcPongTeardown(int *fd, SHM *localShm, SHM *remoteShm)
+{
+    // 写远端标记位
+    if (g_remoteLinkFlag  == LINK_SUCCESS) {
+        *(int32_t*)(remoteShm->addr + WRITE_LOCATION) = (int32_t)LINK_RELEASE;
+    }
+
+    (void)ShmRemoteFree(remoteShm);  // 解映射
+    uint8_t maxSleepTimes = 2; // 防止单独起pong进程等不到对端LINK_RELEASE信号
+    while (*(int32_t*)(localShm->addr + WRITE_LOCATION) != LINK_RELEASE &&
+          maxSleepTimes > 0) {
+        (void)usleep(SLEEP_INTERVAL);
+        maxSleepTimes--;
+    }
+    (void)ShmLocalFree(localShm);  // 共享内存释放
+    (void)close(*fd);
+}
+
 int HlcPong(const char *ip)
 {
     int fd = -1;
@@ -304,48 +360,8 @@ int HlcPong(const char *ip)
     }
 
     int32_t currSeqNum = 0;
-    while (g_runningFlag == RUNNING) {
-        // 读本端共享内存
-        int32_t seqNum = *(int32_t*)(localShm.addr + WRITE_LOCATION);
-        if (seqNum == (int32_t)LINK_DOWN) {
-            if (remoteShm.addr != NULL) {
-                *(int32_t*)(remoteShm.addr + WRITE_LOCATION) = (int32_t)LINK_RELEASE;
-                (void)ShmRemoteFree(&remoteShm);  // 解映射
-            }
-            *(int32_t*)(localShm.addr + WRITE_LOCATION) = (int32_t)NO_LINK;
-            g_remoteLinkFlag = NO_LINK;
-            currSeqNum = 0;
-            continue;
-        }
-        // 写对端共享内存
-        if (currSeqNum < seqNum) {
-            currSeqNum = seqNum;
-            uint32_t nextSeqNum = 0;
-            if (currSeqNum >= INT32_MAX) {
-                nextSeqNum = (uint32_t)INT32_MAX;
-            } else {
-                nextSeqNum = (uint32_t)currSeqNum + 1;
-            }
-            RETURN_CODE ret = WriteRemoteShm(&remoteShm, nextSeqNum);
-            if (UNLIKELY(ret != HLC_OK)) {
-                continue;
-            }
-        }
-    }
-    // 写远端标记位
-    if (g_remoteLinkFlag  == LINK_SUCCESS) {
-        *(int32_t*)(remoteShm.addr + WRITE_LOCATION) = (int32_t)LINK_RELEASE;
-    }
-
-    (void)ShmRemoteFree(&remoteShm);  // 解映射
-    uint8_t maxSleepTimes = 2; // 防止单独起pong进程等不到对端LINK_RELEASE信号
-    while (*(int32_t*)(localShm.addr + WRITE_LOCATION) != LINK_RELEASE &&
-          maxSleepTimes > 0) {
-        (void)usleep(SLEEP_INTERVAL);
-        maxSleepTimes--;
-    }
-    (void)ShmLocalFree(&localShm);  // 共享内存释放
-    (void)close(fd);
+    (void)HlcPongPollLoop(&localShm, &remoteShm, &currSeqNum);
+    HlcPongTeardown(&fd, &localShm, &remoteShm);
     return HLC_OK;
 }
 

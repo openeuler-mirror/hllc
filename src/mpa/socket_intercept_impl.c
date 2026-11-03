@@ -33,6 +33,7 @@
 #include "mpa_select.h"
 #include "port_mgr.h"
 #include "sock_dispatcher.h"
+#include "dump_mgr.h"
 
 #define strong_alias(name, aliasname) \
     extern typeof (name) aliasname __attribute__ ((alias (#name), visibility("default")))
@@ -49,6 +50,10 @@ const int SUPPORTED_SOCKET_DOMAIN = AF_INET; // 当前仅考虑ipv4, 且不考�
 const int SUPPORTED_SOCKET_TYPE[] = {SOCK_STREAM, SOCK_DGRAM, SOCK_NONBLOCK, SOCK_CLOEXEC}; // SOCK_NONBLOCK
 const int SUPPORTED_SOCKET_PROTOCOL[] = {IPPROTO_IP, IPPROTO_TCP, IPPROTO_UDP};
 
+// setsockopt 支持的选项由hlc处理, 其余透传系统调用;
+const int SUPPORTED_SOCKOPT_IP[] = {IP_ADD_MEMBERSHIP, IP_DROP_MEMBERSHIP, IP_MULTICAST_LOOP};
+const int SUPPORTED_SOCKOPT_SOCKET[] = {SO_REUSEADDR};
+
 static int IsSupportedSocketFields(int field, const int *supportedFieldList, size_t n)
 {
     if (supportedFieldList == NULL || n == 0) {
@@ -63,6 +68,95 @@ static int IsSupportedSocketFields(int field, const int *supportedFieldList, siz
     }
 
     return tempField == 0;
+}
+
+/* 从 HLC Socket 缓存（localAddr/remoteAddr）与调用侧对端地址构造四层元信息；
+ * peer 为 NULL 时回退到 socket 缓存的对端地址（send/recv 无地址参数时）。 */
+static inline void DumpFillMeta(DumpPktMeta *meta, const Socket *sock,
+    const struct sockaddr *peer, DumpDirection dir)
+{
+    if (meta == NULL || sock == NULL) {
+        return;
+    }
+    (void)memset(meta, 0, sizeof(*meta));
+    const struct sockaddr_in *local = (const struct sockaddr_in *)&sock->localAddr;
+    const struct sockaddr_in *remote = (peer != NULL) ?
+        (const struct sockaddr_in *)peer : (const struct sockaddr_in *)&sock->remoteAddr;
+    meta->protocol = (sock->type == SOCKET_TYPE_UDP) ? DUMP_PROTO_UDP : DUMP_PROTO_TCP;
+    if (local->sin_family != AF_INET || remote->sin_family != AF_INET) {
+        return; // 非 IPv4 无法合成头，使用全 0 地址，仅记录载荷
+    }
+    if (dir == DUMP_DIRECTION_TX) {
+        meta->srcIp = local->sin_addr.s_addr;
+        meta->dstIp = remote->sin_addr.s_addr;
+        meta->srcPort = local->sin_port;
+        meta->dstPort = remote->sin_port;
+    } else {
+        meta->srcIp = remote->sin_addr.s_addr;
+        meta->dstIp = local->sin_addr.s_addr;
+        meta->srcPort = remote->sin_port;
+        meta->dstPort = local->sin_port;
+    }
+}
+
+/* TX：发送尝试记录——入参有效且开启时，无论业务结果 HLC_OK/HLC_ERROR 都按请求 len 记录（R04）；
+ * 诊断保存不改变业务返回值与 errno。 */
+static inline void DumpTryRecordTx(Socket *sock, const void *data, size_t len,
+    const struct sockaddr *peer)
+{
+    if (!DumpIsEnabled()) {
+        return;
+    }
+    if (sock == NULL || data == NULL || len == 0) {
+        return;
+    }
+    int savedErrno = errno;
+    DumpPktMeta meta;
+    DumpFillMeta(&meta, sock, peer, DUMP_DIRECTION_TX);
+    (void)DumpPut(DUMP_DIRECTION_TX, &meta, data, len);
+    errno = savedErrno;
+}
+
+/* RX：接收成功后按实际有效字节记录（ret>0），不越界读取未填充尾部和超出入参容量的数据（R04） */
+static inline void DumpRecordRx(Socket *sock, ssize_t ret, const void *data, size_t cap,
+    const struct sockaddr *peer)
+{
+    if (!DumpIsEnabled()) {
+        return;
+    }
+    if (sock == NULL || ret <= 0 || data == NULL) {
+        return;
+    }
+    size_t recvLen = (size_t)ret;
+    if (recvLen > cap) { // 特殊接收路径防御：实际复制范围不超过入参容量
+        recvLen = cap;
+    }
+    if (recvLen == 0) {
+        return;
+    }
+    int savedErrno = errno;
+    DumpPktMeta meta;
+    DumpFillMeta(&meta, sock, peer, DUMP_DIRECTION_RX);
+    (void)DumpPut(DUMP_DIRECTION_RX, &meta, data, recvLen);
+    errno = savedErrno;
+}
+
+static bool IsSupportedSockOpt(int level, int optName)
+{
+    if (level == IPPROTO_IP) {
+        for (size_t i = 0; i < sizeof(SUPPORTED_SOCKOPT_IP) / sizeof(int); i++) {
+            if (SUPPORTED_SOCKOPT_IP[i] == optName) {
+                return true;
+            }
+        }
+    } else if (level == SOL_SOCKET) {
+        for (size_t i = 0; i < sizeof(SUPPORTED_SOCKOPT_SOCKET) / sizeof(int); i++) {
+            if (SUPPORTED_SOCKOPT_SOCKET[i] == optName) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 static int IsSupportedSocketDomain(int domain)
@@ -147,8 +241,7 @@ static RETURN_CODE DoBind(uint32_t fd, const struct sockaddr *addr, socklen_t le
 {
     Socket *sock = g_socketMgr.table[fd];
     uint32_t port = ntohs(((const struct sockaddr_in *)(&sock->localAddr))->sin_port);
-    if ((port >= g_hlcConfig->hlcMinPort && port <= g_hlcConfig->hlcMaxPort) &&
-        SockAddrCmp(&sock->localAddr, addr) == 1 &&
+    if (port != 0 && SockAddrCmp(&sock->localAddr, addr) == 1 &&
         ((struct sockaddr_in*)(&sock->localAddr))->sin_addr.s_addr != htonl(INADDR_ANY)) {
         sock->status = SOCKET_STATUS_BIND;
         sock->localAddrLen = len;
@@ -312,14 +405,7 @@ static int GetHlcPeerSocketname(Socket *sock, struct sockaddr *addr, socklen_t *
 
 static bool IsPortOutOfRange(uint16_t port, SOCKET_TYPE type)
 {
-    uint32_t minPort = g_hlcConfig->hlcTcpMinPort;
-    uint32_t maxPort = g_hlcConfig->hlcTcpMaxPort;
-    
-    if (type == SOCKET_TYPE_UDP) {
-        minPort = g_hlcConfig->hlcMinPort;
-        maxPort = g_hlcConfig->hlcMaxPort;
-    }
-    return ((port < minPort || port > maxPort) && port != 0) || IsPortInBlackList(port);
+    return (!IsPortIntercepted(port, type)) || IsPortInBlackList(port);
 }
 
 static int HandleEpollEvents(EpollSocket *epSocket, int epfd, int op, int fd, struct epoll_event *event)
@@ -407,6 +493,8 @@ HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
         }
         return HLC_ERR;
     }
+    // 写表需持表锁, 与epoll_ctl/prepare的表锁读取、close的表锁内置空互斥, 避免数据竞争
+    LOCK_GUARD(g_socketMgr.lock);
     g_socketMgr.table[fd] = sock;
     return fd;
 }
@@ -586,9 +674,13 @@ HLC_INTERCEPT(ssize_t, sendto,
     }
 
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
-        return TcpSend(GET_TCP_COM_SOCKET(sock), buf, n, flags);
+        ssize_t sendRet = TcpSend(GET_TCP_COM_SOCKET(sock), buf, n, flags);
+        DumpTryRecordTx(sock, buf, n, addr); // 发送尝试记录：输入有效且开启时，无论结果都按请求 len 记录
+        return sendRet;
     } else if (sock->type == SOCKET_TYPE_UDP) {
-        return UdpSocketSendTo(GET_UDP_SOCKET(sock), (const uint8_t *)buf, n, flags, addr, addrLen);
+        ssize_t sendRet = UdpSocketSendTo(GET_UDP_SOCKET(sock), (const uint8_t *)buf, n, flags, addr, addrLen);
+        DumpTryRecordTx(sock, buf, n, addr);
+        return sendRet;
     }
 
     HLC_LOG_ERROR("Protocal not supported yet");
@@ -620,9 +712,13 @@ HLC_INTERCEPT(ssize_t, send, (int fd, const void *buf, size_t n, int flags))
     }
 
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
-        return TcpSend(GET_TCP_COM_SOCKET(sock), buf, n, flags);
+        ssize_t sendRet = TcpSend(GET_TCP_COM_SOCKET(sock), buf, n, flags);
+        DumpTryRecordTx(sock, buf, n, NULL);
+        return sendRet;
     } else if (sock->type == SOCKET_TYPE_UDP) {
-        return UdpSocketSend(GET_UDP_SOCKET(sock), (const uint8_t *)buf, n, flags);
+        ssize_t sendRet = UdpSocketSend(GET_UDP_SOCKET(sock), (const uint8_t *)buf, n, flags);
+        DumpTryRecordTx(sock, buf, n, NULL);
+        return sendRet;
     }
 
     HLC_LOG_ERROR("Protocal not supported yet");
@@ -698,9 +794,13 @@ HLC_INTERCEPT(ssize_t, recvfrom,
             }
             *addrLen = (socklen_t)addrSize;
         }
-        return TcpRecv(GET_TCP_COM_SOCKET(sock), buf, n, flags); // 是否要拆开打印日志
+        ssize_t recvRet = TcpRecv(GET_TCP_COM_SOCKET(sock), buf, n, flags); // 是否要拆开打印日志
+        DumpRecordRx(sock, recvRet, buf, n, addr); // RX：ret>0 时按实际有效字节记录
+        return recvRet;
     } else if (sock->type == SOCKET_TYPE_UDP) {
-        return UdpSocketRecvfrom(GET_UDP_SOCKET(sock), (uint8_t *)buf, n, flags, addr, addrLen);
+        ssize_t recvRet = UdpSocketRecvfrom(GET_UDP_SOCKET(sock), (uint8_t *)buf, n, flags, addr, addrLen);
+        DumpRecordRx(sock, recvRet, buf, n, addr);
+        return recvRet;
     }
 
     HLC_LOG_ERROR("Protocal not supported yet");
@@ -731,9 +831,13 @@ HLC_INTERCEPT(ssize_t, recv, (int fd, void *buf, size_t n, int flags))
     }
 
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
-        return TcpRecv(GET_TCP_COM_SOCKET(sock), buf, n, flags); // 是否要拆开打印日志
+        ssize_t recvRet = TcpRecv(GET_TCP_COM_SOCKET(sock), buf, n, flags); // 是否要拆开打印日志
+        DumpRecordRx(sock, recvRet, buf, n, NULL);
+        return recvRet;
     } else if (sock->type == SOCKET_TYPE_UDP) {
-        return UdpSocketRecv(GET_UDP_SOCKET(sock), (uint8_t *)buf, n, flags);
+        ssize_t recvRet = UdpSocketRecv(GET_UDP_SOCKET(sock), (uint8_t *)buf, n, flags);
+        DumpRecordRx(sock, recvRet, buf, n, NULL);
+        return recvRet;
     }
 
     HLC_LOG_ERROR("Protocal not supported yet");
@@ -779,9 +883,11 @@ static inline void HlcDoDup(int oldfd, int newfd)
     if (g_socketMgr.table == NULL || IsFdOutOfCapacity(oldfd) || IsFdOutOfCapacity(newfd)) {
         return;
     }
+    // refCount++与table挂载在表锁(独立于对象的锁)内完成，与MpaCloseFd的refCount--/置空互斥：
+    // 避免并发close/dup对已释放对象递增引用；不再使用随对象释放的嵌入式sock->lock
+    LOCK_GUARD(g_socketMgr.lock);
     Socket *sock = g_socketMgr.table[oldfd];
     if (sock != NULL) {
-        LOCK_GUARD(sock->lock);
         sock->refCount++;
         g_socketMgr.table[newfd] = sock;
     }
@@ -906,7 +1012,7 @@ HLC_INTERCEPT(int, epoll_create1, (int flags))
 }
 
 static RETURN_CODE PrepareEpollCtl(int epfd, int op, int fd, struct epoll_event *event,
-    EpollSocket **epSocket, int *fdNeedHandle)
+    EpollSocket **epSocket, Socket **targetSocket, int *fdNeedHandle)
 {
     if (UNLIKELY(epfd < 0 || (uint32_t)epfd >= g_socketMgr.capacity ||
         fd < 0 || (uint32_t)fd >= g_socketMgr.capacity)) {
@@ -933,8 +1039,15 @@ static RETURN_CODE PrepareEpollCtl(int epfd, int op, int fd, struct epoll_event 
     }
     *epSocket = GET_EPOLL_SOCKET(socket);
     if (*epSocket != NULL) {
-        *fdNeedHandle = (g_socketMgr.table[fd] == NULL);
+        // 表锁内一次性读取并固定决策基准: targetSocket(目标fd的socket, 可能为NULL)
+        // 与fdNeedHandle同源于同一次表锁内读取, 锁外不再重读table[fd], 避免TOCTOU与UAF
+        *targetSocket = g_socketMgr.table[fd];
+        *fdNeedHandle = (*targetSocket == NULL);
         ATOMIC_ADD((*epSocket)->ep.cnt, 1);
+        if (*targetSocket != NULL) {
+            // 对目标socket取引用, close(含epoll fd作为target)会等待引用归零后再释放
+            ATOMIC_ADD((*targetSocket)->epInUse, 1);
+        }
     }
     return HLC_OK;
 }
@@ -943,8 +1056,9 @@ HLC_INTERCEPT(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *eve
 {
     ENSURE_HLC_INIT;
     EpollSocket *epSocket = NULL;
+    Socket *targetSocket = NULL;
     int fdNeedHandle = 0;
-    if (PrepareEpollCtl(epfd, op, fd, event, &epSocket, &fdNeedHandle) != HLC_OK) {
+    if (PrepareEpollCtl(epfd, op, fd, event, &epSocket, &targetSocket, &fdNeedHandle) != HLC_OK) {
         return HLC_ERR;
     }
     if (epSocket == NULL) {
@@ -959,8 +1073,12 @@ HLC_INTERCEPT(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *eve
         errno = EBADF;
         rc = HLC_ERR;
     } else {
-        rc = (g_socketMgr.table[fd] == NULL) ?
-            EpollCtlSysFd(epfd, op) : EpollCtl(epfd, op, fd, event);
+        // 使用表锁内获取的targetSocket引用作决策, 不使用锁外重读table[fd], 保持与fdNeedHandle一致
+        rc = (targetSocket == NULL) ?
+            EpollCtlSysFd(epfd, op) : EpollCtl(epfd, op, fd, targetSocket, event);
+    }
+    if (targetSocket != NULL) {
+        ATOMIC_SUB(targetSocket->epInUse, 1);
     }
     ATOMIC_SUB(epSocket->ep.cnt, 1);
     return rc;
@@ -1099,8 +1217,7 @@ HLC_INTERCEPT(int, setsockopt, (int socket, int level, int option_name,
         return hlc_nic_setsockopt(socket, level, option_name, option_value, option_len);
     }
 
-    if (UNLIKELY(option_name != IP_DROP_MEMBERSHIP && option_name != IP_ADD_MEMBERSHIP &&
-        option_name != SO_REUSEADDR)) {
+    if (UNLIKELY(!IsSupportedSockOpt(level, option_name))) {
         return hlc_nic_setsockopt(socket, level, option_name, option_value, option_len);
     }
 
@@ -1295,12 +1412,13 @@ HLC_INTERCEPT(int, getpeername, (int fd, struct sockaddr *addr, socklen_t *__res
 
 HLC_INTERCEPT(int, ioctl, (int fd, unsigned long int op, ...))
 {
+    // 先完成初始化检查，避免 ENSURE_HLC_INIT 提前返回时 va_list 未调用 va_end 造成资源泄漏
+    ENSURE_HLC_INIT;
     va_list args, argsCopy;
     va_start(args, op);
     va_copy(argsCopy, args);
 
     void * param = va_arg(args, void *);
-    ENSURE_HLC_INIT;
     int ret = hlc_nic_ioctl(fd, op, param);
     va_end(args);
     if (ret < 0) {

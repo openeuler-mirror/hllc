@@ -203,20 +203,21 @@ void *AcceptNewConnection(void *args)
 
 RETURN_CODE FillRemoteIpToRdlist(UdpSocket *sock, UdpTrxRdlist *rdlist)
 {
+    
     // 校验port以及ip均在配置范围内，避免下溢/上溢成越界索引
     uint16_t realPort = ntohs(((const struct sockaddr_in *)&sock->sock.remoteAddr)->sin_port);
-    if (realPort < g_hlcConfig->hlcMinPort ||
-        (uint32_t)(realPort - g_hlcConfig->hlcMinPort) >= sock->trxTable.portRangeSize) {
+    if (UNLIKELY(g_hlcConfig == NULL || g_hlcConfig->udpPortMapping == NULL ||
+        g_hlcConfig->udpPortMapping[realPort] >= sock->trxTable.portRangeSize)) {
         HLC_LOG_ERROR("Remote port %u is out of range.", (uint32_t)realPort);
         return HLC_ERR;
     }
     int64_t ipOffset = IPV4Offset(g_hlcConfig->minRemoteIp.addr.s_addr,
         ((const struct sockaddr_in *)&sock->sock.remoteAddr)->sin_addr.s_addr);
-    if (ipOffset < 0 || (uint64_t)ipOffset >= sock->trxTable.ipAddrRangeSize) {
+    if (UNLIKELY(ipOffset < 0 || (uint64_t)ipOffset >= sock->trxTable.ipAddrRangeSize)) {
         HLC_LOG_ERROR("Remote ip is out of range.");
         return HLC_ERR;
     }
-    uint32_t portIndex = realPort - g_hlcConfig->hlcMinPort;
+    uint32_t portIndex = g_hlcConfig->udpPortMapping[realPort];
     uint32_t ipIndex = (uint32_t)ipOffset;
     return FillRdList(ipIndex, portIndex, sock, rdlist);
 }

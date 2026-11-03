@@ -10,13 +10,10 @@
     },
     "mpa": {
         "hlc_protocol": 3,
-        "hlc_min_port": 50000,
-        "hlc_max_port": 51023,
-        "hlc_tcp_min_port": 50000,
-        "hlc_tcp_max_port": 51023,
+        "hlc_tcp_port": [[50000,51023]],
+        "hlc_udp_port": [[50000,51023]],
+        "hlc_random_port": [60000,61023],
         "reuse_ports": [],
-        "min_random_port": 50000,
-        "max_random_port": 51023,
         "max_reuse_times": 1,
         "white_list": [],
         "white_list_switch": 0,
@@ -48,5 +45,12 @@
     "shm": {
         "shm_type": 2,
         "shm_wr_delay_comp_switch": 0
+    },
+    "dump": {
+        "dump_enable": 0,
+        "dump_path": "/opt/hlc/dump",
+        "dump_flush_interval_us": 1000,
+        "dump_max_file_bytes": 1073741824,
+        "dump_cpu_cores": []
     }
 }
