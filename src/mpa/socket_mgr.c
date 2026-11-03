@@ -116,8 +116,7 @@ int MpaCloseFd(int fd)
     RETURN_CODE ret = HLC_OK;
     // 并发close(epfd)修复: per-socket的sock->lock随socket一起释放, 释放后仍可能被
     // LOCK_GUARD清理去解锁/被另一close线程唤醒使用, 造成已释放锁上的操作(UAF)。
-    // 统一改用全局表锁g_socketMgr.lock(生命周期覆盖所有socket)串行化close/dup对
-    // refCount与table的读写: 先取表锁再读table[fd], 后到线程读到table[fd]==NULL直接返回。
+    // 统一改用全局表锁g_socketMgr.lock串行化close/dup对refCount与table的读写。
     pthread_mutex_lock(&g_socketMgr.lock);
     Socket *sock = g_socketMgr.table[fd];
     if (sock == NULL) {
@@ -130,15 +129,15 @@ int MpaCloseFd(int fd)
     if (sock->refCount > 0) {
         // 仍有引用(dup等), 仅置空表项不释放; 表锁已持有
         g_socketMgr.table[fd] = NULL;
-        DestroyFdStats(fd);
         pthread_mutex_unlock(&g_socketMgr.lock);
+        DestroyFdStats(fd);
         return ret;
     }
 
     if (sock->type == SOCKET_TYPE_EPOLL) {
         EpollSocket *epSocket = (EpollSocket*)sock;
         ATOMIC_STORE(epSocket->ep.quit, true);
-        while (ATOMIC_LOAD(epSocket->ep.cnt) > 0) {
+        while (ATOMIC_LOAD(epSocket->ep.cnt) > 0 || ATOMIC_LOAD(epSocket->sock.epInUse) > 0) {
             usleep(WAIT_UNLOCK_TIME_US);
         }
         g_socketMgr.table[fd] = NULL;
@@ -150,10 +149,9 @@ int MpaCloseFd(int fd)
         return HLC_OK;
     }
 
-    // TCP/UDP: 与epoll分支同理, 表锁内置quit并等poll读者在途引用(cnt)归零后置空table,
-    // 防读者拿到引用后cnt>0时观察到已释放socket(UAF); 表锁在入口已持有, 此处不再加锁
+    // TCP/UDP: 表锁已持有; 置quit并等在途引用(poll读者的cnt + epoll target读者的epInUse)归零后置空table
     ATOMIC_STORE(sock->quit, true);
-    while (ATOMIC_LOAD(sock->cnt) > 0) {
+    while (ATOMIC_LOAD(sock->cnt) > 0 || ATOMIC_LOAD(sock->epInUse) > 0) {
         usleep(WAIT_UNLOCK_TIME_US);
     }
     g_socketMgr.table[fd] = NULL;
