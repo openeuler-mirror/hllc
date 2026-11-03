@@ -313,6 +313,7 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
         if (TcpComSocketCreate(tcpSock, fd, ubrTrxPtr, SOCKET_TYPE_TCP_SERVER) != HLC_OK) {
             HLC_LOG_ERROR("Accept failed to create new socket (fd=%d, errno=%d %s)",
                 fd, errno, strerror(errno));
+            (void)UbrTrxClose(ubrTrxPtr);
             hlc_nic_close(fd);
             // UbrTrxClose 走完整关闭流程：删除 close/heartbeat 定时器、通知对端、
             // 释放共享内存、link info 与 trx 槽位，避免资源泄漏及心跳定时器访问已释放内存
@@ -1108,6 +1109,11 @@ ssize_t TcpReadv(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
     if (UNLIKELY(ret != HLC_OK)) {
         HLC_LOG_ERROR("Tcp socket has not connected, fd=%d.", innerSock->fd);
         return ret;
+    }
+    if (sock->trx == NULL) {
+        HLC_LOG_ERROR("Tcp connection has been closed, sock->trx is NULL");
+        errno = EPIPE;
+        return HLC_ERR;
     }
 
     if (UNLIKELY(sock->trx->ubrRx.trxState == UBR_STATE_SHUTDOWN)) {
