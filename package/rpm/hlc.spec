@@ -32,6 +32,9 @@ cp -rf %{hlcbuilddir}/hlc_rpm/bin %buildroot%{hlcinstalldir}/hlc
 cp -rf %{hlcbuilddir}/hlc_rpm/conf %buildroot%{hlcinstalldir}/hlc
 
 %post
+mkdir -p %{hlcinstalldir}/hlc/dump
+chmod 750 %{hlcinstalldir}/hlc/dump
+
 chmod 750 %{hlcinstalldir}/hlc
 chmod 550 %{hlcinstalldir}/hlc/lib
 chmod 550 %{hlcinstalldir}/hlc/bin
