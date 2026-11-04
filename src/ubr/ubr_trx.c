@@ -1852,6 +1852,7 @@ RETURN_CODE UbrTrxClose(UbrTrx *trx)
                  trx->ubrTx.remoteRxEventQ.addr == NULL ||
                  trx->ubrRx.localRxEventQ.addr == NULL)) {
         HLC_LOG_ERROR("Trx close failed, EventQ addr is NULL, trx local name=%s.", trx->localShm.name);
+        ATOMIC_ADD(trx->closeCnt, 1);   // 恢复关闭计数，允许后续重试清理
         return HLC_ERR;
     }
 
@@ -2030,6 +2031,7 @@ void *UbrTrxCloseCallback(void *args)
         remoteRxEventQ->flag = UBR_STATE_CLOSED; // 告诉对端，本端不发了
         if (UNLIKELY(ClearTrxResource(trx, startTime, UBR_CALL_BACK_CLOSE) != HLC_OK)) {
             HLC_LOG_ERROR("Trx close callback failed, %s clear trx resource failed.", trx->localShm.name);
+            ATOMIC_ADD(trx->closeCnt, 1);   // 恢复，允许下次回调重试
             break;
         }
     } while (0);
@@ -2220,13 +2222,19 @@ static bool UpdateEpEofPos(UbrTrx *trx, void *metaMsg, uint8_t flag, uint32_t *e
             return false;
         }
         // 对端共享内存数据不可信，chunkNum 过大时单次减法无法保证 epEofPos 落在合法范围内，直接截断本次扫描
-        if (UNLIKELY(chunkNum > trx->ubrRx.metaCapacity)) {
+        if (UNLIKELY(chunkNum >= trx->ubrRx.metaCapacity)) {
             HLC_LOG_ERROR("Invalid inline chunkNum=%u which exceeds metaCapacity=%u.", chunkNum,
                 trx->ubrRx.metaCapacity);
             return false;
         }
         // 使用 uint64_t 中间运算，避免 *epEofPos + chunkNum 在 uint32 下回绕
+        uint32_t oldEofPos = *epEofPos;
         *epEofPos = (uint32_t)(((uint64_t)*epEofPos + chunkNum) % trx->ubrRx.metaCapacity);
+        // 兜底校验：边界漏判时也保证游标必推进，避免无限循环
+        if (UNLIKELY(*epEofPos == oldEofPos)) {
+            HLC_LOG_ERROR("UpdateEpEofPos cursor not advancing, chunkNum=%u.", chunkNum);
+            return false;
+        }
     }
     return true;
 }

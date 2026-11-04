@@ -15,6 +15,7 @@
 #include "shm_ipc.h"
 #include "shm_ubs.h"
 #include "shm_mgr.h"
+#include "ubr_trx.h"
 
 static SHM_TYPE g_shmType;
 
@@ -40,8 +41,9 @@ static bool CheckInputShmParam(SHM *shm)
         return false;
     }
 
-    if (shm->len < SHM_ALLOC_UNIT_SIZE || (shm->len & (SHM_ALLOC_UNIT_SIZE - 1)) != 0) {
-        HLC_LOG_ERROR("Shm length=%ld need to be (1..n) * 4MB.", shm->len);
+    if (shm->len < SHM_ALLOC_UNIT_SIZE || (shm->len & (SHM_ALLOC_UNIT_SIZE - 1)) != 0 ||
+        shm->len > DATA_QUEUE_MAX_SIZE * MB_TO_BYTE) {
+        HLC_LOG_ERROR("Shm length=%ld need to be (1..n) * 4MB and not exceed 1GB.", shm->len);
         return false;
     }
 

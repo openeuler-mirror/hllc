@@ -53,11 +53,11 @@ if(UT)
     )
 endif()
 add_definitions(-D_GNU_SOURCE)
-add_subdirectory(third_party/rack_mem) # 编译libmemfabric_client.so与libubsm_sdk.so
 
 add_subdirectory(src)
 add_subdirectory(util)
 
 if(UT)
+    add_subdirectory(${PROJECT_SOURCE_PATH}/third_party/rack_mem) # 编译libmemfabric_client.so与libubsm_sdk.so
     add_subdirectory(test)
 endif()
