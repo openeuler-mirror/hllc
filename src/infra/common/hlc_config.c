@@ -719,7 +719,7 @@ static void BuildTcpPortBitmap(void)
         uint32_t minPort = g_hlcConfig->hlcTcpPort.arrayList.portArray[i].minPort;
         uint32_t maxPort = g_hlcConfig->hlcTcpPort.arrayList.portArray[i].maxPort;
         for (uint32_t port = minPort; port <= maxPort; port++) {
-            g_hlcConfig->tcpPortBitmap[port >> PORTS_PER_BYTE_SHIFT] |= (1 << (port & PORTS_PER_BYTE_MASK));
+            g_hlcConfig->tcpPortBitmap[port >> PORTS_PER_BYTE_SHIFT] |= (uint8_t)(1U << (port & PORTS_PER_BYTE_MASK));
         }
     }
 }
@@ -768,7 +768,7 @@ static void BuildUdpPortMapping(void)
         for (uint32_t port = minPort; port <= maxPort; port++) {
             g_hlcConfig->udpPortMapping[port] = offset;
             g_hlcConfig->udpPortRevMapping[offset] = (uint16_t)port;
-            g_hlcConfig->udpPortBitmap[port >> PORTS_PER_BYTE_SHIFT] |= (1 << (port & PORTS_PER_BYTE_MASK));
+            g_hlcConfig->udpPortBitmap[port >> PORTS_PER_BYTE_SHIFT] |= (uint8_t)(1U << (port & PORTS_PER_BYTE_MASK));
             offset++;
         }
     }
@@ -783,8 +783,8 @@ static void BuildUdpPortMapping(void)
 static void SetRandomPortBitmap(void)
 {
     for (uint32_t port = g_hlcConfig->randomPort.minPort; port <= g_hlcConfig->randomPort.maxPort; port++) {
-        g_hlcConfig->udpPortBitmap[port >> PORTS_PER_BYTE_SHIFT] |= (1 << (port & PORTS_PER_BYTE_MASK));
-        g_hlcConfig->tcpPortBitmap[port >> PORTS_PER_BYTE_SHIFT] |= (1 << (port & PORTS_PER_BYTE_MASK));
+        g_hlcConfig->udpPortBitmap[port >> PORTS_PER_BYTE_SHIFT] |= (uint8_t)(1U << (port & PORTS_PER_BYTE_MASK));
+        g_hlcConfig->tcpPortBitmap[port >> PORTS_PER_BYTE_SHIFT] |= (uint8_t)(1U << (port & PORTS_PER_BYTE_MASK));
     }
 }
  
