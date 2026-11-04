@@ -190,7 +190,12 @@ RETURN_CODE AddTrxMulticast(UdpTrxComponent *component, UbrTrx *trx, UDP_MULTICA
         HLC_LOG_WARN("Node conflict. Cannot accept a trx from same node and having same ip addr.");
         trx->isLocal = (remoteNodeLocation == g_hlcConfig->nodeLocation) ? 1 : 0;
         if (remoteNodeLocation <= 4) { // 支持组播2:1, 当前客户场景组网 <= 4节点
-            component->trxlist[remoteNodeLocation - 1 + 4] = trx;
+            uint32_t trxIdx = remoteNodeLocation - 1 + 4;
+            if (component->trxlist[trxIdx] != NULL){
+                HLC_LOG_WARN("Node conflict. Cannot accept a trx from same node and having same ip addr.");
+                return HLC_ERR;
+            }
+            component->trxlist[trxIdx] = trx;
         }
         return HLC_OK;
     }
