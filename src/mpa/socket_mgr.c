@@ -6,7 +6,9 @@
 #include <string.h>
 #include <unistd.h>
 #include <stdint.h>
+#include <errno.h>
 #include <sys/epoll.h>
+#include <sys/resource.h>
 #include "common.h"
 #include "log.h"
 #include "thread_lock.h"
@@ -29,14 +31,39 @@ RETURN_CODE SocketMgrInit(void)
         return HLC_ERR;
     }
 
-    uint32_t fdCap = g_hlcConfig->maxSystemFd;
     if (g_socketMgr.table != NULL) {
         HLC_LOG_INFO("SocketMgr: socketTable has been inited, skip.");
         return HLC_OK;
     }
 
+    uint32_t fdCap = g_hlcConfig->maxSystemFd;
+    if (fdCap == 0) {
+        HLC_LOG_ERROR("SocketMgr: init socketTable failed, maxSystemFd=%u is invalid(zero).", fdCap);
+        return HLC_ERR;
+    }
+
+    // 与 sizeof(Socket*) 相乘前的溢出防御，避免 malloc 小分配成功后循环越界写。
+    // 采用"乘积/单位 反推回绕"判断乘法溢出: 基于运行时值求值, 非编译期常量判定,
+    // 不会触发 -Werror=type-limits, 对 32/64 位 size_t 均正确
+    size_t sockPtrTableLen = (size_t)fdCap * sizeof(Socket*);
+    if (sockPtrTableLen / sizeof(Socket*) != (size_t)fdCap) {
+        HLC_LOG_ERROR("SocketMgr: init socketTable failed, maxSystemFd=%u exceeds SIZE_MAX/sizeof(Socket*).", fdCap);
+        return HLC_ERR;
+    }
+
+    struct rlimit rlim;
+    if (getrlimit(RLIMIT_NOFILE, &rlim) != 0) {
+        HLC_LOG_ERROR("SocketMgr: init socketTable failed, getrlimit(RLIMIT_NOFILE) failed, errno=%d.", errno);
+        return HLC_ERR;
+    }
+    if ((uint64_t)fdCap > (uint64_t)rlim.rlim_max) {
+        HLC_LOG_ERROR("SocketMgr: init socketTable failed, maxSystemFd=%u exceeds RLIMIT_NOFILE rlim_max=%lu.", fdCap,
+            (unsigned long)rlim.rlim_max);
+        return HLC_ERR;
+    }
+
     g_socketMgr.capacity = fdCap;
-    g_socketMgr.table = (Socket**)malloc(fdCap * sizeof(Socket*));
+    g_socketMgr.table = (Socket**)malloc(sockPtrTableLen);
     if (g_socketMgr.table == NULL) {
         HLC_LOG_ERROR("SocketMgr: init socketTable failed, malloc table memory failed.");
         return HLC_ERR;
@@ -126,12 +153,12 @@ int MpaCloseFd(int fd)
         return HLC_OK;
     }
 
-    // 表锁内置空并等待epoll在途引用归零后再释放socket资源(与epoll分支的quit+cnt机制同源),
-    // 避免epoll_ctl(尤其EPOLL_CTL_MOD)并发触碰已关闭/释放的socket(UAF); 表锁已持有
-    g_socketMgr.table[fd] = NULL;
-    while (ATOMIC_LOAD(sock->epInUse) > 0) {
+    // TCP/UDP: 表锁已持有; 置quit并等在途引用(poll读者的cnt + epoll target读者的epInUse)归零后置空table
+    ATOMIC_STORE(sock->quit, true);
+    while (ATOMIC_LOAD(sock->cnt) > 0 || ATOMIC_LOAD(sock->epInUse) > 0) {
         usleep(WAIT_UNLOCK_TIME_US);
     }
+    g_socketMgr.table[fd] = NULL;
     pthread_mutex_unlock(&g_socketMgr.lock);
 
     if (sock->type == SOCKET_TYPE_UDP) {

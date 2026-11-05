@@ -33,7 +33,7 @@ typedef enum {
     SOCKET_STATUS_CLOSED,
 } SOCKET_STATUS;
 
-typedef struct {
+typedef struct Socket {
     volatile SOCKET_STATUS status;
     uint32_t sflag; // socket's flag
     SOCKET_TYPE type; // socket's type
@@ -52,5 +52,55 @@ typedef struct {
     int32_t refCount;
     AtomicInt epInUse;  // epoll_ctl等持有的在途引用计数; close需等待其归零后才释放socket, 避免并发UAF
     pthread_mutex_t lock;
+    AtomicBool quit;    // true = 要求所有持有引用的读者退出
+    AtomicUint cnt;     // 生命周期引用计数: 记录在途读者数量, 关闭侧等待归零后再free, 防UAF
+#ifdef __cplusplus
+    // C++ 下 Socket 须保持可拷贝与可默认构造(现有代码存在整结构体拷贝/默认构造:
+    // 如 TcpComSocketCreate/TcpListenSocketCreate 及 gtest 用例), 但 std::atomic 成员默认拷贝已被 delete,
+    // 且声明构造函数后隐式默认构造不再生成, 故显式提供默认构造与拷贝构造/赋值。
+    // 默认构造显式零初始化全部成员, 语义与生产路径 calloc 清零一致; 原子成员经 load/store 拷贝,
+    // 语义与 C 下位拷贝一致(创建期初值拷贝)
+    Socket()
+        : status(), sflag(), type(), bgErrno(), fd(), domain(), closeFlag(), reuseFlag(),
+          sntTimeout(), rcvTimeout(), localAddr(), localAddrLen(), remoteAddr(), remoteAddrLen(),
+          closeType(), refCount(), lock(), quit(false), cnt(0)
+    {
+    }
+    Socket(const Socket &other)
+        : status(other.status), sflag(other.sflag), type(other.type), bgErrno(other.bgErrno), fd(other.fd),
+          domain(other.domain), closeFlag(other.closeFlag), reuseFlag(other.reuseFlag),
+          sntTimeout(other.sntTimeout), rcvTimeout(other.rcvTimeout),
+          localAddr(other.localAddr), localAddrLen(other.localAddrLen),
+          remoteAddr(other.remoteAddr), remoteAddrLen(other.remoteAddrLen),
+          closeType(other.closeType), refCount(other.refCount), lock(other.lock),
+          quit(other.quit.load()), cnt(other.cnt.load())
+    {
+    }
+    Socket &operator=(const Socket &other)
+    {
+        if (this != &other) {
+            status = other.status;
+            sflag = other.sflag;
+            type = other.type;
+            bgErrno = other.bgErrno;
+            fd = other.fd;
+            domain = other.domain;
+            closeFlag = other.closeFlag;
+            reuseFlag = other.reuseFlag;
+            sntTimeout = other.sntTimeout;
+            rcvTimeout = other.rcvTimeout;
+            localAddr = other.localAddr;
+            localAddrLen = other.localAddrLen;
+            remoteAddr = other.remoteAddr;
+            remoteAddrLen = other.remoteAddrLen;
+            closeType = other.closeType;
+            refCount = other.refCount;
+            lock = other.lock;
+            quit.store(other.quit.load());
+            cnt.store(other.cnt.load());
+        }
+        return *this;
+    }
+#endif
 } Socket; // socket的父类
 #endif // SOCKET_DEF_H_
