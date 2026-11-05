@@ -91,10 +91,20 @@ UDP_TRX_TYPE ShmType(const char *name)
 
 uint64_t GetMulticastAddrOffset(const UdpSocket *sock, const struct sockaddr_in *addr, uint32_t nodeIndex)
 {
-    // 上层确保sock, addr非空
+    // 上层确保sock, addr非空；port/ip越界时返回UINT64_MAX，由调用方兜底
     uint16_t realPort = ntohs(addr->sin_port);
-    uint32_t portIndex = GetPortOffset(realPort);
-    uint32_t ipRangeIndex = (uint32_t)IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, addr->sin_addr.s_addr);
+    if (UNLIKELY(g_hlcConfig == NULL || g_hlcConfig->udpPortMapping == NULL ||
+        g_hlcConfig->udpPortMapping[realPort] >= sock->trxTable.portRangeSize)) {
+        HLC_LOG_ERROR("Multicast port %u is out of range.", (uint32_t)realPort);
+        return UINT64_MAX;
+    }
+    int64_t ipRangeOffset = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, addr->sin_addr.s_addr);
+    if (UNLIKELY(ipRangeOffset < 0 || ipRangeOffset >= g_hlcConfig->udpMulticastIpRangeSize)) {
+        HLC_LOG_ERROR("Multicast ip is out of range.");
+        return UINT64_MAX;
+    }
+    uint32_t portIndex = g_hlcConfig->udpPortMapping[realPort];
+    uint32_t ipRangeIndex = (uint32_t)ipRangeOffset;
     return (ipRangeIndex * sock->trxTable.portRangeSize * MAX_NODE_NUM) + portIndex * MAX_NODE_NUM + nodeIndex;
 }
 

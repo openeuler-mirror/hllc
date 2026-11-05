@@ -405,56 +405,74 @@ STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, 
     }
 }
 
+static int EpollWaitBlockMode(EpollSocket *epSocket, EventPoll *eventPoll,
+    struct epoll_event *events, int maxevents, const sigset_t *sigmask)
+{
+    MUXER_BLOCK_STATE state = GetMuxerBlockState();
+    uint64_t spinEndTime = GetCurNanoSeconds() + (uint64_t)g_hlcConfig->muxerSpinUsec * USEC_TO_NSEC;
+    uint32_t sleepTime = 1;
+    int rdCnt = 0;
+    while (1) {
+        if (UNLIKELY(ATOMIC_LOAD(epSocket->ep.quit))) {
+            HLC_LOG_ERROR("Epoll wait must be quit. epfd=%d.", epSocket->sock.fd);
+            errno = EBADF;
+            return HLC_ERR;
+        }
+        switch (state) {
+            case MUXER_POLLING:
+            case MUXER_SPINNING:
+                EpollEventProcess(eventPoll, events, maxevents, &rdCnt, sigmask);
+                state = spinEndTime < GetCurNanoSeconds() ? MUXER_SLEEPING : state;
+                break;
+            case MUXER_SLEEPING:
+                usleep(sleepTime == 0 ? 1 : sleepTime);
+                sleepTime = (sleepTime << 1) > g_hlcConfig->muxerMaxUsleep ?
+                    g_hlcConfig->muxerMaxUsleep : (sleepTime << 1);
+                state = MUXER_SPINNING;
+                break;
+            default:
+                HLC_LOG_ERROR("Block mode epoll state is error.");
+                return HLC_ERR;
+        }
+        if (rdCnt != 0) {
+            return rdCnt;
+        }
+    }
+}
+
+static int EpollWaitNonblockMode(EpollSocket *epSocket, EventPoll *eventPoll,
+    struct epoll_event *events, int maxevents, int timeout, const sigset_t *sigmask)
+{
+    uint64_t timeoutStamp = GetCurNanoSeconds() + (uint64_t)timeout * MSEC_TO_NSEC;
+    int rdCnt = 0;
+    do {
+        if (UNLIKELY(ATOMIC_LOAD(epSocket->ep.quit))) {
+            HLC_LOG_ERROR("Epoll wait must be quit. epfd=%d.", epSocket->sock.fd);
+            errno = EBADF;
+            return HLC_ERR;
+        }
+        EpollEventProcess(eventPoll, events, maxevents, &rdCnt, sigmask);
+    } while (rdCnt == 0 && timeoutStamp > GetCurNanoSeconds());
+    return rdCnt;
+}
+
 int EpollWait(int epfd, struct epoll_event *events, int maxevents, int timeout, const sigset_t *sigmask)
 {
-    EpollSocket *epSocket = GET_EPOLL_SOCKET(g_socketMgr.table[epfd]);
-    EventPoll *eventPoll = &epSocket->ep;
-    int rdCnt = 0;
-    if (timeout == -1) {  // 阻塞模式epoll_wait
-        MUXER_BLOCK_STATE state = GetMuxerBlockState();
-        uint64_t spinEndTime = GetCurNanoSeconds() + (uint64_t)g_hlcConfig->muxerSpinUsec * USEC_TO_NSEC;
-        uint32_t sleepTime = 1;
-        while (1) {
-            if (UNLIKELY(ATOMIC_LOAD(epSocket->ep.quit))) {
-                HLC_LOG_ERROR("Epoll wait must be quit. epfd=%d.", epfd);
-                errno = EBADF;
-                return HLC_ERR;
-            }
-            switch (state) {
-                case MUXER_POLLING:
-                    EpollEventProcess(eventPoll, events, maxevents, &rdCnt, sigmask);
-                    state = spinEndTime < GetCurNanoSeconds() ? MUXER_SLEEPING : state;
-                    break;
-                case MUXER_SPINNING:
-                    EpollEventProcess(eventPoll, events, maxevents, &rdCnt, sigmask);
-                    state = spinEndTime < GetCurNanoSeconds() ? MUXER_SLEEPING : state;
-                    break;
-                case MUXER_SLEEPING:
-                    usleep(sleepTime == 0 ? 1 : sleepTime);
-                    sleepTime = (sleepTime << 1) > g_hlcConfig->muxerMaxUsleep ?
-                        g_hlcConfig->muxerMaxUsleep : (sleepTime << 1);
-                    state = MUXER_SPINNING;
-                    break;
-                default:
-                    HLC_LOG_ERROR("Block mode epoll state is error.");
-                    return HLC_ERR;
-            }
-            if (rdCnt != 0) {
-                return rdCnt;
-            }
-        }
-    } else {  // 非阻塞模式epoll_wait
-        uint64_t timeoutStamp = GetCurNanoSeconds() + (uint64_t)timeout * MSEC_TO_NSEC;
-        do {
-            if (UNLIKELY(ATOMIC_LOAD(epSocket->ep.quit))) {
-                HLC_LOG_ERROR("Epoll wait must be quit. epfd=%d.", epfd);
-                errno = EBADF;
-                return HLC_ERR;
-            }
-            EpollEventProcess(eventPoll, events, maxevents, &rdCnt, sigmask);
-        } while (rdCnt == 0 && timeoutStamp > GetCurNanoSeconds());
+    // 重读table可能因dup后部分关闭(refCount>0)被置NULL，必须做NULL校验后再取epSocket，
+    // 否则GET_EPOLL_SOCKET(NULL)经offsetof减法得到野地址；非NULL即本fd仍未真正关闭的同一存活对象
+    Socket *socket = g_socketMgr.table[epfd];
+    if (UNLIKELY(socket == NULL)) {
+        HLC_LOG_ERROR("Hlc epoll wait input invalid epfd, epoll fd=%d.", epfd);
+        errno = EBADF;
+        return HLC_ERR;
     }
-    return rdCnt;
+    EpollSocket *epSocket = GET_EPOLL_SOCKET(socket);
+    EventPoll *eventPoll = &epSocket->ep;
+    if (timeout == -1) {  // 阻塞模式epoll_wait
+        return EpollWaitBlockMode(epSocket, eventPoll, events, maxevents, sigmask);
+    }
+    // 非阻塞模式epoll_wait
+    return EpollWaitNonblockMode(epSocket, eventPoll, events, maxevents, timeout, sigmask);
 }
 
 EpList *EpollListInit(void)

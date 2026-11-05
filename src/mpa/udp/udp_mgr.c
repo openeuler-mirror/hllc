@@ -151,6 +151,14 @@ RETURN_CODE UdpSocketConnect(UdpSocket *udpSock, const struct sockaddr *addr, so
         return HLC_ERR;
     }
 
+    uint16_t remotePort = ntohs(((const struct sockaddr_in *)addr)->sin_port);
+    if (UNLIKELY(g_hlcConfig == NULL || g_hlcConfig->udpPortMapping == NULL ||
+        g_hlcConfig->udpPortMapping[remotePort] >= udpSock->trxTable.portRangeSize)) {
+        errno = EINVAL;
+        HLC_LOG_ERROR("Remote port %u is out of range.", (uint32_t)remotePort);
+        return HLC_ERR;
+    }
+
     errno_t err = memcpy_s(&udpSock->sock.remoteAddr, sizeof(udpSock->sock.remoteAddr), addr, addrLen);
     if (UNLIKELY(err != EOK)) {
         HLC_LOG_ERROR("Failed to store addr to remote addr. errno=%d.", err);
@@ -612,14 +620,12 @@ RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent)
 
 RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket)
 {
-    UdpSocket *udpSocket = NULL;
-
     if (UNLIKELY(socket == NULL || socket->status >= SOCKET_STATUS_CLOSING)) { // 主动close时后，socket此时已释放
         HLC_LOG_ERROR("Sock is null or closing, fd=%d.", socket == NULL ? -1 : socket->fd);
         return HLC_OK;
     }
 
-    udpSocket = GET_UDP_SOCKET(socket);
+    UdpSocket *udpSocket = GET_UDP_SOCKET(socket);
     struct sockaddr remoteAddr = {0};
     UDP_TRX_TYPE type = ShmType(shmName);
     int32_t ret;
@@ -654,6 +660,12 @@ RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket)
         
         if (trxList[acceptNode] != NULL) {
             uint64_t offset = GetMulticastAddrOffset(udpSocket, (const struct sockaddr_in *)&remoteAddr, acceptNode);
+            uint64_t multiTableSize = (uint64_t)g_hlcConfig->udpMulticastIpRangeSize *
+                udpSocket->trxTable.portRangeSize * MAX_NODE_NUM;
+            if (UNLIKELY(offset == UINT64_MAX || offset >= multiTableSize)) {
+                HLC_LOG_ERROR("Multicast addr or offset is out of range.");
+                return HLC_ERR;
+            }
             udpSocket->multitConnect[offset].connectedStatus = UDP_MULTI_CONNECTING;
         }
         trxList[connectNode] = NULL;
