@@ -618,6 +618,44 @@ RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent)
     return MPA_MUXER_NOT_READY;
 }
 
+static RETURN_CODE ResolveUdpRemoteAddr(const char *shmName, UdpSocket *udpSocket,
+    struct sockaddr *remoteAddr, UDP_TRX_TYPE *type)
+{
+    *type = ShmType(shmName);
+    int32_t ret = (*type == UDP_TRX_TYPE_MULTICAST) ?
+        GetMulticastIpFromMemName(shmName, remoteAddr) :
+        GetRemoteAddrFromMemName(shmName, &udpSocket->sock.localAddr, remoteAddr, *type);
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Failed to get addr from mem name. name=%s, type=%d, ret=%d.", shmName, *type, ret);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+static RETURN_CODE ClearMulticastTrx(UdpSocket *udpSocket, UbrTrx **trxList,
+    const char *shmName, const struct sockaddr *remoteAddr)
+{
+    uint32_t connectNode = 0;
+    uint32_t acceptNode = 0;
+    if (GetNodeFromMemName(shmName, &connectNode, &acceptNode) != HLC_OK) {
+        return HLC_ERR;
+    }
+
+    if (trxList[acceptNode] != NULL) {
+        uint64_t offset = GetMulticastAddrOffset(udpSocket, (const struct sockaddr_in *)remoteAddr, acceptNode);
+        uint64_t multiTableSize = (uint64_t)g_hlcConfig->udpMulticastIpRangeSize *
+            udpSocket->trxTable.portRangeSize * MAX_NODE_NUM;
+        if (UNLIKELY(offset == UINT64_MAX || offset >= multiTableSize)) {
+            HLC_LOG_ERROR("Multicast addr or offset is out of range.");
+            return HLC_ERR;
+        }
+        udpSocket->multitConnect[offset].connectedStatus = UDP_MULTI_CONNECTING;
+    }
+    trxList[connectNode] = NULL;
+    trxList[acceptNode] = NULL;
+    return HLC_OK;
+}
+
 RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket)
 {
     if (UNLIKELY(socket == NULL || socket->status >= SOCKET_STATUS_CLOSING)) { // 主动close时后，socket此时已释放
@@ -627,16 +665,8 @@ RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket)
 
     UdpSocket *udpSocket = GET_UDP_SOCKET(socket);
     struct sockaddr remoteAddr = {0};
-    UDP_TRX_TYPE type = ShmType(shmName);
-    int32_t ret;
-    if (type == UDP_TRX_TYPE_MULTICAST) {
-        ret = GetMulticastIpFromMemName(shmName, &remoteAddr);
-    } else {
-        ret = GetRemoteAddrFromMemName(shmName, &udpSocket->sock.localAddr, &remoteAddr, type);
-    }
-
-    if (ret != HLC_OK) {
-        HLC_LOG_ERROR("Failed to get addr from mem name. name=%s, type=%d, ret=%d.", shmName, type, ret);
+    UDP_TRX_TYPE type = UDP_TRX_TYPE_NORMAL;
+    if (ResolveUdpRemoteAddr(shmName, udpSocket, &remoteAddr, &type) != HLC_OK) {
         return HLC_ERR;
     }
 
@@ -645,31 +675,19 @@ RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket)
         HLC_LOG_ERROR("Failed to get component.");
         return HLC_ERR;
     }
-    size_t size = component->type == UDP_TRX_TYPE_MULTICAST ? MAX_NODE_NUM : 1;
     UbrTrx **trxList = component->trxlist;
+    if (UNLIKELY(trxList == NULL)) {
+        HLC_LOG_WARN("Trx list of component is NULL, name=%s.", shmName);
+        return HLC_OK;
+    }
 
-    if (size == 1) {
-        component->trxlist = NULL;
-        FREE_PTR(trxList);
-    } else {
-        uint32_t connectNode = 0;
-        uint32_t acceptNode = 0;
-        if (GetNodeFromMemName(shmName, &connectNode, &acceptNode) != HLC_OK) {
+    if (component->type == UDP_TRX_TYPE_MULTICAST) {
+        if (ClearMulticastTrx(udpSocket, trxList, shmName, &remoteAddr) != HLC_OK) {
             return HLC_ERR;
         }
-        
-        if (trxList[acceptNode] != NULL) {
-            uint64_t offset = GetMulticastAddrOffset(udpSocket, (const struct sockaddr_in *)&remoteAddr, acceptNode);
-            uint64_t multiTableSize = (uint64_t)g_hlcConfig->udpMulticastIpRangeSize *
-                udpSocket->trxTable.portRangeSize * MAX_NODE_NUM;
-            if (UNLIKELY(offset == UINT64_MAX || offset >= multiTableSize)) {
-                HLC_LOG_ERROR("Multicast addr or offset is out of range.");
-                return HLC_ERR;
-            }
-            udpSocket->multitConnect[offset].connectedStatus = UDP_MULTI_CONNECTING;
-        }
-        trxList[connectNode] = NULL;
-        trxList[acceptNode] = NULL;
+    } else {
+        component->trxlist = NULL;
+        FREE_PTR(trxList);
     }
     ATOMIC_ADD(udpSocket->trxTable.version, 1);
     return HLC_OK;

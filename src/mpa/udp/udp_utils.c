@@ -197,8 +197,9 @@ const struct sockaddr* GetValidAddress(UdpSocket * const udpSock, const struct s
 
 UdpTrxComponent *GetTrxComponent(const UdpSocket *sock, const struct sockaddr *addr)
 {
-    if (UNLIKELY(sock == NULL || addr == NULL || sock->trxTable.components == NULL)) {
-        HLC_LOG_ERROR("Invalid input param, sock/addr/trxTable is NULL.");
+    if (UNLIKELY(sock == NULL || addr == NULL || sock->trxTable.components == NULL ||
+        g_hlcConfig == NULL)) {
+        HLC_LOG_ERROR("Invalid input param, sock/addr/trxTable/config is NULL.");
         return NULL;
     }
     const struct sockaddr_in *addrIn = (const struct sockaddr_in *)addr;
@@ -206,7 +207,16 @@ UdpTrxComponent *GetTrxComponent(const UdpSocket *sock, const struct sockaddr *a
         HLC_LOG_ERROR("Unsupported address family. family=%u.", addrIn->sin_family);
         return NULL;
     }
-    uint16_t portOffset = (uint16_t)GetPortOffset(ntohs(addrIn->sin_port));
+    /* 端口可能来自对端共享内存（伪造的连接请求），需先确认端口范围与映射有效性，
+     * 再以映射结果作为 components 下标，避免 uint16 下溢或越界读。 */
+    uint32_t realPort = ntohs(addrIn->sin_port);
+    if (UNLIKELY(realPort < MIN_PORT || realPort > MAX_PORT ||
+        g_hlcConfig->udpPortMapping == NULL ||
+        g_hlcConfig->udpPortMapping[realPort] >= sock->trxTable.portRangeSize)) {
+        HLC_LOG_ERROR("Port %u is out of udp intercept range.", realPort);
+        return NULL;
+    }
+    uint32_t portOffset = g_hlcConfig->udpPortMapping[realPort];
     uint32_t ipOffset = 0;
     if (IsMulticastAddr(addr)) {
         ipOffset = (uint32_t)IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, addrIn->sin_addr.s_addr);

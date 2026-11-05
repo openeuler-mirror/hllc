@@ -282,12 +282,17 @@ STATIC int HlcSelectTimeoutMode(SYS_SELECT_PARAMS *hlcselectArgs, HLC_FD_SET *hl
     HLC_FD_SET *sysSelectArgs, HLC_FD_SET *tmpSysSelectArgs)
 {
     int readyFd = 0;
-    uint64_t timeoutStamp = GetCurNanoSeconds() + (uint64_t)(hlcselectArgs->timeout->tv_sec * SEC_TO_NSEC +
-        hlcselectArgs->timeout->tv_usec * USEC_TO_NSEC);
+    /* 先转 uint64 再相乘，避免 tv_sec 过大时有符号乘法溢出回绕成负值 */
+    uint64_t timeoutNs = (uint64_t)hlcselectArgs->timeout->tv_sec * SEC_TO_NSEC +
+        (uint64_t)hlcselectArgs->timeout->tv_usec * USEC_TO_NSEC;
+    uint64_t timeoutStamp = GetCurNanoSeconds() + timeoutNs;
 
     do {
         CopyFdSet(tmpSysSelectArgs, sysSelectArgs, hlcselectArgs->maxfd);
         SelectEventProcess(tmpSysSelectArgs, hlcselectArgs, hlcFdset, &readyFd);
+        if (readyFd == 0 && timeoutStamp > GetCurNanoSeconds()) {
+            usleep(1); // 无就绪fd时退避，避免忙等占满CPU
+        }
     } while (readyFd == 0 && timeoutStamp > GetCurNanoSeconds());
 
     return readyFd;
@@ -323,9 +328,10 @@ RETURN_CODE ValidateSelectArgs(int maxfd, struct timeval *timeout)
         return HLC_ERR;
     }
 
-    // 检查timeout
+    // 检查timeout，tv_sec 需限制在上界内，避免换算纳秒时溢出
     if (timeout != NULL) {
-        if (timeout->tv_sec < 0 || timeout->tv_usec < 0 || timeout->tv_usec >= 1000000U) {
+        if (timeout->tv_sec < 0 || timeout->tv_usec < 0 || timeout->tv_usec >= 1000000U ||
+            (uint64_t)timeout->tv_sec > (uint64_t)(INT64_MAX / SEC_TO_NSEC)) {
             errno = EFAULT;
             HLC_LOG_ERROR("Invalid timeout arg.");
             return HLC_ERR;

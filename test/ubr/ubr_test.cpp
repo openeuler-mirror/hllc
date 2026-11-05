@@ -688,7 +688,9 @@ TEST_F(UbrTest, TEST_UBR_LISTENER_ACCEPT_FAIL) {
     EXPECT_EQ(UbrListenerAccept(&lst, 0, &ubrTrx, UBR_TRX), HLC_RETRY);
     ld[0].flag = UBR_MSG_CHUNK_EXIST;
     EXPECT_EQ(UbrListenerAccept(&lst, 0, &ubrTrx, UBR_TRX), HLC_RETRY);
-    ld[0].len = 1;
+    // len 需不小于最小分配粒度且 name 需符合 HLC_<IP:PORT>_C 白名单格式，才能走到 ShmRemoteMalloc 分支
+    ld[0].len = 4 * 1024 * 1024;
+    (void)strncpy_s(ld[0].name, SHM_MAX_NAME_BUFF_LEN, "HLC_127.0.0.1:222_C", SHM_MAX_NAME_BUFF_LEN - 1);
     // 上一轮accept中CheckListenerAcceptParam已消费该条目(flag被重置为UBR_MSG_CHUNK_NONE)，需恢复flag
     // 以让后续用例真正走到ShmRemoteMalloc失败分支，否则会提前返回HLC_RETRY(-2)
     ld[0].flag = UBR_MSG_CHUNK_EXIST;

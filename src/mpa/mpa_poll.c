@@ -140,6 +140,9 @@ int Poll(struct pollfd *fds, nfds_t nfds, int64_t timeout, uint32_t timeConvert,
         uint64_t timeoutStamp = GetCurNanoSeconds() + (uint64_t)timeout * timeConvert;
         do {
             PollEventProcess(fds, nfds, &rdCnt, sigmask);
+            if (rdCnt == 0 && timeoutStamp > GetCurNanoSeconds()) {
+                usleep(1); // 无就绪fd时退避，避免忙等占满CPU
+            }
         } while (rdCnt == 0 && timeoutStamp > GetCurNanoSeconds());
     }
     return rdCnt;

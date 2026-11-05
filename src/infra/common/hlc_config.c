@@ -788,26 +788,73 @@ static void SetRandomPortBitmap(void)
     }
 }
  
+static bool IsPortRangeOverlap(const PortRange *first, const PortRange *second)
+{
+    if (first == NULL || second == NULL) {
+        return false;
+    }
+    return first->minPort <= second->maxPort && second->minPort <= first->maxPort;
+}
+
+/* hlc_random_port 解析后立即校验端口范围，避免超过 MAX_PORT 的值在下游
+ * BuildUdpPortMapping / SetRandomPortBitmap 中以端口为下标写固定大小数组时越界。 */
+static RETURN_CODE ValidateRandomPortRangeItem(const char *key, const void *value, const int minValue,
+    const int maxValue)
+{
+    UNREFERENCE_PARAM(minValue);
+    UNREFERENCE_PARAM(maxValue);
+    const PortRange *portRange = (const PortRange *)value;
+    if (portRange == NULL) {
+        HLC_LOG_ERROR("HLC config item %s is NULL", key);
+        return HLC_ERR;
+    }
+    if (portRange->minPort == 0 && portRange->maxPort == 0) {
+        return HLC_OK; // 未配置随机端口
+    }
+    if (portRange->minPort < MIN_PORT || portRange->maxPort > MAX_PORT ||
+        portRange->minPort > portRange->maxPort) {
+        HLC_LOG_ERROR("HLC config item %s error, port range [%u, %u] out of bounds [%u, %u]",
+            key, portRange->minPort, portRange->maxPort, MIN_PORT, MAX_PORT);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
 static RETURN_CODE ValidateRandomPortRange(void)
 {
     if (g_hlcConfig->randomPort.minPort == 0 || g_hlcConfig->randomPort.maxPort == 0) {
         return HLC_OK;
     }
     
+    if (g_hlcConfig->randomPort.minPort < MIN_PORT || g_hlcConfig->randomPort.maxPort > MAX_PORT) {
+        HLC_LOG_ERROR("Random port range [%u, %u] out of bounds [%u, %u]",
+            g_hlcConfig->randomPort.minPort, g_hlcConfig->randomPort.maxPort, MIN_PORT, MAX_PORT);
+        return HLC_ERR;
+    }
+
     if (g_hlcConfig->randomPort.minPort > g_hlcConfig->randomPort.maxPort) {
         HLC_LOG_ERROR("Random port range invalid: min %u > max %u",
             g_hlcConfig->randomPort.minPort, g_hlcConfig->randomPort.maxPort);
         return HLC_ERR;
     }
     
-    for (uint32_t port = g_hlcConfig->randomPort.minPort; port <= g_hlcConfig->randomPort.maxPort; port++) {
-        if (IsPortInRange((uint16_t)port, g_hlcConfig->udpPortBitmap) ||
-            IsPortInRange((uint16_t)port, g_hlcConfig->tcpPortBitmap)) {
-            HLC_LOG_ERROR("Random port %u should not in both UDP and TCP intercept ranges", port);
+    for (uint32_t i = 0; i < g_hlcConfig->hlcUdpPort.arraySize; i++) {
+        const PortRange *range = &g_hlcConfig->hlcUdpPort.arrayList.portArray[i];
+        if (IsPortRangeOverlap(&g_hlcConfig->randomPort, range)) {
+            HLC_LOG_ERROR("Random port range [%u, %u] overlaps udp intercept range [%u, %u]",
+                g_hlcConfig->randomPort.minPort, g_hlcConfig->randomPort.maxPort, range->minPort, range->maxPort);
             return HLC_ERR;
         }
     }
-    
+    for (uint32_t i = 0; i < g_hlcConfig->hlcTcpPort.arraySize; i++) {
+        const PortRange *range = &g_hlcConfig->hlcTcpPort.arrayList.portArray[i];
+        if (IsPortRangeOverlap(&g_hlcConfig->randomPort, range)) {
+            HLC_LOG_ERROR("Random port range [%u, %u] overlaps tcp intercept range [%u, %u]",
+                g_hlcConfig->randomPort.minPort, g_hlcConfig->randomPort.maxPort, range->minPort, range->maxPort);
+            return HLC_ERR;
+        }
+    }
+
     return HLC_OK;
 }
  
@@ -827,13 +874,13 @@ static RETURN_CODE BuildPortMappingTable(void)
         HLC_LOG_ERROR("Validate random port range failed");
         return HLC_ERR;
     }
-    
+
     if (AllocatePortBitmaps() != HLC_OK) {
         return HLC_ERR;
     }
-    
+
     BuildTcpPortBitmap();
-    
+
     uint32_t udpPortNum = CalculateUdpInterceptedPorts();
     uint32_t randPortNum = g_hlcConfig->randomPort.maxPort - g_hlcConfig->randomPort.minPort + 1;
     g_hlcConfig->udpTotalPorts = udpPortNum + randPortNum;
@@ -870,7 +917,8 @@ RETURN_CODE HlcConfigParse(cJSON **json)
             &g_hlcConfig->hlcProtocol, HLC_IPV4_NONE, HLC_IPV4_UDP_TCP, 0, ValidateNumberRange},
         {"hlc_tcp_port", "mpa", HLC_CONFIG_TYPE_INT_GRID, &g_hlcConfig->hlcTcpPort, 0, 0, 0, ValidatePortRangeArray},
         {"hlc_udp_port", "mpa", HLC_CONFIG_TYPE_INT_GRID, &g_hlcConfig->hlcUdpPort, 0, 0, 0, ValidatePortRangeArray},
-        {"hlc_random_port", "mpa", HLC_CONFIG_TYPE_PORT_RANGE, &g_hlcConfig->randomPort, 0, 0, 0, NULL},
+        {"hlc_random_port", "mpa", HLC_CONFIG_TYPE_PORT_RANGE, &g_hlcConfig->randomPort, 0, 0, 0,
+            ValidateRandomPortRangeItem},
         {"reuse_ports", "mpa", HLC_CONFIG_TYPE_INT_ARRAY, &g_hlcConfig->reusePorts, MIN_PORT, MAX_PORT, 0, NULL},
         {"max_reuse_times", "mpa", HLC_CONFIG_TYPE_UINT32,  &g_hlcConfig->reuseTimes, 1, 2, 0, ValidateNumberRange},
         {"white_list", "mpa", HLC_CONFIG_TYPE_STRING_ARRAY, &g_hlcConfig->whiteList.ipList, 0, 0, IP_MAX_SIZE, NULL},

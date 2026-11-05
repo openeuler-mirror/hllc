@@ -213,6 +213,14 @@ pthread_mutex_t *GetListenerMutex(const char *listenerMutexName);
 void ListenerMutexListFree(void);
 
 /**
+ * @description: 校验共享内存名格式（HLC_ 前缀 + 字符白名单 + 分隔符数量），
+ *               用于阻断对端可控名称造成的命名空间污染/路径拼接风险
+ * @param *name [in] 待校验的共享内存名
+ * @return RETURN_CODE 合法返回 HLC_OK，否则返回 HLC_ERR
+ */
+RETURN_CODE CheckShmNameFormat(const char *name);
+
+/**
  * @description: 为trx映射本端共享内存和对端共享内存
  * @param *trx [in/out] 待映射的trx
  * @param *localShm [in] 本端共享内存

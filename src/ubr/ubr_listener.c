@@ -67,6 +67,47 @@ RETURN_CODE UbrListenerDestroy(UbrListener *listener)
     return rc;
 }
 
+/* 丢弃一条非法请求：清除标志位与 epoll 位图，避免后续反复处理同一条脏数据 */
+static void RejectListenerData(UbrListener *listener, UbrListenerData *listenerData, uint8_t idx)
+{
+    listenerData->flag = UBR_MSG_CHUNK_NONE;
+    listener->epListenerBits &= ~(1U << idx);
+}
+
+/* 校验对端写入的建链请求：长度需在 [最小分配粒度, 最大队列长度] 内，
+ * 名称需符合白名单格式。非法请求会被丢弃并返回 HLC_ERR。 */
+static RETURN_CODE CheckListenerDataValid(UbrListener *listener, UbrListenerData *listenerData, uint8_t idx)
+{
+    if (UNLIKELY(listenerData->len < (size_t)SHM_ALLOC_UNIT_SIZE)) {
+        HLC_LOG_ERROR("The request trx shared memory length=%zu is less than the minimum %d.",
+            listenerData->len, SHM_ALLOC_UNIT_SIZE);
+    } else if (UNLIKELY(listenerData->len > (size_t)DATA_QUEUE_MAX_SIZE * MB_TO_BYTE)) {
+        HLC_LOG_ERROR("The request trx shared memory length=%zu exceeds the maximum.", listenerData->len);
+    } else if (UNLIKELY(CheckShmNameFormat(listenerData->name) != HLC_OK)) {
+        HLC_LOG_ERROR("The request trx shared memory name is invalid.");
+    } else {
+        return HLC_OK;
+    }
+    RejectListenerData(listener, listenerData, idx);
+    return HLC_ERR;
+}
+
+/* 将一条合法的建链请求拷贝到出参，并推进读游标 */
+static RETURN_CODE CopyListenerData(UbrListener *listener, const UbrListenerData *listenerData,
+    UbrListenerData *curlistenerData, uint8_t idx, uint32_t readListenCurPos)
+{
+    int rc = strncpy_s(curlistenerData->name, SHM_MAX_NAME_BUFF_LEN, listenerData->name, SHM_MAX_NAME_BUFF_LEN - 1);
+    if (UNLIKELY(rc != 0)) {
+        HLC_LOG_ERROR("Copy local shared memory name failed, rc=%d.", rc);
+        return HLC_ERR;
+    }
+    curlistenerData->len = listenerData->len;
+    curlistenerData->connectTimeout = listenerData->connectTimeout;
+    listener->epListenerBits &= ~(1U << idx);
+    listener->readListenCurPos = (readListenCurPos + 1) % ALL_NODE_NUM;
+    return HLC_OK;
+}
+
 STATIC RETURN_CODE CheckListenerAcceptParam(UbrListener *listener, UbrListenerData *curlistenerData)
 {
     if (UNLIKELY(listener == NULL || listener->listenerShm.addr == NULL || curlistenerData == NULL)) {
@@ -83,33 +124,14 @@ STATIC RETURN_CODE CheckListenerAcceptParam(UbrListener *listener, UbrListenerDa
         }
         if (UNLIKELY(listenerData->name == NULL)) {
             HLC_LOG_ERROR("The request has no ubr name.");
-            listenerData->flag = UBR_MSG_CHUNK_NONE;
-            listener->epListenerBits &= ~(1U << idx);
+            RejectListenerData(listener, listenerData, idx);
             continue;
         }
-        if (UNLIKELY(listenerData->len == 0)) {
-            HLC_LOG_ERROR("The request trx shared memory length is 0.");
-            listenerData->flag = UBR_MSG_CHUNK_NONE;
-            listener->epListenerBits &= ~(1U << idx);
-            continue;
-        }
-        if (UNLIKELY(listenerData->len > (size_t)DATA_QUEUE_MAX_SIZE * MB_TO_BYTE)) {
-            HLC_LOG_ERROR("The request trx shared memory length=%zu exceeds the maximum.", listenerData->len);
-            listenerData->flag = UBR_MSG_CHUNK_NONE;
-            listener->epListenerBits &= ~(1U << idx);
+        if (UNLIKELY(CheckListenerDataValid(listener, listenerData, idx) != HLC_OK)) {
             continue;
         }
         listenerData->flag = UBR_MSG_CHUNK_NONE;
-        int rc = strncpy_s(curlistenerData->name, SHM_MAX_NAME_BUFF_LEN, listenerData->name, SHM_MAX_NAME_BUFF_LEN - 1);
-        if (rc != 0) {
-            HLC_LOG_ERROR("Copy local shared memory name failed, rc=%d.", rc);
-            return HLC_ERR;
-        }
-        curlistenerData->len = listenerData->len;
-        curlistenerData->connectTimeout = listenerData->connectTimeout;
-        listener->epListenerBits &= ~(1U << idx);
-        listener->readListenCurPos = (readListenCurPos + 1) % ALL_NODE_NUM;
-        return HLC_OK;
+        return CopyListenerData(listener, listenerData, curlistenerData, idx, readListenCurPos);
     }
     listener->readListenCurPos = (readListenCurPos + 1) % ALL_NODE_NUM;
     HLC_LOG_INFO_LIMIT("No requests have arrived in the listener, listener name=%s.", listener->listenerShm.name);
