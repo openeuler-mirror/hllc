@@ -142,7 +142,7 @@ static int CheckDataExchangeParam(int argc, char *argv[], DataExParam *out)
         return HLC_ERR;
     }
     // 参数3表示iops
-    if (StrToInt(argv[3], &out->iops) != HLC_OK || out->iops <= 0) {
+    if (StrToInt(argv[3], &out->iops) != HLC_OK || out->iops < 0) {
         printf("Invalid argument: \"%s\".\n", argv[3]);
         return HLC_ERR;
     }

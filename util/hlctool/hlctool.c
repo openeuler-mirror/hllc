@@ -119,7 +119,7 @@ static RETURN_CODE ReadPingShm(SHM *localShm, SHM *remoteShm, RttStatistic *stat
     return HLC_ERR_TIMEOUT;
 }
 
-static RETURN_CODE WriteRemoteShm(SHM *remoteShm, uint32_t nextSeqNum)
+static RETURN_CODE WriteRemoteShm(SHM *remoteShm, int32_t nextSeqNum)
 {
     // 映射对端共享内存
     if (g_remoteLinkFlag == NO_LINK) {
@@ -129,6 +129,10 @@ static RETURN_CODE WriteRemoteShm(SHM *remoteShm, uint32_t nextSeqNum)
         }
         g_remoteLinkFlag = LINK_SUCCESS;
     }
+    if (UNLIKELY(remoteShm->addr == NULL)) {
+        HLC_LOG_ERROR("remote shared memory addr is null.");
+        return HLC_ERR;
+    }
     *(int32_t*)(remoteShm->addr + WRITE_LOCATION) = nextSeqNum;
     return HLC_OK;
 }
@@ -137,10 +141,26 @@ void HandlePing(SHM *localShm, SHM *remoteShm, RttStatistic *statistic, const ch
 {
     while (g_runningFlag == RUNNING) {
         uint64_t startTime = LatencyStart();
-        statistic->seqNum++;
-        (void)WriteRemoteShm(remoteShm, statistic->seqNum);
+        // seqNum 接近 INT32_MAX 时饱和，避免有符号溢出（UB），且避免写入对端后成为负数
+        if (statistic->seqNum < INT32_MAX) {
+            statistic->seqNum++;
+        } else {
+            statistic->seqNum = INT32_MAX;
+        }
+        if (WriteRemoteShm(remoteShm, statistic->seqNum) != HLC_OK) {
+            (void)usleep(SLEEP_INTERVAL);
+            continue;
+        }
+        if (UNLIKELY(localShm->addr == NULL)) {
+            (void)usleep(SLEEP_INTERVAL);
+            continue;
+        }
         int32_t linkFlag = *(int32_t*)(localShm->addr + WRITE_LOCATION);
         if (linkFlag == LINK_RELEASE) {
+            if (UNLIKELY(remoteShm->addr == NULL)) {
+                g_remoteLinkFlag = (int32_t)NO_LINK;
+                break;
+            }
             *(int32_t*)(remoteShm->addr + WRITE_LOCATION) = LINK_RELEASE;
             g_remoteLinkFlag = (int32_t)NO_LINK;
             break;
@@ -312,12 +332,7 @@ static RETURN_CODE HlcPongPollLoop(SHM *localShm, SHM *remoteShm, int32_t *currS
         // 写对端共享内存
         if (*currSeqNum < seqNum) {
             *currSeqNum = seqNum;
-            uint32_t nextSeqNum = 0;
-            if (*currSeqNum >= INT32_MAX) {
-                nextSeqNum = (uint32_t)INT32_MAX;
-            } else {
-                nextSeqNum = (uint32_t)*currSeqNum + 1;
-            }
+            int32_t nextSeqNum = (*currSeqNum >= INT32_MAX) ? INT32_MAX : *currSeqNum + 1;
             RETURN_CODE ret = WriteRemoteShm(remoteShm, nextSeqNum);
             if (UNLIKELY(ret != HLC_OK)) {
                 continue;

@@ -774,7 +774,7 @@ void UdpDoSend(UdpDataExParam *p)
     }
 
     // send
-    ssize_t sntBytes = 0;
+    uint64_t sntBytes = 0;
     uint64_t timeInterval = p->iops ? SEC_TO_NANOSEC / p->iops : 0;
     int isFail = 0;
     struct timespec t;
@@ -801,7 +801,7 @@ void UdpDoSend(UdpDataExParam *p)
     FREE_PTR(buffer);
     if (!isFail) {
         double loss = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
-	        printf("Send by fd=%d, loss rate = %.2f, sent bytes=%zd, send cnt=%" PRIu64 ".\n",
+	        printf("Send by fd=%d, loss rate = %.2f, sent bytes=%" PRIu64 ", send cnt=%" PRIu64 ".\n",
                     g_sockfd, loss, sntBytes, p->times);
     }
 }
@@ -1604,7 +1604,8 @@ void ExecutePrintShm(int argc, char *argv[])
         }
         for (uint32_t portOffset = 0; portOffset < udpSocket->trxTable.portRangeSize; portOffset++) {
             UdpTrxComponent *component = &udpSocket->trxTable.components[portOffset][ipOffset];
-            struct in_addr addr = {htonl(offset + ipBase)};
+            uint64_t ipVal = (uint64_t)offset + ipBase;
+            struct in_addr addr = {htonl((uint32_t)(ipVal & UINT32_MAX))};
             PrintfComponentInfo(component, rtxSize, addr);
         }
     }

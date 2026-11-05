@@ -24,6 +24,7 @@
 #include "statistics.h"
 #include "port_mgr.h"
 #include "sock_dispatcher.h"
+#include "ip_utils.h"
 #include "tcp_mgr.h"
 
 #define PORT_MAX_LEN 6
@@ -273,6 +274,28 @@ static RETURN_CODE FillSockAddrByShmName(struct sockaddr *addr, socklen_t *addrL
     return HLC_OK;
 }
 
+static void FillAcceptSockAddr(struct sockaddr *addr, socklen_t *addrLen, TcpSocket *tcpSock,
+    UbrTrx *ubrTrxPtr)
+{
+    size_t addrSize = sizeof(struct sockaddr);
+    size_t copySize = 0;
+    if (addr != NULL && addrLen != NULL) { // 非空才需要填充，与内核实现不一致
+        copySize = (*addrLen < addrSize) ? *addrLen : addrSize;
+        if (copySize > 0 &&
+            memcpy_s(addr, *addrLen, &tcpSock->sock.remoteAddr, copySize) != EOK) {
+            HLC_LOG_ERROR("Failed to fill sockaddr.");
+        }
+        *addrLen = (socklen_t)addrSize;
+
+        if (copySize >= sizeof(struct sockaddr_in) &&
+            memcmp(&((const struct sockaddr_in *)addr)->sin_addr,
+            &((const struct sockaddr_in *)&tcpSock->sock.localAddr)->sin_addr,
+            sizeof(((const struct sockaddr_in *)addr)->sin_addr)) == 0) {
+            ubrTrxPtr->isLocal = 1;
+        }
+    }
+}
+
 int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr, socklen_t *addrLen)
 {
     TcpSocket *tcpSock = &(tcpListenSock->sock);
@@ -314,9 +337,6 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
             HLC_LOG_ERROR("Accept failed to create new socket (fd=%d, errno=%d %s)",
                 fd, errno, strerror(errno));
             hlc_nic_close(fd);
-            // UbrTrxClose 走完整关闭流程：删除 close/heartbeat 定时器、通知对端、
-            // 释放共享内存、link info 与 trx 槽位，避免资源泄漏及心跳定时器访问已释放内存
-            (void)UbrTrxClose(ubrTrxPtr);
             return -1;
         }
         // 填充socket addr, 如果参数合法才填充; TcpComSocketCreate 已把新连接插入 socket 表(fd),
@@ -329,25 +349,16 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
             (void)MpaCloseFd(fd);
             return HLC_ERR;
         }
-        // Accept成功时需要获得正确的远端地址,并完成其填充, 拷贝量受限于应用声明的缓冲容量
-        size_t addrSize = sizeof(struct sockaddr);
-        size_t copySize = 0;
-        if (addr != NULL && addrLen != NULL) { // 非空才需要填充，与内核实现不一致
-            copySize = (*addrLen < addrSize) ? *addrLen : addrSize;
-            if (copySize > 0 &&
-                memcpy_s(addr, *addrLen, &connSock->sock.remoteAddr, copySize) != EOK) {
-                HLC_LOG_ERROR("Failed to fill sockaddr.");
-            }
-            *addrLen = (socklen_t)addrSize;
-
-            if (copySize >= sizeof(struct sockaddr_in) &&
-                memcmp(&((const struct sockaddr_in *)addr)->sin_addr,
-                &((const struct sockaddr_in *)&connSock->sock.localAddr)->sin_addr,
-                sizeof(((const struct sockaddr_in *)addr)->sin_addr)) == 0) {
-                ubrTrxPtr->isLocal = 1;
-            }
+        // 接收侧源认证：拒绝黑名单源或白名单外的源，与 connect 侧黑白名单语义一致（CWE-862）
+        if (IsInList(&connSock->sock.remoteAddr, LIST_TYPE_BLACK) ||
+            !IsInList(&connSock->sock.remoteAddr, LIST_TYPE_WHITE)) {
+            HLC_LOG_WARN("Accept a connection from unauthorized source, drop it (fd=%d).", fd);
+            (void)MpaCloseFd(fd);
+            return HLC_ERR;
         }
- 
+        // Accept成功时需要获得正确的远端地址,并完成其填充, 拷贝量受限于应用声明的缓冲容量
+        FillAcceptSockAddr(addr, addrLen, connSock, ubrTrxPtr);
+
         g_socketMgr.table[fd]->status = SOCKET_STATUS_CONNECTED;
         return fd;
     }
@@ -490,7 +501,7 @@ static RETURN_CODE TcpSocketPthreadCreate(TcpSocket *tcpSockIn, const struct soc
     tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
     tcpSock->sock.bgErrno = EINPROGRESS;
     errno = EINPROGRESS;
-    
+
     params = PrepareConnectThreadArg(tcpSock, addr, addrLen);
     if (params == NULL) {
         // TcpComSocket已插入全局socket表，需统一清理fd与socket表项后再返回
@@ -504,7 +515,7 @@ static RETURN_CODE TcpSocketPthreadCreate(TcpSocket *tcpSockIn, const struct soc
         (void)MpaCloseFd(fd);
         return HLC_ERR;
     }
- 
+
     int pthreadRet = pthread_create(&tid, &attr, ConnectThreadFunc, params);
     if (pthreadRet != 0) {
         HLC_LOG_ERROR("Thread creation failed (fd=%d, err=%d %s)",
@@ -1097,7 +1108,7 @@ ssize_t TcpWritev(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
     }
     return rc;
 }
- 
+
 ssize_t TcpReadv(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
 {
     Socket *innerSock = &sock->sock.sock;
