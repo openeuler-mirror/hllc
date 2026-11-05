@@ -1198,7 +1198,21 @@ HLC_INTERCEPT(int, ppoll, (struct pollfd *fds, nfds_t nfds, const struct timespe
     }
     int64_t nanoTime = -1;
     if (timeout != NULL) {
-        nanoTime = ((int64_t)timeout->tv_sec * SEC_TO_NSEC + timeout->tv_nsec);
+        /* tv_nsec 需在 [0, 1e9) 内；tv_sec 需限制上界，避免换算纳秒时溢出回绕。
+         * 负 tv_sec 按 ppoll 语义等价于无限等待，直接置 -1，避免负数乘法溢出。 */
+        if (UNLIKELY(timeout->tv_nsec < 0 || timeout->tv_nsec >= SEC_TO_NSEC)) {
+            HLC_LOG_ERROR("Invalid ppoll timeout tv_nsec=%ld.", (long)timeout->tv_nsec);
+            errno = EINVAL;
+            return HLC_ERR;
+        }
+        if (timeout->tv_sec >= 0) {
+            if (UNLIKELY((uint64_t)timeout->tv_sec > (uint64_t)(INT64_MAX / SEC_TO_NSEC))) {
+                HLC_LOG_ERROR("Invalid ppoll timeout tv_sec=%ld, which is too large.", (long)timeout->tv_sec);
+                errno = EINVAL;
+                return HLC_ERR;
+            }
+            nanoTime = (int64_t)timeout->tv_sec * SEC_TO_NSEC + timeout->tv_nsec;
+        }
     }
     int rc = Poll(fds, nfds, nanoTime, 1, sigmask);
     return rc;

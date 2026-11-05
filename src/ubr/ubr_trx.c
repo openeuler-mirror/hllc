@@ -8,6 +8,7 @@
 #include <time.h>
 #include <stdbool.h>
 #include <string.h>
+#include <ctype.h>
 #include <sys/epoll.h>
 #include <sys/syscall.h>
 #include <stdatomic.h>
@@ -90,6 +91,52 @@ void ListenerMutexListFree(void)
     g_listenerMutexList = NULL;
 }
 
+/* 共享内存名白名单校验：
+ * 合法名形如 HLC_<IP:PORT>[_<IP:PORT>][_NODE][_IDX_IDX]_C/S，仅允许字母数字、':'、'_'、'.'，
+ * 且必须以 HLC_ 为前缀。禁止 '/'、'\'、控制字符与 '..' 序列，避免名称被用于路径拼接
+ * 或污染共享内存命名空间。 */
+#define SHM_NAME_ALLOWED_PREFIX "HLC_"
+#define SHM_NAME_MIN_SEPARATOR_CNT 2
+#define SHM_NAME_MAX_SEPARATOR_CNT 10
+
+RETURN_CODE CheckShmNameFormat(const char *name)
+{
+    if (UNLIKELY(name == NULL)) {
+        HLC_LOG_ERROR("The shm name is null.");
+        return HLC_ERR;
+    }
+    size_t nameLen = strnlen(name, SHM_MAX_NAME_BUFF_LEN);
+    if (UNLIKELY(nameLen == 0 || nameLen >= SHM_MAX_NAME_BUFF_LEN)) {
+        HLC_LOG_ERROR("Invalid shm name length=%zu.", nameLen);
+        return HLC_ERR;
+    }
+    if (UNLIKELY(strncmp(name, SHM_NAME_ALLOWED_PREFIX, strlen(SHM_NAME_ALLOWED_PREFIX)) != 0)) {
+        HLC_LOG_ERROR("Invalid shm name prefix, name=%s.", name);
+        return HLC_ERR;
+    }
+    if (UNLIKELY(strstr(name, "..") != NULL)) {
+        HLC_LOG_ERROR("Invalid '..' sequence in shm name, name=%s.", name);
+        return HLC_ERR;
+    }
+    uint32_t separatorCnt = 0;
+    for (const char *p = name; *p != '\0'; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c == '_') {
+            separatorCnt++;
+            continue;
+        }
+        if (UNLIKELY(!(isalnum(c) || c == ':' || c == '.'))) {
+            HLC_LOG_ERROR("Invalid char 0x%02x in shm name, name=%s.", (uint32_t)c, name);
+            return HLC_ERR;
+        }
+    }
+    if (UNLIKELY(separatorCnt < SHM_NAME_MIN_SEPARATOR_CNT || separatorCnt > SHM_NAME_MAX_SEPARATOR_CNT)) {
+        HLC_LOG_ERROR("Invalid shm name format, separator count=%u, name=%s.", separatorCnt, name);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
 STATIC RETURN_CODE UbrTrxMapLocalShm(UbrTrx *trx, SHM *localShm)
 {
     if (UNLIKELY(trx == NULL)) {
@@ -118,6 +165,11 @@ STATIC RETURN_CODE UbrTrxMapLocalShm(UbrTrx *trx, SHM *localShm)
     trx->ubrRx.localDataQ.addr = localShm->addr + DATAQ_ADDR_OFFSET + addrAlignedOffset;
     trx->ubrRx.localDataQ.len = localShm->len - DATAQ_ADDR_OFFSET - addrAlignedOffset;
     trx->ubrRx.capacity = (uint32_t)(trx->ubrRx.localDataQ.len / UBR_MSG_DATA_CHUNK_SIZE);
+    if (UNLIKELY(trx->ubrRx.capacity == 0)) {
+        HLC_LOG_ERROR("Trx map local shared memory failed, capacity is 0, shm len=%zu, trx name=%s.",
+            localShm->len, localShm->name);
+        return HLC_ERR;
+    }
     trx->ubrRx.readPos = 0;
     return HLC_OK;
 }
@@ -142,9 +194,21 @@ STATIC RETURN_CODE UbrTrxMapRemoteShm(UbrTrx *trx, SHM *remoteShm)
     trx->ubrRx.remoteDataStatusQ.len = UBR_DATASTATUSQ_LEN;
     size_t addrAlignedOffset = Aligned64Offset(remoteShm->addr + DATAQ_ADDR_OFFSET);  // assert offset+base < len
     HLC_DEBUG_LOG("UbrTx's remoteDataQ will aligned with offset=%zu.", addrAlignedOffset);
+    /* 远端 shm 长度来自对端，若小于固定偏移，后续 len - 偏移 会下溢成超大 size_t，
+     * 导致 capacity 异常并触发越界写，必须在此拦截。 */
+    if (UNLIKELY(remoteShm->len < (size_t)DATAQ_ADDR_OFFSET + addrAlignedOffset)) {
+        HLC_LOG_ERROR("Trx map remote shared memory failed, shm len=%zu less than data queue offset=%zu, name=%s.",
+            remoteShm->len, (size_t)DATAQ_ADDR_OFFSET + addrAlignedOffset, remoteShm->name);
+        return HLC_ERR;
+    }
     trx->ubrTx.remoteDataQ.addr = remoteShm->addr + DATAQ_ADDR_OFFSET + addrAlignedOffset;
     trx->ubrTx.remoteDataQ.len = remoteShm->len - DATAQ_ADDR_OFFSET - addrAlignedOffset;
     trx->ubrTx.capacity = (uint32_t)(trx->ubrTx.remoteDataQ.len / UBR_MSG_DATA_CHUNK_SIZE);
+    if (UNLIKELY(trx->ubrTx.capacity == 0)) {
+        HLC_LOG_ERROR("Trx map remote shared memory failed, capacity is 0, shm len=%zu, trx name=%s.",
+            remoteShm->len, remoteShm->name);
+        return HLC_ERR;
+    }
     trx->ubrTx.writePos = 0;
     return HLC_OK;
 }
@@ -231,9 +295,19 @@ STATIC RETURN_CODE UbrTrxMapLocalMetaShm(UbrTrx *trx, SHM *localMetaShm)
     trx->ubrTx.localMetaStatusQ.addr = localMetaShm->addr + METASTATUSQ_ADDR_OFFSET;
     trx->ubrTx.localMetaStatusQ.len = UBR_METASTATUSQ_LEN;
     size_t addrAlignedOffset = Aligned64Offset(localMetaShm->addr + METAQ_ADDR_OFFSET);
+    if (UNLIKELY(localMetaShm->len < (size_t)METAQ_ADDR_OFFSET + addrAlignedOffset)) {
+        HLC_LOG_ERROR("Trx map local meta shared memory failed, shm len=%zu less than meta queue offset=%zu, name=%s.",
+            localMetaShm->len, (size_t)METAQ_ADDR_OFFSET + addrAlignedOffset, localMetaShm->name);
+        return HLC_ERR;
+    }
     trx->ubrRx.localMetaQ.addr = localMetaShm->addr + METAQ_ADDR_OFFSET + addrAlignedOffset;
     trx->ubrRx.localMetaQ.len = localMetaShm->len - METAQ_ADDR_OFFSET - addrAlignedOffset;
     trx->ubrRx.metaCapacity = (uint32_t)(trx->ubrRx.localMetaQ.len / UBR_MSG_DATA_CHUNK_SIZE);
+    if (UNLIKELY(trx->ubrRx.metaCapacity == 0)) {
+        HLC_LOG_ERROR("Trx map local meta shared memory failed, capacity is 0, shm len=%zu, name=%s.",
+            localMetaShm->len, localMetaShm->name);
+        return HLC_ERR;
+    }
     trx->ubrRx.metaReadPos = 0;
     return HLC_OK;
 }
@@ -260,6 +334,11 @@ STATIC RETURN_CODE UbrTrxMapRemoteMetaShm(UbrTrx *trx, SHM *remoteMetaShm)
     trx->ubrTx.remoteMetaQ.addr = remoteMetaShm->addr + METAQ_ADDR_OFFSET + addrAlignedOffset;
     trx->ubrTx.remoteMetaQ.len = remoteMetaShm->len - METAQ_ADDR_OFFSET - addrAlignedOffset;
     trx->ubrTx.metaCapacity = (uint32_t)(trx->ubrTx.remoteMetaQ.len / UBR_MSG_DATA_CHUNK_SIZE);
+    if (UNLIKELY(trx->ubrTx.metaCapacity == 0)) {
+        HLC_LOG_ERROR("Trx map remote meta shared memory failed, capacity is 0, shm len=%zu, name=%s.",
+            remoteMetaShm->len, remoteMetaShm->name);
+        return HLC_ERR;
+    }
     trx->ubrTx.metaWritePos = 0;
     return HLC_OK;
 }
@@ -607,6 +686,11 @@ static inline void CopyByte(UbrTrx *trx, int8_t *dst, int8_t *src)
 STATIC RETURN_CODE UbrTrxWriteListenerQ(UbrTrx *trx, SHM *listenerQShm, SHM *localTrxShm,
     uint32_t connectTimeout, const char *localName)
 {
+    /* 写入 listenerQ 的名称会被对端直接用作共享内存名，客户端侧先做白名单校验 */
+    if (UNLIKELY(CheckShmNameFormat(localTrxShm->name) != HLC_OK)) {
+        HLC_LOG_ERROR("Invalid local shm name, name=%s.", localTrxShm->name);
+        return HLC_ERR;
+    }
     UbrListenerData *writePosListenQ = (UbrListenerData *)listenerQShm->addr + g_hlcConfig->nodeLocation;
     UbrListenerData writePosMsg = {{0}, localTrxShm->len, UBR_MSG_CHUNK_EXIST, connectTimeout};
     int ret = strncpy_s(writePosMsg.name, SHM_MAX_NAME_BUFF_LEN, localTrxShm->name, SHM_MAX_NAME_BUFF_LEN - 1);

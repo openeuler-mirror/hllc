@@ -99,6 +99,21 @@ STATIC RETURN_CODE CheckListenerAcceptParam(UbrListener *listener, UbrListenerDa
             listener->epListenerBits &= ~(1U << idx);
             continue;
         }
+        /* 长度需不小于最小分配粒度，否则下游 remoteDataQ/remoteMetaQ 的
+         * len - 固定偏移 会下溢成超大 size_t，导致容量计算异常与越界写。 */
+        if (UNLIKELY(listenerData->len < (size_t)SHM_ALLOC_UNIT_SIZE)) {
+            HLC_LOG_ERROR("The request trx shared memory length=%zu is less than the minimum %d.",
+                listenerData->len, SHM_ALLOC_UNIT_SIZE);
+            listenerData->flag = UBR_MSG_CHUNK_NONE;
+            listener->epListenerBits &= ~(1U << idx);
+            continue;
+        }
+        if (UNLIKELY(CheckShmNameFormat(listenerData->name) != HLC_OK)) {
+            HLC_LOG_ERROR("The request trx shared memory name is invalid.");
+            listenerData->flag = UBR_MSG_CHUNK_NONE;
+            listener->epListenerBits &= ~(1U << idx);
+            continue;
+        }
         listenerData->flag = UBR_MSG_CHUNK_NONE;
         int rc = strncpy_s(curlistenerData->name, SHM_MAX_NAME_BUFF_LEN, listenerData->name, SHM_MAX_NAME_BUFF_LEN - 1);
         if (rc != 0) {

@@ -647,6 +647,10 @@ RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket)
     }
     size_t size = component->type == UDP_TRX_TYPE_MULTICAST ? MAX_NODE_NUM : 1;
     UbrTrx **trxList = component->trxlist;
+    if (UNLIKELY(trxList == NULL)) {
+        HLC_LOG_WARN("Trx list of component is NULL, name=%s.", shmName);
+        return HLC_OK;
+    }
 
     if (size == 1) {
         component->trxlist = NULL;

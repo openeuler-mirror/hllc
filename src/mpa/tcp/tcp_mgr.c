@@ -942,13 +942,17 @@ ssize_t TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
     }
 
     // Block mode
-    uint64_t sendRetryStart = GetCurNanoSeconds();
+    // 时间戳仅在真正进入重试分支时获取，避免正常收发路径每次多一次 clock_gettime 开销
+    uint64_t sendRetryStart = 0;
     uint32_t sendSleepTime = 1;
     while ((rc = UbrTrxSend(sock->trx, buf, (uint32_t)buflen)) == HLC_RETRY) {
         if (sock->trx->ubrTx.trxState == UBR_STATE_SHUTDOWN) {
             HLC_LOG_INFO("Send failed due to local SHUT_WR, return EPIPE.");
             errno = EPIPE;
             return HLC_ERR;
+        }
+        if (sendRetryStart == 0) {
+            sendRetryStart = GetCurNanoSeconds();
         }
         usleep(sendSleepTime);
         sendSleepTime = (sendSleepTime << 1) > SEND_RETRY_MAX_USLEEP ? SEND_RETRY_MAX_USLEEP : (sendSleepTime << 1);
