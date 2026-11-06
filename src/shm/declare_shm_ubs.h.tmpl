@@ -41,11 +41,11 @@ HLC_MK_UBSM(int, ubsmem_shmem_faults_register, (shmem_faults_func registerFunc))
 
 HLC_MK_UBSM(int, ubsmem_local_nid_query, (uint32_t *nid));
 
-HLC_MK_UBSM(int, ubsmem_fork_prepare, (void));
+HLC_MK_UBSM_OPTIONAL(int, ubsmem_fork_prepare, (void));
 
-HLC_MK_UBSM(int, ubsmem_fork_parent, (void));
+HLC_MK_UBSM_OPTIONAL(int, ubsmem_fork_parent, (void));
 
-HLC_MK_UBSM(int, ubsmem_fork_child, (void));
+HLC_MK_UBSM_OPTIONAL(int, ubsmem_fork_child, (void));
 
 #undef HLC_MK_UBSM_OPTIONAL
 #undef HLC_MK_UBSM
