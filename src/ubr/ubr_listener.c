@@ -52,6 +52,38 @@ UbrListener *UbrListenerCreate(const char *listenerName, const uint32_t fd)
     return listener;
 }
 
+/* 判定本进程是否为 listener 的最后一个持有者，并原子递减 fork 共享引用计数（语义同 trx 侧
+ * UbrTrxForkCloseIsLast，见 ubr_mgr.h UbrTrxForkBumpLiveTcpTrxs 说明）。计数位于 listenerShm 末尾
+ * (UBR_LISTENER_FORK_REF_OFFSET)，0=单进程普通 listener；fork 后为 >=2，最后一个持有者（归 0）才释放
+ * 命名对象，其余仅本地清理，避免先退出的一代销毁仍被其它代使用的 _LISTENER 对象。 */
+STATIC bool UbrListenerForkIsLast(UbrListener *listener)
+{
+    /* 非映射 listener 不参与 fork 共享引用计数，恒按“最后一个持有者”处理并释放命名对象，保持改前语义 */
+    if (UNLIKELY(listener == NULL || listener->listenerShm.addr == NULL)) {
+        return true;
+    }
+
+    AtomicInt *cnt = (AtomicInt *)(listener->listenerShm.addr + UBR_LISTENER_FORK_REF_OFFSET);
+    int cur = ATOMIC_LOAD(*cnt);
+    for (;;) {
+        if (cur <= 0) {
+            /* 计数为 0：未 fork（单进程）或所有持有者均已关闭。既然到达本 close，即视为最后一个持有者 */
+            return true;
+        }
+        if (ATOMIC_COMPARE_EXCHANGE_STRONG(*cnt, cur, cur - 1)) {
+            if (cur - 1 == 0) {
+                HLC_LOG_INFO("Fork-shared listener %s: last holder closed, free named shm.",
+                    listener->listenerShm.name);
+                return true;
+            }
+            HLC_LOG_INFO("Fork-shared listener %s: %d holder(s) remain, local-only close.",
+                listener->listenerShm.name, cur - 1);
+            return false;
+        }
+        /* CAS 冲突（并发 close）：重读最新值重试 */
+    }
+}
+
 RETURN_CODE UbrListenerDestroy(UbrListener *listener)
 {
     if (UNLIKELY(listener == NULL)) {
@@ -59,9 +91,15 @@ RETURN_CODE UbrListenerDestroy(UbrListener *listener)
         return HLC_ERR;
     }
     LOCK_GUARD(listener->listenerLock);
-    RETURN_CODE rc = ShmLocalFree(&listener->listenerShm);
-    if (UNLIKELY(rc != HLC_OK)) {
-        HLC_LOG_ERROR("Free listener shared memory failed, ret=%d.", rc);
+    RETURN_CODE rc = HLC_OK;
+    if (UbrListenerForkIsLast(listener)) {
+        rc = ShmLocalFree(&listener->listenerShm);
+        if (UNLIKELY(rc != HLC_OK)) {
+            HLC_LOG_ERROR("Free listener shared memory failed, ret=%d.", rc);
+        }
+    } else {
+        HLC_LOG_INFO("Fork-shared listener %s: local-only close, keep named shm for other holder(s).",
+            listener->listenerShm.name);
     }
     ReleaseUbrListenerFromMgr(listener);
     return rc;
@@ -199,11 +237,6 @@ STATIC RETURN_CODE UbrServerTrxInit(UbrTrx *trx, SHM *localShm, SHM *remoteShm, 
     }
     PrewriteUbrRx(&trx->ubrRx); // 预写本端共享内存
     PrewriteUbrTx(&trx->ubrTx); // 预写对端共享内存
-
-    if (UNLIKELY(UbrInitHeartbeatFields(trx) != HLC_OK)) {  // 写入心跳令牌与会话标识，建立存活校验基础
-        HLC_LOG_ERROR("Ubr server trx init heartbeat fields failed, localName=%s.", localShm->name);
-        return HLC_ERR;
-    }
 
     if (UNLIKELY(UbrAddTimer(trx) != HLC_OK)) {
         HLC_LOG_ERROR("Ubr add timer failed, localName=%s.", localShm->name);

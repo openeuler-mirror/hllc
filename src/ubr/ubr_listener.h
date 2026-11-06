@@ -18,6 +18,11 @@ extern "C" {
 
 #define UBR_LISTENER_DATA_LEN sizeof(UbrListenerData)
 #define SERVER_LISTENER_NAME_SUFFIX "LISTENER"
+/* listenerShm 尾部填充区存放 fork 共享引用计数（语义同 trx 侧 UBR_TRX_FORK_REF_OFFSET，见 ubr_mgr.h
+ * UbrTrxForkBumpLiveTcpTrxs 说明）：0=单进程普通 listener；每次成功 fork 0→2、N→N+1；close 时由
+ * UbrListenerForkIsLast 原子递减，最后一个持有者才 ShmLocalFree 命名对象，避免先退出的一代销毁仍被
+ * 其它代使用的 _LISTENER 对象（对应 keep-mode 重映射 ret=6050 竞态）。 */
+#define UBR_LISTENER_FORK_REF_OFFSET (SHM_ALLOC_SIZE - (uint32_t)sizeof(AtomicInt))
 
 typedef struct __attribute__((aligned(64))) TagUbrListenerData {
     char name[SHM_MAX_NAME_BUFF_LEN];

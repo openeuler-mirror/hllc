@@ -1717,7 +1717,7 @@ TEST_F(UbrTest, TEST_UBR_TRX_RECVMSG) {
 
     trx.ubrRx.trxState = UBR_STATE_CLOSED;
     ret = UbrTrxRecvmsg(&trx, iov, 1);
-    ASSERT_EQ(ret, HLC_ERR);
+    ASSERT_EQ(ret, HLC_RETRY); // UDP CLOSED → 无数据重试（fork 下 rdlist 暂存语义，见 UbrTrxReadv）
 }
 
 TEST_F(UbrTest, CheckListenerAcceptParam_Branch_Cover) {

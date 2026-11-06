@@ -10,7 +10,6 @@
 #include <string.h>
 #include <ctype.h>
 #include <sys/epoll.h>
-#include <sys/syscall.h>
 #include <stdatomic.h>
 #include "securec.h"
 #include "sock_unix.h"
@@ -91,6 +90,7 @@ void ListenerMutexListFree(void)
     g_listenerMutexList = NULL;
 }
 
+
 /* 共享内存名白名单校验：
  * 合法名形如 HLC_<IP:PORT>[_<IP:PORT>][_NODE][_IDX_IDX]_C/S，仅允许字母数字、':'、'_'、'.'，
  * 且必须以 HLC_ 为前缀。禁止 '/'、'\'、控制字符与 '..' 序列，避免名称被用于路径拼接
@@ -135,6 +135,16 @@ RETURN_CODE CheckShmNameFormat(const char *name)
         return HLC_ERR;
     }
     return HLC_OK;
+}
+
+void UbrTrxResetLockAfterFork(void)
+{
+    (void)pthread_mutex_init(&g_listenerMutexListLock, NULL);
+    ListenerMutexNode *cur = g_listenerMutexList;
+    while (cur != NULL) {
+        (void)pthread_mutex_init(&cur->mutex, NULL);
+        cur = cur->next;
+    }
 }
 
 STATIC RETURN_CODE UbrTrxMapLocalShm(UbrTrx *trx, SHM *localShm)
@@ -632,48 +642,6 @@ RETURN_CODE UbrMapRemoteShmAddTimer(SHM *localTrxShm, UbrTrx *trx, const char *l
     return HLC_OK;
 }
 
-static uint32_t GenHlcRandom(void)
-{
-    uint32_t value = 0;
-    ssize_t ret = syscall(SYS_getrandom, &value, sizeof(value), 0);
-    if (ret == (ssize_t)sizeof(value)) {
-        return value;
-    }
-    /* 兜底：无法获取系统随机数时，退化为 时间戳+pid+地址 混淆 */
-    value = (uint32_t)getpid() ^ (uint32_t)GetCurNanoSeconds() ^ (uint32_t)(uintptr_t)&value;
-    return value;
-}
-
-RETURN_CODE UbrInitHeartbeatFields(UbrTrx *trx)
-{
-    if (UNLIKELY(trx == NULL)) {
-        HLC_LOG_ERROR("Init heartbeat fields failed, trx is null.");
-        return HLC_ERR;
-    }
-    UbrDataStatusQMsg *localStatus = (UbrDataStatusQMsg *)trx->ubrTx.localDataStatusQ.addr;
-    UbrDataStatusQMsg *remoteStatus = (UbrDataStatusQMsg *)trx->ubrRx.remoteDataStatusQ.addr;
-    if (UNLIKELY(localStatus == NULL || remoteStatus == NULL)) {
-        HLC_LOG_ERROR("Init heartbeat fields failed, datastatus is NULL.");
-        return HLC_ERR;
-    }
-
-    /* 会话标识：本端生成随机值写入对端 status 区并保存副本，
-     * 心跳校验“对端区仍是本会话”以识别对端共享内存被重建/接管，防数据混淆 */
-    uint32_t sessId = GenHlcRandom();
-    trx->ubrTx.sessionId = sessId;
-    __atomic_store_n(&remoteStatus->sessionId, sessId, __ATOMIC_RELEASE);
-
-    /* 心跳挑战令牌：写入本端 status 区，对端持续回显 hbReply，本端据此校验对端存活 */
-    uint8_t token = (uint8_t)(GenHlcRandom() & 0xFF);
-    if (token == 0) {
-        token = 0x5A;  // 避免 0 值导致“保护未启用”分支
-    }
-    trx->ubrTx.hbLocalToken = token;
-    __atomic_store_n(&localStatus->hbToken, token, __ATOMIC_RELEASE);
-    __atomic_store_n(&localStatus->hbReply, 0, __ATOMIC_RELEASE);  // 清空历史回显
-    return HLC_OK;
-}
-
 static inline void CopyByte(UbrTrx *trx, int8_t *dst, int8_t *src)
 {
     if (UNLIKELY(trx->isLocal == 1)) {
@@ -753,12 +721,6 @@ STATIC RETURN_CODE UbrTrxConnectReq(SHM *listenerQShm, SHM *localTrxShm, UbrTrx 
     ((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag = UBR_STATE_CONNECTED;
     trx->ubrTx.trxState = UBR_STATE_CONNECTED; // 设置ubrtrx状态为已连接
     trx->ubrRx.trxState = UBR_STATE_CONNECTED;
-
-    rc = UbrInitHeartbeatFields(trx);  // 写入心跳令牌与会话标识，建立存活校验基础
-    if (UNLIKELY(rc != HLC_OK)) {
-        HLC_LOG_ERROR("Ubr trx init heartbeat fields failed, local name=%s.", localName);
-        return rc;
-    }
 
     ShmRemoteFree(listenerQShm); // 解除映射listenerQ
     AcquireLinkInfoToMgr(listenerQShm->name, trx);
@@ -1049,7 +1011,9 @@ static RETURN_CODE CheckTrxRecvParam(UbrTrx *trx, const void *buf, uint32_t bufL
     }
 
     if (UNLIKELY(trx->ubrRx.trxState != UBR_STATE_CONNECTED)) {
-        HLC_LOG_ERROR("Trx recv failed, trx is not connected state=%d.", trx->ubrRx.trxState);
+        /* 对端关闭后该 trx 仍暂存于 rdlist 等待版本号重建，UbrTrxRecv 会按 HLC_RETRY 轮询直至被剔除；
+         * 此处仅状态不对，属依赖上述正常回收流程的过渡场景，用限频 WARN 避免阻塞 recvfrom/FairRecv 刷屏。 */
+        HLC_LOG_WARN_LIMIT("Trx recv failed, trx is not connected state=%d.", trx->ubrRx.trxState);
         return HLC_ERR;
     }
     if (UNLIKELY(buf == NULL)) {
@@ -1310,7 +1274,18 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
 
 int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
 {
-    if (UNLIKELY(CheckTrxRecvParam(trx, buf, bufLen) != HLC_OK)) {
+    /* 对端已关闭而该 UDP trx 仍暂存于本进程 rdlist 等待回收（fork-per-connection 下监听者
+     * 常见）：视为暂时无数据（HLC_RETRY），由 trxTable 版本号重建（AfterUdpSocketClose 剔除
+     * 该 trx）后自然移出，避免对端关闭导致监听者 recvfrom/FairRecv 硬失败。该判断须在
+     * CheckTrxRecvParam 之前执行，使良性轮询路径不进入错误日志。仅覆盖 UDP_TRX：它与
+     * g_afterUdpClose/version-bump（UDP_TRX-only）作用域一致，保证 rdlist 版本号必然重建、
+     * 阻塞 FairRecv 不会因 HLC_RETRY 永久自旋。UDP_QUICK_TRX（组播）无版本号重建保障，不纳入，
+     * 保持原 HLC_ERR 语义。TCP 不走此路径，对端关闭仍由 TcpRecv 按原语义转为 EOF/ECONNRESET。 */
+    if (UNLIKELY(trx != NULL && trx->ubrRx.trxState == UBR_STATE_CLOSED && trx->type == UDP_TRX)) {
+        return HLC_RETRY;
+    }
+    RETURN_CODE checkRc = CheckTrxRecvParam(trx, buf, bufLen);
+    if (UNLIKELY(checkRc != HLC_OK)) {
         return HLC_ERR;
     }
     uint32_t readPosEnd = trx->ubrRx.metaReadPos;
@@ -1494,7 +1469,14 @@ ssize_t UbrTrxRecvmsg(UbrTrx *trx, const struct iovec *iov, int iovcnt)
 
 ssize_t UbrTrxReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt)
 {
-    if (UNLIKELY(CheckTrxRecvParam(trx, iov, (uint32_t)iovcnt) != HLC_OK)) {
+    /* 同 UbrTrxRecv：对端已关闭的 UDP trx 在 rdlist 中暂存时按无数据处理（recvmsg 路径），
+     * 该判断在 CheckTrxRecvParam 之前执行，避免良性轮询进入错误日志；仅覆盖 UDP_TRX（与
+     * version-bump 作用域一致，避免阻塞 FairRecvmsg 永久自旋）。 */
+    if (UNLIKELY(trx != NULL && trx->ubrRx.trxState == UBR_STATE_CLOSED && trx->type == UDP_TRX)) {
+        return HLC_RETRY;
+    }
+    RETURN_CODE checkRc = CheckTrxRecvParam(trx, iov, (uint32_t)iovcnt);
+    if (UNLIKELY(checkRc != HLC_OK)) {
         return HLC_ERR;
     }
     uint32_t readPosEnd = trx->ubrRx.metaReadPos;
@@ -1972,6 +1954,52 @@ RETURN_CODE UbrTrxClose(UbrTrx *trx)
     return HLC_OK;
 }
 
+RETURN_CODE UbrTrxCloseLocal(UbrTrx *trx)
+{
+    if (UNLIKELY(UbrTrxCloseCheck(trx) != HLC_OK)) {
+        return HLC_ERR;
+    }
+
+    // fork 后父进程对“仅本进程持有”的继承连接做本地清理：不写 CLOSING/CLOSED、
+    // 不等待对端回收、不触发关闭握手（区别于 UbrTrxClose）。仅把本进程的 SHM 引用
+    // 释放推迟到异步清理回调 UbrAsynClearCallback（约 flyingIoTimeOut 后）统一执行——
+    // 届时先 unmap/释放本进程 local/localMeta（对端/子进程仍 attach 时走 6024 容忍回收）、
+    // 再释放 trx 槽：槽位在回调内部最后释放，保证延迟回调执行前槽位不被复用；父进程
+    // unmap 前子进程 keep-mode 重映射（毫秒级）必然已完成，无竞态。
+    uint64_t startTime = GetCurNanoSeconds();
+    return ClearTrxResource(trx, startTime, UBR_SEND_CLOSE);
+}
+
+bool UbrTrxForkCloseIsLast(UbrTrx *trx)
+{
+    /* 本端 shm 未映射或非 TCP/UDP 类型的 trx 不参与 fork 共享引用计数，恒按“最后一个持有者”处理走完整
+     * 断链，保持改前语义。UDP 与 TCP 对称参与：UdpClose（udp_mgr.c）复用本决策对共享 UDP 连接做
+     * 最后持有者判定，避免“先退出的一代”销毁仍被其它代使用的共享 UDP 连接/监听者。 */
+    if (UNLIKELY(trx == NULL || (trx->type != TCP_TRX && trx->type != UDP_TRX) || trx->localShm.addr == NULL)) {
+        return true;
+    }
+
+    AtomicInt *cnt = (AtomicInt *)(trx->localShm.addr + UBR_TRX_FORK_REF_OFFSET);
+    int cur = ATOMIC_LOAD(*cnt);
+    for (;;) {
+        if (cur <= 0) {
+            /* 计数为 0：未 fork（普通单进程连接）或所有持有者均已 close。既然到达本 close，
+             * 即视为最后一个持有者做完整断链；不把计数写负。 */
+            return true;
+        }
+        if (ATOMIC_COMPARE_EXCHANGE_STRONG(*cnt, cur, cur - 1)) {
+            if (cur - 1 == 0) {
+                HLC_LOG_INFO("Fork-shared trx %s: last holder closed, full teardown.", trx->localShm.name);
+                return true;
+            }
+            HLC_LOG_INFO("Fork-shared trx %s: %d holder(s) remain, local-only close.",
+                trx->localShm.name, cur - 1);
+            return false;
+        }
+        /* CAS 冲突（并发 close）：重读最新值重试 */
+    }
+}
+
 static RETURN_CODE UbrTrxShutdownCheck(UbrTrx *trx)
 {
     if (UNLIKELY(trx == NULL)) {
@@ -2071,27 +2099,9 @@ static void CopyTrxRemoteShmName(const UbrTrx *trx, char *remoteShmName)
     }
 }
 
-void *UbrTrxCloseCallback(void *args)
+/* 关闭回调的最后持有者清理：抢占关闭计数、置 stop-send 标志、通知对端 CLOSED 并释放 trx 资源。 */
+static void HandleCloseCallbackCleanup(UbrTrx *trx, UbrEventQMsg *localTxEventQ)
 {
-    UbrTrx *trx = (UbrTrx *)args;
-    if (UNLIKELY(UbrTrxCallbackCheck(trx) != HLC_OK)) {
-        return NULL;
-    }
-
-    UbrEventQMsg *localRxEventQ = (UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr;
-    UbrEventQMsg *localTxEventQ = (UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr;
-    if (localRxEventQ->flag != UBR_STATE_CLOSED || localTxEventQ->flag == UBR_STATE_CLOSED) {
-        return NULL;
-    }
-    trx->ubrRx.trxState = UBR_STATE_CLOSED;
-    if (trx->type == TCP_TRX && g_beforeSocketClose != NULL) {
-        g_beforeSocketClose(trx->callbackArgs);
-    }
-    UbrTrxType trxType = trx->type;
-    Socket *callbackArgs = (Socket *)trx->callbackArgs;
-    char remoteShmName[SHM_MAX_NAME_BUFF_LEN];
-    CopyTrxRemoteShmName(trx, remoteShmName);
-
     do {
         int expected = ATOMIC_LOAD(trx->closeCnt);
         while (expected > 0 &&
@@ -2119,13 +2129,66 @@ void *UbrTrxCloseCallback(void *args)
             break;
         }
     } while (0);
+}
 
+/* 关闭完成后的 after 钩子：按 trx 类型通知 socket 层做对端回收。 */
+static void NotifyAfterClose(UbrTrxType trxType, Socket *callbackArgs, const char *remoteShmName)
+{
     if (trxType == TCP_TRX && g_afterSocketClose != NULL) {
         g_afterSocketClose(callbackArgs);
     }
     if (trxType == UDP_TRX && g_afterUdpClose != NULL) {
         g_afterUdpClose(remoteShmName, callbackArgs);
     }
+}
+
+void *UbrTrxCloseCallback(void *args)
+{
+    UbrTrx *trx = (UbrTrx *)args;
+    if (UNLIKELY(UbrTrxCallbackCheck(trx) != HLC_OK)) {
+        return NULL;
+    }
+
+    UbrEventQMsg *localRxEventQ = (UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr;
+    UbrEventQMsg *localTxEventQ = (UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr;
+    /* 半关闭（SHUT_WR）透传：对端经 UbrTrxShutdown 把本端接收事件队列 flag 置为 SHUTDOWN
+     * （对端不再发送、但仍接收）。此处把本端接收方向状态置为 SHUTDOWN，recv/TcpRecv 依据
+     * ubrRx.trxState==SHUTDOWN 立即以 EOF（返回 0）返回，从而对端能感知半关闭并正常收尾
+     * （server 侧 recv 返回 0 → close → 完整 CLOSED 握手），弥补平台半关闭信号不透传的缺口。
+     * 注意只改接收方向，不回写 CLOSED、不触发完整断链：对端仅关写、本端仍可继续发送。 */
+    if (localRxEventQ->flag == UBR_STATE_SHUTDOWN && trx->ubrRx.trxState != UBR_STATE_SHUTDOWN) {
+        trx->ubrRx.trxState = UBR_STATE_SHUTDOWN;
+    }
+
+    if (localRxEventQ->flag != UBR_STATE_CLOSED || localTxEventQ->flag == UBR_STATE_CLOSED) {
+        return NULL;
+    }
+    trx->ubrRx.trxState = UBR_STATE_CLOSED;
+    /* fork 共享连接：仅最后持有者做完整断链（写共享 flag、ClearTrxResource 释放 shm、after 钩子）；
+     * 其余持有者只做本进程回收（本地状态置 CLOSED + UDP 从本进程 trxTable/rdlist 摘除），防止
+     * “先退出的代” teardown 掉其它代仍持有的共享连接（此前表现为 parent 端 recvfrom 硬失败与
+     * 6015/6020 竞态清理错误）。计数语义见 UbrTrxForkBumpLiveTcpTrxs：0=非 fork，恒返回 true，
+     * 本分支不生效，保持原行为。 */
+    if (UNLIKELY(!UbrTrxForkCloseIsLast(trx))) {
+        trx->ubrTx.trxState = UBR_STATE_CLOSED;
+        if (trx->type == UDP_TRX && g_afterUdpClose != NULL) {
+            (void)g_afterUdpClose(trx->remoteShm.name, trx->callbackArgs);
+        }
+        HLC_LOG_INFO("Fork-shared trx %s: peer closed, sibling holder(s) remain, local-only notify.",
+            trx->localShm.name);
+        return NULL;
+    }
+
+    if (trx->type == TCP_TRX && g_beforeSocketClose != NULL) {
+        g_beforeSocketClose(trx->callbackArgs);
+    }
+    UbrTrxType trxType = trx->type;
+    Socket *callbackArgs = (Socket *)trx->callbackArgs;
+    char remoteShmName[SHM_MAX_NAME_BUFF_LEN];
+    CopyTrxRemoteShmName(trx, remoteShmName);
+
+    HandleCloseCallbackCleanup(trx, localTxEventQ);
+    NotifyAfterClose(trxType, callbackArgs, remoteShmName);
     return NULL;
 }
 
@@ -2218,12 +2281,22 @@ RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
         HLC_LOG_ERROR("Copy remote shared memory name failed, ret=%d.", ret);
         return HLC_ERR;
     }
+    /* fork 共享连接：非最后持有者仅置位本进程状态 + UDP 从本进程 trxTable/rdlist 摘除，不释放
+     * shm、不触发 after 钩子（与 UbrTrxCloseCallback 同类判定）；最后持有者才做完整清理。 */
+    trx->ubrTx.trxState = UBR_STATE_CLOSED;  // 本端要关闭了，停止send
+    trx->ubrRx.trxState = UBR_STATE_CLOSED;  // 本端要关闭了，停止recv
+    if (UNLIKELY(!UbrTrxForkCloseIsLast(trx))) {
+        if (trxType == UDP_TRX && g_afterUdpClose != NULL) {
+            (void)g_afterUdpClose(remoteShmName, sock);
+        }
+        HLC_LOG_INFO("Fork-shared trx %s: passive clear, sibling holder(s) remain, local-only.",
+            trx->localShm.name);
+        return HLC_OK;
+    }
+
     if (trxType == TCP_TRX && g_beforeSocketClose != NULL) {
         g_beforeSocketClose(sock);
     }
-    trx->ubrTx.trxState = UBR_STATE_CLOSED;  // 本端要关闭了，停止send
-    trx->ubrRx.trxState = UBR_STATE_CLOSED;  // 本端要关闭了，停止recv
-
     UbrCleanupTrxResources(trx, fd, type);
 
     if (trxType == TCP_TRX && g_afterSocketClose != NULL) {
@@ -2255,38 +2328,29 @@ void *UbrTrxHBCallback(void *args)
         return NULL;
     }
 
+    /* 告知对端本端存活：heartBeat 由“0/1 标志”改为“递增序号”，写端普通读-加-写递增（非原子）。弃用
+     * __atomic_add_fetch：AArch64 上经 ldaxr/stxr 对 OBMM 设备内存做 RMW 会无限重试旋转、心跳线程卡死
+     * （实测）。判活只按“值变化”，父子多进程并发写即便相互覆盖丢失某一加，序号仍“有变化”，不误判失活。
+     * 完整 fork 下（父子共享同一连接）多进程可并发写同一字段；对端一律以“序号变化”感知存活，本端各进程
+     * 以各自私有的 hbLastSeen 只读比较、不再读-清，避免多进程争抢单一消费标志导致误判失活断链。 */
+    remoteDataStatus->heartBeat = remoteDataStatus->heartBeat + 1;
     int fd = (int)trx->localShm.fd;
-    /* 会话标识校验：对端 status 区必须仍是本会话建连时写入的 sessionId，
-     * 否则说明对端共享内存被重建/新会话接管，禁止继续按本会话处理（防数据混淆） */
-    bool sessionBroken = (trx->ubrTx.sessionId != 0) &&
-        (__atomic_load_n(&remoteDataStatus->sessionId, __ATOMIC_ACQUIRE) != trx->ubrTx.sessionId);
-
-    /* 心跳应答：回显对端挑战令牌，对端据此确认本端存活 */
-    uint8_t peerToken = __atomic_load_n(&remoteDataStatus->hbToken, __ATOMIC_ACQUIRE);
-    if (!sessionBroken) {
-        __atomic_store_n(&remoteDataStatus->hbReply, peerToken, __ATOMIC_RELEASE);
-    }
-
-    /* 存活校验：本端 status 区的回显必须等于建连时写入的挑战令牌。
-     * 攻击者无法仅靠“置 1/固定值”构造匹配回显，因为令牌由随机数生成 */
-    bool hbOk = (trx->ubrTx.hbLocalToken == 0) ||
-        (__atomic_load_n(&localDataStatus->hbReply, __ATOMIC_ACQUIRE) == trx->ubrTx.hbLocalToken);
-    if (!sessionBroken && hbOk) {
-        trx->ubrTx.hbRetryCnt = 0;  // 对端存活，重置重试次数
-        char *hbFilePath = GetTimerFdCtxStatFilePath(trx->hbTimerFd);
-        PrintHeartbeatInfo(hbFilePath, "Hlc heartbeat, peer is alive, token=%u, fd=%d, hbTimerFd=%d, shmName=%s",
-            trx->ubrTx.hbLocalToken, fd, trx->hbTimerFd, trx->localShm.name);
+    char *hbFilePath = GetTimerFdCtxStatFilePath(trx->hbTimerFd);
+    uint8_t localHbSeq = localDataStatus->heartBeat;
+    PrintHeartbeatInfo(hbFilePath, "Hlc heartbeat, send heartbeat seq over. "
+        "localHbSeq=%u, fd=%d, hbTimerFd=%d, shmName=%s", localHbSeq, fd, trx->hbTimerFd, trx->localShm.name);
+    if (localHbSeq != trx->ubrTx.hbLastSeen) {  // 感知对端存活：序号变化即活
+        trx->ubrTx.hbLastSeen = localHbSeq;     // 记录最新序号
+        trx->ubrTx.hbRetryCnt = 0;              // 重置本端重试次数
         return NULL;
     }
 
     ++trx->ubrTx.hbRetryCnt;
     if (trx->ubrTx.hbRetryCnt <= g_hlcConfig->hbRetryCnt) {
-        HLC_LOG_ERROR_LIMIT("Heartbeat from peer is invalid, fd=%d, hbFail=%u, name=%s.",
-            fd, trx->ubrTx.hbRetryCnt, trx->localShm.name);
         return NULL;
     }
 
-    HLC_LOG_ERROR_LIMIT("Hlc heartbeat timeout, clear trx resource. fd=%d, hbTimerFd=%d, shmName=%s",
+    HLC_LOG_INFO("Hlc heartbeat, start to clear trx resource. fd=%d, hbTimerFd=%d, shmName=%s",
         fd, trx->hbTimerFd, trx->localShm.name);
     ATOMIC_ADD(g_ubrAsyncClearNum, 1);
     UbrPassiveClearTrx(trx, fd, UBR_HEARTBEAT);

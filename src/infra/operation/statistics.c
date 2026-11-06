@@ -565,6 +565,11 @@ RETURN_CODE HlcStatTimerCreate(const char *fileBaseName, const char* fileExtensi
     return HLC_OK;
 }
 
+void HlcStatResetLockAfterFork(void)
+{
+    (void)pthread_mutex_init(&g_fileWriteMutex, NULL);
+}
+
 int HlcStatInit(void)
 {
     HLC_LOG_INFO("Hlc statistics init start.");

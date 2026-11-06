@@ -4,6 +4,7 @@
 * Created: 2025/08/16
 */
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <fcntl.h>
@@ -741,6 +742,11 @@ static RETURN_CODE StartMulticastAcceptTimer(UdpSocket *sock, uint32_t ipIndex)
 
 static RETURN_CODE StartMulticastNotifyTimer(UdpSocket *sock, uint32_t ipIndex, struct sockaddr_in *addrIn)
 {
+    if (UNLIKELY(g_statusTable == NULL || g_statusTable->statusTableAddr == NULL)) {
+        /* fork 后本端状态表 remap 失败/未建立：无法写 joined 标记，按失败返回，避免解引用悬挂地址 */
+        HLC_LOG_WARN("Start multicast notify timer skipped, multicast status table not ready.");
+        return HLC_ERR;
+    }
     struct itimerspec time = {.it_interval = {.tv_sec = 0, .tv_nsec = MULTICAST_NOTIFY_FREQ},
                               .it_value = {.tv_sec = 0, .tv_nsec = MULTICAST_NOTIFY_FREQ}};
 
@@ -764,6 +770,12 @@ static RETURN_CODE StartMulticastNotifyTimer(UdpSocket *sock, uint32_t ipIndex, 
 
 void *MulticastNotifyProc(void *args)
 {
+    if (UNLIKELY(g_statusTable == NULL || g_statusTable->statusTableAddr == NULL)) {
+        /* fork 后本端状态表未建立/未就绪（如 non-keep 子进程继承的悬挂表已被 UdpResetMulticastInheritedState
+         * 清理、待 CreateMulticastStatusTable 重建）：无法完成跨节点通知，跳过本轮，避免经
+         * MulticastNotifyNode 解引用悬挂的远程状态表 。 */
+        return NULL;
+    }
     struct sockaddr_in *targetAddr = args;
     uint32_t portIndex = GetPortOffset(ntohs(targetAddr->sin_port));
     for (uint32_t nodeLocation = 1; nodeLocation <= MAX_NODE_NUM; nodeLocation++) {
@@ -799,6 +811,10 @@ STATIC INLINE RETURN_CODE CheckJoinedStatus(const UdpSocket *sock, uint32_t node
     UNREFERENCE_PARAM(sock);
     UNREFERENCE_PARAM(nodeIndex);
     if (UNLIKELY(g_statusTable == NULL || g_statusTable->statusTableAddr == NULL)) {
+        /* fork 后本端状态表 remap 失败/未建立：无法判定 joined，按未加入处理，避免解引用悬挂地址 */
+        return MPA_UDP_STATUS_NOT_JOINED;
+    }
+    if (UNLIKELY(g_statusTable == NULL || g_statusTable->statusTableAddr == NULL)) {
         HLC_LOG_ERROR("Multicast status table is not initialized.");
         return HLC_ERR;
     }
@@ -815,6 +831,10 @@ STATIC INLINE RETURN_CODE CheckJoinedStatus(const UdpSocket *sock, uint32_t node
 static void *MulticastMapProc(void *args)
 {
     UNREFERENCE_PARAM(args);
+    if (UNLIKELY(g_statusTable == NULL || g_statusTable->statusTableAddr == NULL)) {
+        /* fork 后本端状态表 remap 失败/未建立：暂不广播，等状态表重建/重映射后再继续 */
+        return NULL;
+    }
     if (UNLIKELY(g_statusTable == NULL || g_statusTable->statusTableAddr == NULL)) {
         HLC_LOG_ERROR("Multicast status table is not initialized.");
         return NULL;
@@ -866,6 +886,20 @@ RETURN_CODE StartMulticastMapTimer(void)
     if (mapTimerFd < 0) { return HLC_ERR; }
     g_mapTimerFd = mapTimerFd;
     return HLC_OK;
+}
+
+/* fork 后 timer 模块在子进程中懒重建，旧 g_mapTimerFd 指向的 timer fd 已被回收，
+   需要清零以便后续 StartMulticastMapTimer 重新创建组播 map 定时器。
+   注意：不能在此函数内加 g_mapLock，否则当懒重建由 StartMulticastMapTimer 路径
+   （其已持有 g_mapLock）触发时会递归死锁。 */
+void ResetMulticastMapTimerState(void)
+{
+    g_mapTimerFd = -1;
+}
+
+void UdpMcastResetLockAfterFork(void)
+{
+    (void)pthread_mutex_init(&g_mapLock, NULL);
 }
 
 void ParamFreeProc(void *args)
@@ -983,6 +1017,111 @@ void DestroyMulticastStatusTable(void)
     RETURN_CODE retCode = ShmLocalFree(&shm);
     if (retCode != HLC_OK) {
         HLC_LOG_ERROR("Failed to free local shm. ret=%d", retCode);
+    }
+}
+
+/* 将shm追加到动态数组末尾（按name去重，name/len/addr均非空才加入），数组按需扩容无上限。 */
+static void UdpAppendUniqueInheritedShm(SHM **shms, uint32_t *shmNum, uint32_t *cap, const SHM *shm)
+{
+    if (shm == NULL || shm->name[0] == '\0' || shm->len == 0 || shm->addr == NULL) {
+        return;
+    }
+    for (uint32_t i = 0; i < *shmNum; i++) {
+        if (strncmp((*shms)[i].name, shm->name, SHM_MAX_NAME_LEN) == 0) {
+            return;
+        }
+    }
+    if (*shmNum >= *cap) {
+        uint32_t newCap = (*cap == 0) ? 8 : (*cap * 2);
+        SHM *tmp = (SHM *)calloc(newCap, sizeof(SHM));
+        if (tmp == NULL) {
+            HLC_LOG_ERROR("Collect inherited multicast shm alloc failed, cap=%u.", *cap);
+            return;
+        }
+        if (*shms != NULL && *shmNum != 0 &&
+            memcpy_s(tmp, newCap * sizeof(SHM), *shms, *shmNum * sizeof(SHM)) != EOK) {
+            HLC_LOG_ERROR("Collect inherited multicast shm copy failed, num=%u.", *shmNum);
+            free(tmp);
+            return;
+        }
+        FREE_PTR(*shms);
+        *shms = tmp;
+        *cap = newCap;
+    }
+    (*shms)[*shmNum] = *shm;
+    ++(*shmNum);
+}
+
+uint32_t UdpCollectMulticastInheritedShm(SHM **shms)
+{
+    if (shms == NULL) {
+        return 0;
+    }
+    *shms = NULL;
+    uint32_t shmNum = 0;
+    uint32_t cap = 0;
+    for (uint32_t i = 0; i < MAX_NODE_NUM; i++) {
+        if (g_multicastShms[i].addr != NULL) {
+            UdpAppendUniqueInheritedShm(shms, &shmNum, &cap, &g_multicastShms[i]);
+        }
+    }
+    if (g_statusTable != NULL && g_statusTable->statusTableAddr != NULL) {
+        SHM localShm = {NULL, g_statusTable->len, 0, "", 0};
+        int ret = sprintf_s(localShm.name, SHM_MAX_NAME_LEN, "%s_%s_%u",
+            SHM_NAME_PREFIX, MULTICAST_STATUS_TABLE_NAME, g_hlcConfig->nodeLocation);
+        if (ret < 0) {
+            HLC_LOG_ERROR("Failed to construct multicast status table's shm name. ret=%d", ret);
+            return shmNum;
+        }
+        localShm.addr = (uint8_t *)g_statusTable->statusTableAddr;
+        UdpAppendUniqueInheritedShm(shms, &shmNum, &cap, &localShm);
+    }
+    return shmNum;
+}
+
+/* 子进程 keep-mode 重映射继承的组播状态 shm 后，把实际重映射地址写回组播缓存：远程节点状态表
+ * （g_multicastShms[]，名 HLC_MULTICAST_STATUS_TABLE_<node>）与本端状态表（g_statusTable）。
+ * fork_child 已把这些映射卸载，缓存若继续持有 fork 前的旧地址，组播 timer（MulticastMapProc/
+ * MulticastNotifyProc）与发送路径（CheckJoinedStatus/StartMulticastNotifyTimer）解引用即为悬挂地址
+ * （SDK 重映射返回地址可能变化，见 docs/fork-support-design.md §4.6.5）。best-effort：无法识别的条目仅
+ * 告警跳过；重映射失败（UbsRemapInheritedShm 已置 addr=NULL）的条目同步置空缓存，由后续 MulticastMapProc
+ * 防御性重建。子进程为单线程副本，不加锁。 */
+void UdpReinitMulticastInheritedShm(const SHM *shms, uint32_t shmNum)
+{
+    if (shms == NULL || shmNum == 0) {
+        return;
+    }
+    for (uint32_t i = 0; i < shmNum; i++) {
+        const SHM *shm = &shms[i];
+        if (shm->name[0] == '\0' || strstr(shm->name, MULTICAST_STATUS_TABLE_NAME) == NULL) {
+            continue;
+        }
+        const char *nodeStr = strrchr(shm->name, '_');
+        if (nodeStr == NULL) {
+            continue;
+        }
+        char *nodeEnd = NULL;
+        long nodeVal = strtol(nodeStr + 1, &nodeEnd, 10);
+        if (nodeEnd == nodeStr + 1 || *nodeEnd != '\0' || nodeVal < 1 || nodeVal > MAX_NODE_NUM) {
+            HLC_LOG_WARN("Udp reinit invalid multicast status table node, name=\"%s\".", shm->name);
+            continue;
+        }
+        uint32_t node = (uint32_t)nodeVal;
+        if (node == g_hlcConfig->nodeLocation) {
+            if (g_statusTable == NULL) {
+                HLC_LOG_WARN("Udp reinit multicast status table skipped, g_statusTable==NULL, name=\"%s\".",
+                    shm->name);
+                continue;
+            }
+            HLC_LOG_INFO("Udp reinit multicast status table: address changed, write back (len=%zu).",
+                shm->len);
+            g_statusTable->statusTableAddr = (MulticastStatus *)shm->addr;
+            g_statusTable->len = shm->len;
+            continue;
+        }
+        HLC_LOG_INFO("Udp reinit multicast remote table node=%u: address changed, write back (len=%zu).",
+            node, shm->len);
+        g_multicastShms[node - 1] = *shm;
     }
 }
 

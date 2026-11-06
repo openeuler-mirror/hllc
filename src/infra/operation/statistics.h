@@ -45,6 +45,7 @@ extern int g_ubeventFd;
 
 int HlcStatInit(void);
 void HlcStatDeInit(void);
+void HlcStatResetLockAfterFork(void);
 RETURN_CODE HlcPrintfLinkDelayInfo(const char *fileBaseName, const LatencyTaskType type, uint32_t fd);
 RETURN_CODE HlcStatTimerCreate(const char *fileBaseName, const char* fileExtension);
 RETURN_CODE HlcPrintfDelayStatInfo(FILE *delayFile);

@@ -215,6 +215,15 @@ SHMEM_API int ubsmem_shmem_faults_register(shmem_faults_func registerFunc);
  */
 SHMEM_API int ubsmem_local_nid_query(uint32_t* nid);
 
+/** Quiesce ubs-mem before the caller invokes fork(). */
+SHMEM_API int ubsmem_fork_prepare(void);
+
+/** Restore the parent process after a successful fork(). */
+SHMEM_API int ubsmem_fork_parent(void);
+
+/** Reinitialize the child process and discard inherited OBMM resources. */
+SHMEM_API int ubsmem_fork_child(void);
+
 #ifdef __cplusplus
 }  // end of extern "C"
 #endif
