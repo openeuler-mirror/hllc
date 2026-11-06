@@ -518,6 +518,152 @@ RETURN_CODE UdpAddClearTimer(UdpSocket *udpSocket)
     return HLC_OK;
 }
 
+/* 在单个 UdpTrxComponent 内查找第一个“活动继承 UDP trx”（NORMAL 单 trx / MULTICAST MAX_NODE_NUM）。 */
+static UbrTrx *FindLiveTrxInComponent(UdpTrxComponent *component)
+{
+    if (component->trxlist == NULL) {
+        return NULL;
+    }
+    size_t itemSize = (component->type == UDP_TRX_TYPE_MULTICAST) ? MAX_NODE_NUM : 1;
+    for (size_t i = 0; i < itemSize; i++) {
+        UbrTrx *trx = component->trxlist[i];
+        if (trx != NULL && trx->type == UDP_TRX && trx->localShm.addr != NULL) {
+            return trx;
+        }
+    }
+    return NULL;
+}
+
+/* 遍历 UDP socket 的 trxTable，返回第一个“活动继承 UDP trx”（已建链、本端 shm 已映射）。UDP socket
+ * 的 trxTable 布局 components[port][ip]，每列 UdpTrxComponent（NORMAL 单 trx / MULTICAST MAX_NODE_NUM）。
+ * 仅在 fork 共享引用决策（UdpClose 最后持有者判定）中使用。 */
+static UbrTrx *FindUdpSocketLiveTrx(UdpSocket *udpSocket)
+{
+    if (UNLIKELY(udpSocket == NULL || udpSocket->trxTable.components == NULL)) {
+        return NULL;
+    }
+    size_t portRange = udpSocket->trxTable.portRangeSize;
+    size_t ipRange = udpSocket->trxTable.ipAddrRangeSize;
+    for (size_t port = 0; port < portRange; port++) {
+        UdpTrxComponent *components = udpSocket->trxTable.components[port];
+        if (components == NULL) {
+            continue;
+        }
+        for (size_t ip = 0; ip < ipRange; ip++) {
+            UbrTrx *trx = FindLiveTrxInComponent(&components[ip]);
+            if (trx != NULL) {
+                return trx;
+            }
+        }
+    }
+    return NULL;
+}
+
+/* 遍历 UDP socket 的 trxTable，对每个“本进程为最后持有者”的 trx（UbrTrxForkCloseIsLast 决策：fork 共享
+ * 计数<=1 视为最后持有者，UDP_QUICK_TRX/计数为 0 恒视为最后持有者）同步向对端 RxEventQ 写入
+ * UBR_STATE_CLOSED，解除对端 UbrTrxClose 的同步等待（与完整断链路径写入
+ * trx->ubrTx.remoteRxEventQ->flag = UBR_STATE_CLOSED 的语义一致）。UDP 的连接关闭经 UdpClose 完整
+ * teardown 后交由异步清理回调（UdpAsyncClearCallback，延后 flyingIoTimeOut）统一销毁，若本进程先退出则
+ * 回调不再执行、对端将收不到 CLOSED 而整周期阻塞（disconnectTimeout=30s）。故在 teardown 前置同步回包；
+ * 非最后持有者的共享 trx 不回包且仅递减共享计数（本进程的持有），避免对仍在其它进程使用的连接造成假关闭。
+ * 对已回包（已 CLOSED）或对端事件队列无效的 trx 跳过。 */
+static void AckPeerCloseInComponent(UdpTrxComponent *component)
+{
+    if (component->trxlist == NULL) {
+        return;
+    }
+    size_t itemSize = (component->type == UDP_TRX_TYPE_MULTICAST) ? MAX_NODE_NUM : 1;
+    for (size_t i = 0; i < itemSize; i++) {
+        UbrTrx *trx = component->trxlist[i];
+        if (trx == NULL || !UbrTrxForkCloseIsLast(trx) || trx->ubrTx.remoteRxEventQ.addr == NULL) {
+            continue;
+        }
+        UbrEventQMsg *eventQMsg = (UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr;
+        if (eventQMsg->flag == UBR_STATE_CLOSED) {
+            continue;
+        }
+        eventQMsg->flag = UBR_STATE_CLOSED;
+        HLC_LOG_INFO("Udp trx %s: last holder, ack UBR_STATE_CLOSED to peer.", trx->localShm.name);
+    }
+}
+
+static void UdpAckPeerClose(UdpSocket *udpSocket)
+{
+    if (UNLIKELY(udpSocket == NULL || udpSocket->trxTable.components == NULL)) {
+        return;
+    }
+    size_t portRange = udpSocket->trxTable.portRangeSize;
+    size_t ipRange = udpSocket->trxTable.ipAddrRangeSize;
+    for (size_t port = 0; port < portRange; port++) {
+        UdpTrxComponent *components = udpSocket->trxTable.components[port];
+        if (components == NULL) {
+            continue;
+        }
+        for (size_t ip = 0; ip < ipRange; ip++) {
+            AckPeerCloseInComponent(&components[ip]);
+        }
+    }
+}
+
+/* 本地清理分支（非最后持有者）对同 socket 上“其余”共享 UDP trx 的兜底处理：UDP 组播 socket 的
+ * trxTable 可能同时承载多条 trx（MulticastUbrConnect 经 UdpTrxConnect 建链的连接侧 trx 与对端单播
+ * 回包承载的收包侧 trx，MULTICAST 槽位最多 MAX_NODE_NUM 条，NORMAL 槽位每条 (port,ip) 各一条）。
+ * 此前仅对 FindUdpSocketLiveTrx 找到的第一条做 fork 共享引用计数决策并清理，其余共享 trx（如组播
+ * 连接侧 _C）被完全遗漏：既不被 UbrTrxForkCloseIsLast 递减、也不被清理，引用计数永久停留 >0，其
+ * 确定性 SHM 名永不被释放 → 下一进程复用同名 SHM 建链失败（Ubs shm exists / delete 6024，即组播
+ * 客户端连续两次运行、第二次卡死在 recvfrom 的根因）。此处遍历全部槽位补齐：跳过已在分支条件中
+ * 判定并递减的 liveTrx，对每条活动 trx 做最后持有者判定；仍非最后持有者则仅递减计数并释放本进程
+ * 本地引用（UbrTrxCloseLocal，6024 容忍回收，对端/其它代不受影响）；已为最后持有者则前置同步回
+ * CLOSED 再本地清理，避免本进程退出后该 trx 的异步 socket 级清理不执行而泄漏。 */
+static void AckLastHolderClosed(UbrTrx *trx)
+{
+    if (trx->ubrTx.remoteRxEventQ.addr == NULL) {
+        return;
+    }
+    UbrEventQMsg *eventQMsg = (UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr;
+    if (eventQMsg->flag == UBR_STATE_CLOSED) {
+        return;
+    }
+    eventQMsg->flag = UBR_STATE_CLOSED;
+    HLC_LOG_INFO("Udp trx %s: last holder, ack UBR_STATE_CLOSED to peer.", trx->localShm.name);
+}
+
+static void CloseSharedTrxsInComponent(UdpTrxComponent *component, UbrTrx *skipTrx)
+{
+    if (component->trxlist == NULL) {
+        return;
+    }
+    size_t itemSize = (component->type == UDP_TRX_TYPE_MULTICAST) ? MAX_NODE_NUM : 1;
+    for (size_t i = 0; i < itemSize; i++) {
+        UbrTrx *trx = component->trxlist[i];
+        if (trx == NULL || trx == skipTrx || trx->type != UDP_TRX || trx->localShm.addr == NULL) {
+            continue;
+        }
+        if (UbrTrxForkCloseIsLast(trx)) {
+            AckLastHolderClosed(trx);
+        }
+        (void)UbrTrxCloseLocal(trx);
+    }
+}
+
+static void UdpCloseSharedTrxs(UdpSocket *udpSocket, UbrTrx *skipTrx)
+{
+    if (UNLIKELY(udpSocket == NULL || udpSocket->trxTable.components == NULL)) {
+        return;
+    }
+    size_t portRange = udpSocket->trxTable.portRangeSize;
+    size_t ipRange = udpSocket->trxTable.ipAddrRangeSize;
+    for (size_t port = 0; port < portRange; port++) {
+        UdpTrxComponent *components = udpSocket->trxTable.components[port];
+        if (components == NULL) {
+            continue;
+        }
+        for (size_t ip = 0; ip < ipRange; ip++) {
+            CloseSharedTrxsInComponent(&components[ip], skipTrx);
+        }
+    }
+}
+
 RETURN_CODE UdpClose(UdpSocket *udpSocket)
 {
     uint64_t startT = LatencyStart();
@@ -528,8 +674,29 @@ RETURN_CODE UdpClose(UdpSocket *udpSocket)
         return HLC_OK;
     }
 
+    // fork 共享引用决策（与 TCP TcpComSocketClose 的 UbrTrxForkCloseIsLast 同构）：若本 socket 存在
+    // 活动继承 UDP trx 且本进程并非最后一个持有者（fork 后父子经 keep-mode 共享连接、共享计数>0），
+    // 只做本地清理（UbrTrxCloseLocal + 状态置 CLOSED），不触发完整 teardown（UdpAddClearTimer →
+    // UdpAsyncClearCallback：DestroyUdpSocket 释放 rdlist/trxTable、CloseUdpSocketListener 销毁共享
+    // _LISTENER、CloseUdpMultiListener 销毁组播监听），连接由其它进程继续使用，与父子 close 顺序无关。
+    UbrTrx *liveTrx = FindUdpSocketLiveTrx(udpSocket);
+    if (liveTrx != NULL && !UbrTrxForkCloseIsLast(liveTrx)) {
+        udpSocket->sock.status = SOCKET_STATUS_CLOSED;
+        (void)UbrTrxCloseLocal(liveTrx);
+        // 若同 socket 还承载其他共享 UDP trx（组播场景：除 FindUdpSocketLiveTrx 命中的收包侧 trx 外，
+        // 通常还有 MulticastUbrConnect 建链的连接侧 trx，见 UdpCloseSharedTrxs 注释），一并做最后
+        // 持有者判定并释放本进程引用，避免其引用计数/确定性 SHM 名被遗漏而泄漏，导致后续复用同名
+        // SHM 建链失败（第二次运行卡死）。
+        UdpCloseSharedTrxs(udpSocket, liveTrx);
+        LatencyEnd((uint32_t)udpSocket->sock.fd, UDP_CLOSE_LATENCY, startT);
+        return HLC_OK;
+    }
+
     udpSocket->sock.status = SOCKET_STATUS_CLOSING;
     udpSocket->sock.closeType = UBR_SEND_CLOSE;
+    // 完整 teardown：同步对每个最后持有者的连接向对端回 CLOSED（解除对端 UbrTrxClose 同步等待），
+    // 再交由异步清理（UdpAsyncClearCallback）统一销毁资源；本进程若先退出，对端仍能立即解除阻塞。
+    UdpAckPeerClose(udpSocket);
     // 删除timer
     DeleteTimerSafe(udpSocket->listenerTimerFd);
     if (UdpAddClearTimer(udpSocket) != HLC_OK) {

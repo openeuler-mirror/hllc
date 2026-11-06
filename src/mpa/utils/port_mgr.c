@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <errno.h>
+#include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/epoll.h>
 #include "common.h"
@@ -13,6 +14,10 @@
 #include "socket_mgr.h"
 #include "udp_mgr.h"
 #include "sock_dispatcher.h"
+#include "shm_def.h"
+#include "shm_mgr.h"
+#include "ubr_listener.h"
+#include "ubr_trx.h"
 #include "port_mgr.h"
 
 RETURN_CODE MemcpyForAddr(Socket *sock, struct sockaddr_in *addrIn)
@@ -26,13 +31,87 @@ RETURN_CODE MemcpyForAddr(Socket *sock, struct sockaddr_in *addrIn)
     return HLC_OK;
 }
 
+static RETURN_CODE PreTcpListen(Socket *sock, struct sockaddr_in *addrIn)
+{
+    int ret = memcpy_s(&sock->localAddr, sizeof(sock->localAddr), addrIn, sizeof(*addrIn));
+    struct sockaddr temp = {0};
+    if (ret != 0) {
+        HLC_LOG_ERROR("memcpy_s in bind failed, ret=%d", ret);
+        return HLC_ERR;
+    }
+    char ipStr[INET_ADDRSTRLEN] = {0};
+    if (inet_ntop(AF_INET, &addrIn->sin_addr, ipStr, sizeof(ipStr)) == NULL) {
+        sock->localAddr = temp;
+        HLC_LOG_ERROR("Pre Tcp listen, inet_ntop failed, errno=%d.", errno);
+        return HLC_ERR;
+    }
+    char listenerName[SHM_MAX_NAME_BUFF_LEN] = {0};
+    if (snprintf_s(listenerName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s:%hu",
+        ipStr, ntohs(addrIn->sin_port)) < 0) {
+        sock->localAddr = temp;
+        HLC_LOG_ERROR("Pre Tcp listen, format listener name failed.");
+        return HLC_ERR;
+    }
+    UbrListener *listener = UbrListenerCreate(listenerName, (uint32_t)sock->fd);
+    if (listener == NULL) {
+        sock->localAddr = temp;
+        HLC_LOG_ERROR("Pre Tcp listen failed, port=%d has been reserved (fd=%d).", ntohs(addrIn->sin_port), sock->fd);
+        return HLC_ERR;
+    }
+    // 探测成功说明该端口在UBS层可用，销毁探路listener避免残留，不影响后续真正的listen/connect
+    (void)UbrListenerDestroy(listener);
+    return HLC_OK;
+}
+
+static RETURN_CODE PreTcpClient(Socket *sock, struct sockaddr_in *addrIn)
+{
+    // 探测本端ip:port对应的client共享内存(_C)是否已被占用，冲突则本端connect会创建失败报EADDRINUSE
+    char ipStr[INET_ADDRSTRLEN] = {0};
+    if (inet_ntop(AF_INET, &addrIn->sin_addr, ipStr, sizeof(ipStr)) == NULL) {
+        HLC_LOG_ERROR("Pre Tcp client, inet_ntop failed, errno=%d.", errno);
+        return HLC_ERR;
+    }
+    char clientName[SHM_MAX_NAME_BUFF_LEN] = {0};
+    if (snprintf_s(clientName, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s:%hu",
+        ipStr, ntohs(addrIn->sin_port)) < 0) {
+        HLC_LOG_ERROR("Pre Tcp client, format client name failed.");
+        return HLC_ERR;
+    }
+    SHM shm = {0};
+    if (snprintf_s(shm.name, SHM_MAX_NAME_BUFF_LEN, SHM_MAX_NAME_BUFF_LEN - 1, "%s_%s_%s",
+        SHM_NAME_PREFIX, clientName, CLIENT_SHM_NAME_SUFFIX) < 0) {
+        HLC_LOG_ERROR("Pre Tcp client, format client shm name failed.");
+        return HLC_ERR;
+    }
+    shm.len = (size_t)(g_hlcConfig->dataQueueSize) * MB_TO_BYTE;
+    shm.fd = (uint32_t)sock->fd;
+    RETURN_CODE rc = ShmLocalCalloc(&shm);
+    if (rc != HLC_OK) {
+        HLC_LOG_ERROR("Pre Tcp client failed, port=%d client shm has been reserved, ret=%d (fd=%d).",
+            ntohs(addrIn->sin_port), rc, sock->fd);
+        return HLC_ERR;
+    }
+    // 探测成功说明该端口_C在UBS层可用，销毁探测shm避免残留，不影响后续真正的connect
+    rc = ShmLocalFree(&shm);
+    if (rc != HLC_OK) {
+        HLC_LOG_ERROR("Pre Tcp client, free probe shm failed, ret=%d (fd=%d).", rc, sock->fd);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
 static RETURN_CODE BindTcpPort(int fd, Socket *sock, struct sockaddr_in *addrIn)
 {
+    struct sockaddr temp = {0};
     // 指定port
     if (addrIn->sin_port != htons(0)) {
+        if (PreTcpListen(sock, addrIn) != HLC_OK) {
+            return HLC_ERR;
+        }
         int ret = hlc_nic_bind(fd, (struct sockaddr *)addrIn, sizeof(*addrIn));
         if (ret < 0) {
             HLC_LOG_ERROR("Port:%d has been taken (fd=%d).", ntohs(addrIn->sin_port), fd);
+            sock->localAddr = temp;
             return HLC_ERR;
         }
         return MemcpyForAddr(sock, addrIn);
@@ -41,8 +120,15 @@ static RETURN_CODE BindTcpPort(int fd, Socket *sock, struct sockaddr_in *addrIn)
     for (uint16_t port = (uint16_t)g_hlcConfig->randomPort.minPort;
         port <= (uint16_t)g_hlcConfig->randomPort.maxPort; port++) {
         addrIn->sin_port = htons(port);
+        if (PreTcpListen(sock, addrIn) != HLC_OK) {
+            continue;
+        }
+        if (PreTcpClient(sock, addrIn) != HLC_OK) { // 本端_C名已被占用，跳过该端口，避免connect时EADDRINUSE
+            continue;
+        }
         int ret = hlc_nic_bind(fd, (struct sockaddr *)addrIn, sizeof(*addrIn));
         if (ret < 0) {
+            sock->localAddr = temp;
             continue;
         }
         return MemcpyForAddr(sock, addrIn);

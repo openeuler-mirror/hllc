@@ -6,6 +6,7 @@
 #define UBR_TRX_H_
 
 #include <stdint.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <sys/uio.h>
 #include "shm_def.h"
@@ -37,6 +38,12 @@ extern "C" {
 #define RX_EVENTQ_ADDR_OFFSET UBR_EVENTQ_LEN
 #define DATASTATUSQ_ADDR_OFFSET ((UBR_EVENTQ_LEN) << 1)
 #define DATAQ_ADDR_OFFSET (DATASTATUSQ_ADDR_OFFSET + UBR_DATASTATUSQ_LEN)
+
+/* fork 共享引用计数槽：本端 Data shm 的 Tx/RxEventQ+DataStatusQ 之后、DataQ（64B 对齐起点）之前
+ * 存在一段两端均不读写的填充区 [DATAQ_ADDR_OFFSET, 64)。此处取其中 4 字节对齐位置存放 AtomicInt
+ * 计数；父子进程经 fork 继承 + keep-mode 重映射指向同一物理内存，从而共享同一计数。 */
+#define UBR_TRX_FORK_REF_OFFSET (((DATAQ_ADDR_OFFSET) + 3U) & ~3U)  // 4字节对齐（实际=28），不越出64B填充区
+#define UBR_TRX_FORK_REF_REGION_END 64  // DataQ 对齐起点，即填充区上界
 
 #define METASTATUSQ_ADDR_OFFSET 0
 #define METAQ_ADDR_OFFSET (METASTATUSQ_ADDR_OFFSET + UBR_METASTATUSQ_LEN)
@@ -104,10 +111,7 @@ typedef enum {
 typedef struct TagUbrDataStatusQMsg {
     uint32_t tail;
     uint32_t timeout;
-    uint8_t hbToken;      // 本端心跳挑战令牌，建连时写入，供对端回显
-    uint8_t hbReply;      // 对端回显的本端 hbToken，本端校验以确认对端存活
-    uint8_t reserved[2];  // 对齐保留
-    uint32_t sessionId;   // 会话标识：对端建连时写入，防对端共享内存被重建/接管导致数据混淆
+    uint8_t heartBeat;
 } UbrDataStatusQMsg;
 
 typedef struct __attribute__((aligned(8))) TagUbrEventQMsg {
@@ -133,9 +137,8 @@ typedef struct TagUbrTx {
     UbrMsgFormat localMsgSpace;
     uint32_t epLastCap;  // epoll ET模式下指向上一次可写的capacity大小
     uint32_t hbRetryCnt;
-    uint8_t hbLocalToken;   // 本端心跳挑战令牌（写入本端 status 区，私有副本供校验回显）
-    uint8_t reserved[3];    // 对齐保留
-    uint32_t sessionId;     // 本会话标识（建连时写入对端 status 区，私有副本用于校验对端区是否被接管）
+    uint8_t hbLastSeen;  // 心跳序号感知：记录上次读到的对端心跳序号，序号变化即视为对端存活。进程私有（fork 后父子各自保留），
+                         // 配合对端原子递增的 heartBeat 序号，使完整 fork（父子共享同一连接）下多进程可并行维持心跳而不再争抢读-清标志
     volatile EventQState trxState;  // 异常断链场景下不能访问共享内存（会触发新的故障），使用私有内存作为状态标志
 } UbrTx;
 
@@ -211,6 +214,7 @@ pthread_mutex_t *GetListenerMutex(const char *listenerMutexName);
  * @description: 从锁链表清理所有锁
  */
 void ListenerMutexListFree(void);
+void UbrTrxResetLockAfterFork(void);
 
 /**
  * @description: 校验共享内存名格式（HLC_ 前缀 + 字符白名单 + 分隔符数量），
@@ -260,6 +264,28 @@ void ReleaseFileLock(int lockFd);
  */
 RETURN_CODE UbrTrxClose(UbrTrx *trx);
 
+/**
+ * @description: fork 后父进程对“仅本进程持有”的继承连接做本地清理断链：不向对端写
+ *               CLOSING/CLOSED、不做关闭握手、不等对端回收；仅 CAS closeCnt 防重复
+ *               关闭后，把本进程 SHM 引用释放（unmap + trx 槽）推迟到异步清理回调执行
+ * @param *trx [in] 待本地清理的trx
+ * @return RETURN_CODE 成功返回0，失败返回对应错误码
+ */
+RETURN_CODE UbrTrxCloseLocal(UbrTrx *trx);
+
+/**
+ * @description: 本地发起 close 时的 fork 共享引用递减决策（TCP_TRX / UDP_TRX 参与，与
+ *               UbrTrxForkBumpLiveTcpTrxs 的递增对称）。计数语义：
+ *               0=单进程普通连接（未 fork）；N(N>=2)=fork 后共享该连接的持有进程数。
+ *               - 非 TCP/UDP / 本端shm未映射 / 计数<=0 → 返回 true（视为最后一个持有者，走完整断链
+ *                 TCP：UbrTrxClose 与对端握手并写 CLOSED；UDP：UdpClose 完整 teardown，保持改前行为）
+ *               - 否则原子递减计数：递减后为 0 → 返回 true（本进程是最后一个持有者，承担完整断链）
+ *               - 递减后仍 >0 → 返回 false（仍有进程持有，本进程仅做本地清理 UbrTrxCloseLocal）
+ * @param *trx [in] 待 close 的 trx
+ * @return bool true=本 close 为最后一个持有者（完整断链），false=仅本地清理
+ */
+bool UbrTrxForkCloseIsLast(UbrTrx *trx);
+
 RETURN_CODE UbrTrxShutdown(UbrTrx *trx, int how);
 
 RETURN_CODE UbrAddCloseTimer(UbrTrx *trx);
@@ -271,8 +297,6 @@ void *UbrTrxCloseCallback(void *args);
 RETURN_CODE UbrAddHBTimer(UbrTrx *trx);
 
 void *UbrTrxHBCallback(void *args);
-
-RETURN_CODE UbrInitHeartbeatFields(UbrTrx *trx);
 
 RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type);
 

@@ -738,3 +738,7 @@ void DestroyReusePorts(void)
     FREE_PTR(g_reuseports);
 }
 
+void UdpUtilsResetLockAfterFork(void)
+{
+    (void)pthread_mutex_init(&g_rePortLock, NULL);
+}

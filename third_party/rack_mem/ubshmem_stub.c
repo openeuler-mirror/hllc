@@ -106,3 +106,18 @@ int ubsmem_local_nid_query(uint32_t *nid)
     *nid = 1; // stub
     return UBSM_OK;
 }
+
+int ubsmem_fork_prepare(void)
+{
+    return UBSM_OK;
+}
+
+int ubsmem_fork_parent(void)
+{
+    return UBSM_OK;
+}
+
+int ubsmem_fork_child(void)
+{
+    return UBSM_OK;
+}

@@ -681,9 +681,20 @@ static RETURN_CODE TcpComSocketClose(TcpComSocket *tcpComSock)
         return HLC_OK;
     }
     tcpComSock->sock.sock.status = SOCKET_STATUS_CLOSING;
-    tcpComSock->sock.sock.closeType = UBR_SEND_CLOSE;
     if (tcpComSock->trx != NULL) {
-        if (UbrTrxClose(tcpComSock->trx) != HLC_OK) {
+        // fork 共享引用决策（UbrTrxForkCloseIsLast）：本 close 若为最后一个持有者则做完整断链
+        // （UbrTrxClose：与对端握手、写 CLOSED）；否则仅本地清理（UbrTrxCloseLocal：unmap 本进程
+        // SHM 引用 + 释放 trx 槽），连接由另一进程继续使用。父子两进程共享同一计数，恰有一个进程
+        // （最后 close 者）做完整断链，其余只做本地清理，与二者 close 顺序无关（普通未 fork 连接
+        // 计数为 0，恒判最后持有者走完整断链，保持原语义）。
+        RETURN_CODE rc;
+        if (UbrTrxForkCloseIsLast(tcpComSock->trx)) {
+            tcpComSock->sock.sock.closeType = UBR_SEND_CLOSE;
+            rc = UbrTrxClose(tcpComSock->trx);
+        } else {
+            rc = UbrTrxCloseLocal(tcpComSock->trx);
+        }
+        if (rc != HLC_OK) {
             HLC_LOG_ERROR("Failed to close UbrTrx (fd=%d)", tcpComSock->sock.sock.fd);
             tcpComSock->sock.sock.status = SOCKET_STATUS_CLOSED;
             return HLC_ERR;

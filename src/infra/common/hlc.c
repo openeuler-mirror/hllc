@@ -13,13 +13,17 @@
 #include "log.h"
 #include "socket_mgr.h"
 #include "shm_mgr.h"
+#include "shm_ubs.h"
 #include "latency_mgr.h"
 #include "ubr_mgr.h"
+#include "ubr_trx.h"
 #include "timer_mgr.h"
 #include "hlc_config.h"
 #include "statistics.h"
 #include "sock_unix.h"
 #include "sock_dispatcher.h"
+#include "udp_mcast.h"
+#include "udp_utils.h"
 #include "hlc_startup.h"
 #include "hlc.h"
 #include "dump_mgr.h"
@@ -76,7 +80,42 @@ static atomic_int g_hlcLifeState = ATOMIC_VAR_INIT(HLC_LIFE_UNINIT);
 static atomic_uint g_hlcActiveCalls = ATOMIC_VAR_INIT(0);
 static pthread_mutex_t g_hlcLifeWaitLock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_hlcLifeWaitCond = PTHREAD_COND_INITIALIZER;
- 
+
+/* fork 后子进程只保留调用 fork 的线程，HLC 内部线程（如 HLC-TimerEpoll）全部丢失。
+   atfork child handler 中仅允许做轻量操作：
+   1. 重置可能被 fork 时刻其他线程持有的锁对象，避免后续 HlcInit/HlcFini 死锁；
+   2. 重置活跃调用计数，避免 HlcFini 永久等待；
+   3. 通知 timer 模块在首次使用前(TimerStart 入口)懒重建线程与 epoll 实例。 */
+static void HlcForkChildHandler(void)
+{
+    (void)pthread_mutex_init(&g_hlcInitLock, NULL);
+    (void)pthread_mutex_init(&g_hlcLifeWaitLock, NULL);
+    (void)pthread_cond_init(&g_hlcLifeWaitCond, NULL);
+    atomic_store_explicit(&g_hlcActiveCalls, 0, memory_order_release);
+    TimerNotifyForkChild();
+    HlcStatResetLockAfterFork();
+    UbrMgrResetLockAfterFork();
+    UbrTrxResetLockAfterFork();
+    ShmUbsResetLockAfterFork();
+    UdpMcastResetLockAfterFork();
+    UdpUtilsResetLockAfterFork();
+}
+
+/* 注册 atfork handler，仅注册一次；prepare/parent 处理为空，
+   子进程相关的轻量重置统一在 HlcForkChildHandler 中完成 */
+static RETURN_CODE HlcAtForkRegister(void)
+{
+    static atomic_bool atForkRegistered = ATOMIC_VAR_INIT(false);
+    if (atomic_exchange_explicit(&atForkRegistered, true, memory_order_acq_rel)) {
+        return HLC_OK;
+    }
+    if (pthread_atfork(NULL, NULL, HlcForkChildHandler) != 0) {
+        HLC_LOG_ERROR("Failed to register atfork handler. errno=%d", errno);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
 void HlcRuntimeLeave(void)
 {
     uint32_t old = atomic_load_explicit(&g_hlcActiveCalls, memory_order_acquire);
@@ -164,6 +203,7 @@ int HlcInit(void)
     }
 
     g_isHlcInitFailed = false; // 初始化成功
+    (void)HlcAtForkRegister();
     atomic_store_explicit(&g_hlcLifeState, HLC_LIFE_RUNNING, memory_order_release);
     return HLC_OK;
 }

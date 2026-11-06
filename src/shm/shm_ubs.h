@@ -30,6 +30,12 @@ RETURN_CODE UbsShmFini(void);
 bool UbsShmReadyGuard(void);
 RETURN_CODE UbsShmLocalMmap(SHM *shm, int prot);
 void UbsMemLoggerPrint(int level, const char *msg);
+RETURN_CODE UbsMemForkPrepare(void);
+RETURN_CODE UbsMemForkParent(void);
+RETURN_CODE UbsMemForkChild(void);
+RETURN_CODE UbsMemForkChildKeep(void);
+void ShmUbsResetLockAfterFork(void);
+RETURN_CODE UbsRemapMulticastInheritedShm(void);
 
 void *UbsShmCallback(void* args);
 RETURN_CODE UbsShmAddTimer(ShmList *shmList);

@@ -16,6 +16,7 @@
 #include "sock_unix.h"
 #include "timer_utils.h"
 #include "sock_dispatcher.h"
+#include "udp_mcast.h"
 #include "timer_mgr.h"
 
 int32_t g_epollFd = -1;
@@ -23,6 +24,9 @@ atomic_uint g_totalTimerNum;
 TimerFdCtx *g_timerFdCtxMap = NULL;
 static pthread_t g_epollExecuteThread;
 static int32_t g_timerModuleInitialized;
+/* fork 后由 HlcForkChildHandler 设置，通知子进程在首次使用 timer 前重建 timer 模块
+   （子进程只保留调用线程，HLC-TimerEpoll 线程已丢失，必须重新创建） */
+static atomic_bool g_timerForkRebuild = ATOMIC_VAR_INIT(false);
 
 char *GetTimerFdCtxStatFilePath(int timerFd)
 {
@@ -291,6 +295,58 @@ RETURN_CODE TimerInit(void)
     return HLC_OK;
 }
 
+/* atfork child handler 中调用：仅置标志，实际重建推迟到安全上下文（TimerStart 入口）执行 */
+void TimerNotifyForkChild(void)
+{
+    atomic_store_explicit(&g_timerForkRebuild, true, memory_order_release);
+}
+
+/* 在子进程中重建 timer 模块（懒执行，首次 TimerStart 触发）：
+   1. 回收继承自父进程的 timer fd 并释放其回调参数，避免子进程 fd/内存泄漏；
+   2. 重新初始化全部 timer 上下文与 spin lock（fork 时其他线程可能正持有 spin lock，
+      而子进程只保留调用线程，必须重置否则后续会永久死锁）；
+   3. 关闭继承自父进程的旧 epoll 实例，创建全新的 epoll 与 HLC-TimerEpoll 线程；
+   4. 清理依赖 timer 的模块状态（如 UDP 组播 map 定时器），便于其后续按需重建。
+   父进程不受影响（fork 后 fd 各自持有独立引用）。 */
+RETURN_CODE TimerReinitAfterFork(void)
+{
+    if (UNLIKELY(g_hlcConfig == NULL)) {
+        HLC_LOG_ERROR("Failed to reinit timer after fork, config module is not initialized.");
+        return HLC_ERR;
+    }
+
+    if (g_timerFdCtxMap != NULL) {
+        for (uint32_t fd = 0; fd < g_hlcConfig->maxSystemFd; fd++) {
+            if (g_timerFdCtxMap[fd].status != TIMER_CONTEXT_NOT_USING) {
+                CloseTimerFd(fd);
+            }
+        }
+        RETURN_CODE ret = TimerCtxMapCompletion();
+        if (UNLIKELY(ret != HLC_OK)) {
+            HLC_LOG_ERROR("Failed to reset timer ctx map after fork. ret=%d.", ret);
+            return HLC_ERR;
+        }
+    }
+
+    if (UNLIKELY(g_epollFd != -1)) {
+        /* 仅关闭子进程持有的引用，不影响父进程继续使用该 epoll 实例 */
+        (void)sys_close(g_epollFd);
+        g_epollFd = -1;
+    }
+    g_totalTimerNum = 0;
+    g_timerModuleInitialized = 0;
+
+    RETURN_CODE ret = StartTimeEpoll();
+    if (UNLIKELY(ret != HLC_OK)) {
+        HLC_LOG_ERROR("Failed to start timer epoll after fork. ret=%d.", ret);
+        return HLC_ERR;
+    }
+    g_timerModuleInitialized = 1;
+    ResetMulticastMapTimerState();
+    HLC_LOG_INFO("Reinit timer module after fork success.");
+    return HLC_OK;
+}
+
 void *UnifiedCallback(void *args)
 {
     pthread_setname_np(pthread_self(), "HLC-UnifiedCallback");
@@ -455,6 +511,19 @@ static void InitTimerFdContext(int timerFd, void *(*cb)(void *), void *args,
 int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args,
                    void (*freeFn)(void *))
 {
+    /* 子进程首次注册 timer 前，先重建 timer 模块（fork 后 HLC-TimerEpoll 线程已丢失） */
+    if (UNLIKELY(atomic_exchange_explicit(&g_timerForkRebuild, false, memory_order_acq_rel))) {
+        RETURN_CODE reinitRet = TimerReinitAfterFork();
+        if (UNLIKELY(reinitRet != HLC_OK)) {
+            atomic_store_explicit(&g_timerForkRebuild, true, memory_order_release);
+            HLC_LOG_ERROR("Failed to reinit timer after fork. ret=%d", reinitRet);
+            if (freeFn != NULL) {
+                freeFn(args);
+            }
+            return -1;
+        }
+    }
+
     if (g_epollFd == -1) {
         HLC_LOG_ERROR("Timer epoll encountered internal error.");
         if (freeFn != NULL) {

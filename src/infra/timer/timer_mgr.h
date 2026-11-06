@@ -56,6 +56,8 @@ void CloseTimerFd(uint32_t fd);
 void DeleteTimerSafe(uint32_t fd);
 void DeleteTimer(uint32_t fd);
 RETURN_CODE TimerFdCtxValidate(uint32_t fd);
+void TimerNotifyForkChild(void);
+RETURN_CODE TimerReinitAfterFork(void);
 #ifdef __cplusplus
 }
 #endif

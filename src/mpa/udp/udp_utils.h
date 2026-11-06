@@ -47,6 +47,7 @@ RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
 bool IsPortReuse(UdpSocket * const sock, const struct sockaddr_in *addr, bool isLocal);
 RETURN_CODE InitReusePorts(size_t portRangeSize);
 void DestroyReusePorts(void);
+void UdpUtilsResetLockAfterFork(void);
 
 #ifdef __cplusplus
 }

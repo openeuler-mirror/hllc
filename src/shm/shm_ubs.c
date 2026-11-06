@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <dlfcn.h>
 #include <time.h>
+#include <sys/mman.h>
 #include <timer_mgr.h>
 #include <thread_lock.h>
 #include <sched.h>
@@ -21,6 +22,9 @@
 #include "ubs_mem.h"
 #endif
 #include "ub_event_cb.h"
+#include "ubr_trx.h"
+#include "ubr_mgr.h"
+#include "udp_mcast.h"
 #include "shm_ubs.h"
 
 #define UBSE_CLIENT_SONAME  "libubse-client.so.1"
@@ -590,6 +594,152 @@ static RETURN_CODE UbsShmInitRegionAndTimer(void)
         g_shmList = NULL;
         return HLC_ERR;
     }
+
+    return HLC_OK;
+}
+
+RETURN_CODE UbsMemForkPrepare(void)
+{
+#ifndef UT
+    if (ubsmem_fork_prepare == NULL) {
+        return HLC_OK;
+    }
+    int ret = ubsmem_fork_prepare();
+#else
+    int ret = ubsmem_fork_prepare();
+#endif
+    if (ret != UBSM_OK) {
+        HLC_LOG_ERROR("Ubs fork prepare failed, ret=%d.", ret);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+RETURN_CODE UbsMemForkParent(void)
+{
+#ifndef UT
+    if (ubsmem_fork_parent == NULL) {
+        return HLC_OK;
+    }
+    int ret = ubsmem_fork_parent();
+#else
+    int ret = ubsmem_fork_parent();
+#endif
+    if (ret != UBSM_OK) {
+        HLC_LOG_ERROR("Ubs fork parent failed, ret=%d.", ret);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+RETURN_CODE UbsMemForkChild(void)
+{
+#ifndef UT
+    if (ubsmem_fork_child == NULL) {
+        return HLC_OK;
+    }
+    int ret = ubsmem_fork_child();
+#else
+    int ret = ubsmem_fork_child();
+#endif
+    if (ret != UBSM_OK) {
+        HLC_LOG_ERROR("Ubs fork child failed, ret=%d.", ret);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+void ShmUbsResetLockAfterFork(void)
+{
+    (void)pthread_mutex_init(&g_ubsShmReadyLock, NULL);
+}
+
+/*
+ * fork-per-connection keep-mode 的子进程路径 ：
+ * 子进程复用父进程已建立的连接/共享内存：先走标准 ubsmem_fork_child()（卸载全部继承映射、关闭继承 fd、
+ * 清空本地元数据、重建本进程 ubse-client 通道、ForkLifecycle=RUNNING），再对每个活动继承连接的本端 shm
+ * （localShm/localMetaShm/listenerShm 及 UDP 组播状态表，取自 HLC 继承的 trx/listener 表与 udp_mcast 表）
+ * 用公开接口 ubsmem_shmem_map(继承addr, len, PROT_READ|PROT_WRITE, MAP_SHARED, name, 0, &out) 重映射：
+ *   - 不带 MAP_FIXED，沿用 SDK 原 map 方式：SDK 优先尝试在继承地址处匿名映射（fork_child 后该区域空闲，
+ *     通常仍返回原地址），返回地址可能与原地址不同；成功后将实际地址写回 *shm，并由调用方对
+ *     UDP 组播状态缓存（g_multicastShms[]/g_statusTable）做刷新，避免 fork 后组播路径解引用悬挂地址；
+ *   - map 经 IPC 把子进程 pid 登记进该 shm 的保留列表（等价于 attach 的效果）并重建本地元数据，
+ *     物理页在父进程后续 close/unmap（只移除父进程 pid）时依然存活。
+ * 重映射为 best-effort：单个失败仅告警并置空该 shm 地址，不阻断。
+ */
+/* keep-mode 子进程对单个继承shm重映射（best-effort）：不带 MAP_FIXED，沿用 SDK 原 map 方式；
+ * 返回地址可能与继承地址不同，成功后将实际映射地址写回 *shm（上层缓存据此刷新）；
+ * 失败则置空 shm->addr，避免上层继续持有 fork_child 后已悬挂的旧地址。 */
+static void UbsRemapInheritedShm(SHM *shm)
+{
+    void *mappedAddr = shm->addr;
+    int mapRet = ubsmem_shmem_map(shm->addr, shm->len, PROT_READ | PROT_WRITE,
+        MAP_SHARED, shm->name, 0, &mappedAddr);
+    if (mapRet != UBSM_OK) {
+        HLC_LOG_ERROR("Ubs remap shm=\"%s\" in keep-mode child failed, ret=%d.", shm->name, mapRet);
+        shm->addr = NULL;
+        return;
+    }
+    if (mappedAddr != shm->addr) {
+        /* 地址变化是偏离 SDK 常规定位返回假设的非典型事件，但已由上层 delta 平移回写正确处理，
+         * 故仅 INFO 记录地址已变化供排查，不作警告（不打印具体地址，避免泄露进程内存布局）。 */
+        HLC_LOG_INFO("Ubs remap shm=\"%s\" returned a different address; write back (len=%zu).",
+            shm->name, shm->len);
+    }
+    shm->addr = (uint8_t *)mappedAddr;
+    HLC_LOG_INFO("Ubs remap shm=\"%s\" len=%zu in keep-mode child success.", shm->name, shm->len);
+}
+
+RETURN_CODE UbsMemForkChildKeep(void)
+{
+#ifndef UT
+    if (ubsmem_fork_child == NULL) {
+        return HLC_OK;
+    }
+    int ret = ubsmem_fork_child();
+#else
+    int ret = ubsmem_fork_child();
+#endif
+    if (ret != UBSM_OK) {
+        HLC_LOG_ERROR("Ubs fork child (keep-mode) failed, ret=%d.", ret);
+        return HLC_ERR;
+    }
+
+    SHM *shms = NULL;
+    uint32_t shmNum = UbrCollectLocalInheritedShm(&shms);
+    for (uint32_t i = 0; i < shmNum; i++) {
+        UbsRemapInheritedShm(&shms[i]);
+    }
+    /* 把实际重映射地址回写进 g_ubrMgr 活动 trx/listener 的 SHM 槽位与派生的数据面指针（delta 平移），
+     * 避免子进程 recv/send 解引用 fork_child 卸载后仍持 fork 前旧地址。 */
+    (void)UbrReinitInheritedShmAddrs(shms, shmNum);
+    FREE_PTR(shms);
+
+    (void)UbsRemapMulticastInheritedShm();
+
+    return HLC_OK;
+}
+
+/* fork 后子进程重映射继承的组播状态 shm（各远程节点状态表 g_multicastShms[] + 本端状态表 g_statusTable）
+ * 并把实际重映射地址写回组播缓存：
+ *  - keep-mode：UbsMemForkChildKeep 末尾调用（先 ubsmem_fork_child 再重映射）；
+ *  - non-keep（标准）子进程：fork_intercept 在 UbsMemForkChild() 之后调用，恢复组播状态表，避免随后重新
+ *    JoinMulticastGroup 新建的 notify 定时器解引用 fork 前悬挂地址（mcast_server 实测 SIGSEGV）。
+ * 与单块 UbsRemapInheritedShm 一致：重映射成功回写实际地址（SDK 返回地址可能变化）、失败置空，
+ * best-effort（整体仍返回 HLC_OK）；无任何组播状态表时安全返回。复用 UdpReinitMulticastInheritedShm
+ * 回写缓存：失败条目 addr 已置空 → 缓存同步置空，由 MulticastMapProc 防御性重建。
+ * 子进程为单线程副本，不加锁；只改内存快照，不触碰 ubs-mem 侧。 */
+RETURN_CODE UbsRemapMulticastInheritedShm(void)
+{
+    SHM *mcastShms = NULL;
+    uint32_t mcastNum = UdpCollectMulticastInheritedShm(&mcastShms);
+    for (uint32_t i = 0; i < mcastNum; i++) {
+        UbsRemapInheritedShm(&mcastShms[i]);
+    }
+    /* 组播缓存（g_multicastShms[]/g_statusTable）持有 fork 前地址，fork_child 卸载后已悬挂；
+     * 把本次实际重映射地址写回缓存，避免组播 timer/发送路径解引用悬挂地址。 */
+    UdpReinitMulticastInheritedShm(mcastShms, mcastNum);
+    FREE_PTR(mcastShms);
 
     return HLC_OK;
 }
