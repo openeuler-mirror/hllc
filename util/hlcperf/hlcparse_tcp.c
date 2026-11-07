@@ -59,7 +59,7 @@ int g_epfd = -1;
 uint8_t g_lstFds[FD_SETSIZE] = {0};
 uint8_t g_commFds[FD_SETSIZE] = {0};
 uint8_t g_acceptFds[MEMSTORE_MULTICAST_NUM] = {0};
-uint8_t g_activeStandbyFds[FD_SETSIZE] = {0};
+int g_activeStandbyFds[FD_SETSIZE] = {0};  // fd 可达 FD_SETSIZE-1，不能用 uint8_t 存(>255 会截断)
 pthread_mutex_t g_commMutexs[FD_SETSIZE] = {[0 ... FD_SETSIZE - 1] = PTHREAD_MUTEX_INITIALIZER};
 struct timeval g_selectTimeout = {0};
 pthread_mutex_t g_selectMutex = PTHREAD_MUTEX_INITIALIZER;  // 用于防止select和close fd并发执行
