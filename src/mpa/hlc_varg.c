@@ -1,3 +1,6 @@
+/*
+* Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+*/
 #include "hlc_varg.h"
 
 #include <stdint.h>
@@ -10,58 +13,58 @@
 static bool HlcFcntlArgIsNone(int cmd)
 {
     switch (cmd) {
-    case F_GETFD:
-    case F_GETFL:
-    case F_GETOWN:
+        case F_GETFD:
+        case F_GETFL:
+        case F_GETOWN:
 #ifdef F_GETSIG
-    case F_GETSIG:
+        case F_GETSIG:
 #endif
 #ifdef F_GETLEASE
-    case F_GETLEASE:
+        case F_GETLEASE:
 #endif
 #ifdef F_GETPIPE_SZ
-    case F_GETPIPE_SZ:
+        case F_GETPIPE_SZ:
 #endif
 #ifdef F_GET_SEALS
-    case F_GET_SEALS:
+        case F_GET_SEALS:
 #endif
-        return true;
-    default:
-        return false;
+            return true;
+        default:
+            return false;
     }
 }
 
 static bool HlcFcntlArgIsInt(int cmd)
 {
     switch (cmd) {
-    case F_DUPFD:
-    case F_SETFD:
-    case F_SETFL:
-    case F_SETOWN:
+        case F_DUPFD:
+        case F_SETFD:
+        case F_SETFL:
+        case F_SETOWN:
 #ifdef F_DUPFD_CLOEXEC
-    case F_DUPFD_CLOEXEC:
+        case F_DUPFD_CLOEXEC:
 #endif
 #ifdef F_DUPFD_QUERY
-    case F_DUPFD_QUERY:
+        case F_DUPFD_QUERY:
 #endif
 #ifdef F_SETSIG
-    case F_SETSIG:
+        case F_SETSIG:
 #endif
 #ifdef F_SETLEASE
-    case F_SETLEASE:
+        case F_SETLEASE:
 #endif
 #ifdef F_NOTIFY
-    case F_NOTIFY:
+        case F_NOTIFY:
 #endif
 #ifdef F_SETPIPE_SZ
-    case F_SETPIPE_SZ:
+        case F_SETPIPE_SZ:
 #endif
 #ifdef F_ADD_SEALS
-    case F_ADD_SEALS:
+        case F_ADD_SEALS:
 #endif
-        return true;
-    default:
-        return false;
+            return true;
+        default:
+            return false;
     }
 }
 
@@ -80,35 +83,35 @@ static bool HlcFcntlArgIsPtr(int cmd)
 #endif
 
     switch (cmd) {
-    case F_GETLK:
-    case F_SETLK:
-    case F_SETLKW:
+        case F_GETLK:
+        case F_SETLK:
+        case F_SETLKW:
 #if defined(F_OFD_GETLK) && defined(F_OFD_SETLK) && defined(F_OFD_SETLKW)
-    case F_OFD_GETLK:
-    case F_OFD_SETLK:
-    case F_OFD_SETLKW:
+        case F_OFD_GETLK:
+        case F_OFD_SETLK:
+        case F_OFD_SETLKW:
 #endif
 #if defined(F_GETOWN_EX) && defined(F_SETOWN_EX)
-    case F_GETOWN_EX:
-    case F_SETOWN_EX:
+        case F_GETOWN_EX:
+        case F_SETOWN_EX:
 #endif
 #ifdef F_GETOWNER_UIDS
-    case F_GETOWNER_UIDS:
+        case F_GETOWNER_UIDS:
 #endif
 #if defined(F_GET_RW_HINT) && defined(F_SET_RW_HINT) && \
-    defined(F_GET_FILE_RW_HINT) && defined(F_SET_FILE_RW_HINT)
-    case F_GET_RW_HINT:
-    case F_SET_RW_HINT:
-    case F_GET_FILE_RW_HINT:
-    case F_SET_FILE_RW_HINT:
+        defined(F_GET_FILE_RW_HINT) && defined(F_SET_FILE_RW_HINT)
+        case F_GET_RW_HINT:
+        case F_SET_RW_HINT:
+        case F_GET_FILE_RW_HINT:
+        case F_SET_FILE_RW_HINT:
 #endif
 #if defined(F_GETDELEG) && defined(F_SETDELEG)
-    case F_GETDELEG:
-    case F_SETDELEG:
+        case F_GETDELEG:
+        case F_SETDELEG:
 #endif
-        return true;
-    default:
-        return false;
+            return true;
+        default:
+            return false;
     }
 }
 
@@ -137,26 +140,26 @@ static bool HlcTakeArgByKind(enum HlcArgKind kind, va_list ap,
     *arg = 0;
 
     switch (kind) {
-    case HLC_ARG_NONE:
-        return true;
+        case HLC_ARG_NONE:
+            return true;
 
-    case HLC_ARG_INT:
-        /*
-         * 先按 int 取出，再转换为内部使用的 unsigned long。
-         * 经 long 转换可明确保留 F_SETOWN 等负值的符号扩展语义。
-         */
-        *arg = (unsigned long)(long)va_arg(ap, int);
-        return true;
+        case HLC_ARG_INT:
+            /*
+             * 先按 int 取出，再转换为内部使用的 unsigned long。
+             * 经 long 转换可明确保留 F_SETOWN 等负值的符号扩展语义。
+             */
+            *arg = (unsigned long)(long)va_arg(ap, int);
+            return true;
 
-    case HLC_ARG_PTR: {
-        void *ptr = va_arg(ap, void *);
-        *arg = (unsigned long)(uintptr_t)ptr;
-        return true;
-    }
+        case HLC_ARG_PTR: {
+            void *ptr = va_arg(ap, void *);
+            *arg = (unsigned long)(uintptr_t)ptr;
+            return true;
+        }
 
-    case HLC_ARG_UNKNOWN:
-    default:
-        return false;
+        case HLC_ARG_UNKNOWN:
+        default:
+            return false;
     }
 }
 
@@ -169,45 +172,45 @@ bool HlcTakeFcntlArg(int cmd, va_list ap, unsigned long *arg)
 static bool HlcIoctlArgIsSockioPtr(unsigned long int op)
 {
     switch (op) {
-    case SIOCGIFNAME:
-    case SIOCGIFFLAGS:
-    case SIOCSIFFLAGS:
-    case SIOCGIFADDR:
-    case SIOCSIFADDR:
-    case SIOCGIFDSTADDR:
-    case SIOCSIFDSTADDR:
-    case SIOCGIFBRDADDR:
-    case SIOCSIFBRDADDR:
-    case SIOCGIFNETMASK:
-    case SIOCSIFNETMASK:
-    case SIOCGIFMTU:
-    case SIOCSIFMTU:
-    case SIOCGIFHWADDR:
-    case SIOCSIFHWADDR:
-    case SIOCGIFINDEX:
-    case SIOCADDMULTI:
-    case SIOCDELMULTI:
+        case SIOCGIFNAME:
+        case SIOCGIFFLAGS:
+        case SIOCSIFFLAGS:
+        case SIOCGIFADDR:
+        case SIOCSIFADDR:
+        case SIOCGIFDSTADDR:
+        case SIOCSIFDSTADDR:
+        case SIOCGIFBRDADDR:
+        case SIOCSIFBRDADDR:
+        case SIOCGIFNETMASK:
+        case SIOCSIFNETMASK:
+        case SIOCGIFMTU:
+        case SIOCSIFMTU:
+        case SIOCGIFHWADDR:
+        case SIOCSIFHWADDR:
+        case SIOCGIFINDEX:
+        case SIOCADDMULTI:
+        case SIOCDELMULTI:
 #ifdef SIOCGPGRP
-    case SIOCGPGRP:
+        case SIOCGPGRP:
 #endif
 #ifdef SIOCATMARK
-    case SIOCATMARK:
+        case SIOCATMARK:
 #endif
 #ifdef SIOCOUTQNSD
-    case SIOCOUTQNSD:
+        case SIOCOUTQNSD:
 #endif
 #ifdef SIOCGSTAMP
-    case SIOCGSTAMP:
+        case SIOCGSTAMP:
 #endif
 #ifdef SIOCGSTAMPNS
-    case SIOCGSTAMPNS:
+        case SIOCGSTAMPNS:
 #endif
 #ifdef SIOCETHTOOL
-    case SIOCETHTOOL:
+        case SIOCETHTOOL:
 #endif
-        return true;
-    default:
-        return false;
+            return true;
+        default:
+            return false;
     }
 }
 
@@ -216,32 +219,32 @@ static bool HlcIoctlArgIsNone(unsigned long int op)
 {
     switch (op) {
 #ifdef FIOCLEX
-    case FIOCLEX:
+        case FIOCLEX:
 #endif
 #ifdef FIONCLEX
-    case FIONCLEX:
+        case FIONCLEX:
 #endif
 #ifdef TIOCEXCL
-    case TIOCEXCL:
+        case TIOCEXCL:
 #endif
 #ifdef TIOCNXCL
-    case TIOCNXCL:
+        case TIOCNXCL:
 #endif
 #ifdef TIOCNOTTY
-    case TIOCNOTTY:
+        case TIOCNOTTY:
 #endif
 #ifdef TIOCSBRK
-    case TIOCSBRK:
+        case TIOCSBRK:
 #endif
 #ifdef TIOCCBRK
-    case TIOCCBRK:
+        case TIOCCBRK:
 #endif
 #ifdef TIOCVHANGUP
-    case TIOCVHANGUP:
+        case TIOCVHANGUP:
 #endif
-        return true;
-    default:
-        return false;
+            return true;
+        default:
+            return false;
     }
 }
 
@@ -250,20 +253,20 @@ static bool HlcIoctlArgIsInt(unsigned long int op)
 {
     switch (op) {
 #ifdef TCXONC
-    case TCXONC:
+        case TCXONC:
 #endif
 #ifdef TCFLSH
-    case TCFLSH:
+        case TCFLSH:
 #endif
 #ifdef TCSBRK
-    case TCSBRK:
+        case TCSBRK:
 #endif
 #ifdef TIOCSCTTY
-    case TIOCSCTTY:
+        case TIOCSCTTY:
 #endif
-        return true;
-    default:
-        return false;
+            return true;
+        default:
+            return false;
     }
 }
 
@@ -272,35 +275,35 @@ static bool HlcIoctlArgIsPtrFio(unsigned long int op)
 {
     switch (op) {
 #ifdef FIONBIO
-    case FIONBIO:
+        case FIONBIO:
 #endif
 #ifdef FIOASYNC
-    case FIOASYNC:
+        case FIOASYNC:
 #endif
 #ifdef FIONREAD
-    case FIONREAD:
+        case FIONREAD:
 #endif
 #ifdef FIOSETOWN
-    case FIOSETOWN:
+        case FIOSETOWN:
 #endif
 #ifdef FIOGETOWN
-    case FIOGETOWN:
+        case FIOGETOWN:
 #endif
 #ifdef TCGETS
-    case TCGETS:
+        case TCGETS:
 #endif
 #ifdef TCSETS
-    case TCSETS:
+        case TCSETS:
 #endif
 #ifdef TCSETSW
-    case TCSETSW:
+        case TCSETSW:
 #endif
 #ifdef TCSETSF
-    case TCSETSF:
+        case TCSETSF:
 #endif
-        return true;
-    default:
-        return false;
+            return true;
+        default:
+            return false;
     }
 }
 
@@ -309,38 +312,38 @@ static bool HlcIoctlArgIsPtrTty(unsigned long int op)
 {
     switch (op) {
 #ifdef TIOCOUTQ
-    case TIOCOUTQ:
+        case TIOCOUTQ:
 #endif
 #ifdef TIOCSPGRP
-    case TIOCSPGRP:
+        case TIOCSPGRP:
 #endif
 #ifdef TIOCGPGRP
-    case TIOCGPGRP:
+        case TIOCGPGRP:
 #endif
 #ifdef TIOCGSID
-    case TIOCGSID:
+        case TIOCGSID:
 #endif
 #ifdef TIOCGWINSZ
-    case TIOCGWINSZ:
+        case TIOCGWINSZ:
 #endif
 #ifdef TIOCSWINSZ
-    case TIOCSWINSZ:
+        case TIOCSWINSZ:
 #endif
 #ifdef TIOCSETD
-    case TIOCSETD:
+        case TIOCSETD:
 #endif
 #ifdef TIOCGETD
-    case TIOCGETD:
+        case TIOCGETD:
 #endif
 #ifdef TIOCPKT
-    case TIOCPKT:
+        case TIOCPKT:
 #endif
 #ifdef TIOCSTI
-    case TIOCSTI:
+        case TIOCSTI:
 #endif
-        return true;
-    default:
-        return false;
+            return true;
+        default:
+            return false;
     }
 }
 
@@ -349,20 +352,20 @@ static bool HlcIoctlArgIsPtrModem(unsigned long int op)
 {
     switch (op) {
 #ifdef TIOCMGET
-    case TIOCMGET:
+        case TIOCMGET:
 #endif
 #ifdef TIOCMSET
-    case TIOCMSET:
+        case TIOCMSET:
 #endif
 #ifdef TIOCMBIS
-    case TIOCMBIS:
+        case TIOCMBIS:
 #endif
 #ifdef TIOCMBIC
-    case TIOCMBIC:
+        case TIOCMBIC:
 #endif
-        return true;
-    default:
-        return false;
+            return true;
+        default:
+            return false;
     }
 }
 

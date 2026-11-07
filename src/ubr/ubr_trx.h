@@ -52,6 +52,11 @@ extern "C" {
 
 #define MB_TO_BYTE (1024 * 1024)
 #define MAX_CLOSE_COUNT 2
+/* 进程内 fork 共享引用计数决策状态：保证每条 trx 只决策一次，且决策先于异步 unmap。 */
+#define UBR_FORK_CLOSE_UNDECIDED 0
+#define UBR_FORK_CLOSE_DECIDING 1
+#define UBR_FORK_CLOSE_NOT_LAST 2
+#define UBR_FORK_CLOSE_LAST 3
 #define SHM_ALLOC_SIZE (4 * 1024 * 1024) // 4MB 最小粒度
 
 #define SHM_NAME_PREFIX "HLC"
@@ -177,6 +182,7 @@ typedef struct TagUbrTrx {
     void *callbackArgs;
     AtomicInt closeCnt;
     AtomicInt closeState;
+    AtomicInt forkCloseState;
     uint32_t isLocal;
 } UbrTrx;
 

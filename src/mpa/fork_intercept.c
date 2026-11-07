@@ -15,6 +15,7 @@
 #include "ubr_mgr.h"
 #include "socket_mgr.h"
 #include "udp_mcast.h"
+#include "hlc_startup.h"
 
 #define strong_alias(name, aliasname) \
     extern typeof (name) aliasname __attribute__ ((alias (#name), visibility("default")))
@@ -41,6 +42,16 @@ pid_t hlc_fork(void)
     RealForkFunc realFork = ResolveRealFork();
     if (realFork == NULL) {
         errno = ENOSYS;
+        return (pid_t)-1;
+    }
+
+    /* HLC 完全未初始化时不介入 fork 生命周期，直接透传给系统 fork。 */
+    if (g_hlcInitLevel <= HLC_INIT_NONE) {
+        return realFork();
+    }
+
+    if (g_hlcInitLevel < HLC_INIT_ALL && EnsureHlcInit() != HLC_OK) {
+        HLC_LOG_ERROR("fork failed, ensure hlc init failed, initLevel=%d.", (int)g_hlcInitLevel);
         return (pid_t)-1;
     }
 
@@ -97,10 +108,6 @@ pid_t hlc_fork(void)
         (void)UbsMemForkParent();
     }
 
-    if (!UbsShmReadyGuard()) {
-        return SHM_ERR;
-    }
-    
     return pid;
 }
 

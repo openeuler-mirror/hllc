@@ -1,3 +1,6 @@
+/*
+* Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+*/
 #ifndef HLC_VARG_H
 #define HLC_VARG_H
 

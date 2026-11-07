@@ -1970,15 +1970,9 @@ RETURN_CODE UbrTrxCloseLocal(UbrTrx *trx)
     return ClearTrxResource(trx, startTime, UBR_SEND_CLOSE);
 }
 
-bool UbrTrxForkCloseIsLast(UbrTrx *trx)
+/* 仅由抢到进程内决策权的调用者执行，保证并发 close 不会对同一 trx 重复递减共享计数。 */
+static bool DecideForkCloseIsLast(UbrTrx *trx)
 {
-    /* 本端 shm 未映射或非 TCP/UDP 类型的 trx 不参与 fork 共享引用计数，恒按“最后一个持有者”处理走完整
-     * 断链，保持改前语义。UDP 与 TCP 对称参与：UdpClose（udp_mgr.c）复用本决策对共享 UDP 连接做
-     * 最后持有者判定，避免“先退出的一代”销毁仍被其它代使用的共享 UDP 连接/监听者。 */
-    if (UNLIKELY(trx == NULL || (trx->type != TCP_TRX && trx->type != UDP_TRX) || trx->localShm.addr == NULL)) {
-        return true;
-    }
-
     AtomicInt *cnt = (AtomicInt *)(trx->localShm.addr + UBR_TRX_FORK_REF_OFFSET);
     int cur = ATOMIC_LOAD(*cnt);
     for (;;) {
@@ -1997,6 +1991,43 @@ bool UbrTrxForkCloseIsLast(UbrTrx *trx)
             return false;
         }
         /* CAS 冲突（并发 close）：重读最新值重试 */
+    }
+}
+
+bool UbrTrxForkCloseIsLast(UbrTrx *trx)
+{
+    /* 本端 shm 未映射或非 TCP/UDP 类型的 trx 不参与 fork 共享引用计数，恒按“最后一个持有者”处理走完整
+     * 断链，保持改前语义。UDP 与 TCP 对称参与：UdpClose（udp_mgr.c）复用本决策对共享 UDP 连接做
+     * 最后持有者判定，避免“先退出的一代”销毁仍被其它代使用的共享 UDP 连接/监听者。
+     *
+     * 每进程对每条 trx 只允许决策一次：并发 close/callback 通过 forkCloseState 选出一个决策者，
+     * 其余调用者等待并复用结果。这样既避免共享计数被重复递减，也保证决策先于异步 unmap 执行。 */
+    if (UNLIKELY(trx == NULL || (trx->type != TCP_TRX && trx->type != UDP_TRX))) {
+        return true;
+    }
+
+    for (;;) {
+        int state = ATOMIC_LOAD(trx->forkCloseState);
+        if (state == UBR_FORK_CLOSE_LAST) {
+            return true;
+        }
+        if (state == UBR_FORK_CLOSE_NOT_LAST) {
+            return false;
+        }
+        if (state == UBR_FORK_CLOSE_DECIDING) {
+            asm volatile("yield");
+            continue;
+        }
+        if (trx->localShm.addr == NULL) {
+            return true;
+        }
+        int expected = UBR_FORK_CLOSE_UNDECIDED;
+        if (!ATOMIC_COMPARE_EXCHANGE_STRONG(trx->forkCloseState, expected, UBR_FORK_CLOSE_DECIDING)) {
+            continue; // 其它调用者已抢到决策权，重读结果
+        }
+        bool isLast = DecideForkCloseIsLast(trx);
+        ATOMIC_STORE(trx->forkCloseState, isLast ? UBR_FORK_CLOSE_LAST : UBR_FORK_CLOSE_NOT_LAST);
+        return isLast;
     }
 }
 

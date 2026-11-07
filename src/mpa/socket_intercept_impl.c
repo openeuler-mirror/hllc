@@ -303,7 +303,7 @@ static void FreeRealSocketPtr(Socket **sockPtr)
     *sockPtr = NULL;
 }
 
-static RETURN_CODE EnsureHlcInit(void)
+RETURN_CODE EnsureHlcInit(void)
 {
     if (g_hlcInitLevel >= HLC_INIT_ALL) {
         return HLC_OK;
@@ -1399,21 +1399,21 @@ HLC_INTERCEPT(int, fcntl64, (int fd, int cmd, ...))
 
     va_start(args, cmd);
     switch (kind) {
-    case HLC_ARG_NONE:
-        /* 无第三参数，不执行 va_arg。 */
-        ret = fcntl(fd, cmd);
-        break;
-    case HLC_ARG_INT:
-        ret = fcntl(fd, cmd, va_arg(args, int));
-        break;
-    case HLC_ARG_PTR:
-        ret = fcntl(fd, cmd, va_arg(args, void *));
-        break;
-    case HLC_ARG_UNKNOWN:
-    default:
-        errno = EINVAL;
-        ret = -1;
-        break;
+        case HLC_ARG_NONE:
+            /* 无第三参数，不执行 va_arg。 */
+            ret = fcntl(fd, cmd);
+            break;
+        case HLC_ARG_INT:
+            ret = fcntl(fd, cmd, va_arg(args, int));
+            break;
+        case HLC_ARG_PTR:
+            ret = fcntl(fd, cmd, va_arg(args, void *));
+            break;
+        case HLC_ARG_UNKNOWN:
+        default:
+            errno = EINVAL;
+            ret = -1;
+            break;
     }
     va_end(args);
     return ret;
@@ -1465,23 +1465,23 @@ HLC_INTERCEPT(int, ioctl, (int fd, unsigned long int op, ...))
 
     va_start(args, op);
     switch (argKind) {
-    case HLC_IOCTL_ARG_NONE:
-        /* 无第三参数，不执行 va_arg。 */
-        break;
-    case HLC_IOCTL_ARG_PTR:
-        param = va_arg(args, void *);
-        break;
-    case HLC_IOCTL_ARG_INT: {
-        /* 按值传递的 int 参数按 int 取出，再保留位模式交给底层。 */
-        int value = va_arg(args, int);
-        param = (void *)(intptr_t)value;
-        break;
-    }
-    case HLC_IOCTL_ARG_UNKNOWN:
-    default:
-        va_end(args);
-        errno = ENOTTY;
-        return -1;
+        case HLC_IOCTL_ARG_NONE:
+            /* 无第三参数，不执行 va_arg。 */
+            break;
+        case HLC_IOCTL_ARG_PTR:
+            param = va_arg(args, void *);
+            break;
+        case HLC_IOCTL_ARG_INT: {
+            /* 按值传递的 int 参数按 int 取出，再保留位模式交给底层。 */
+            int value = va_arg(args, int);
+            param = (void *)(intptr_t)value;
+            break;
+        }
+        case HLC_IOCTL_ARG_UNKNOWN:
+        default:
+            va_end(args);
+            errno = ENOTTY;
+            return -1;
     }
     va_end(args);
 
