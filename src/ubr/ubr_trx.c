@@ -145,6 +145,9 @@ void UbrTrxResetLockAfterFork(void)
         (void)pthread_mutex_init(&cur->mutex, NULL);
         cur = cur->next;
     }
+    /* fork 后子进程丢失 timer 线程，父进程未完成的异步清理回调不会在子进程执行；
+     * 继承的计数必须清零，否则 SocketMgrDeInit 等待 g_ubrAsyncClearNum 归零会永久阻塞。 */
+    ATOMIC_STORE(g_ubrAsyncClearNum, 0);
 }
 
 STATIC RETURN_CODE UbrTrxMapLocalShm(UbrTrx *trx, SHM *localShm)
