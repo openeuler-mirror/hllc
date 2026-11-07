@@ -539,6 +539,27 @@ RETURN_CODE UbsShmInit(void)
     return HLC_OK;
 }
 
+static RETURN_CODE UbsmSetupLoggerAndCallback(void)
+{
+    int ret = ubsmem_set_extern_logger(UbsMemLoggerPrint);
+    if (ret != UBSM_OK) {
+        HLC_LOG_ERROR("Ubs set logger failed, ret=%d.", ret);
+        return HLC_ERR;
+    }
+
+    ret = ubsmem_set_logger_level(UBSM_LOG_CLOSED_LEVEL);
+    if (ret != UBSM_OK) {
+        HLC_LOG_ERROR("Ubs set logger level failed, ret=%d.", ret);
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY(ubsmem_shmem_faults_register(UbEventCallback) != UBSM_OK)) {
+        HLC_LOG_ERROR("Failed to register the ub event callback function.");
+        return HLC_ERR;
+    }
+    return  HLC_OK;
+}
+
 static RETURN_CODE UbsShmInitSdk(void)
 {
     ubsmem_options_t options = {};
@@ -646,6 +667,8 @@ RETURN_CODE UbsMemForkChild(void)
         HLC_LOG_ERROR("Ubs fork child failed, ret=%d.", ret);
         return HLC_ERR;
     }
+
+    (void)UbsmSetupLoggerAndCallback();
     return HLC_OK;
 }
 

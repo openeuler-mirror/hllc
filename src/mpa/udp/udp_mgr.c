@@ -442,35 +442,58 @@ scann:
     return recvSize;
 }
 
+static RETURN_CODE CheckSetSockOptArg(int optionName, const void *optionValue,
+    socklen_t optionLen, socklen_t requiredLen)
+{
+    if (UNLIKELY(optionValue == NULL || optionLen < requiredLen)) {
+        HLC_LOG_ERROR("Failed to set setsockopt %d, option_value or option_len is invalid.", optionName);
+        errno = EINVAL;
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
 RETURN_CODE UdpSetSockOpt(UdpSocket * const udpSocket, int level, int optionName,
     const void *optionValue, socklen_t optionLen)
 {
-    UNREFERENCE_PARAM(optionLen);
     UNREFERENCE_PARAM(level);
 
-    RETURN_CODE ret = HLC_OK;
+    if (UNLIKELY(udpSocket == NULL)) {
+        HLC_LOG_ERROR("Failed to set setsockopt, socket is null. option_name=%d", optionName);
+        errno = EBADF;
+        return HLC_ERR;
+    }
     /* 目前只支持组播相关配置，加入组播域和退出组播域 */
     /* 上层需保证optioname的正确性 */
     if (optionName == IP_DROP_MEMBERSHIP) {
-        ret = LeaveMulticastGroup(udpSocket, (const struct ip_mreq  *)optionValue);
+        if (CheckSetSockOptArg(optionName, optionValue, optionLen,
+            (socklen_t)sizeof(struct ip_mreq)) != HLC_OK) {
+            return HLC_ERR;
+        }
+        RETURN_CODE ret = LeaveMulticastGroup(udpSocket, (const struct ip_mreq *)optionValue);
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Failed to leave multicast group.");
             return ret;
         }
     } else if (optionName == IP_ADD_MEMBERSHIP) {
-        ret = JoinMulticastGroup(udpSocket, (const struct ip_mreq  *)optionValue);
+        if (CheckSetSockOptArg(optionName, optionValue, optionLen,
+            (socklen_t)sizeof(struct ip_mreq)) != HLC_OK) {
+            return HLC_ERR;
+        }
+        RETURN_CODE ret = JoinMulticastGroup(udpSocket, (const struct ip_mreq *)optionValue);
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Failed to join multicast group.");
             return ret;
         }
     } else if (optionName == SO_REUSEADDR) {
-        int isReuseAddr = ((*(const int*)optionValue) == 1);
-        udpSocket->sock.reuseFlag = isReuseAddr;
+        if (CheckSetSockOptArg(optionName, optionValue, optionLen,
+            (socklen_t)sizeof(int)) != HLC_OK) {
+            return HLC_ERR;
+        }
+        udpSocket->sock.reuseFlag = ((*(const int *)optionValue) == 1);
     } else if (optionName == IP_MULTICAST_LOOP) {
-        if (UNLIKELY(optionValue == NULL || optionLen < (socklen_t)sizeof(int))) {
-            HLC_LOG_ERROR("Failed to set IP_MULTICAST_LOOP, option_value or option_len is invalid. fd=%d",
-                udpSocket->sock.fd);
-            errno = EINVAL;
+        if (CheckSetSockOptArg(optionName, optionValue, optionLen,
+            (socklen_t)sizeof(int)) != HLC_OK) {
             return HLC_ERR;
         }
         udpSocket->multicastLoop = (*(const int *)optionValue) != 0 ? 1 : 0;
@@ -519,6 +542,14 @@ RETURN_CODE UdpAddClearTimer(UdpSocket *udpSocket)
 }
 
 /* 在单个 UdpTrxComponent 内查找第一个“活动继承 UDP trx”（NORMAL 单 trx / MULTICAST MAX_NODE_NUM）。 */
+/* 已进入关闭/异步清理流程的 trx 不再参与 fork 持有者判定：其 localShm 可能已被异步清理
+ * 线程 unmapping，继续访问 localShm.addr + UBR_TRX_FORK_REF_OFFSET 会触发 UAF。 */
+static bool IsTrxClosedOrClosing(UbrTrx *trx)
+{
+    return trx->localShm.addr == NULL || ATOMIC_LOAD(trx->closeCnt) != MAX_CLOSE_COUNT ||
+        ATOMIC_LOAD(trx->closeState) != UBR_CLOSE_FIRST;
+}
+
 static UbrTrx *FindLiveTrxInComponent(UdpTrxComponent *component)
 {
     if (component->trxlist == NULL) {
@@ -527,7 +558,7 @@ static UbrTrx *FindLiveTrxInComponent(UdpTrxComponent *component)
     size_t itemSize = (component->type == UDP_TRX_TYPE_MULTICAST) ? MAX_NODE_NUM : 1;
     for (size_t i = 0; i < itemSize; i++) {
         UbrTrx *trx = component->trxlist[i];
-        if (trx != NULL && trx->type == UDP_TRX && trx->localShm.addr != NULL) {
+        if (trx != NULL && trx->type == UDP_TRX && !IsTrxClosedOrClosing(trx)) {
             return trx;
         }
     }
@@ -575,7 +606,8 @@ static void AckPeerCloseInComponent(UdpTrxComponent *component)
     size_t itemSize = (component->type == UDP_TRX_TYPE_MULTICAST) ? MAX_NODE_NUM : 1;
     for (size_t i = 0; i < itemSize; i++) {
         UbrTrx *trx = component->trxlist[i];
-        if (trx == NULL || !UbrTrxForkCloseIsLast(trx) || trx->ubrTx.remoteRxEventQ.addr == NULL) {
+        if (trx == NULL || IsTrxClosedOrClosing(trx) || !UbrTrxForkCloseIsLast(trx) ||
+            trx->ubrTx.remoteRxEventQ.addr == NULL) {
             continue;
         }
         UbrEventQMsg *eventQMsg = (UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr;
@@ -636,7 +668,7 @@ static void CloseSharedTrxsInComponent(UdpTrxComponent *component, UbrTrx *skipT
     size_t itemSize = (component->type == UDP_TRX_TYPE_MULTICAST) ? MAX_NODE_NUM : 1;
     for (size_t i = 0; i < itemSize; i++) {
         UbrTrx *trx = component->trxlist[i];
-        if (trx == NULL || trx == skipTrx || trx->type != UDP_TRX || trx->localShm.addr == NULL) {
+        if (trx == NULL || trx == skipTrx || trx->type != UDP_TRX || IsTrxClosedOrClosing(trx)) {
             continue;
         }
         if (UbrTrxForkCloseIsLast(trx)) {

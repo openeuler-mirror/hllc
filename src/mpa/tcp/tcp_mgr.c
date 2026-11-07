@@ -687,12 +687,21 @@ static RETURN_CODE TcpComSocketClose(TcpComSocket *tcpComSock)
         // SHM 引用 + 释放 trx 槽），连接由另一进程继续使用。父子两进程共享同一计数，恰有一个进程
         // （最后 close 者）做完整断链，其余只做本地清理，与二者 close 顺序无关（普通未 fork 连接
         // 计数为 0，恒判最后持有者走完整断链，保持原语义）。
+        UbrTrx *trx = tcpComSock->trx;
+        /* 已进入关闭/异步清理流程的 trx，其 localShm 可能正被异步线程 unmapping，不能再访问。 */
+        if (trx->localShm.addr == NULL || ATOMIC_LOAD(trx->closeCnt) != MAX_CLOSE_COUNT ||
+            ATOMIC_LOAD(trx->closeState) != UBR_CLOSE_FIRST) {
+            HLC_LOG_INFO("Trx is already closing, skip duplicate cleanup. fd=%d", tcpComSock->sock.sock.fd);
+            tcpComSock->trx = NULL;
+            tcpComSock->sock.sock.status = SOCKET_STATUS_CLOSED;
+            return HLC_OK;
+        }
         RETURN_CODE rc;
-        if (UbrTrxForkCloseIsLast(tcpComSock->trx)) {
+        if (UbrTrxForkCloseIsLast(trx)) {
             tcpComSock->sock.sock.closeType = UBR_SEND_CLOSE;
-            rc = UbrTrxClose(tcpComSock->trx);
+            rc = UbrTrxClose(trx);
         } else {
-            rc = UbrTrxCloseLocal(tcpComSock->trx);
+            rc = UbrTrxCloseLocal(trx);
         }
         if (rc != HLC_OK) {
             HLC_LOG_ERROR("Failed to close UbrTrx (fd=%d)", tcpComSock->sock.sock.fd);
