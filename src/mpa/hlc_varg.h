@@ -1,0 +1,41 @@
+#ifndef HLC_VARG_H
+#define HLC_VARG_H
+
+#include <stdarg.h>
+#include <stdbool.h>
+
+/* fcntl/fcntl64 第三参数类型。 */
+enum HlcArgKind {
+    HLC_ARG_NONE = 0,   /* 无第三参数 */
+    HLC_ARG_INT,        /* 第三参数为 int */
+    HLC_ARG_PTR,        /* 第三参数为指针 */
+    HLC_ARG_UNKNOWN     /* 未识别，不允许盲目 va_arg */
+};
+
+/* ioctl 第三参数类型。 */
+enum HlcIoctlArgKind {
+    HLC_IOCTL_ARG_NONE = 0, /* 无第三参数 */
+    HLC_IOCTL_ARG_INT,      /* 第三参数为 int */
+    HLC_IOCTL_ARG_PTR,      /* 第三参数为指针 */
+    HLC_IOCTL_ARG_UNKNOWN   /* 未识别，不允许盲目 va_arg */
+};
+
+/* 返回 fcntl/fcntl64 命令对应的第三参数类型。 */
+enum HlcArgKind HlcFcntlArgKind(int cmd);
+
+/*
+ * 按命令分类提取 fcntl/fcntl64 第三参数。
+ *
+ * 返回值：
+ *   true  ：命令已识别，arg 已正确填写；无参命令的 arg 为 0。
+ *   false ：命令未识别，没有执行 va_arg。
+ */
+bool HlcTakeFcntlArg(int cmd, va_list ap, unsigned long *arg);
+
+/*
+ * 返回 ioctl 操作对应的第三参数类型。
+ * 对遵循 _IOC 编码的操作，以方向位为兜底；未识别的传统 op 返回 UNKNOWN。
+ */
+enum HlcIoctlArgKind HlcIoctlArgKind(unsigned long int op);
+
+#endif /* HLC_VARG_H */

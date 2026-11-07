@@ -34,6 +34,7 @@
 #include "port_mgr.h"
 #include "sock_dispatcher.h"
 #include "dump_mgr.h"
+#include "hlc_varg.h"
 
 #define strong_alias(name, aliasname) \
     extern typeof (name) aliasname __attribute__ ((alias (#name), visibility("default")))
@@ -511,6 +512,14 @@ HLC_INTERCEPT(int, bind, (int fd, const struct sockaddr *addr, socklen_t len))
         return hlc_nic_bind(fd, addr, len);
     }
 
+    if (UNLIKELY(len < (socklen_t)sizeof(struct sockaddr_in) ||
+        len > (socklen_t)sizeof(struct sockaddr_storage))) {
+        HLC_LOG_ERROR("The addr len of bind is invalid, fd=%d, len=%u, min=%zu, max=%zu.", fd, (uint32_t)len,
+            sizeof(struct sockaddr_in), sizeof(struct sockaddr_storage));
+        errno = EINVAL;
+        return HLC_ERR;
+    }
+
     const struct sockaddr_in *iaddr = (const struct sockaddr_in*)(addr);
     uint16_t port = ntohs(iaddr->sin_port);
     if (IsPortOutOfRange(port, g_socketMgr.table[fd]->type)) {
@@ -555,9 +564,9 @@ HLC_INTERCEPT(int, connect, (int fd, const struct sockaddr *addr, socklen_t len)
         return hlc_nic_connect(fd, addr, len);
     }
 
-    if (UNLIKELY(len > (socklen_t)sizeof(struct sockaddr_storage))) {
-        HLC_LOG_ERROR("The addr len of connect is too long, fd=%d, len=%u, max=%zu.", fd, (uint32_t)len,
-            sizeof(struct sockaddr_storage));
+    if (UNLIKELY(len < (socklen_t)sizeof(struct sockaddr_in) || len > (socklen_t)sizeof(struct sockaddr_storage))) {
+        HLC_LOG_ERROR("Invalid connect addr len, fd=%d, len=%u, min=%zu, max=%zu.", fd, (uint32_t)len,
+            sizeof(struct sockaddr_in), sizeof(struct sockaddr_storage));
         errno = EINVAL;
         return HLC_ERR;
     }
@@ -571,15 +580,9 @@ HLC_INTERCEPT(int, connect, (int fd, const struct sockaddr *addr, socklen_t len)
 
     const struct sockaddr_in *iaddr = (const struct sockaddr_in*)(addr);
     uint16_t port = ntohs(iaddr->sin_port);
-    if (IsPortOutOfRange(port, g_socketMgr.table[fd]->type)) {
-        // debug: unsupported port.
-        FreeRealSocketPtr(&g_socketMgr.table[fd]);
-        DestroyFdStats(fd);
-        return hlc_nic_connect(fd, addr, len);
-    }
-
-    // white_list&black_list check
-    if (IsInList(addr, LIST_TYPE_BLACK) || !IsInList(addr, LIST_TYPE_WHITE)) {
+    // unsupported port or not in white list
+    if (IsPortOutOfRange(port, g_socketMgr.table[fd]->type) ||
+        IsInList(addr, LIST_TYPE_BLACK) || !IsInList(addr, LIST_TYPE_WHITE)) {
         FreeRealSocketPtr(&g_socketMgr.table[fd]);
         DestroyFdStats(fd);
         return hlc_nic_connect(fd, addr, len);
@@ -1363,9 +1366,18 @@ HLC_INTERCEPT(ssize_t, readv, (int fd, const struct iovec *iov, int iovcnt))
 HLC_INTERCEPT(int, fcntl, (int fd, int cmd, ...))
 {
     va_list args;
+    unsigned long arg = 0;
+    bool argOk;
+
     va_start(args, cmd);
-    unsigned long arg = va_arg(args, unsigned long);
+    argOk = HlcTakeFcntlArg(cmd, args, &arg);
     va_end(args);
+    if (UNLIKELY(!argOk)) {
+        /* 未知命令不读取第三参数，避免读取未提供的实参。 */
+        errno = EINVAL;
+        return -1;
+    }
+
     ENSURE_HLC_INIT;
     int ret = hlc_nic_fcntl(fd, cmd, arg);
 
@@ -1382,10 +1394,29 @@ HLC_INTERCEPT(int, fcntl, (int fd, int cmd, ...))
 HLC_INTERCEPT(int, fcntl64, (int fd, int cmd, ...))
 {
     va_list args;
+    enum HlcArgKind kind = HlcFcntlArgKind(cmd);
+    int ret;
+
     va_start(args, cmd);
-    unsigned long arg = va_arg(args, unsigned long);
+    switch (kind) {
+    case HLC_ARG_NONE:
+        /* 无第三参数，不执行 va_arg。 */
+        ret = fcntl(fd, cmd);
+        break;
+    case HLC_ARG_INT:
+        ret = fcntl(fd, cmd, va_arg(args, int));
+        break;
+    case HLC_ARG_PTR:
+        ret = fcntl(fd, cmd, va_arg(args, void *));
+        break;
+    case HLC_ARG_UNKNOWN:
+    default:
+        errno = EINVAL;
+        ret = -1;
+        break;
+    }
     va_end(args);
-    return fcntl(fd, cmd, arg);
+    return ret;
 }
 
 HLC_INTERCEPT(int, getsockname, (int fd, struct sockaddr *addr, socklen_t *__restrict addrLen))
@@ -1428,30 +1459,50 @@ HLC_INTERCEPT(int, ioctl, (int fd, unsigned long int op, ...))
 {
     // 先完成初始化检查，避免 ENSURE_HLC_INIT 提前返回时 va_list 未调用 va_end 造成资源泄漏
     ENSURE_HLC_INIT;
-    va_list args, argsCopy;
-    va_start(args, op);
-    va_copy(argsCopy, args);
+    enum HlcIoctlArgKind argKind = HlcIoctlArgKind(op);
+    va_list args;
+    void *param = NULL;
 
-    void * param = va_arg(args, void *);
-    int ret = hlc_nic_ioctl(fd, op, param);
+    va_start(args, op);
+    switch (argKind) {
+    case HLC_IOCTL_ARG_NONE:
+        /* 无第三参数，不执行 va_arg。 */
+        break;
+    case HLC_IOCTL_ARG_PTR:
+        param = va_arg(args, void *);
+        break;
+    case HLC_IOCTL_ARG_INT: {
+        /* 按值传递的 int 参数按 int 取出，再保留位模式交给底层。 */
+        int value = va_arg(args, int);
+        param = (void *)(intptr_t)value;
+        break;
+    }
+    case HLC_IOCTL_ARG_UNKNOWN:
+    default:
+        va_end(args);
+        errno = ENOTTY;
+        return -1;
+    }
     va_end(args);
+
+    int ret = hlc_nic_ioctl(fd, op, param);
     if (ret < 0) {
-        va_end(argsCopy);
         return ret;
     }
 
     if (UNLIKELY(IsFdOutOfCapacity(fd) || g_socketMgr.table[fd] == NULL)) {
-        va_end(argsCopy);
         return ret;
     }
 
+#ifdef FIONBIO
     if (op == FIONBIO) {
-        int *flag = va_arg(argsCopy, int *);
+        /* 复用第一次取出的参数，避免对 va_list 二次读取。 */
+        int *flag = (int *)param;
         if (flag != NULL && *flag == 1) {
             g_socketMgr.table[fd]->sflag |= O_NONBLOCK;
         }
     }
-    va_end(argsCopy);
+#endif
     return ret;
 }
 
