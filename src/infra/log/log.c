@@ -40,9 +40,10 @@ static void HlcLogProcess(char *buf, HlcLogParam logParam, const char *fmt, va_l
         syslog(LOG_ERR, "HlcLog strncat_s error.");
         return;
     }
-    // 防日志注入：将远端可控字符串中的控制字符替换为空格
+    // 防日志注入：将远端可控字符串中的控制字符替换为空格（含 0x7f DEL，与 SanitizeControlChars 保持一致）
     for (char *pch = header; *pch != '\0'; pch++) {
-        if ((unsigned char)*pch < 0x20) {
+        unsigned char ch = (unsigned char)*pch;
+        if (ch < 0x20 || ch == 0x7f) {
             *pch = ' ';
         }
     }

@@ -137,29 +137,35 @@ int MpaCloseFd(int fd)
     }
 
     if (sock->type == SOCKET_TYPE_EPOLL) {
-        // 持表锁置quit、等待在途引用归零后置空并释放，与epoll_ctl/epoll_pwait的表锁内"取引用+递增cnt"互斥，
-        // 保证读者拿到引用后cnt>0时不会观察到epSocket已被释放(UAF); 已持有表锁, 直接沿用sock
+        // 防死锁: 必须先在表锁内置quit并置空table[fd], 释放表锁后再等待在途引用归零。
+        // 若持表锁等待cnt归零, 在途的epoll_pwait(PrepareEpollPwait已递增cnt)会在
+        // HlcEpollProcess 中申请同一把表锁而阻塞, 形成 "close持表锁等cnt / pwait持cnt等表锁"
+        // 的ABBA死锁。置空table[fd]后新读者只会拿到NULL并回退系统调用, 不会新增引用。
         EpollSocket *epSocket = (EpollSocket*)sock;
         ATOMIC_STORE(epSocket->ep.quit, true);
+        g_socketMgr.table[fd] = NULL;
+        pthread_mutex_unlock(&g_socketMgr.lock);
         while (ATOMIC_LOAD(epSocket->ep.cnt) > 0 || ATOMIC_LOAD(epSocket->sock.epInUse) > 0) {
             usleep(WAIT_UNLOCK_TIME_US);
         }
-        g_socketMgr.table[fd] = NULL;
         EpollListDestroy(epSocket->ep.rdllist);
         EpollListDestroy(epSocket->ep.waitList);
         FREE_PTR(epSocket);
-        pthread_mutex_unlock(&g_socketMgr.lock);
         hlc_nic_close(fd);
         return HLC_OK;
     }
 
-    // TCP/UDP: 表锁已持有; 置quit并等在途引用(poll读者的cnt + epoll target读者的epInUse)归零后置空table
+    // TCP/UDP: 表锁内置quit并置空table[fd]后立即释放锁, 再等待在途引用
+    // (poll读者的cnt + epoll target读者的epInUse)归零后释放资源。
+    // 若持表锁等待, 已持有epInUse的读者(HlcEpollProcess处理下一个节点时需再取表锁)会被阻塞,
+    // 形成 "close持表锁等引用 / 读者持引用等表锁" 的ABBA死锁。置空table[fd]后新读者
+    // 只会拿到NULL, 不会新增引用, 故等待一定能收敛。
     ATOMIC_STORE(sock->quit, true);
+    g_socketMgr.table[fd] = NULL;
+    pthread_mutex_unlock(&g_socketMgr.lock);
     while (ATOMIC_LOAD(sock->cnt) > 0 || ATOMIC_LOAD(sock->epInUse) > 0) {
         usleep(WAIT_UNLOCK_TIME_US);
     }
-    g_socketMgr.table[fd] = NULL;
-    pthread_mutex_unlock(&g_socketMgr.lock);
 
     if (sock->type == SOCKET_TYPE_UDP) {
         ret = UdpClose(GET_UDP_SOCKET(sock));
