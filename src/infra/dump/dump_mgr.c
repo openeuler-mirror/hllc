@@ -922,38 +922,8 @@ DumpRetCode DumpInit(void)
     return DUMP_OK;
 }
 
-void DumpStop(void)
+static void DumpLogStopSummary(DumpMgr *mgr)
 {
-    DumpMgr *mgr = &g_dumpMgr;
-    if (!atomic_load_explicit(&mgr->running, memory_order_acquire)) {
-        return;
-    }
-    /* 一次性停机守卫：并发/重复调用只有一个线程进入，其余直接返回，
-     * 避免对同一线程重复 pthread_join、对 eventFd 重复 close（#4）。
-     * 守卫用独立的 stopping，running 保持 true 到停机结束，
-     * 防止停机进行中 DumpInit 误判为已停止而对整个管理器 memset。 */
-    bool expected = false;
-    if (!atomic_compare_exchange_strong_explicit(&mgr->stopping, &expected, true,
-        memory_order_acq_rel, memory_order_acquire)) {
-        return;
-    }
-    /* 1. 先关数据面开关，之后新进入的 DumpPut 不再入环 */
-    atomic_store_explicit(&g_dumpEnable, false, memory_order_relaxed);
-    /* 2. 唤醒落盘线程：未故障时做最终落盘并退出；故障态跳过写出并报告 */
-    atomic_store_explicit(&mgr->stopFlag, 1, memory_order_relaxed);
-    if (mgr->eventFd >= 0) {
-        uint64_t one = 1;
-        (void)SysWrite(mgr->eventFd, &one, sizeof(one));
-    }
-    if (mgr->thread != 0) {
-        (void)pthread_join(mgr->thread, NULL);
-    }
-    /* 3. 删除 flush 定时器 */
-    if (mgr->flushTimerFd >= 0) {
-        DeleteTimerSafe((uint32_t)mgr->flushTimerFd);
-        mgr->flushTimerFd = -1;
-    }
-    /* 4. 汇总未写出量并释放资源：资源回收不表示未写出数据已成功落盘 */
     uint64_t pending = 0;
     for (DumpDirection dir = DUMP_DIRECTION_TX; dir < DUMP_DIRECTION_NUM; dir++) {
         DumpRing *ring = &mgr->rings[dir];
@@ -973,14 +943,44 @@ void DumpStop(void)
     } else if (pending > 0) {
         HLC_LOG_WARN("Dump stopped with pendingBytes=%llu not written.", (unsigned long long)pending);
     }
+}
+
+void DumpStop(void)
+{
+    DumpMgr *mgr = &g_dumpMgr;
+    if (!atomic_load_explicit(&mgr->running, memory_order_acquire)) {
+        return;
+    }
+
+    /* 只允许一个线程执行停机，资源回收完成后再清除 running。 */
+    bool expected = false;
+    if (!atomic_compare_exchange_strong_explicit(&mgr->stopping, &expected, true,
+        memory_order_acq_rel, memory_order_acquire)) {
+        return;
+    }
+
+    /* 关闭采集，再唤醒落盘线程执行退出流程。 */
+    atomic_store_explicit(&g_dumpEnable, false, memory_order_relaxed);
+    atomic_store_explicit(&mgr->stopFlag, 1, memory_order_relaxed);
+    if (mgr->eventFd >= 0) {
+        uint64_t one = 1;
+        (void)SysWrite(mgr->eventFd, &one, sizeof(one));
+    }
+    if (mgr->thread != 0) {
+        (void)pthread_join(mgr->thread, NULL);
+    }
+    if (mgr->flushTimerFd >= 0) {
+        DeleteTimerSafe((uint32_t)mgr->flushTimerFd);
+        mgr->flushTimerFd = -1;
+    }
+
+    DumpLogStopSummary(mgr);
     if (mgr->eventFd >= 0) {
         (void)SysClose(mgr->eventFd);
         mgr->eventFd = -1;
     }
-    /* 释放环形缓冲区前与在途生产者互斥（#1）：g_dumpEnable 置 false 只能阻止“尚未进入”的
-     * DumpPut，已通过 buf!=NULL 判断或已持锁正在 memcpy 的线程仍会访问 ring->buf。
-     * 逐个环取 wlock（阻塞获取，而非 trylock）确保所有在途 memcpy 完成后再 free，
-     * 并持锁把 buf 置空，使后续生产者看到 NULL 直接返回。 */
+
+    /* 等待持锁的生产者完成写入，再持锁销毁环形缓冲区。 */
     for (DumpDirection dir = DUMP_DIRECTION_TX; dir < DUMP_DIRECTION_NUM; dir++) {
         DumpRing *ring = &mgr->rings[dir];
         if (ring->buf == NULL) {
