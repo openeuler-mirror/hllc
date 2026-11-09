@@ -134,7 +134,7 @@ int EpollCtl(int epfd, int op, int fd, Socket *targetSocket, struct epoll_event 
         }
         default:
             errno = EINVAL;
-            HLC_LOG_ERROR("The input epoll ctl op is invalid. op=%d", op);
+            HLC_LOG_ERROR("The input epoll ctl op is invalid. op=%d, epfd=%d.", op, epfd);
             return HLC_ERR;
     }
 }
@@ -252,7 +252,7 @@ STATIC int EpInEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
         case SOCKET_TYPE_TCP:
             return HLC_RETRY;
         default:
-            HLC_LOG_ERROR("Invalid socket type. type=%d", socket->type);
+            HLC_LOG_ERROR("Invalid socket type. type=%d, fd=%d.", socket->type, socket->fd);
             return HLC_ERR;
     }
 }
@@ -294,7 +294,7 @@ STATIC int EpOutEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket
         case SOCKET_TYPE_TCP_LISTEN:
             return HLC_RETRY;
         default:
-            HLC_LOG_ERROR("Invalid socket type. type=%d", socket->type);
+            HLC_LOG_ERROR("Invalid socket type. type=%d, fd=%d.", socket->type, socket->fd);
             return HLC_ERR;
     }
 }
@@ -397,7 +397,7 @@ STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, 
     if (ATOMIC_LOAD(eventPoll->sysFdCnt) > 0) {
         int rc = hlc_nic_epoll_pwait(eventPoll->epfd, events + *rdCnt, maxevents - *rdCnt, 0, sigmask);
         if (UNLIKELY(rc == HLC_ERR)) {
-            HLC_LOG_ERROR("Epoll wait system call failed. errno=%d", errno);
+            HLC_LOG_ERROR("Epoll wait system call failed. errno=%d, epfd=%d.", errno, eventPoll->epfd);
             *rdCnt = HLC_ERR;
             return;
         }
@@ -431,7 +431,8 @@ static int EpollWaitBlockMode(EpollSocket *epSocket, EventPoll *eventPoll,
                 state = MUXER_SPINNING;
                 break;
             default:
-                HLC_LOG_ERROR("Block mode epoll state is error.");
+                HLC_LOG_ERROR("Block mode epoll state is error. epfd=%d, state=%d.",
+                    epSocket->sock.fd, state);
                 return HLC_ERR;
         }
         if (rdCnt != 0) {

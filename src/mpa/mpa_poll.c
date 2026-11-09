@@ -64,7 +64,7 @@ STATIC int PollInEventProcess(Socket *socket)
         case SOCKET_TYPE_UDP:
             return UdpPollInProcess(socket);
         default:
-            HLC_LOG_ERROR("Invalid socket type. type=%d", socket->type);
+            HLC_LOG_ERROR("Invalid socket type. type=%d, fd=%d.", socket->type, socket->fd);
             return HLC_ERR;
     }
 }
@@ -139,7 +139,7 @@ int Poll(struct pollfd *fds, nfds_t nfds, int64_t timeout, uint32_t timeConvert,
                     state = MUXER_SPINNING;
                     break;
                 default:
-                    HLC_LOG_ERROR("Block mode poll state is error.");
+                    HLC_LOG_ERROR("Block mode poll state is error. state=%d, nfds=%lu.", state, nfds);
                     return HLC_ERR;
             }
             if (rdCnt != 0) {

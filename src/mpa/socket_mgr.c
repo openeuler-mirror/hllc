@@ -170,13 +170,13 @@ int MpaCloseFd(int fd)
     if (sock->type == SOCKET_TYPE_UDP) {
         ret = UdpClose(GET_UDP_SOCKET(sock));
         if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Failed to close udp socket.");
+            HLC_LOG_ERROR("Failed to close udp socket, fd=%d, ret=%d.", fd, ret);
         }
         hlc_nic_close(fd);
     } else {
         ret = TcpSocketClose(GET_TCP_SOCKET(sock));
         if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Failed to close tcp socket.");
+            HLC_LOG_ERROR("Failed to close tcp socket, fd=%d, ret=%d.", fd, ret);
         }
         hlc_nic_close(fd);
     }

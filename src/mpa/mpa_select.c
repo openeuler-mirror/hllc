@@ -100,7 +100,7 @@ STATIC RETURN_CODE IsFdWriteable(int fd)
         tcpComSocket = GET_TCP_COM_SOCKET(socket);
         if (tcpComSocket->trx == NULL || tcpComSocket->trx->localShm.addr == NULL ||
             tcpComSocket->trx->ubrTx.localDataStatusQ.addr == NULL) {
-            HLC_LOG_ERROR("Trx is not ready.");
+            HLC_LOG_ERROR("Trx is not ready. fd=%d.", socket->fd);
             return HLC_ERR;
         }
 
@@ -202,7 +202,7 @@ STATIC void SelectEventProcess(HLC_FD_SET *sysSelectArgs, SYS_SELECT_PARAMS *hlc
     int rc = hlc_nic_select(hlcselectArgs->maxfd, &sysSelectArgs->rdset, &sysSelectArgs->wrset,
         &sysSelectArgs->exset, &timeout);
     if (rc < 0) {
-        HLC_LOG_ERROR("Select wait system call failed. errno=%d", errno);
+        HLC_LOG_ERROR("Select wait system call failed. errno=%d, maxfd=%d.", errno, hlcselectArgs->maxfd);
         *readyFd = rc;
         return;
     }
@@ -268,7 +268,7 @@ STATIC int HlcSelectBlockMode(SYS_SELECT_PARAMS *hlcselectArgs, HLC_FD_SET *hlcF
                 state = MUXER_SPINNING;
                 break;
             default:
-                HLC_LOG_ERROR("Block mode select state is error.");
+                HLC_LOG_ERROR("Block mode select state is error. state=%d, maxfd=%d.", state, hlcselectArgs->maxfd);
                 return HLC_ERR;
         }
 

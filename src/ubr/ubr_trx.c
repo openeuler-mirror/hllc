@@ -1826,9 +1826,7 @@ void *UbrAsynClearCallback(void *args)
     if (UNLIKELY(ReleaseUbrTrxFromMgr(trx) != HLC_OK)) {
         HLC_LOG_ERROR("Trx close, release shm %s trx failed.", trx->localShm.name);
     }
-#ifndef UT
     ATOMIC_SUB(g_ubrAsyncClearNum, 1);
-#endif
     return NULL;
 }
 
@@ -1845,6 +1843,7 @@ RETURN_CODE UbrAddAsynClearTimer(UbrTrx *trx)
     }
 
 #ifdef UT
+    ATOMIC_ADD(g_ubrAsyncClearNum, 1);
     usleep(g_hlcConfig->flyingIoTimeOut);
     UbrAsynClearCallback((void *)trx);
 #else
@@ -1870,6 +1869,7 @@ static RETURN_CODE ClearTrxResource(UbrTrx *trx, uint64_t startTime, UbrCloseTyp
     }
     // CALL_BACK_CLOSE修改为同步处理，避免业务主动触发CLOSE时、CALL_BACK也同时触发并发争用资源，导致业务主动CLOSE失败
     if (closeType == UBR_CALL_BACK_CLOSE) {
+        ATOMIC_ADD(g_ubrAsyncClearNum, 1);
         usleep(g_hlcConfig->flyingIoTimeOut);
         UbrAsynClearCallback((void *)trx);
         return HLC_OK;
