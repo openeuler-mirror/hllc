@@ -117,9 +117,10 @@ static RETURN_CODE BindTcpPort(int fd, Socket *sock, struct sockaddr_in *addrIn)
         return MemcpyForAddr(sock, addrIn);
     }
     // 未指定port，自动分配
-    for (uint16_t port = (uint16_t)g_hlcConfig->randomPort.minPort;
-        port <= (uint16_t)g_hlcConfig->randomPort.maxPort; port++) {
-        addrIn->sin_port = htons(port);
+    /* 循环变量用 uint32_t：maxPort 允许取 MAX_PORT(65535)，uint16_t 在此处 ++ 会回绕成 0 导致死循环 */
+    for (uint32_t port = g_hlcConfig->randomPort.minPort;
+        port <= g_hlcConfig->randomPort.maxPort; port++) {
+        addrIn->sin_port = htons((uint16_t)port);
         if (PreTcpListen(sock, addrIn) != HLC_OK) {
             continue;
         }
@@ -175,9 +176,10 @@ static RETURN_CODE BindUdpPort(int fd, Socket *sock, struct sockaddr_in *addrIn)
         return HLC_OK;
     }
     // 未指定port，自动分配
-    for (uint16_t port = (uint16_t)g_hlcConfig->randomPort.minPort;
-        port <= (uint16_t)g_hlcConfig->randomPort.maxPort; port++) {
-        addrIn->sin_port = htons(port);
+    /* 循环变量用 uint32_t：maxPort 允许取 MAX_PORT(65535)，uint16_t 在此处 ++ 会回绕成 0 导致死循环 */
+    for (uint32_t port = g_hlcConfig->randomPort.minPort;
+        port <= g_hlcConfig->randomPort.maxPort; port++) {
+        addrIn->sin_port = htons((uint16_t)port);
         if (PreUdpListen(sock, addrIn) != HLC_OK) {
             continue;
         }

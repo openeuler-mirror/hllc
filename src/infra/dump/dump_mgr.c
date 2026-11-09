@@ -39,8 +39,11 @@
 #include "dump_mgr.h"
 
 #define DUMP_FILE_MIN_MAX       (1 * 1024 * 1024)
-#define DUMP_FILE_OPEN_FLAGS    (O_WRONLY | O_CREAT | O_EXCL)
-#define DUMP_FILE_OPEN_MODE     0644
+/* O_CLOEXEC：避免 dump 文件 fd 被 fork+exec 的子进程继承
+ * O_NOFOLLOW：拒绝最终组件为符号链接，防止 dump 目录被污染后写到链接目标 */
+#define DUMP_FILE_OPEN_FLAGS    (O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW)
+/* dump 文件含原始报文载荷，仅属主可读写，避免同机其它用户读取 */
+#define DUMP_FILE_OPEN_MODE     0600
 #define DUMP_FILE_FMT           "%s/%s_%d_%05u.pcap"
 #define DUMP_NAME_TX            "tx"
 #define DUMP_NAME_RX            "rx"
@@ -101,7 +104,8 @@ typedef struct {
 } DumpWriteBatch;
 
 typedef struct {
-    bool running;
+    AtomicBool running;                 // 原子：DumpInit/DumpStop 的启停状态，停机结束才置 false
+    AtomicBool stopping;                // 原子：DumpStop 用 CAS 保证并发调用只有一个进入停机流程
     int eventFd;
     pthread_t thread;
     int flushTimerFd;
@@ -362,6 +366,11 @@ DumpRetCode DumpPut(DumpDirection dir, const DumpPktMeta *meta, const void *data
     }
     if (pthread_spin_trylock(&ring->wlock) != 0) { // 只尝试一次（R06），EBUSY 表示锁忙
         atomic_fetch_add_explicit(&ring->lockBusyDropped, 1, memory_order_relaxed);
+        return DUMP_ERROR;
+    }
+    /* 持锁复核：上面的 buf 非空判断在锁外，DumpStop 可能已在其后释放并置空缓冲区（#1） */
+    if (UNLIKELY(ring->buf == NULL)) {
+        (void)pthread_spin_unlock(&ring->wlock);
         return DUMP_ERROR;
     }
     bool ok = DumpRingPutVecLocked(ring, head, hlen, data, len);
@@ -765,7 +774,7 @@ static DumpRetCode DumpInitFail(DumpMgr *mgr)
     }
     DumpRingDestroy(&mgr->rings[DUMP_DIRECTION_TX]);
     DumpRingDestroy(&mgr->rings[DUMP_DIRECTION_RX]);
-    mgr->running = false;
+    atomic_store_explicit(&mgr->running, false, memory_order_release);
     return DUMP_ERROR;
 }
 
@@ -867,11 +876,13 @@ DumpRetCode DumpInit(void)
         HLC_LOG_ERROR("Dump init failed, hlc config is not ready.");
         return DUMP_ERROR;
     }
-    if (g_dumpMgr.running) {
+    if (atomic_load_explicit(&g_dumpMgr.running, memory_order_acquire)) {
         HLC_LOG_WARN("Dump has been initialized.");
         return DUMP_OK;
     }
     (void)memset_s(&g_dumpMgr, sizeof(g_dumpMgr), 0, sizeof(g_dumpMgr));
+    atomic_init(&g_dumpMgr.running, false);
+    atomic_init(&g_dumpMgr.stopping, false);
     g_dumpMgr.eventFd = -1;
     g_dumpMgr.thread = 0;
     g_dumpMgr.flushTimerFd = -1;
@@ -901,7 +912,7 @@ DumpRetCode DumpInit(void)
         return ret;
     }
 
-    g_dumpMgr.running = true;
+    atomic_store_explicit(&g_dumpMgr.running, true, memory_order_release);
     atomic_store_explicit(&g_dumpEnable, true, memory_order_relaxed);
     HLC_LOG_INFO("Dump enabled, pid=%d, path=%s, bufferSize=%zu, flushIntervalUs=%u, "
         "maxFileBytes=%llu, batchRecords=%u, writeIovLimit=%d.",
@@ -914,10 +925,19 @@ DumpRetCode DumpInit(void)
 void DumpStop(void)
 {
     DumpMgr *mgr = &g_dumpMgr;
-    if (!mgr->running) {
+    if (!atomic_load_explicit(&mgr->running, memory_order_acquire)) {
         return;
     }
-    /* 1. 先关数据面开关，之后 DumpPut 不再入环 */
+    /* 一次性停机守卫：并发/重复调用只有一个线程进入，其余直接返回，
+     * 避免对同一线程重复 pthread_join、对 eventFd 重复 close（#4）。
+     * 守卫用独立的 stopping，running 保持 true 到停机结束，
+     * 防止停机进行中 DumpInit 误判为已停止而对整个管理器 memset。 */
+    bool expected = false;
+    if (!atomic_compare_exchange_strong_explicit(&mgr->stopping, &expected, true,
+        memory_order_acq_rel, memory_order_acquire)) {
+        return;
+    }
+    /* 1. 先关数据面开关，之后新进入的 DumpPut 不再入环 */
     atomic_store_explicit(&g_dumpEnable, false, memory_order_relaxed);
     /* 2. 唤醒落盘线程：未故障时做最终落盘并退出；故障态跳过写出并报告 */
     atomic_store_explicit(&mgr->stopFlag, 1, memory_order_relaxed);
@@ -957,8 +977,19 @@ void DumpStop(void)
         (void)SysClose(mgr->eventFd);
         mgr->eventFd = -1;
     }
-    DumpRingDestroy(&mgr->rings[DUMP_DIRECTION_TX]);
-    DumpRingDestroy(&mgr->rings[DUMP_DIRECTION_RX]);
-    mgr->running = false;
+    /* 释放环形缓冲区前与在途生产者互斥（#1）：g_dumpEnable 置 false 只能阻止“尚未进入”的
+     * DumpPut，已通过 buf!=NULL 判断或已持锁正在 memcpy 的线程仍会访问 ring->buf。
+     * 逐个环取 wlock（阻塞获取，而非 trylock）确保所有在途 memcpy 完成后再 free，
+     * 并持锁把 buf 置空，使后续生产者看到 NULL 直接返回。 */
+    for (DumpDirection dir = DUMP_DIRECTION_TX; dir < DUMP_DIRECTION_NUM; dir++) {
+        DumpRing *ring = &mgr->rings[dir];
+        if (ring->buf == NULL) {
+            continue;
+        }
+        (void)pthread_spin_lock(&ring->wlock);
+        DumpRingDestroy(ring);
+        (void)pthread_spin_unlock(&ring->wlock);
+    }
+    atomic_store_explicit(&mgr->running, false, memory_order_release);
     HLC_LOG_INFO("Dump stopped.");
 }

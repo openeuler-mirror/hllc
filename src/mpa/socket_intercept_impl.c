@@ -1374,12 +1374,13 @@ HLC_INTERCEPT(int, fcntl, (int fd, int cmd, ...))
 
     va_start(args, cmd);
     argOk = HlcTakeFcntlArg(cmd, args, &arg);
-    va_end(args);
     if (UNLIKELY(!argOk)) {
-        /* 未知命令不读取第三参数，避免读取未提供的实参。 */
-        errno = EINVAL;
-        return -1;
+        /* 未收录的命令（平台/内核新增，或本表条件编译未开启）不能返回 EINVAL：HLC 以
+         * LD_PRELOAD 劫持全部 fcntl，直接失败会破坏宿主合法调用。按通用整型/指针宽度读取
+         * 第三参数后透传给真实 fcntl，由内核按 cmd 语义解释。 */
+        arg = (unsigned long)va_arg(args, unsigned long);
     }
+    va_end(args);
 
     ENSURE_HLC_INIT;
     int ret = hlc_nic_fcntl(fd, cmd, arg);
@@ -1414,8 +1415,8 @@ HLC_INTERCEPT(int, fcntl64, (int fd, int cmd, ...))
             break;
         case HLC_ARG_UNKNOWN:
         default:
-            errno = EINVAL;
-            ret = -1;
+            /* 未收录命令透传给真实 fcntl，避免拦截层把宿主合法调用判为 EINVAL */
+            ret = fcntl(fd, cmd, va_arg(args, unsigned long));
             break;
     }
     va_end(args);
