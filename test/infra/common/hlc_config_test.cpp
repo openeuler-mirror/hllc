@@ -479,6 +479,66 @@ static void HlcReplaceMpaPortRanges(cJSON *json, const char *key, const char *gr
     cJSON_AddItemToObject(mpa, key, grid);
 }
 
+/* 单元素子数组表示单端口：[[11111],[11112],[11113]] 合法，
+ * 相邻单端口会被合并为一段 [11111,11113] */
+TEST_F(HlcConfigTest, TEST_DISCRETE_PORT_SINGLE_ELEMENT_GRID) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    HlcReplaceMpaPortRanges(json, "hlc_udp_port", "[[11111],[11112],[11113]]");
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+    /* 三个相邻单端口合并为一段 */
+    ASSERT_EQ(g_hlcConfig->hlcUdpPort.arraySize, 1u);
+    EXPECT_EQ(g_hlcConfig->hlcUdpPort.arrayList.portArray[0].minPort, 11111u);
+    EXPECT_EQ(g_hlcConfig->hlcUdpPort.arrayList.portArray[0].maxPort, 11113u);
+    /* 三个端口都进入劫持位图与映射表 */
+    EXPECT_TRUE(IsPortIntercepted(11111, SOCKET_TYPE_UDP));
+    EXPECT_TRUE(IsPortIntercepted(11112, SOCKET_TYPE_UDP));
+    EXPECT_TRUE(IsPortIntercepted(11113, SOCKET_TYPE_UDP));
+    EXPECT_FALSE(IsPortIntercepted(11114, SOCKET_TYPE_UDP));
+    EXPECT_EQ(GetRealPortFromIndex(GetPortOffset(11112)), 11112u);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+/* 不相邻的单端口保持为多段：[[11111],[11113],[11115]] */
+TEST_F(HlcConfigTest, TEST_DISCRETE_PORT_SINGLE_ELEMENT_NON_ADJACENT) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    HlcReplaceMpaPortRanges(json, "hlc_udp_port", "[[11111],[11113],[11115]]");
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+    ASSERT_EQ(g_hlcConfig->hlcUdpPort.arraySize, 3u);
+    EXPECT_EQ(g_hlcConfig->hlcUdpPort.arrayList.portArray[0].minPort, 11111u);
+    EXPECT_EQ(g_hlcConfig->hlcUdpPort.arrayList.portArray[0].maxPort, 11111u);
+    EXPECT_EQ(g_hlcConfig->hlcUdpPort.arrayList.portArray[1].minPort, 11113u);
+    EXPECT_EQ(g_hlcConfig->hlcUdpPort.arrayList.portArray[2].minPort, 11115u);
+    /* 中间的 11112 不应被劫持 */
+    EXPECT_FALSE(IsPortIntercepted(11112, SOCKET_TYPE_UDP));
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+}
+
 /* 相邻区间应合并为一段 */
 TEST_F(HlcConfigTest, TEST_DISCRETE_PORT_MERGE_ADJACENT) {
     std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
