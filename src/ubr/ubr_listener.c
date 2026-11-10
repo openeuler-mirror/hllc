@@ -92,6 +92,7 @@ RETURN_CODE UbrListenerDestroy(UbrListener *listener)
     }
     LOCK_GUARD(listener->listenerLock);
     RETURN_CODE rc = HLC_OK;
+    UbrForkBarrierReadLock();
     if (UbrListenerForkIsLast(listener)) {
         rc = ShmLocalFree(&listener->listenerShm);
         if (UNLIKELY(rc != HLC_OK)) {
@@ -101,6 +102,7 @@ RETURN_CODE UbrListenerDestroy(UbrListener *listener)
         HLC_LOG_INFO("Fork-shared listener %s: local-only close, keep named shm for other holder(s).",
             listener->listenerShm.name);
     }
+    UbrForkBarrierReadUnlock();
     ReleaseUbrListenerFromMgr(listener);
     return rc;
 }

@@ -18,6 +18,33 @@ uint64_t g_ubrTrxNum = 0;
 uint64_t g_ubrListenerNum = 0;
 
 pthread_mutex_t g_ubrTrxMgrMtx = PTHREAD_MUTEX_INITIALIZER;
+/* fork 屏障：写锁只在 hlc_fork 的“提升计数-扫描-realFork”窗口持有；读锁覆盖所有会
+ * 修改 trx/listener 槽位状态或 map/unmap 其 shm 地址的路径。 */
+static pthread_rwlock_t g_ubrForkBarrier = PTHREAD_RWLOCK_INITIALIZER;
+
+void UbrForkBarrierReadLock(void)
+{
+    (void)pthread_rwlock_rdlock(&g_ubrForkBarrier);
+}
+
+void UbrForkBarrierReadUnlock(void)
+{
+    (void)pthread_rwlock_unlock(&g_ubrForkBarrier);
+}
+
+void UbrForkBarrierWriteLock(void)
+{
+    (void)pthread_rwlock_wrlock(&g_ubrForkBarrier);
+}
+
+void UbrForkBarrierWriteUnlock(void)
+{
+    (void)pthread_rwlock_unlock(&g_ubrForkBarrier);
+}
+static RETURN_CODE AcquireUbrTrxFromMgrLocked(UbrTrx **trx);
+static RETURN_CODE ReleaseUbrTrxFromMgrLocked(UbrTrx *trx);
+static RETURN_CODE AcquireUbrListenerFromMgrLocked(UbrListener **listener);
+static RETURN_CODE ReleaseUbrListenerFromMgrLocked(UbrListener *listener);
 pthread_mutex_t g_ubrListenerMgrMtx = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t g_linkInfoMgrMtx = PTHREAD_MUTEX_INITIALIZER;
 
@@ -169,6 +196,14 @@ void UbrMgrResetLockAfterFork(void)
 
 RETURN_CODE AcquireUbrTrxFromMgr(UbrTrx **trx)
 {
+    UbrForkBarrierReadLock();
+    RETURN_CODE rc = AcquireUbrTrxFromMgrLocked(trx);
+    UbrForkBarrierReadUnlock();
+    return rc;
+}
+
+static RETURN_CODE AcquireUbrTrxFromMgrLocked(UbrTrx **trx)
+{
     if (UNLIKELY(trx == NULL)) {
         HLC_LOG_ERROR("Acquire trx failed, trx is null.");
         return HLC_ERR;
@@ -208,6 +243,14 @@ RETURN_CODE AcquireUbrTrxFromMgr(UbrTrx **trx)
 }
 
 RETURN_CODE ReleaseUbrTrxFromMgr(UbrTrx *trx)
+{
+    UbrForkBarrierReadLock();
+    RETURN_CODE rc = ReleaseUbrTrxFromMgrLocked(trx);
+    UbrForkBarrierReadUnlock();
+    return rc;
+}
+
+static RETURN_CODE ReleaseUbrTrxFromMgrLocked(UbrTrx *trx)
 {
     if (UNLIKELY(trx == NULL)) {
         HLC_LOG_ERROR("Release trx failed, trx is null.");
@@ -675,6 +718,14 @@ uint32_t UbrReArmInheritedCloseTimers(void)
 
 RETURN_CODE AcquireUbrListenerFromMgr(UbrListener **listener)
 {
+    UbrForkBarrierReadLock();
+    RETURN_CODE rc = AcquireUbrListenerFromMgrLocked(listener);
+    UbrForkBarrierReadUnlock();
+    return rc;
+}
+
+static RETURN_CODE AcquireUbrListenerFromMgrLocked(UbrListener **listener)
+{
     if (UNLIKELY(listener == NULL)) {
         HLC_LOG_ERROR("Acquire listener failed, listener is null.");
         return HLC_ERR;
@@ -711,6 +762,14 @@ RETURN_CODE AcquireUbrListenerFromMgr(UbrListener **listener)
 }
 
 RETURN_CODE ReleaseUbrListenerFromMgr(UbrListener *listener)
+{
+    UbrForkBarrierReadLock();
+    RETURN_CODE rc = ReleaseUbrListenerFromMgrLocked(listener);
+    UbrForkBarrierReadUnlock();
+    return rc;
+}
+
+static RETURN_CODE ReleaseUbrListenerFromMgrLocked(UbrListener *listener)
 {
     if (UNLIKELY(listener == NULL)) {
         HLC_LOG_ERROR("Release listener failed, listener is null.");

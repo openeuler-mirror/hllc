@@ -1481,6 +1481,13 @@ HLC_INTERCEPT(int, ioctl, (int fd, unsigned long int op, ...))
             param = (void *)(intptr_t)value;
             break;
         }
+        case HLC_IOCTL_ARG_RAW: {
+            /* 未识别 op：不猜测参数是指针还是标量，直接取 ABI 参数槽位原样透传。
+             * 64 位下指针/整数均占一个 8 字节槽位，保持位模式不变交给底层 ioctl；
+             * 该值仅透传，绝不在 HLC 内解引用。 */
+            param = (void *)va_arg(args, unsigned long);
+            break;
+        }
         case HLC_IOCTL_ARG_UNKNOWN:
         default:
             va_end(args);

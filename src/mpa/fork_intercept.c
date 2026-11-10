@@ -56,6 +56,10 @@ pid_t hlc_fork(void)
     }
 
     (void)UbsMemForkPrepare();
+    // 与 trx/listener 的分配/释放、shm map/unmap、最后持有者计数决策互斥：以下扫描会解引用
+    // trx->localShm.addr 并对其做原子写，若与并发 close/unmap 交叉会造成 UAF。写锁一直持有到
+    // realFork 返回，保证父进程与子进程继承到同一份稳定快照。
+    UbrForkBarrierWriteLock();
     // fork 前置：对所有“活动继承 TCP trx”的共享引用计数 +1（0→2、2→3…）。计数位于本端 Data shm
     // 填充区，fork 后父子进程经 keep-mode 重映射共享同一物理计数，任一方 close 时递减并收敛出唯一
     // 完整断链方（最后持有者），避免父子各持独立 COW 计数副本导致双完整断链或漏断链。必须在
@@ -70,6 +74,7 @@ pid_t hlc_fork(void)
         (void)UbsMemForkParent();
         UbrTrxForkRollbackLiveTcpTrxs();  // fork 失败回滚刚递增的共享计数（best-effort）
         UbrListenerForkRollbackLive();
+        UbrForkBarrierWriteUnlock();
         return pid;
     }
 
@@ -106,8 +111,13 @@ pid_t hlc_fork(void)
         }
     } else {
         (void)UbsMemForkParent();
+        UbrForkBarrierWriteUnlock();
     }
 
+    if (pid == 0) {
+        // 子进程仅剩当前线程，写锁仍由当前线程持有；重建完成后释放。
+        UbrForkBarrierWriteUnlock();
+    }
     return pid;
 }
 

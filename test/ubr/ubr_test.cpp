@@ -1821,3 +1821,80 @@ TEST_F(UbrTest, UbrTrxMapShm_Branch_Cover) {
     stub.reset(UbrTrxMapRemoteMetaShm);
 }
 
+
+/* ------------------------------------------------------------------------------------------------
+ * fork 共享连接相关单元测试
+ * ---------------------------------------------------------------------------------------------- */
+
+/**
+ * 场景: 对 fork 共享引用计数执行 close 决策
+ * 预期: 非 TCP/UDP、shm 未映射、计数<=0 视为最后持有者；计数 2→1 返回 false；1→0 返回 true
+ */
+TEST_F(UbrTest, TEST_UBR_TRX_FORK_CLOSE_IS_LAST) {
+    UbrTrx trx;
+    (void)memset(&trx, 0, sizeof(trx));
+    EXPECT_TRUE(UbrTrxForkCloseIsLast(NULL));
+    EXPECT_TRUE(UbrTrxForkCloseIsLast(&trx)); // 非 TCP/UDP 且未映射
+
+    uint8_t shm[64] = {0};
+    trx.localShm.addr = shm;
+    trx.type = UBR_TRX;
+    EXPECT_TRUE(UbrTrxForkCloseIsLast(&trx));
+
+    trx.type = TCP_TRX;
+    AtomicInt *cnt = reinterpret_cast<AtomicInt *>(shm + UBR_TRX_FORK_REF_OFFSET);
+    ATOMIC_STORE((*cnt), 0);
+    EXPECT_TRUE(UbrTrxForkCloseIsLast(&trx));
+    EXPECT_EQ(ATOMIC_LOAD((*cnt)), 0); // 计数为 0 时不写负
+
+    ATOMIC_STORE(trx.forkCloseState, UBR_FORK_CLOSE_UNDECIDED);
+    ATOMIC_STORE((*cnt), 2);
+    EXPECT_FALSE(UbrTrxForkCloseIsLast(&trx));
+    EXPECT_EQ(ATOMIC_LOAD((*cnt)), 1);
+    EXPECT_FALSE(UbrTrxForkCloseIsLast(&trx)); // 已决策，复用结果且不重复递减
+    EXPECT_EQ(ATOMIC_LOAD((*cnt)), 1);
+
+    ATOMIC_STORE(trx.forkCloseState, UBR_FORK_CLOSE_UNDECIDED);
+    EXPECT_TRUE(UbrTrxForkCloseIsLast(&trx));
+    EXPECT_EQ(ATOMIC_LOAD((*cnt)), 0);
+
+    trx.type = UDP_TRX;
+    ATOMIC_STORE(trx.forkCloseState, UBR_FORK_CLOSE_UNDECIDED);
+    ATOMIC_STORE((*cnt), 1);
+    EXPECT_TRUE(UbrTrxForkCloseIsLast(&trx));
+    EXPECT_EQ(ATOMIC_LOAD((*cnt)), 0);
+}
+
+/**
+ * 场景: fork 后重置 UbrTrx 模块的 listener 锁链表
+ * 预期: 重置后取到的 listener 锁仍可正常加解锁
+ */
+TEST_F(UbrTest, TEST_UBR_TRX_RESET_LOCK_AFTER_FORK) {
+    pthread_mutex_t *lock = GetListenerMutex("ut_fork_lock");
+    ASSERT_NE(lock, nullptr);
+    UbrTrxResetLockAfterFork();
+    EXPECT_EQ(pthread_mutex_trylock(lock), 0);
+    EXPECT_EQ(pthread_mutex_unlock(lock), 0);
+    ListenerMutexListFree();
+}
+
+/**
+ * 场景: 对端已关闭的 UDP trx 仍暂存于 rdlist 时执行 recv/readv
+ * 预期: 返回 HLC_RETRY（良性轮询），而非硬失败；非 UDP 类型保持原错误语义
+ */
+TEST_F(UbrTest, TEST_UBR_TRX_RECV_CLOSED_UDP_RETRY) {
+    UbrTrx trx;
+    (void)memset(&trx, 0, sizeof(trx));
+    uint8_t buf[8] = {0};
+    trx.type = UDP_TRX;
+    trx.ubrRx.trxState = UBR_STATE_CLOSED;
+    EXPECT_EQ(UbrTrxRecv(&trx, buf, sizeof(buf)), HLC_RETRY);
+
+    struct iovec iov;
+    iov.iov_base = buf;
+    iov.iov_len = sizeof(buf);
+    EXPECT_EQ(UbrTrxReadv(&trx, &iov, 1), HLC_RETRY);
+
+    trx.type = TCP_TRX;
+    EXPECT_EQ(UbrTrxRecv(&trx, buf, sizeof(buf)), HLC_ERR);
+}
