@@ -16,6 +16,7 @@
 #include "socket_mgr.h"
 #include "udp_mcast.h"
 #include "hlc_startup.h"
+#include "statistics.h"
 
 #define strong_alias(name, aliasname) \
     extern typeof (name) aliasname __attribute__ ((alias (#name), visibility("default")))
@@ -109,6 +110,8 @@ pid_t hlc_fork(void)
             (void)ResetMulticastMapTimerState();
             (void)UbsRemapMulticastInheritedShm();
         }
+        /* 父进程统计 timer 已被子进程 timer 重建过程回收，按需重新挂载统计定时器。 */
+        HlcStatReArmAfterFork();
     } else {
         (void)UbsMemForkParent();
         UbrForkBarrierWriteUnlock();
