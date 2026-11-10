@@ -462,3 +462,507 @@ TEST_F(HlcConfigTest, TEST_INT_GRID_INVALID) {
     EXPECT_EQ(ProcessConfigItem(&configItem, &json), HLC_ERR);
     cJSON_Delete(json);
 }
+
+/* ****************************************************************************
+以下用例覆盖离散端口（hlc_tcp_port / hlc_udp_port 多区间）：
+区间排序合并、越界/逆序校验、未配置随机端口时不写入端口 0、端口映射表边界。
+MergePortRanges / BuildPortMappingTable 为静态函数，只能通过 HlcConfigInit 触发，
+故需临时改写 config.json，用例结束后恢复现场。
+**************************************************************************** */
+static void HlcReplaceMpaPortRanges(cJSON *json, const char *key, const char *gridJson)
+{
+    cJSON *mpa = cJSON_GetObjectItem(json, "mpa");
+    ASSERT_NE(mpa, (void *)NULL);
+    cJSON_DeleteItemFromObject(mpa, key);
+    cJSON *grid = cJSON_Parse(gridJson);
+    ASSERT_NE(grid, (void *)NULL);
+    cJSON_AddItemToObject(mpa, key, grid);
+}
+
+/* 相邻区间应合并为一段 */
+TEST_F(HlcConfigTest, TEST_DISCRETE_PORT_MERGE_ADJACENT) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    HlcReplaceMpaPortRanges(json, "hlc_tcp_port", "[[50000,50010],[50011,50020]]");
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+    EXPECT_EQ(g_hlcConfig->hlcTcpPort.arraySize, 1);
+    EXPECT_EQ(g_hlcConfig->hlcTcpPort.arrayList.portArray[0].minPort, 50000);
+    EXPECT_EQ(g_hlcConfig->hlcTcpPort.arrayList.portArray[0].maxPort, 50020);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+/* 重叠区间应合并，且乱序输入先排序 */
+TEST_F(HlcConfigTest, TEST_DISCRETE_PORT_MERGE_OVERLAP) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    HlcReplaceMpaPortRanges(json, "hlc_udp_port", "[[50020,50030],[50000,50010],[50005,50025]]");
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+    EXPECT_EQ(g_hlcConfig->hlcUdpPort.arraySize, 1);
+    EXPECT_EQ(g_hlcConfig->hlcUdpPort.arrayList.portArray[0].minPort, 50000);
+    EXPECT_EQ(g_hlcConfig->hlcUdpPort.arrayList.portArray[0].maxPort, 50030);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+/* 中间有空洞的区间不合并，保持多段 */
+TEST_F(HlcConfigTest, TEST_DISCRETE_PORT_NO_MERGE_WITH_GAP) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    HlcReplaceMpaPortRanges(json, "hlc_tcp_port", "[[50000,50010],[50020,50030]]");
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+    EXPECT_EQ(g_hlcConfig->hlcTcpPort.arraySize, 2);
+    EXPECT_EQ(g_hlcConfig->hlcTcpPort.arrayList.portArray[0].minPort, 50000);
+    EXPECT_EQ(g_hlcConfig->hlcTcpPort.arrayList.portArray[0].maxPort, 50010);
+    EXPECT_EQ(g_hlcConfig->hlcTcpPort.arrayList.portArray[1].minPort, 50020);
+    EXPECT_EQ(g_hlcConfig->hlcTcpPort.arrayList.portArray[1].maxPort, 50030);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+/* 区间逆序（min > max）应校验失败 */
+TEST_F(HlcConfigTest, TEST_DISCRETE_PORT_RANGE_REVERSED) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    HlcReplaceMpaPortRanges(json, "hlc_tcp_port", "[[50020,50010]]");
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    EXPECT_EQ(HlcConfigInit(), HLC_ERR);
+    EXPECT_EQ(g_hlcConfig, (void *)NULL);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    EXPECT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+/* 区间越界（低于 MIN_PORT / 高于 MAX_PORT）应校验失败 */
+TEST_F(HlcConfigTest, TEST_DISCRETE_PORT_RANGE_OUT_OF_BOUNDS) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    HlcReplaceMpaPortRanges(json, "hlc_udp_port", "[[1,100]]"); // 1 < MIN_PORT(1025)
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    EXPECT_EQ(HlcConfigInit(), HLC_ERR);
+    EXPECT_EQ(g_hlcConfig, (void *)NULL);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    EXPECT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+/* 未配置随机端口（{0,0}）时不得把端口 0 计入拦截表 */
+TEST_F(HlcConfigTest, TEST_RANDOM_PORT_UNSET_NO_PORT0) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    cJSON *mpa = cJSON_GetObjectItem(json, "mpa");
+    ASSERT_NE(mpa, (void *)NULL);
+    cJSON_DeleteItemFromObject(mpa, "hlc_random_port");
+    int zeroRange[2] = {0, 0};
+    cJSON_AddItemToObject(mpa, "hlc_random_port", cJSON_CreateIntArray(zeroRange, 2));
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+    EXPECT_EQ(g_hlcConfig->randomPort.minPort, 0u);
+    EXPECT_EQ(g_hlcConfig->randomPort.maxPort, 0u);
+    /* udpTotalPorts 只应包含显式配置的 udp 区间（50000..51023 共 1024 个），不含端口 0 */
+    EXPECT_EQ(g_hlcConfig->udpTotalPorts, 1024u);
+    EXPECT_EQ(g_hlcConfig->udpPortRevMapping[0], 50000u);
+    /* 端口 0 未写入 udp 映射表（初值 0xFFFFFFFF），GetPortOffset 返回 0 */
+    EXPECT_EQ(GetPortOffset(0), 0u);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+/* IsPortIntercepted 边界：端口 0 视为随机端口（默认劫持），越界端口不劫持 */
+TEST_F(HlcConfigTest, TEST_PORT_INTERCEPTED_BOUNDARY) {
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+
+    EXPECT_TRUE(IsPortIntercepted(0, SOCKET_TYPE_TCP));      // 0 表示随机端口，默认劫持
+    EXPECT_TRUE(IsPortIntercepted(0, SOCKET_TYPE_UDP));
+    EXPECT_FALSE(IsPortIntercepted(MIN_PORT - 1, SOCKET_TYPE_TCP));
+    EXPECT_FALSE(IsPortIntercepted(MAX_PORT + 1, SOCKET_TYPE_TCP));
+    EXPECT_TRUE(IsPortIntercepted(50000, SOCKET_TYPE_TCP));  // 配置区间内
+    EXPECT_TRUE(IsPortIntercepted(51023, SOCKET_TYPE_UDP));  // 区间上界
+    EXPECT_FALSE(IsPortIntercepted(51024, SOCKET_TYPE_UDP)); // 区间外
+    EXPECT_TRUE(IsPortIntercepted(60000, SOCKET_TYPE_TCP));  // 随机端口区间在 tcp/udp 位图均置位
+}
+
+/* 端口映射表正反向转换与越界保护 */
+TEST_F(HlcConfigTest, TEST_PORT_MAPPING_ROUND_TRIP) {
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+
+    uint32_t offset = GetPortOffset(50000);
+    EXPECT_EQ(GetRealPortFromIndex(offset), 50000u);
+
+    offset = GetPortOffset(51023);
+    EXPECT_EQ(GetRealPortFromIndex(offset), 51023u);
+
+    /* 未配置端口：映射表初值 0xFFFFFFFF >= MAX_PORT，GetPortOffset 返回 0 */
+    EXPECT_EQ(GetPortOffset(12345), 0u);
+    /* 反向映射越界：索引 >= udpTotalPorts 时返回 0 */
+    EXPECT_EQ(GetRealPortFromIndex(g_hlcConfig->udpTotalPorts), 0u);
+    EXPECT_EQ(GetRealPortFromIndex(MAX_PORT), 0u);
+}
+
+/* ****************************************************************************
+以下用例覆盖 dump 配置段解析（ParseDumpConfig 及其子解析）与随机端口校验失败分支。
+这些函数为静态函数，只能通过 HlcConfigInit 触发，故临时改写 config.json，结束后恢复。
+**************************************************************************** */
+static void HlcSetDumpSection(cJSON *json, cJSON *dumpObj)
+{
+    cJSON_DeleteItemFromObject(json, "dump");
+    if (dumpObj != NULL) {
+        cJSON_AddItemToObject(json, "dump", dumpObj);
+    }
+}
+
+/* dump 整段缺失：全部采用默认值，dumpConfigValid 保持 1 */
+TEST_F(HlcConfigTest, TEST_DUMP_CONFIG_MISSING_SECTION) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    HlcSetDumpSection(json, NULL);
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+    EXPECT_EQ(g_hlcConfig->dumpConfigValid, 1);
+    EXPECT_EQ(g_hlcConfig->dumpEnable, 0u);
+    EXPECT_EQ(g_hlcConfig->dumpFlushIntervalUs, (uint32_t)DUMP_FLUSH_INTERVAL_DEFAULT_US);
+    EXPECT_EQ(g_hlcConfig->dumpMaxFileBytes, (uint32_t)DUMP_MAX_FILE_BYTES_DEFAULT);
+    EXPECT_STREQ(g_hlcConfig->dumpPath, DUMP_PATH_DEFAULT);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+/* dump 段不是对象：判为非法，dumpConfigValid=0 */
+TEST_F(HlcConfigTest, TEST_DUMP_CONFIG_NOT_OBJECT) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    HlcSetDumpSection(json, cJSON_CreateString("invalid"));
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+    EXPECT_EQ(g_hlcConfig->dumpConfigValid, 0);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+/* dump 使用已废弃配置项：判为非法 */
+TEST_F(HlcConfigTest, TEST_DUMP_CONFIG_OBSOLETE_ITEM) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    cJSON *dumpObj = cJSON_CreateObject();
+    cJSON_AddNumberToObject(dumpObj, "dump_enable", 1);
+    cJSON_AddNumberToObject(dumpObj, "dump_ring_size_bytes", 1048576); // 已废弃
+    HlcSetDumpSection(json, dumpObj);
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+    EXPECT_EQ(g_hlcConfig->dumpConfigValid, 0);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+/* dump_enable 非 0/1：判为非法 */
+TEST_F(HlcConfigTest, TEST_DUMP_CONFIG_BAD_ENABLE) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    cJSON *dumpObj = cJSON_CreateObject();
+    cJSON_AddNumberToObject(dumpObj, "dump_enable", 2);
+    HlcSetDumpSection(json, dumpObj);
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+    EXPECT_EQ(g_hlcConfig->dumpConfigValid, 0);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+/* dump_flush_interval_us 非正：判为非法 */
+TEST_F(HlcConfigTest, TEST_DUMP_CONFIG_BAD_FLUSH_INTERVAL) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    cJSON *dumpObj = cJSON_CreateObject();
+    cJSON_AddNumberToObject(dumpObj, "dump_flush_interval_us", 0);
+    HlcSetDumpSection(json, dumpObj);
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+    EXPECT_EQ(g_hlcConfig->dumpConfigValid, 0);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+/* dump_max_file_bytes 小于最小值：判为非法 */
+TEST_F(HlcConfigTest, TEST_DUMP_CONFIG_SMALL_MAX_FILE_BYTES) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    cJSON *dumpObj = cJSON_CreateObject();
+    cJSON_AddNumberToObject(dumpObj, "dump_max_file_bytes", DUMP_MAX_FILE_MIN_BYTES - 1);
+    HlcSetDumpSection(json, dumpObj);
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+    EXPECT_EQ(g_hlcConfig->dumpConfigValid, 0);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+/* dump_cpu_cores 非数组：判为非法 */
+TEST_F(HlcConfigTest, TEST_DUMP_CONFIG_BAD_CPU_CORES_TYPE) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    cJSON *dumpObj = cJSON_CreateObject();
+    cJSON_AddStringToObject(dumpObj, "dump_cpu_cores", "invalid");
+    HlcSetDumpSection(json, dumpObj);
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+    EXPECT_EQ(g_hlcConfig->dumpConfigValid, 0);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+/* dump_cpu_cores 含非法核编号：判为非法 */
+TEST_F(HlcConfigTest, TEST_DUMP_CONFIG_BAD_CPU_CORE_VALUE) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    cJSON *dumpObj = cJSON_CreateObject();
+    int cores[1] = {-1}; // 负数核编号非法
+    cJSON_AddItemToObject(dumpObj, "dump_cpu_cores", cJSON_CreateIntArray(cores, 1));
+    HlcSetDumpSection(json, dumpObj);
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+    EXPECT_EQ(g_hlcConfig->dumpConfigValid, 0);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+/* dump_cpu_cores 合法：解析出核列表 */
+TEST_F(HlcConfigTest, TEST_DUMP_CONFIG_VALID_CPU_CORES) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    cJSON *dumpObj = cJSON_CreateObject();
+    int cores[2] = {1, 2};
+    cJSON_AddItemToObject(dumpObj, "dump_cpu_cores", cJSON_CreateIntArray(cores, 2));
+    HlcSetDumpSection(json, dumpObj);
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+    EXPECT_EQ(g_hlcConfig->dumpConfigValid, 1);
+    ASSERT_EQ(g_hlcConfig->dumpCpuCores.arraySize, 2u);
+    EXPECT_EQ(g_hlcConfig->dumpCpuCores.arrayList.intArray[0], 1u);
+    EXPECT_EQ(g_hlcConfig->dumpCpuCores.arrayList.intArray[1], 2u);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+/* 随机端口区间越界：校验失败 */
+TEST_F(HlcConfigTest, TEST_RANDOM_PORT_OUT_OF_BOUNDS) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    cJSON *mpa = cJSON_GetObjectItem(json, "mpa");
+    ASSERT_NE(mpa, (void *)NULL);
+    cJSON_DeleteItemFromObject(mpa, "hlc_random_port");
+    int rp[2] = {1, 100}; // 低于 MIN_PORT
+    cJSON_AddItemToObject(mpa, "hlc_random_port", cJSON_CreateIntArray(rp, 2));
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    EXPECT_EQ(HlcConfigInit(), HLC_ERR);
+    EXPECT_EQ(g_hlcConfig, (void *)NULL);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    EXPECT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+/* 随机端口 min > max：校验失败 */
+TEST_F(HlcConfigTest, TEST_RANDOM_PORT_MIN_GT_MAX) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    cJSON *mpa = cJSON_GetObjectItem(json, "mpa");
+    ASSERT_NE(mpa, (void *)NULL);
+    cJSON_DeleteItemFromObject(mpa, "hlc_random_port");
+    int rp[2] = {61023, 60000};
+    cJSON_AddItemToObject(mpa, "hlc_random_port", cJSON_CreateIntArray(rp, 2));
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    EXPECT_EQ(HlcConfigInit(), HLC_ERR);
+    EXPECT_EQ(g_hlcConfig, (void *)NULL);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    EXPECT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+/* 随机端口与 tcp 拦截区间重叠：校验失败 */
+TEST_F(HlcConfigTest, TEST_RANDOM_PORT_OVERLAP_TCP) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    cJSON *mpa = cJSON_GetObjectItem(json, "mpa");
+    ASSERT_NE(mpa, (void *)NULL);
+    cJSON_DeleteItemFromObject(mpa, "hlc_random_port");
+    int rp[2] = {50000, 50500}; // 与 hlc_tcp_port [50000,51023] 重叠
+    cJSON_AddItemToObject(mpa, "hlc_random_port", cJSON_CreateIntArray(rp, 2));
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    EXPECT_EQ(HlcConfigInit(), HLC_ERR);
+    EXPECT_EQ(g_hlcConfig, (void *)NULL);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    EXPECT_EQ(HlcConfigInit(), HLC_OK);
+}

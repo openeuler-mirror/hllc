@@ -29,6 +29,13 @@
 #include "tcp_mgr.h"
 #include "udp_mgr.h"
 #include "mpa_epoll.h"
+#include "sock_dispatcher.h"
+#include <dlfcn.h>
+/* hlc_varg.h 未加 extern "C"，其实现为 C 链接；此处按 C 链接引入以匹配符号 */
+extern "C" {
+#include "hlc_varg.h"
+}
+#include "dump_mgr.h"
 
 class SocketInterceptTest : public ::testing::Test {
 public:
@@ -828,6 +835,327 @@ TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_ioctl)
     EXPECT_EQ(ioctl(fd, FIONREAD, &param), 0);
 
     stub.reset(sys_ioctl);
+    CloseSocketFd(fd);
+}
+
+/* ---------- #7 fcntl/fcntl64 未收录命令透传 ---------- */
+/* socket_mgr.h 中的 hlc_* 声明位于 extern "C" 块之外（C++ 名字修饰），
+ * 而实际符号是 C 链接的 hlc_fcntl64；用 dlsym 取符号避免声明冲突。 */
+typedef int (*HlcFcntl64Func)(int fd, int cmd, ...);
+
+static HlcFcntl64Func GetHlcFcntl64(void)
+{
+    static HlcFcntl64Func fn = (HlcFcntl64Func)dlsym(RTLD_DEFAULT, "hlc_fcntl64");
+    return fn;
+}
+static int g_fcntlLastCmd = 0;
+static unsigned long g_fcntlLastArg = 0;
+static int g_fcntlCallCnt = 0;
+
+static int FcntlRecordMock(int fd, int cmd, ...)
+{
+    UNREFERENCE_PARAM(fd);
+    va_list ap;
+    va_start(ap, cmd);
+    g_fcntlLastArg = va_arg(ap, unsigned long);
+    va_end(ap);
+    g_fcntlLastCmd = cmd;
+    g_fcntlCallCnt++;
+    return 0;
+}
+
+/* 未收录命令（分类表返回 UNKNOWN）必须读取第三参数并透传给真实 fcntl，不得直接 EINVAL */
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_fcntl_unknown_cmd_passthrough)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GT(fd, 0);
+
+    /* 选一个确实不在 HlcFcntlArgKind 三张分类表里的命令 */
+    const int unknownCmd = 0x7FFF;
+    ASSERT_EQ(HlcFcntlArgKind(unknownCmd), HLC_ARG_UNKNOWN);
+
+    g_fcntlCallCnt = 0;
+    g_fcntlLastCmd = 0;
+    g_fcntlLastArg = 0;
+    Stub stub;
+    stub.set(hlc_nic_fcntl, FcntlRecordMock);
+
+    unsigned long payload = 0xDEADBEEFUL;
+    int ret = fcntl(fd, unknownCmd, payload);
+    EXPECT_EQ(ret, 0);
+    EXPECT_EQ(g_fcntlCallCnt, 1);
+    EXPECT_EQ(g_fcntlLastCmd, unknownCmd);
+    EXPECT_EQ(g_fcntlLastArg, payload); // 第三参数被完整透传，未被丢弃
+
+    stub.reset(hlc_nic_fcntl);
+    CloseSocketFd(fd);
+}
+
+/* 已收录的无参命令（F_GETFL）不应读取第三参数，arg 恒为 0 */
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_fcntl_none_arg_cmd)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GT(fd, 0);
+    ASSERT_EQ(HlcFcntlArgKind(F_GETFL), HLC_ARG_NONE);
+
+    g_fcntlCallCnt = 0;
+    g_fcntlLastArg = 0xFFFFUL;
+    Stub stub;
+    stub.set(hlc_nic_fcntl, FcntlRecordMock);
+
+    EXPECT_EQ(fcntl(fd, F_GETFL), 0);
+    EXPECT_EQ(g_fcntlCallCnt, 1);
+    EXPECT_EQ(g_fcntlLastArg, 0UL); // 无参命令不执行 va_arg
+
+    stub.reset(hlc_nic_fcntl);
+    CloseSocketFd(fd);
+}
+
+/* F_SETFL 成功时同步 sflag（既有行为回归） */
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_fcntl_setfl_updates_sflag)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GT(fd, 0);
+    Socket *sock = g_socketMgr.table[fd];
+    ASSERT_NE(sock, nullptr);
+    sock->sflag = 0;
+
+    Stub stub;
+    stub.set(hlc_nic_fcntl, FcntlRecordMock);
+    EXPECT_EQ(fcntl(fd, F_SETFL, O_NONBLOCK), 0);
+    EXPECT_EQ(sock->sflag & O_NONBLOCK, (uint32_t)O_NONBLOCK);
+    stub.reset(hlc_nic_fcntl);
+
+    CloseSocketFd(fd);
+}
+
+/* fcntl64 的 UNKNOWN 分支同样透传（hlc_fcntl64 此前 0 覆盖） */
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_fcntl64_unknown_cmd_passthrough)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GT(fd, 0);
+
+    const int unknownCmd = 0x7FFF;
+    ASSERT_EQ(HlcFcntlArgKind(unknownCmd), HLC_ARG_UNKNOWN);
+
+    g_fcntlCallCnt = 0;
+    g_fcntlLastArg = 0;
+    Stub stub;
+    stub.set(hlc_nic_fcntl, FcntlRecordMock);
+
+    unsigned long payload = 0x1234ABCDUL;
+    HlcFcntl64Func fcntl64Fn = GetHlcFcntl64();
+    ASSERT_NE(fcntl64Fn, (void *)nullptr);
+    int ret = fcntl64Fn(fd, unknownCmd, payload);
+    EXPECT_EQ(ret, 0);
+    EXPECT_EQ(g_fcntlCallCnt, 1);
+    EXPECT_EQ(g_fcntlLastArg, payload);
+
+    stub.reset(hlc_nic_fcntl);
+    CloseSocketFd(fd);
+}
+
+/* fcntl64 的无参/整型/指针三类分支 */
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_fcntl64_known_cmds)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GT(fd, 0);
+
+    HlcFcntl64Func fcntl64Fn = GetHlcFcntl64();
+    ASSERT_NE(fcntl64Fn, (void *)nullptr);
+
+    g_fcntlCallCnt = 0;
+    Stub stub;
+    stub.set(hlc_nic_fcntl, FcntlRecordMock);
+
+    /* NONE：不读第三参数 */
+    g_fcntlLastArg = 0xFFFFUL;
+    EXPECT_EQ(fcntl64Fn(fd, F_GETFD), 0);
+    EXPECT_EQ(g_fcntlLastArg, 0UL);
+
+    /* INT */
+    g_fcntlLastArg = 0;
+    EXPECT_EQ(fcntl64Fn(fd, F_SETFD, 1), 0);
+    EXPECT_EQ(g_fcntlLastArg, 1UL);
+
+    /* PTR */
+    struct flock fl;
+    (void)memset_s(&fl, sizeof(fl), 0, sizeof(fl));
+    g_fcntlLastArg = 0;
+    EXPECT_EQ(fcntl64Fn(fd, F_GETLK, &fl), 0);
+    EXPECT_EQ(g_fcntlLastArg, (unsigned long)(uintptr_t)&fl);
+
+    EXPECT_EQ(g_fcntlCallCnt, 3);
+    stub.reset(hlc_nic_fcntl);
+    CloseSocketFd(fd);
+}
+
+/* ---------- dump 元信息合成（DumpFillMeta 经 send/recv 路径间接覆盖） ---------- */
+static DumpPktMeta g_capturedMeta;
+static DumpDirection g_capturedDir = DUMP_DIRECTION_NUM;
+static int g_dumpPutCnt = 0;
+
+/* TcpRecv 桩：返回正数，使 RX dump 记录路径生效 */
+static ssize_t ReturnPositive()
+{
+    return 8;
+}
+
+static DumpRetCode DumpPutCapture(DumpDirection dir, const DumpPktMeta *meta, const void *data, size_t len)
+{
+    UNREFERENCE_PARAM(data);
+    UNREFERENCE_PARAM(len);
+    if (meta != NULL) {
+        g_capturedMeta = *meta;
+    }
+    g_capturedDir = dir;
+    g_dumpPutCnt++;
+    return DUMP_OK;
+}
+
+/* 构造带 IPv4 本地/对端地址的 Socket，用于校验五元组方向 */
+static void FillSockAddrV4(Socket *sock, const char *localIp, uint16_t localPort,
+    const char *remoteIp, uint16_t remotePort)
+{
+    struct sockaddr_in *local = (struct sockaddr_in *)&sock->localAddr;
+    struct sockaddr_in *remote = (struct sockaddr_in *)&sock->remoteAddr;
+    local->sin_family = AF_INET;
+    local->sin_addr.s_addr = inet_addr(localIp);
+    local->sin_port = htons(localPort);
+    remote->sin_family = AF_INET;
+    remote->sin_addr.s_addr = inet_addr(remoteIp);
+    remote->sin_port = htons(remotePort);
+}
+
+/* TX 方向：src=local，dst=remote；UDP 协议 */
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_dump_meta_tx)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GT(fd, 0);
+    Socket *sock = g_socketMgr.table[fd];
+    ASSERT_NE(sock, nullptr);
+    sock->type = SOCKET_TYPE_UDP;
+    FillSockAddrV4(sock, "10.0.0.1", 50000, "10.0.0.2", 50001);
+
+    g_dumpPutCnt = 0;
+    g_dumpEnable = true;
+    Stub stubSend;
+    stubSend.set(UdpSocketSend, ReturnOk);
+    Stub stubDump;
+    stubDump.set(DumpPut, DumpPutCapture);
+
+    uint8_t payload[8] = {0};
+    (void)send(fd, payload, sizeof(payload), 0);
+
+    EXPECT_EQ(g_dumpPutCnt, 1);
+    EXPECT_EQ(g_capturedDir, DUMP_DIRECTION_TX);
+    EXPECT_EQ(g_capturedMeta.protocol, DUMP_PROTO_UDP);
+    EXPECT_EQ(g_capturedMeta.srcIp, inet_addr("10.0.0.1"));
+    EXPECT_EQ(g_capturedMeta.dstIp, inet_addr("10.0.0.2"));
+    EXPECT_EQ(g_capturedMeta.srcPort, htons(50000));
+    EXPECT_EQ(g_capturedMeta.dstPort, htons(50001));
+
+    stubDump.reset(DumpPut);
+    stubSend.reset(UdpSocketSend);
+    g_dumpEnable = false;
+    CloseSocketFd(fd);
+}
+
+/* RX 方向：src=remote，dst=local（方向翻转）；TCP 协议 */
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_dump_meta_rx)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GT(fd, 0);
+    Socket *sock = g_socketMgr.table[fd];
+    ASSERT_NE(sock, nullptr);
+    sock->type = SOCKET_TYPE_TCP_CLIENT;
+    FillSockAddrV4(sock, "10.0.0.1", 50000, "10.0.0.2", 50001);
+
+    g_dumpPutCnt = 0;
+    g_dumpEnable = true;
+    Stub stubRecv;
+    /* RX 只在 ret > 0 时记录，桩必须返回正数 */
+    stubRecv.set(TcpRecv, ReturnPositive);
+    Stub stubDump;
+    stubDump.set(DumpPut, DumpPutCapture);
+
+    uint8_t buf[8] = {0};
+    (void)recv(fd, buf, sizeof(buf), 0);
+
+    EXPECT_EQ(g_dumpPutCnt, 1);
+    EXPECT_EQ(g_capturedDir, DUMP_DIRECTION_RX);
+    EXPECT_EQ(g_capturedMeta.protocol, DUMP_PROTO_TCP);
+    EXPECT_EQ(g_capturedMeta.srcIp, inet_addr("10.0.0.2")); // RX 源为对端
+    EXPECT_EQ(g_capturedMeta.dstIp, inet_addr("10.0.0.1"));
+    EXPECT_EQ(g_capturedMeta.srcPort, htons(50001));
+    EXPECT_EQ(g_capturedMeta.dstPort, htons(50000));
+
+    stubDump.reset(DumpPut);
+    stubRecv.reset(TcpRecv);
+    g_dumpEnable = false;
+    CloseSocketFd(fd);
+}
+
+/* 非 IPv4 地址族：DumpFillMeta 提前返回，五元组全 0（仅记录载荷） */
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_dump_meta_non_ipv4)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GT(fd, 0);
+    Socket *sock = g_socketMgr.table[fd];
+    ASSERT_NE(sock, nullptr);
+    sock->type = SOCKET_TYPE_UDP;
+    struct sockaddr_in *local = (struct sockaddr_in *)&sock->localAddr;
+    struct sockaddr_in *remote = (struct sockaddr_in *)&sock->remoteAddr;
+    local->sin_family = AF_INET6; // 非 IPv4
+    remote->sin_family = AF_INET6;
+    local->sin_port = htons(50000);
+    remote->sin_port = htons(50001);
+
+    g_dumpPutCnt = 0;
+    g_dumpEnable = true;
+    Stub stubSend;
+    stubSend.set(UdpSocketSend, ReturnOk);
+    Stub stubDump;
+    stubDump.set(DumpPut, DumpPutCapture);
+
+    uint8_t payload[8] = {0};
+    (void)send(fd, payload, sizeof(payload), 0);
+
+    EXPECT_EQ(g_dumpPutCnt, 1);
+    EXPECT_EQ(g_capturedMeta.srcIp, 0u);
+    EXPECT_EQ(g_capturedMeta.dstIp, 0u);
+    EXPECT_EQ(g_capturedMeta.srcPort, 0u);
+    EXPECT_EQ(g_capturedMeta.dstPort, 0u);
+
+    stubDump.reset(DumpPut);
+    stubSend.reset(UdpSocketSend);
+    g_dumpEnable = false;
+    CloseSocketFd(fd);
+}
+
+/* dump 关闭时不应产生任何 DumpPut 调用 */
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_dump_disabled_no_record)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GT(fd, 0);
+    Socket *sock = g_socketMgr.table[fd];
+    ASSERT_NE(sock, nullptr);
+    sock->type = SOCKET_TYPE_UDP;
+    FillSockAddrV4(sock, "10.0.0.1", 50000, "10.0.0.2", 50001);
+
+    g_dumpPutCnt = 0;
+    g_dumpEnable = false;
+    Stub stubSend;
+    stubSend.set(UdpSocketSend, ReturnOk);
+    Stub stubDump;
+    stubDump.set(DumpPut, DumpPutCapture);
+
+    uint8_t payload[8] = {0};
+    (void)send(fd, payload, sizeof(payload), 0);
+    EXPECT_EQ(g_dumpPutCnt, 0);
+
+    stubDump.reset(DumpPut);
+    stubSend.reset(UdpSocketSend);
     CloseSocketFd(fd);
 }
 
