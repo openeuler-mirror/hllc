@@ -773,15 +773,23 @@ static void BuildUdpPortMapping(void)
         }
     }
  
-    for (uint32_t port = g_hlcConfig->randomPort.minPort; port <= g_hlcConfig->randomPort.maxPort; port++) {
-        g_hlcConfig->udpPortMapping[port] = offset;
-        g_hlcConfig->udpPortRevMapping[offset] = (uint16_t)port;
-        offset++;
+    /* 未配置随机端口（{0,0}）时不得把端口 0 写入映射表：端口 0 不是合法源端口，
+     * 写入会让 udpTotalPorts 与实际拦截端口数不一致 */
+    if (g_hlcConfig->randomPort.minPort != 0 || g_hlcConfig->randomPort.maxPort != 0) {
+        for (uint32_t port = g_hlcConfig->randomPort.minPort; port <= g_hlcConfig->randomPort.maxPort; port++) {
+            g_hlcConfig->udpPortMapping[port] = offset;
+            g_hlcConfig->udpPortRevMapping[offset] = (uint16_t)port;
+            offset++;
+        }
     }
 }
  
 static void SetRandomPortBitmap(void)
 {
+    /* 未配置随机端口（{0,0}）时跳过，避免把端口 0 置入 udp/tcp 拦截位图 */
+    if (g_hlcConfig->randomPort.minPort == 0 && g_hlcConfig->randomPort.maxPort == 0) {
+        return;
+    }
     for (uint32_t port = g_hlcConfig->randomPort.minPort; port <= g_hlcConfig->randomPort.maxPort; port++) {
         g_hlcConfig->udpPortBitmap[port >> PORTS_PER_BYTE_SHIFT] |= (uint8_t)(1U << (port & PORTS_PER_BYTE_MASK));
         g_hlcConfig->tcpPortBitmap[port >> PORTS_PER_BYTE_SHIFT] |= (uint8_t)(1U << (port & PORTS_PER_BYTE_MASK));
@@ -882,7 +890,12 @@ static RETURN_CODE BuildPortMappingTable(void)
     BuildTcpPortBitmap();
 
     uint32_t udpPortNum = CalculateUdpInterceptedPorts();
-    uint32_t randPortNum = g_hlcConfig->randomPort.maxPort - g_hlcConfig->randomPort.minPort + 1;
+    /* 未配置随机端口时 randomPort 为 {0,0}：此处必须计 0 个，否则 max-min+1 会算出 1，
+     * 把端口 0 错误写入 udpPortMapping/位图，并使 udpTotalPorts 比实际多 1 */
+    uint32_t randPortNum = 0;
+    if (g_hlcConfig->randomPort.minPort != 0 || g_hlcConfig->randomPort.maxPort != 0) {
+        randPortNum = g_hlcConfig->randomPort.maxPort - g_hlcConfig->randomPort.minPort + 1;
+    }
     g_hlcConfig->udpTotalPorts = udpPortNum + randPortNum;
     
     if (AllocateUdpPortMappingTables(g_hlcConfig->udpTotalPorts) != HLC_OK) {

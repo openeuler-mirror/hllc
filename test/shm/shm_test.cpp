@@ -125,6 +125,11 @@ int RackMemShmDeleteStubErr(const char *name)
     return E_CODE_INVALID_PAR;
 }
 
+int RackMemShmDeleteStubAttached(const char *name)
+{
+    return E_CODE_RESOURCE_ATTACHED;
+}
+
 TEST_F(ShmTest, SHM_TEST_PARAM_ERR) {
     SetShmType(SHM_TYPE_UB);
     EXPECT_EQ(ShmLocalMalloc(NULL), SHM_ERR_INPUT_INVALID);
@@ -336,4 +341,51 @@ TEST_F(ShmTest, SHM_TEST_UB_SHM_REMOTE_FREE) {
     LatencyPercentileData data = {0};
     LatencyFetchByPercentile(slots, size, &data);
     printf("Latency(shm_remote_free): avg=%lu, p90=%lu.\n", avg, data.p90);
+}
+
+/* 用例：ShmMunmap 经 ShmMgr 分发到 UbShmMunmap，覆盖 addr 为空、unmap 失败与成功 */
+TEST_F(ShmTest, SHM_TEST_UB_SHM_MUNMAP) {
+    SetShmType(SHM_TYPE_UB);
+    SHM shm;
+    shm.len = SHM_ALLOC_UNIT_SIZE;
+    strcpy(shm.name, "test_shm_munmap");
+    shm.fd = 0;
+    shm.addr = NULL;
+    EXPECT_EQ(ShmMunmap(&shm), SHM_ERR_INPUT_INVALID);
+
+    Stub stub;
+    shm.addr = g_stubShm;
+    stub.set(RackMemShmUnmmap, RackMemShmUnmmapStubErr);
+    EXPECT_EQ(ShmMunmap(&shm), SHM_ERR);
+    stub.reset(RackMemShmUnmmap);
+
+    stub.set(RackMemShmUnmmap, RackMemShmUnmmapStub);
+    EXPECT_EQ(ShmMunmap(&shm), HLC_OK);
+    stub.reset(RackMemShmUnmmap);
+}
+
+/* 用例：ShmFree 经 ShmMgr 分发到 UbShmFree，覆盖 addr 为空、资源占用、失败与成功 */
+TEST_F(ShmTest, SHM_TEST_UB_SHM_FREE) {
+    SetShmType(SHM_TYPE_UB);
+    SHM shm;
+    shm.len = SHM_ALLOC_UNIT_SIZE;
+    strcpy(shm.name, "test_shm_free");
+    shm.fd = 0;
+    shm.addr = NULL;
+    EXPECT_EQ(ShmFree(&shm), SHM_ERR_INPUT_INVALID);
+
+    Stub stub;
+    shm.addr = g_stubShm;
+    stub.set(RackMemShmDelete, RackMemShmDeleteStubAttached);
+    EXPECT_EQ(ShmFree(&shm), SHM_ERR_RESOURCE_ATTACHED);
+    stub.reset(RackMemShmDelete);
+
+    stub.set(RackMemShmDelete, RackMemShmDeleteStubErr);
+    EXPECT_EQ(ShmFree(&shm), SHM_ERR);
+    stub.reset(RackMemShmDelete);
+
+    stub.set(RackMemShmDelete, RackMemShmDeleteStub);
+    EXPECT_EQ(ShmFree(&shm), HLC_OK);
+    EXPECT_EQ(shm.addr, (uint8_t *)NULL);
+    stub.reset(RackMemShmDelete);
 }

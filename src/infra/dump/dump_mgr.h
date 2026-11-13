@@ -76,7 +76,8 @@ extern AtomicBool g_dumpEnable;
 /* 快速判断 dump 是否开启，仅一次原子读，供数据面热路径使用 */
 static inline bool DumpIsEnabled(void)
 {
-    return atomic_load_explicit(&g_dumpEnable, memory_order_relaxed);
+    /* 用 common.h 的跨语言宏：本头文件会被 C++ UT 包含，C11 的 atomic_load_explicit 在 C++ 下不可用 */
+    return ATOMIC_LOAD(g_dumpEnable);
 }
 
 /**

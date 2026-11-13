@@ -178,6 +178,21 @@ int ubsmem_shmem_deallocate_success(const char *name)
     return UBSM_OK;
 }
 
+int ubsmem_shmem_unmap_net_err(void *local_ptr, size_t length)
+{
+    return UBSM_ERR_NET;
+}
+
+int ubsmem_shmem_deallocate_in_using(const char *name)
+{
+    return UBSM_ERR_IN_USING;
+}
+
+int ubsmem_shmem_deallocate_not_found(const char *name)
+{
+    return UBSM_ERR_NOT_FOUND;
+}
+
 errno_t strcpy_s_fail(char *strDest, size_t destMax, const char *strSrc)
 {
     return EINVAL;
@@ -446,6 +461,90 @@ TEST_F(ShmTestUbs, SHM_TEST_UBS_LIST_ADD_SHM_SYN) {
     stub.reset(ubsmem_shmem_deallocate);
     stub.reset(ubsmem_shmem_unmap);
     FREE_PTR(shmList);
+}
+
+/* 用例：UbsShmMunmap 的入参校验、网络错误与正常解映射三条路径 */
+TEST_F(ShmTestUbs, SHM_TEST_UBS_SHM_MUNMAP) {
+    SetShmType(SHM_TYPE_UBS);
+    ASSERT_TRUE(UbsShmReadyGuard()); // 触发 lazy init，置 g_ubsShmReady
+
+    SHM shm = {0};
+    strcpy(shm.name, "test_ubs_munmap");
+    shm.len = SHM_ALLOC_UNIT_SIZE;
+
+    shm.addr = NULL;
+    EXPECT_EQ(UbsShmMunmap(&shm), SHM_ERR_INPUT_INVALID);
+
+    Stub stub;
+    shm.addr = (uint8_t *)1;
+    stub.set(ubsmem_shmem_unmap, ubsmem_shmem_unmap_fail);
+    EXPECT_EQ(UbsShmMunmap(&shm), SHM_ERR);
+    stub.reset(ubsmem_shmem_unmap);
+
+    stub.set(ubsmem_shmem_unmap, ubsmem_shmem_unmap_net_err);
+    EXPECT_EQ(UbsShmMunmap(&shm), SHM_ERR_UBSM_NET_ERR);
+    stub.reset(ubsmem_shmem_unmap);
+
+    stub.set(ubsmem_shmem_unmap, ubsmem_shmem_unmap_success);
+    EXPECT_EQ(UbsShmMunmap(&shm), HLC_OK);
+    stub.reset(ubsmem_shmem_unmap);
+}
+
+/* 用例：UbsShmFree 的入参校验、资源占用/未找到/其它错误与正常释放 */
+TEST_F(ShmTestUbs, SHM_TEST_UBS_SHM_FREE) {
+    SetShmType(SHM_TYPE_UBS);
+    ASSERT_TRUE(UbsShmReadyGuard());
+
+    SHM shm = {0};
+    strcpy(shm.name, "test_ubs_free");
+    shm.len = SHM_ALLOC_UNIT_SIZE;
+
+    shm.addr = NULL;
+    EXPECT_EQ(UbsShmFree(&shm), SHM_ERR_INPUT_INVALID);
+
+    Stub stub;
+    shm.addr = (uint8_t *)1;
+    stub.set(ubsmem_shmem_deallocate, ubsmem_shmem_deallocate_in_using);
+    EXPECT_EQ(UbsShmFree(&shm), SHM_ERR_RESOURCE_ATTACHED);
+    stub.reset(ubsmem_shmem_deallocate);
+
+    stub.set(ubsmem_shmem_deallocate, ubsmem_shmem_deallocate_not_found);
+    EXPECT_EQ(UbsShmFree(&shm), SHM_ERR_NOT_FOUND);
+    stub.reset(ubsmem_shmem_deallocate);
+
+    stub.set(ubsmem_shmem_deallocate, ubsmem_shmem_deallocate_fail);
+    EXPECT_EQ(UbsShmFree(&shm), SHM_ERR);
+    stub.reset(ubsmem_shmem_deallocate);
+
+    stub.set(ubsmem_shmem_deallocate, ubsmem_shmem_deallocate_success);
+    EXPECT_EQ(UbsShmFree(&shm), HLC_OK);
+    EXPECT_EQ(shm.addr, (uint8_t *)NULL);
+    stub.reset(ubsmem_shmem_deallocate);
+}
+
+/* 用例：UbsMemLoggerPrint 按日志级别分发到对应日志接口 */
+TEST_F(ShmTestUbs, SHM_TEST_UBS_MEM_LOGGER) {
+    UbsMemLoggerPrint(UBSM_LOG_ERROR_LEVEL, "ut error msg");
+    UbsMemLoggerPrint(UBSM_LOG_WARN_LEVEL, "ut warn msg");
+    UbsMemLoggerPrint(UBSM_LOG_INFO_LEVEL, "ut info msg");
+    UbsMemLoggerPrint(UBSM_LOG_DEBUG_LEVEL, "ut debug msg");
+    SUCCEED();
+}
+
+/* 用例：DestroyShmTimer 空链表返回错误，含节点链表正常释放 */
+TEST_F(ShmTestUbs, SHM_TEST_UBS_DESTROY_TIMER) {
+    EXPECT_EQ(DestroyShmTimer(NULL), HLC_ERR);
+
+    ShmList *shmList = NULL;
+    Stub stub;
+    stub.set(UbsShmAddTimer, UbsShmAddTimerSuccess);
+    ASSERT_EQ(InitShmTimer(&shmList), HLC_OK);
+    stub.reset(UbsShmAddTimer);
+
+    SHM shm = {NULL, SHM_ALLOC_UNIT_SIZE, 0, "127.0.0.1:50000_C", 0};
+    shm.addr = (uint8_t *)1;
+    ASSERT_EQ(AddShmToList(shmList, &shm), HLC_OK);
+    EXPECT_EQ(DestroyShmTimer(shmList), HLC_OK);
 }
 
 TEST_F(ShmTestUbs, SHM_TEST_UBS_LIST_MUL_ADD_DEL) {
