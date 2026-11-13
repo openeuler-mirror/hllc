@@ -301,6 +301,17 @@ void TimerNotifyForkChild(void)
     atomic_store_explicit(&g_timerForkRebuild, true, memory_order_release);
 }
 
+static void TimerSpinLocksResetAfterFork(void)
+{
+    if (g_timerFdCtxMap == NULL || g_hlcConfig == NULL) {
+        return;
+    }
+    /* 子进程单线程，不存在并发持有者；直接重新初始化即可丢弃父进程遗留的锁状态。 */
+    for (uint32_t fd = 0; fd < g_hlcConfig->maxSystemFd; fd++) {
+        (void)pthread_spin_init(&g_timerFdCtxMap[fd].spinLock, PTHREAD_PROCESS_PRIVATE);
+    }
+}
+
 /* 在子进程中重建 timer 模块（懒执行，首次 TimerStart 触发）：
    1. 回收继承自父进程的 timer fd 并释放其回调参数，避免子进程 fd/内存泄漏；
    2. 重新初始化全部 timer 上下文与 spin lock（fork 时其他线程可能正持有 spin lock，
@@ -316,6 +327,9 @@ RETURN_CODE TimerReinitAfterFork(void)
     }
 
     if (g_timerFdCtxMap != NULL) {
+        /* 子进程只剩当前线程：父进程其它线程在 fork 瞬间可能持有 spinLock，
+         * 先统一重置，避免 CloseTimerFd/freeFn 复用 timer API 时永久阻塞。 */
+        TimerSpinLocksResetAfterFork();
         for (uint32_t fd = 0; fd < g_hlcConfig->maxSystemFd; fd++) {
             if (g_timerFdCtxMap[fd].status != TIMER_CONTEXT_NOT_USING) {
                 CloseTimerFd(fd);

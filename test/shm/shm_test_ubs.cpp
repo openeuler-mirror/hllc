@@ -309,20 +309,25 @@ TEST_F(ShmTestUbs, SHM_TEST_UBS_SHM_LOCAL_FREE) {
     shm.len = SHM_ALLOC_UNIT_SIZE;
     shm.fd = 0;
     shm.addr = NULL;
-    EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR_INPUT_INVALID);
-    shm.addr = (uint8_t*)1;
     Stub stub;
+    stub.set(ubsmem_shmem_deallocate, ubsmem_shmem_deallocate_success);
+    EXPECT_EQ(ShmLocalFree(&shm), HLC_OK); // addr为空，跳过unmap，直接按名字释放
+    stub.reset(ubsmem_shmem_deallocate);
+    shm.addr = (uint8_t*)1;
     stub.set(ubsmem_shmem_unmap, ubsmem_shmem_unmap_fail);
     stub.set(ubsmem_shmem_deallocate, ubsmem_shmem_deallocate_success);
     EXPECT_EQ(ShmLocalFree(&shm), HLC_OK); // unmap失败，deallocate成功
+    EXPECT_EQ(shm.addr, nullptr); // deallocate成功后addr置空
     stub.reset(ubsmem_shmem_deallocate);
     stub.reset(ubsmem_shmem_unmap);
     shm.addr = (uint8_t*)1;
     stub.set(ubsmem_shmem_unmap, ubsmem_shmem_unmap_success);
     stub.set(ubsmem_shmem_deallocate, ubsmem_shmem_deallocate_fail);
     EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR); // unmap成功，deallocate失败
+    EXPECT_EQ(shm.addr, nullptr); // unmap成功后addr已置空
     stub.reset(ubsmem_shmem_deallocate);
     stub.set(ubsmem_shmem_deallocate, ubsmem_shmem_deallocate_success);
+    shm.addr = (uint8_t*)1; // 重新赋值以便再次释放
     EXPECT_EQ(ShmLocalFree(&shm), HLC_OK); // unmap成功，deallocate成功
     stub.reset(ubsmem_shmem_deallocate);
     stub.reset(ubsmem_shmem_unmap);

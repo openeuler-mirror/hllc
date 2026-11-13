@@ -43,6 +43,15 @@ typedef struct TagUbrLinkInfoMgr {
 } UbrLinkInfoMgr;
 
 extern UbrMgr g_ubrMgr;
+
+/* fork 与 trx/listener 生命周期之间的屏障：
+ * fork 线程持写锁完成共享计数提升 + 扫描 + realFork；
+ * 槽位分配/释放、本端/对端 shm 的 map/unmap、最后持有者计数决策持读锁。
+ * 用于消除 fork 快照与并发 close/unmap 之间的 TOCTOU/UAF。 */
+void UbrForkBarrierReadLock(void);
+void UbrForkBarrierReadUnlock(void);
+void UbrForkBarrierWriteLock(void);
+void UbrForkBarrierWriteUnlock(void);
 extern UbrLinkInfoMgr g_linkInfoMgr;
 
 /**

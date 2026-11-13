@@ -570,6 +570,39 @@ void HlcStatResetLockAfterFork(void)
     (void)pthread_mutex_init(&g_fileWriteMutex, NULL);
 }
 
+/* fork 后子进程只保留调用线程，父进程的统计 timer fd 已被 TimerReinitAfterFork 回收。
+ * 父进程已开启统计时，子进程需要重新创建统计定时器，否则 delay/link/ub_event 统计停止。
+ * 注意：必须在子进程 timer 模块懒重建之后调用（本函数内部 TimerStart 会触发重建）。 */
+void HlcStatReArmAfterFork(void)
+{
+    if (g_hlcConfig == NULL || g_hlcConfig->statPrintfSwitch != STAT_UP) {
+        return;
+    }
+    if (g_delayFd < 0 && g_linkFd < 0 && g_ubeventFd < 0) {
+        return;
+    }
+    g_delayFd = -1;
+    g_linkFd = -1;
+    g_ubeventFd = -1;
+    if (HlcStatPathCreate(HLC_STATISTICS_PATH) != HLC_OK) {
+        return;
+    }
+    if (HlcStatTimerCreate(HLC_DELAY_FILE_BASE_NAME, HLC_STAT_FILE_EXTENSION) != HLC_OK) {
+        return;
+    }
+    if (HlcStatTimerCreate(HLC_LINK_FILE_BASE_NAME, HLC_STAT_FILE_EXTENSION) != HLC_OK) {
+        DeleteTimerSafe((uint32_t)g_delayFd);
+        g_delayFd = -1;
+        return;
+    }
+    if (HlcStatTimerCreate(HLC_UB_EVENT_FILE_BASE_NAME, HLC_STAT_FILE_EXTENSION) != HLC_OK) {
+        DeleteTimerSafe((uint32_t)g_delayFd);
+        DeleteTimerSafe((uint32_t)g_linkFd);
+        g_delayFd = -1;
+        g_linkFd = -1;
+    }
+}
+
 int HlcStatInit(void)
 {
     HLC_LOG_INFO("Hlc statistics init start.");

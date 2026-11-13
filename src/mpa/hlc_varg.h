@@ -20,7 +20,8 @@ enum HlcIoctlArgKind {
     HLC_IOCTL_ARG_NONE = 0, /* 无第三参数 */
     HLC_IOCTL_ARG_INT,      /* 第三参数为 int */
     HLC_IOCTL_ARG_PTR,      /* 第三参数为指针 */
-    HLC_IOCTL_ARG_UNKNOWN   /* 未识别，不允许盲目 va_arg */
+    HLC_IOCTL_ARG_RAW,      /* 未识别 op：不猜测类型，按 ABI 参数槽原样透传 */
+    HLC_IOCTL_ARG_UNKNOWN   /* 保留：未识别且不允许读取参数 */
 };
 
 /* 返回 fcntl/fcntl64 命令对应的第三参数类型。 */

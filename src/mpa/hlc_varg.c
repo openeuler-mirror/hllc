@@ -385,12 +385,10 @@ enum HlcIoctlArgKind HlcIoctlArgKind(unsigned long int op)
         return HLC_IOCTL_ARG_PTR;
     }
     /*
-     * 对遵循 _IOC 编码的操作，非 _IOC_NONE 通常表示携带数据指针；
-     * 该判断只能用于标准编码操作，不能用于传统数值 op（已在上面查表）。
+     * 未收录的 op 不能按方向位猜测参数类型：_IOC_WRITE 只表示数据方向，驱动仍可能
+     * 传入 int 等标量；传统数值 op 的方向位也没有语义。这里返回 RAW，由拦截器把
+     * 第三个参数按 ABI 参数槽原样透传（不解释为指针、不解引用），既避免类型混淆，
+     * 也避免对未识别的 _IOC_NONE 传统 op 误返回 ENOTTY。
      */
-    if (_IOC_DIR(op) != _IOC_NONE) {
-        return HLC_IOCTL_ARG_PTR;
-    }
-    /* 未识别的传统 op 不能猜测：可能无参，也可能携带指针或整数值。 */
-    return HLC_IOCTL_ARG_UNKNOWN;
+    return HLC_IOCTL_ARG_RAW;
 }

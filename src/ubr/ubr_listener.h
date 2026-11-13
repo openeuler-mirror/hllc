@@ -36,6 +36,9 @@ typedef struct TagUbrListener {
     uint32_t listenerMgrIndex;
     uint32_t readListenCurPos;
     uint32_t epListenerBits;
+    /* 与 trx 完全同构：每进程对 fork 共享计数只决策一次（UNDECIDED/DECIDING/NOT_LAST/LAST），
+     * 由 UbrListenerForkIsLast 原子发布终态，避免重复 destroy/重试重复递减。 */
+    AtomicInt forkCloseState;
     pthread_mutex_t listenerLock;
     uint32_t isListenerLockInited;
 } UbrListener;

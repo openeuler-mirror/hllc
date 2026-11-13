@@ -424,19 +424,20 @@ RETURN_CODE UbsShmLocalFree(SHM *shm)
         return SHM_ERR;
     }
     // unmap
-    if (shm->addr == NULL) {
-        HLC_LOG_ERROR("Ubs input shm param is invalid, addr is NULL.");
-        return SHM_ERR_INPUT_INVALID;
-    }
-
-    int ret = ubsmem_shmem_unmap(shm->addr, shm->len);
-    if (ret != UBSM_OK) {
-        if (ret == UBSM_ERR_NET) {
-            HLC_LOG_ERROR("Ubs unmap shm=\"%s\" failed, ubsm net err=%d.", shm->name, ret);
-            AddShmToList(g_shmList, shm);
-            return SHM_ERR_UBSM_NET_ERR;
+    int ret = UBSM_OK;
+    if (shm->addr != NULL) {
+        ret = ubsmem_shmem_unmap(shm->addr, shm->len);
+        if (ret != UBSM_OK) {
+            if (ret == UBSM_ERR_NET) {
+                HLC_LOG_ERROR("Ubs unmap shm=\"%s\" failed, ubsm net err=%d.", shm->name, ret);
+                AddShmToList(g_shmList, shm);
+                return SHM_ERR_UBSM_NET_ERR;
+            }
+            HLC_LOG_ERROR("Ubs unmap shm=\"%s\" length=%ld failed, ret=%d.", shm->name, shm->len, ret); // 不返回
+        } else {
+            // 映射已解除，置空避免后续继续访问悬空地址
+            shm->addr = NULL;
         }
-        HLC_LOG_ERROR("Ubs unmap shm=\"%s\" length=%ld failed, ret=%d.", shm->name, shm->len, ret); // 不返回
     }
 
     // free

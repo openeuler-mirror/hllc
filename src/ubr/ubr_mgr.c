@@ -18,6 +18,33 @@ uint64_t g_ubrTrxNum = 0;
 uint64_t g_ubrListenerNum = 0;
 
 pthread_mutex_t g_ubrTrxMgrMtx = PTHREAD_MUTEX_INITIALIZER;
+/* fork 屏障：写锁只在 hlc_fork 的“提升计数-扫描-realFork”窗口持有；读锁覆盖所有会
+ * 修改 trx/listener 槽位状态或 map/unmap 其 shm 地址的路径。 */
+static pthread_rwlock_t g_ubrForkBarrier = PTHREAD_RWLOCK_INITIALIZER;
+
+void UbrForkBarrierReadLock(void)
+{
+    (void)pthread_rwlock_rdlock(&g_ubrForkBarrier);
+}
+
+void UbrForkBarrierReadUnlock(void)
+{
+    (void)pthread_rwlock_unlock(&g_ubrForkBarrier);
+}
+
+void UbrForkBarrierWriteLock(void)
+{
+    (void)pthread_rwlock_wrlock(&g_ubrForkBarrier);
+}
+
+void UbrForkBarrierWriteUnlock(void)
+{
+    (void)pthread_rwlock_unlock(&g_ubrForkBarrier);
+}
+static RETURN_CODE AcquireUbrTrxFromMgrLocked(UbrTrx **trx);
+static RETURN_CODE ReleaseUbrTrxFromMgrLocked(UbrTrx *trx);
+static RETURN_CODE AcquireUbrListenerFromMgrLocked(UbrListener **listener);
+static RETURN_CODE ReleaseUbrListenerFromMgrLocked(UbrListener *listener);
 pthread_mutex_t g_ubrListenerMgrMtx = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t g_linkInfoMgrMtx = PTHREAD_MUTEX_INITIALIZER;
 
@@ -165,9 +192,29 @@ void UbrMgrResetLockAfterFork(void)
     (void)pthread_mutex_init(&g_ubrTrxMgrMtx, NULL);
     (void)pthread_mutex_init(&g_ubrListenerMgrMtx, NULL);
     (void)pthread_mutex_init(&g_linkInfoMgrMtx, NULL);
+    if (g_ubrMgr.listenerMgr == NULL) {
+        return;
+    }
+    /* 子进程只剩 fork 线程：父进程其它线程若在 fork 瞬间持有某个 listenerLock，
+     * 该锁在子进程中将永远无人释放。这里逐个重新初始化，避免后续 accept/destroy
+     * 永久阻塞；子进程单线程，不存在并发持有者。 */
+    for (uint32_t i = 0; i < g_ubrMgr.listenerCap; i++) {
+        UbrListener *listener = &g_ubrMgr.listenerMgr[i];
+        if (listener->isListenerLockInited == 1) {
+            (void)pthread_mutex_init(&listener->listenerLock, NULL);
+        }
+    }
 }
 
 RETURN_CODE AcquireUbrTrxFromMgr(UbrTrx **trx)
+{
+    UbrForkBarrierReadLock();
+    RETURN_CODE rc = AcquireUbrTrxFromMgrLocked(trx);
+    UbrForkBarrierReadUnlock();
+    return rc;
+}
+
+static RETURN_CODE AcquireUbrTrxFromMgrLocked(UbrTrx **trx)
 {
     if (UNLIKELY(trx == NULL)) {
         HLC_LOG_ERROR("Acquire trx failed, trx is null.");
@@ -208,6 +255,14 @@ RETURN_CODE AcquireUbrTrxFromMgr(UbrTrx **trx)
 }
 
 RETURN_CODE ReleaseUbrTrxFromMgr(UbrTrx *trx)
+{
+    UbrForkBarrierReadLock();
+    RETURN_CODE rc = ReleaseUbrTrxFromMgrLocked(trx);
+    UbrForkBarrierReadUnlock();
+    return rc;
+}
+
+static RETURN_CODE ReleaseUbrTrxFromMgrLocked(UbrTrx *trx)
 {
     if (UNLIKELY(trx == NULL)) {
         HLC_LOG_ERROR("Release trx failed, trx is null.");
@@ -559,7 +614,8 @@ uint32_t UbrListenerForkBumpLive(void)
     }
     for (uint32_t i = 0; i < g_ubrMgr.listenerCap; i++) {
         if (g_ubrMgr.listenerMgrUnitStatus[i] != UBR_MGR_UNIT_USED ||
-            g_ubrMgr.listenerMgr[i].listenerShm.addr == NULL) {
+            g_ubrMgr.listenerMgr[i].listenerShm.addr == NULL ||
+            ATOMIC_LOAD(g_ubrMgr.listenerMgr[i].forkCloseState) != UBR_FORK_CLOSE_UNDECIDED) {
             continue;
         }
         AtomicInt *cnt = (AtomicInt *)(g_ubrMgr.listenerMgr[i].listenerShm.addr + UBR_LISTENER_FORK_REF_OFFSET);
@@ -675,6 +731,14 @@ uint32_t UbrReArmInheritedCloseTimers(void)
 
 RETURN_CODE AcquireUbrListenerFromMgr(UbrListener **listener)
 {
+    UbrForkBarrierReadLock();
+    RETURN_CODE rc = AcquireUbrListenerFromMgrLocked(listener);
+    UbrForkBarrierReadUnlock();
+    return rc;
+}
+
+static RETURN_CODE AcquireUbrListenerFromMgrLocked(UbrListener **listener)
+{
     if (UNLIKELY(listener == NULL)) {
         HLC_LOG_ERROR("Acquire listener failed, listener is null.");
         return HLC_ERR;
@@ -711,6 +775,14 @@ RETURN_CODE AcquireUbrListenerFromMgr(UbrListener **listener)
 }
 
 RETURN_CODE ReleaseUbrListenerFromMgr(UbrListener *listener)
+{
+    UbrForkBarrierReadLock();
+    RETURN_CODE rc = ReleaseUbrListenerFromMgrLocked(listener);
+    UbrForkBarrierReadUnlock();
+    return rc;
+}
+
+static RETURN_CODE ReleaseUbrListenerFromMgrLocked(UbrListener *listener)
 {
     if (UNLIKELY(listener == NULL)) {
         HLC_LOG_ERROR("Release listener failed, listener is null.");

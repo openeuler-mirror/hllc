@@ -763,6 +763,25 @@ static RETURN_CODE UbrTrxInitLocalShm(const char *localName, const uint32_t fd, 
     return HLC_OK;
 }
 
+static void CleanupTrxLocalShmOnConnectFail(UbrTrx *trx)
+{
+    UbrForkBarrierReadLock();
+    ShmLocalFree(&trx->localShm);
+    ShmLocalFree(&trx->localMetaShm);
+    UbrForkBarrierReadUnlock();
+    (void)ReleaseUbrTrxFromMgr(trx);
+}
+
+static void CleanupTrxOnConnectReqFail(UbrTrx *trx, SHM *listenerQShm, int lockfd)
+{
+    UbrForkBarrierReadLock();
+    ShmRemoteFree(listenerQShm);
+    UbrTrxFreeShm(trx);
+    UbrForkBarrierReadUnlock();
+    (void)ReleaseUbrTrxFromMgr(trx);
+    ReleaseFileLock(lockfd);
+}
+
 RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const uint32_t fd, UbrTrx **ubrTrxPtr,
     const UbrTrxType type, uint32_t isLocal)
 {
@@ -788,26 +807,19 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const
     int lockfd = -1;
     if (UNLIKELY((rc = AcquireFileLock(listenerName, &lockfd, LOCK_FILE_MODE)) != HLC_OK)) {
         HLC_LOG_ERROR("Acquire file lock failed, localName=%s, rc=%d.", localName, rc);
-        ShmLocalFree(&trx->localShm);
-        ShmLocalFree(&trx->localMetaShm);
-        (void)ReleaseUbrTrxFromMgr(trx);
+        CleanupTrxLocalShmOnConnectFail(trx);
         return rc;
     }
 
     if (UNLIKELY((rc = ShmRemoteMalloc(&listenerQShm)) != HLC_OK)) {
         HLC_LOG_ERROR("Trx apply listenerQ shm %s failed, local shm name=%s", listenerQShm.name, localName);
-        ShmLocalFree(&trx->localShm);
-        ShmLocalFree(&trx->localMetaShm);
-        (void)ReleaseUbrTrxFromMgr(trx);
+        CleanupTrxLocalShmOnConnectFail(trx);
         ReleaseFileLock(lockfd);
         return rc;
     }
 
     if (UNLIKELY((rc = UbrTrxConnectReq(&listenerQShm, &trx->localShm, trx, localName)) != HLC_OK)) {
-        ShmRemoteFree(&listenerQShm);
-        UbrTrxFreeShm(trx);
-        (void)ReleaseUbrTrxFromMgr(trx);
-        ReleaseFileLock(lockfd);
+        CleanupTrxOnConnectReqFail(trx, &listenerQShm, lockfd);
         return rc;
     }
 
@@ -1805,6 +1817,7 @@ void *UbrAsynClearCallback(void *args)
         return NULL;
     }
 
+    UbrForkBarrierReadLock();
     if (UNLIKELY(ShmRemoteFree(&trx->remoteShm) != HLC_OK)) {
         HLC_LOG_ERROR("Trx close, remote shm %s free failed.", trx->remoteShm.name);
     }
@@ -1816,6 +1829,7 @@ void *UbrAsynClearCallback(void *args)
     if (UNLIKELY(UbrTrxFreeShm(trx) != HLC_OK)) {
         HLC_LOG_ERROR("Trx close, wait for local shm %s free fail.", trx->localShm.name);
     }
+    UbrForkBarrierReadUnlock();
 
 #ifndef UT
     DeleteTimer((uint32_t)trx->clearTimerFd);
@@ -1997,7 +2011,17 @@ static bool DecideForkCloseIsLast(UbrTrx *trx)
     }
 }
 
+static bool UbrTrxForkCloseIsLastInner(UbrTrx *trx);
+
 bool UbrTrxForkCloseIsLast(UbrTrx *trx)
+{
+    UbrForkBarrierReadLock();
+    bool isLast = UbrTrxForkCloseIsLastInner(trx);
+    UbrForkBarrierReadUnlock();
+    return isLast;
+}
+
+static bool UbrTrxForkCloseIsLastInner(UbrTrx *trx)
 {
     /* 本端 shm 未映射或非 TCP/UDP 类型的 trx 不参与 fork 共享引用计数，恒按“最后一个持有者”处理走完整
      * 断链，保持改前语义。UDP 与 TCP 对称参与：UdpClose（udp_mgr.c）复用本决策对共享 UDP 连接做
@@ -2028,8 +2052,14 @@ bool UbrTrxForkCloseIsLast(UbrTrx *trx)
         if (!ATOMIC_COMPARE_EXCHANGE_STRONG(trx->forkCloseState, expected, UBR_FORK_CLOSE_DECIDING)) {
             continue; // 其它调用者已抢到决策权，重读结果
         }
+        /* DECIDING 到终态之间禁止线程取消：该区间只做无阻塞的原子计数决策，禁止取消可
+         * 保证赢得决策权的线程不会在发布结果前被 pthread_cancel 打断，避免其它 close
+         * 调用者永久自旋在 DECIDING；此处也不得新增任何阻塞/取消点操作。 */
+        int oldCancelState = PTHREAD_CANCEL_ENABLE;
+        (void)pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &oldCancelState);
         bool isLast = DecideForkCloseIsLast(trx);
         ATOMIC_STORE(trx->forkCloseState, isLast ? UBR_FORK_CLOSE_LAST : UBR_FORK_CLOSE_NOT_LAST);
+        (void)pthread_setcancelstate(oldCancelState, NULL);
         return isLast;
     }
 }
@@ -2281,6 +2311,7 @@ static void UbrCleanupTrxResources(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
     }
     sleep(g_hlcConfig->flyingIoTimeOut);  // 等待本端可能正在使用trx的操作结束
 
+    UbrForkBarrierReadLock();
     int rc = ShmLocalFree(&trx->remoteShm);
     if (rc != HLC_OK) {
         HLC_LOG_ERROR("%s, delete remote shm failed. ret=%d, fd=%d", typeName, rc, fd);
@@ -2297,6 +2328,7 @@ static void UbrCleanupTrxResources(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
     if (rc != HLC_OK) {
         HLC_LOG_ERROR("%s, delete local shm failed. ret=%d, fd=%d", typeName, rc, fd);
     }
+    UbrForkBarrierReadUnlock();
 
     ReleaseLinkInfoFromMgr(trx);
     (void)ReleaseUbrTrxFromMgr(trx);

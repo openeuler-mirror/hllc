@@ -834,6 +834,14 @@ TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_ioctl)
     unsigned long param = 0;
     EXPECT_EQ(ioctl(fd, FIONREAD, &param), 0);
 
+    // 未收录的自定义 _IOC_WRITE op，第三参数为标量 int：不按指针解释，原样透传
+    unsigned long writeOp = _IOC(_IOC_WRITE, 'x', 1, sizeof(int));
+    EXPECT_EQ(ioctl(fd, writeOp, 1234), 0);
+
+    // 未收录且方向位为 _IOC_NONE 的传统 op：不能直接返回 ENOTTY，应透传给底层
+    unsigned long noneOp = _IOC(_IOC_NONE, 'x', 2, 0);
+    EXPECT_EQ(ioctl(fd, noneOp), 0);
+
     stub.reset(sys_ioctl);
     CloseSocketFd(fd);
 }
