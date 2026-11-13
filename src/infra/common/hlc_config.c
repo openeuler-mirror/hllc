@@ -271,11 +271,14 @@ static RETURN_CODE CheckIntGridType(ConfigItem *item, cJSON *jsonValue)
 
 static RETURN_CODE CheckUint32Type(ConfigItem *item, cJSON *jsonValue)
 {
-    if (jsonValue->type != cJSON_Number || jsonValue->valueint < 0) {
+    // valueint 为 int，超出 INT_MAX 的输入在 cJSON 解析阶段已被钳位为 INT_MAX，
+    // 用它做范围判断会把超大值当成合法值静默接受。改用 valuedouble（UINT32_MAX 可精确表示）。
+    if (jsonValue->type != cJSON_Number ||
+        jsonValue->valuedouble < 0 || jsonValue->valuedouble > (double)UINT32_MAX) {
         HLC_LOG_ERROR("HLC config item error=%s", item->key);
         return HLC_ERR;
     }
-    *(uint32_t*)item->configValue = (uint32_t)jsonValue->valueint;
+    *(uint32_t*)item->configValue = (uint32_t)jsonValue->valuedouble;
     return HLC_OK;
 }
 

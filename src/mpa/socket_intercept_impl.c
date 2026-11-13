@@ -264,22 +264,64 @@ static inline int IsFdOutOfCapacity(int fd)
     return fd < 0 || fd >= (int)g_socketMgr.capacity;
 }
 
-static RETURN_CODE CheckBufferLen(SOCKET_TYPE type, size_t bufLen)
+/*
+ * 对外接口长度校验。
+ * isSend 为 true 表示 bufLen 是本次要发送的数据长度，false 表示调用方接收缓冲区容量。
+ * - UDP 单包上限 UDP_MAX_PACK_SIZE 只约束发送方向（与内核超限返回 EMSGSIZE 一致）；
+ *   接收方向的容量由调用方决定，内核不设上限，只需防止转 uint32_t 时截断。
+ * - bufLen == 0 在内核语义下合法（零长报文），不在此拒绝。
+ */
+static RETURN_CODE CheckBufferLen(SOCKET_TYPE type, size_t bufLen, bool isSend)
 {
-    if (UNLIKELY(bufLen == 0)) {
-        HLC_LOG_ERROR("The buffer len is invalid, len=%lu.", bufLen);
-        errno = EINVAL;
+    if (UNLIKELY(bufLen > (size_t)UINT32_MAX)) {
+        HLC_LOG_ERROR("The buffer len is too large, len=%lu, limit=%lu.", bufLen, (size_t)UINT32_MAX);
+        errno = EMSGSIZE;
         return HLC_ERR;
     }
 
-    size_t maxBufLen = (type == SOCKET_TYPE_UDP) ? UDP_MAX_PACK_SIZE : (size_t)UINT32_MAX;
-    if (UNLIKELY(bufLen > maxBufLen)) {
-        HLC_LOG_ERROR("The buffer len is too large, len=%lu, limit=%lu.", bufLen, maxBufLen);
+    if (isSend && UNLIKELY(type == SOCKET_TYPE_UDP && bufLen > UDP_MAX_PACK_SIZE)) {
+        HLC_LOG_ERROR("The udp package size is too large, len=%lu, limit=%u.", bufLen, UDP_MAX_PACK_SIZE);
         errno = EMSGSIZE;
         return HLC_ERR;
     }
 
     return HLC_OK;
+}
+
+/* 汇总 msghdr 中所有 iov 的长度。iovlen 上限与下游一致，避免越界遍历。 */
+static RETURN_CODE GetMsgTotalLen(const struct msghdr *message, size_t *totalLen)
+{
+    if (UNLIKELY(message->msg_iovlen >= MAX_SUPPORTED_IOVEC_LEN)) {
+        HLC_LOG_ERROR("The iov len exceeds the max supported length. iovlen:%lu, MAX_SUPPORTED:%d",
+            (unsigned long)message->msg_iovlen, MAX_SUPPORTED_IOVEC_LEN);
+        errno = EINVAL;
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY(message->msg_iovlen > 0 && message->msg_iov == NULL)) {
+        HLC_LOG_ERROR("The iov is NULL while iovlen is %lu.", (unsigned long)message->msg_iovlen);
+        errno = EFAULT;
+        return HLC_ERR;
+    }
+
+    size_t total = 0;
+    for (size_t i = 0; i < message->msg_iovlen; i++) {
+        if (UNLIKELY(message->msg_iov[i].iov_len > SIZE_MAX - total)) {
+            HLC_LOG_ERROR("The iov total length overflows, iovlen:%lu.", (unsigned long)message->msg_iovlen);
+            errno = EMSGSIZE;
+            return HLC_ERR;
+        }
+        total += message->msg_iov[i].iov_len;
+    }
+    *totalLen = total;
+    return HLC_OK;
+}
+
+/* 已接管的数据套接字类型（TCP 客户端/服务端、UDP）。
+ * 零长短路只对这些类型生效，避免把未支持的类型也当成合法调用。 */
+static inline bool IsHlcDataSocket(SOCKET_TYPE type)
+{
+    return type == SOCKET_TYPE_TCP_CLIENT || type == SOCKET_TYPE_TCP_SERVER || type == SOCKET_TYPE_UDP;
 }
 
 static void FreeRealSocketPtr(Socket **sockPtr)
@@ -672,7 +714,7 @@ HLC_INTERCEPT(ssize_t, sendto,
         errno = EFAULT;
         return HLC_ERR;
     }
-    if (UNLIKELY(CheckBufferLen(sock->type, n) != HLC_OK)) {
+    if (UNLIKELY(CheckBufferLen(sock->type, n, true) != HLC_OK)) {
         return HLC_ERR;
     }
 
@@ -710,7 +752,7 @@ HLC_INTERCEPT(ssize_t, send, (int fd, const void *buf, size_t n, int flags))
         errno = EFAULT;
         return HLC_ERR;
     }
-    if (UNLIKELY(CheckBufferLen(sock->type, n) != HLC_OK)) {
+    if (UNLIKELY(CheckBufferLen(sock->type, n, true) != HLC_OK)) {
         return HLC_ERR;
     }
 
@@ -749,7 +791,7 @@ HLC_INTERCEPT(ssize_t, write, (int fd, const void *buf, size_t count))
         errno = EFAULT;
         return HLC_ERR;
     }
-    if (UNLIKELY(CheckBufferLen(sock->type, count) != HLC_OK)) {
+    if (UNLIKELY(CheckBufferLen(sock->type, count, true) != HLC_OK)) {
         return HLC_ERR;
     }
 
@@ -783,7 +825,10 @@ HLC_INTERCEPT(ssize_t, recvfrom,
         errno = EFAULT;
         return HLC_ERR;
     }
-    if (UNLIKELY(CheckBufferLen(sock->type, n) != HLC_OK)) {
+    if (UNLIKELY(IsHlcDataSocket(sock->type) && n == 0)) {
+        return 0;   // 与内核一致：零长缓冲区直接返回 0
+    }
+    if (UNLIKELY(CheckBufferLen(sock->type, n, false) != HLC_OK)) {
         return HLC_ERR;
     }
 
@@ -829,7 +874,10 @@ HLC_INTERCEPT(ssize_t, recv, (int fd, void *buf, size_t n, int flags))
         errno = EFAULT;
         return HLC_ERR;
     }
-    if (UNLIKELY(CheckBufferLen(sock->type, n) != HLC_OK)) {
+    if (UNLIKELY(IsHlcDataSocket(sock->type) && n == 0)) {
+        return 0;   // 与内核一致：零长缓冲区直接返回 0
+    }
+    if (UNLIKELY(CheckBufferLen(sock->type, n, false) != HLC_OK)) {
         return HLC_ERR;
     }
 
@@ -867,7 +915,10 @@ HLC_INTERCEPT(ssize_t, read, (int fd, void *buf, size_t count))
         errno = EFAULT;
         return HLC_ERR;
     }
-    if (UNLIKELY(CheckBufferLen(sock->type, count) != HLC_OK)) {
+    if (UNLIKELY(IsHlcDataSocket(sock->type) && count == 0)) {
+        return 0;   // 与内核一致：零长缓冲区直接返回 0
+    }
+    if (UNLIKELY(CheckBufferLen(sock->type, count, false) != HLC_OK)) {
         return HLC_ERR;
     }
 
@@ -1529,6 +1580,13 @@ HLC_INTERCEPT(ssize_t, sendmsg, (int socket, const struct msghdr *message, int f
         errno = EFAULT;
         return HLC_ERR;
     }
+    size_t msgLen = 0;
+    if (UNLIKELY(GetMsgTotalLen(message, &msgLen) != HLC_OK)) {
+        return HLC_ERR;
+    }
+    if (UNLIKELY(CheckBufferLen(sock->type, msgLen, true) != HLC_OK)) {
+        return HLC_ERR;
+    }
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
         return TcpSendmsg(GET_TCP_COM_SOCKET(sock), message, flags);
     } else if (sock->type == SOCKET_TYPE_UDP) {
@@ -1556,6 +1614,16 @@ HLC_INTERCEPT(ssize_t, recvmsg, (int socket, struct msghdr *message, int flags))
         HLC_LOG_ERROR("Recvmsg failed, socket fd=%d, socket type=%d which is invalid.", socket, sock->type);
         errno = EFAULT;
         return HLC_ERR;
+    }
+    size_t msgLen = 0;
+    if (UNLIKELY(GetMsgTotalLen(message, &msgLen) != HLC_OK)) {
+        return HLC_ERR;
+    }
+    if (UNLIKELY(CheckBufferLen(sock->type, msgLen, false) != HLC_OK)) {
+        return HLC_ERR;
+    }
+    if (UNLIKELY(IsHlcDataSocket(sock->type) && msgLen == 0)) {
+        return 0;   // 与内核一致：零长缓冲区直接返回 0
     }
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
         return TcpRecvmsg(GET_TCP_COM_SOCKET(sock), message, flags);
@@ -1585,6 +1653,15 @@ HLC_INTERCEPT(int, sendmmsg, (int socket, struct mmsghdr *msgvec, unsigned int v
         errno = EFAULT;
         return HLC_ERR;
     }
+    for (unsigned int i = 0; i < vlen; i++) {
+        size_t msgLen = 0;
+        if (UNLIKELY(GetMsgTotalLen(&msgvec[i].msg_hdr, &msgLen) != HLC_OK)) {
+            return HLC_ERR;
+        }
+        if (UNLIKELY(CheckBufferLen(sock->type, msgLen, true) != HLC_OK)) {
+            return HLC_ERR;
+        }
+    }
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
     } else if (sock->type == SOCKET_TYPE_UDP) {
         return UdpSocketSendmmsg(GET_UDP_SOCKET(sock), msgvec, vlen, flags);
@@ -1612,6 +1689,15 @@ HLC_INTERCEPT(int, recvmmsg,
         HLC_LOG_ERROR("Recvmmsg failed, socket fd=%d, socket type=%d which is invalid.", socket, sock->type);
         errno = EFAULT;
         return HLC_ERR;
+    }
+    for (unsigned int i = 0; i < vlen; i++) {
+        size_t msgLen = 0;
+        if (UNLIKELY(GetMsgTotalLen(&msgvec[i].msg_hdr, &msgLen) != HLC_OK)) {
+            return HLC_ERR;
+        }
+        if (UNLIKELY(CheckBufferLen(sock->type, msgLen, false) != HLC_OK)) {
+            return HLC_ERR;
+        }
     }
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
     } else if (sock->type == SOCKET_TYPE_UDP) {
