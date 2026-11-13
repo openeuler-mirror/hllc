@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <string.h>
 #include <signal.h>
 #include <fcntl.h>
 #include <readline/readline.h>
@@ -1722,13 +1723,16 @@ static int RttcVCreateThread(pthread_t *recvThread)
     CPU_ZERO(&cpuset);
     int mainCore = sched_getcpu();
     CPU_SET(mainCore + 1, &cpuset);
-    if (pthread_attr_setaffinity_np(&attr, sizeof(cpu_set_t), &cpuset) != 0) {
-        printf("Rttcv set thread affinity failed, cpuCore=%d, errno=%d.\n", mainCore + 1, errno);
+    rc = pthread_attr_setaffinity_np(&attr, sizeof(cpu_set_t), &cpuset);
+    if (rc != 0) {
+        printf("Rttcv set thread affinity failed, cpuCore=%d, rc=%d, reason=%s.\n",
+            mainCore + 1, rc, strerror(rc));
         pthread_attr_destroy(&attr);
         return HLC_ERR;
     }
-    if (pthread_create(recvThread, &attr, RttcVRecvMsg, NULL) != 0) {
-        printf("Rttcv create thread failed. errno=%d.\n", errno);
+    rc = pthread_create(recvThread, &attr, RttcVRecvMsg, NULL);
+    if (rc != 0) {
+        printf("Rttcv create thread failed. rc=%d, reason=%s.\n", rc, strerror(rc));
         pthread_attr_destroy(&attr);
         return HLC_ERR;
     }

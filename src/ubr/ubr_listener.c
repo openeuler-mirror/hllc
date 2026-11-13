@@ -58,29 +58,59 @@ UbrListener *UbrListenerCreate(const char *listenerName, const uint32_t fd)
  * 命名对象，其余仅本地清理，避免先退出的一代销毁仍被其它代使用的 _LISTENER 对象。 */
 STATIC bool UbrListenerForkIsLast(UbrListener *listener)
 {
-    /* 非映射 listener 不参与 fork 共享引用计数，恒按“最后一个持有者”处理并释放命名对象，保持改前语义 */
+    /* 与 trx 同构的一次性决策：只允许一个线程/路径递减共享计数，后续复用终态。
+     * listenerLock 已保证本进程内串行，这里沿用 trx 的状态机以保持语义一致。 */
     if (UNLIKELY(listener == NULL || listener->listenerShm.addr == NULL)) {
         return true;
     }
-
-    AtomicInt *cnt = (AtomicInt *)(listener->listenerShm.addr + UBR_LISTENER_FORK_REF_OFFSET);
-    int cur = ATOMIC_LOAD(*cnt);
     for (;;) {
-        if (cur <= 0) {
-            /* 计数为 0：未 fork（单进程）或所有持有者均已关闭。既然到达本 close，即视为最后一个持有者 */
+        int state = ATOMIC_LOAD(listener->forkCloseState);
+        if (state == UBR_FORK_CLOSE_LAST) {
             return true;
         }
-        if (ATOMIC_COMPARE_EXCHANGE_STRONG(*cnt, cur, cur - 1)) {
-            if (cur - 1 == 0) {
-                HLC_LOG_INFO("Fork-shared listener %s: last holder closed, free named shm.",
-                    listener->listenerShm.name);
-                return true;
-            }
-            HLC_LOG_INFO("Fork-shared listener %s: %d holder(s) remain, local-only close.",
-                listener->listenerShm.name, cur - 1);
+        if (state == UBR_FORK_CLOSE_NOT_LAST) {
             return false;
         }
-        /* CAS 冲突（并发 close）：重读最新值重试 */
+        if (state == UBR_FORK_CLOSE_DECIDING) {
+            asm volatile("yield");
+            continue;
+        }
+        /* 与 trx 一致：DECIDING 到终态之间禁止线程取消，避免决策线程在发布结果前
+         * 被 pthread_cancel，导致其它 close 线程永久自旋在 DECIDING。此处只做无阻塞
+         * 原子操作，不得新增阻塞/取消点。 */
+        int oldCancelState = PTHREAD_CANCEL_ENABLE;
+        (void)pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &oldCancelState);
+        int expected = UBR_FORK_CLOSE_UNDECIDED;
+        if (!ATOMIC_COMPARE_EXCHANGE_STRONG(listener->forkCloseState, expected,
+            UBR_FORK_CLOSE_DECIDING)) {
+            (void)pthread_setcancelstate(oldCancelState, NULL);
+            continue;
+        }
+
+        AtomicInt *cnt = (AtomicInt *)(listener->listenerShm.addr + UBR_LISTENER_FORK_REF_OFFSET);
+        int cur = ATOMIC_LOAD(*cnt);
+        bool isLast = false;
+        for (;;) {
+            if (cur <= 0) {
+                isLast = true;
+                break;
+            }
+            if (ATOMIC_COMPARE_EXCHANGE_STRONG(*cnt, cur, cur - 1)) {
+                isLast = (cur - 1 == 0);
+                break;
+            }
+            cur = ATOMIC_LOAD(*cnt);
+        }
+        if (isLast) {
+            HLC_LOG_INFO("Fork-shared listener %s: last holder closed, free named shm.",
+                listener->listenerShm.name);
+        } else {
+            HLC_LOG_INFO("Fork-shared listener %s: holder(s) remain, local-only close.",
+                listener->listenerShm.name);
+        }
+        ATOMIC_STORE(listener->forkCloseState, isLast ? UBR_FORK_CLOSE_LAST : UBR_FORK_CLOSE_NOT_LAST);
+        (void)pthread_setcancelstate(oldCancelState, NULL);
+        return isLast;
     }
 }
 
@@ -91,11 +121,20 @@ RETURN_CODE UbrListenerDestroy(UbrListener *listener)
         return HLC_ERR;
     }
     LOCK_GUARD(listener->listenerLock);
+    if (UNLIKELY(listener->listenerMgrIndex >= g_ubrMgr.listenerCap ||
+        g_ubrMgr.listenerMgrUnitStatus == NULL ||
+        g_ubrMgr.listenerMgrUnitStatus[listener->listenerMgrIndex] != UBR_MGR_UNIT_USED)) {
+        /* 已释放/已关闭：destroy 幂等，重试路径直接返回成功。 */
+        return HLC_OK;
+    }
     RETURN_CODE rc = HLC_OK;
     UbrForkBarrierReadLock();
     if (UbrListenerForkIsLast(listener)) {
         rc = ShmLocalFree(&listener->listenerShm);
-        if (UNLIKELY(rc != HLC_OK)) {
+        if (UNLIKELY(rc == SHM_ERR_RESOURCE_ATTACHED)) {
+            /* 已发布 LAST 终态，重试时 UbrListenerForkIsLast 不会再次访问已 unmap 的
+             * shm 尾部计数；保留槽位以便调用方继续重试 deallocate。 */
+        } else if (UNLIKELY(rc != HLC_OK)) {
             HLC_LOG_ERROR("Free listener shared memory failed, ret=%d.", rc);
         }
     } else {
@@ -103,7 +142,11 @@ RETURN_CODE UbrListenerDestroy(UbrListener *listener)
             listener->listenerShm.name);
     }
     UbrForkBarrierReadUnlock();
-    ReleaseUbrListenerFromMgr(listener);
+    if (rc != SHM_ERR_RESOURCE_ATTACHED) {
+        /* ATTACHED 表示命名对象仍被其它进程 attach，调用方会重试；重试期间必须保留
+         * listener 槽位，否则第二次 UbrListenerDestroy 会操作已释放/可能被复用的槽位。 */
+        ReleaseUbrListenerFromMgr(listener);
+    }
     return rc;
 }
 

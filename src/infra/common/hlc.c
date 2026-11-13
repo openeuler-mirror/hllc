@@ -95,6 +95,7 @@ static void HlcForkChildHandler(void)
     TimerNotifyForkChild();
     HlcStatResetLockAfterFork();
     UbrMgrResetLockAfterFork();
+    SocketMgrResetLockAfterFork();
     UbrTrxResetLockAfterFork();
     ShmUbsResetLockAfterFork();
     UdpMcastResetLockAfterFork();

@@ -24,6 +24,27 @@ RETURN_CODE(*g_beforeSocketClose)(Socket*) = NULL;
 RETURN_CODE(*g_afterSocketClose)(Socket*) = NULL;
 RETURN_CODE(*g_afterUdpClose)(const char *, Socket*) = NULL;
 
+void SocketMgrResetLockAfterFork(void)
+{
+    (void)pthread_mutex_init(&g_socketMgr.lock, NULL);
+    if (g_socketMgr.table == NULL) {
+        return;
+    }
+    /* 子进程只剩 fork 线程：父进程其它线程在 fork 瞬间可能持有全局表锁或某个
+     * Socket::lock，也可能留下 quit/cnt/epInUse 中间态。这里统一重置，避免子进程
+     * 后续 close/dup/epoll 永久阻塞或误判仍在途。refCount 是 fd 引用语义，保持继承。 */
+    for (uint32_t i = 0; i < g_socketMgr.capacity; i++) {
+        Socket *sock = g_socketMgr.table[i];
+        if (sock == NULL) {
+            continue;
+        }
+        (void)pthread_mutex_init(&sock->lock, NULL);
+        ATOMIC_STORE(sock->quit, false);
+        ATOMIC_STORE(sock->cnt, 0);
+        ATOMIC_STORE(sock->epInUse, 0);
+    }
+}
+
 RETURN_CODE SocketMgrInit(void)
 {
     if (g_hlcConfig == NULL) {

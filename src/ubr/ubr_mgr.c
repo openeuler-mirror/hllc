@@ -192,6 +192,18 @@ void UbrMgrResetLockAfterFork(void)
     (void)pthread_mutex_init(&g_ubrTrxMgrMtx, NULL);
     (void)pthread_mutex_init(&g_ubrListenerMgrMtx, NULL);
     (void)pthread_mutex_init(&g_linkInfoMgrMtx, NULL);
+    if (g_ubrMgr.listenerMgr == NULL) {
+        return;
+    }
+    /* 子进程只剩 fork 线程：父进程其它线程若在 fork 瞬间持有某个 listenerLock，
+     * 该锁在子进程中将永远无人释放。这里逐个重新初始化，避免后续 accept/destroy
+     * 永久阻塞；子进程单线程，不存在并发持有者。 */
+    for (uint32_t i = 0; i < g_ubrMgr.listenerCap; i++) {
+        UbrListener *listener = &g_ubrMgr.listenerMgr[i];
+        if (listener->isListenerLockInited == 1) {
+            (void)pthread_mutex_init(&listener->listenerLock, NULL);
+        }
+    }
 }
 
 RETURN_CODE AcquireUbrTrxFromMgr(UbrTrx **trx)
@@ -602,7 +614,8 @@ uint32_t UbrListenerForkBumpLive(void)
     }
     for (uint32_t i = 0; i < g_ubrMgr.listenerCap; i++) {
         if (g_ubrMgr.listenerMgrUnitStatus[i] != UBR_MGR_UNIT_USED ||
-            g_ubrMgr.listenerMgr[i].listenerShm.addr == NULL) {
+            g_ubrMgr.listenerMgr[i].listenerShm.addr == NULL ||
+            ATOMIC_LOAD(g_ubrMgr.listenerMgr[i].forkCloseState) != UBR_FORK_CLOSE_UNDECIDED) {
             continue;
         }
         AtomicInt *cnt = (AtomicInt *)(g_ubrMgr.listenerMgr[i].listenerShm.addr + UBR_LISTENER_FORK_REF_OFFSET);
