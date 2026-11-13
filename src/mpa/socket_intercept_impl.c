@@ -420,8 +420,8 @@ static int GetHlcPeerSocketname(Socket *sock, struct sockaddr *addr, socklen_t *
 
     socklen_t inputLen = *addrLen;
     *addrLen = sizeof(struct sockaddr_in);
-    if (inputLen < sizeof(struct sockaddr_in)) {
-        HLC_LOG_ERROR("Input addrLen is too small, need at least %zu, fd=%d.", sizeof(struct sockaddr_in), sock->fd);
+    if (inputLen == 0) {
+        HLC_LOG_ERROR("Input addrLen is 0, don't write input addr buffer.");
         return HLC_ERR;
     }
  

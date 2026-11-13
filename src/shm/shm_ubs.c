@@ -862,6 +862,7 @@ void *UbsShmCallback(void* args)
 
         ret = ubsmem_shmem_deallocate(shm.name);
         if (ret != UBSM_OK) {
+            DeleteShmToList(shmList);
             HLC_LOG_ERROR("Ubs delete shm=\"%s\" failed, ret=%d.", shm.name, ret);
             return NULL;
         }

@@ -1884,7 +1884,7 @@ static RETURN_CODE ClearTrxResource(UbrTrx *trx, uint64_t startTime, UbrCloseTyp
     // CALL_BACK_CLOSE修改为同步处理，避免业务主动触发CLOSE时、CALL_BACK也同时触发并发争用资源，导致业务主动CLOSE失败
     if (closeType == UBR_CALL_BACK_CLOSE) {
         ATOMIC_ADD(g_ubrAsyncClearNum, 1);
-        usleep(g_hlcConfig->flyingIoTimeOut);
+        sleep(g_hlcConfig->flyingIoTimeOut);
         UbrAsynClearCallback((void *)trx);
         return HLC_OK;
     }
@@ -1893,6 +1893,8 @@ static RETURN_CODE ClearTrxResource(UbrTrx *trx, uint64_t startTime, UbrCloseTyp
     if (rc != HLC_OK) {
         HLC_LOG_ERROR("Trx close, add %s close clear timer failed, fallback to sync clear.", trx->localShm.name);
         // 异步清理定时器启动失败时回退为同步清理，避免 closeCnt 已被占用且资源无法释放
+        ATOMIC_ADD(g_ubrAsyncClearNum, 1);
+        sleep(g_hlcConfig->flyingIoTimeOut);
         UbrAsynClearCallback((void *)trx);
         return HLC_OK;
     }
@@ -1916,7 +1918,8 @@ static RETURN_CODE UbrTrxCloseCheck(UbrTrx *trx)
         return HLC_ERR;
     }
 
-    if (UNLIKELY(trx->ubrTx.localTxEventQ.addr == NULL)) {
+    if (UNLIKELY(trx->ubrTx.localTxEventQ.addr == NULL || trx->ubrRx.remoteTxEventQ.addr == NULL ||
+                 trx->ubrTx.remoteRxEventQ.addr == NULL || trx->ubrRx.localRxEventQ.addr == NULL)) {
         HLC_LOG_ERROR("Trx close failed, localTxEventQ addr is NULL, trx local name=%s.", trx->localShm.name);
         // 已通过 CAS 获取关闭权限，错误返回前需恢复 closeCnt，避免该 trx 永远无法再进入关闭清理流程
         ATOMIC_STORE(trx->closeCnt, MAX_CLOSE_COUNT);
@@ -1928,14 +1931,6 @@ static RETURN_CODE UbrTrxCloseCheck(UbrTrx *trx)
 RETURN_CODE UbrTrxClose(UbrTrx *trx)
 {
     if (UNLIKELY(UbrTrxCloseCheck(trx) != HLC_OK)) {
-        return HLC_ERR;
-    }
-
-    if (UNLIKELY(trx->ubrRx.remoteTxEventQ.addr == NULL ||
-                 trx->ubrTx.remoteRxEventQ.addr == NULL ||
-                 trx->ubrRx.localRxEventQ.addr == NULL)) {
-        HLC_LOG_ERROR("Trx close failed, EventQ addr is NULL, trx local name=%s.", trx->localShm.name);
-        ATOMIC_ADD(trx->closeCnt, 1);   // 恢复关闭计数，允许后续重试清理
         return HLC_ERR;
     }
 
@@ -2626,20 +2621,18 @@ RETURN_CODE UbrTrxFreeShm(UbrTrx *trx)
         return HLC_ERR;
     }
 
-    // 本地 shm 释放失败后仍继续释放远端 shm，避免远端 shared memory 资源泄漏
     RETURN_CODE rc = UbrTrxFreeLocalShm(trx);
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Ubr free local shm failed, shmName=%s", trx->localShm.name);
+        return rc;
     }
 
-    RETURN_CODE remoteRc = UbrTrxFreeRemoteShm(trx);
-    if (UNLIKELY(remoteRc != HLC_OK)) {
+    rc = UbrTrxFreeRemoteShm(trx);
+    if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Ubr free remote shm failed, shmName=%s", trx->remoteShm.name);
-        if (rc == HLC_OK) {
-            rc = remoteRc;
-        }
+        return rc;
     }
-    return rc;
+    return HLC_OK;
 }
 
 static void PreWriteAddr(uint8_t *addr, size_t len)

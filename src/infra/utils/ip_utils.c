@@ -63,7 +63,7 @@ RETURN_CODE IpPortStr2SockAddr(const char *ipstr, struct sockaddr *addr)
 
 void SockAddr2IpStr(const struct sockaddr *addr, char *buffer, size_t bufLen)
 {
-    if (UNLIKELY(addr == NULL || buffer == NULL || bufLen == 0)) {
+    if (UNLIKELY(addr == NULL)) {
         HLC_LOG_ERROR("Invalid param, addr or buffer is null.");
         return;
     }
@@ -102,10 +102,6 @@ void SockAddr2IpHexStr(const struct sockaddr *addr, char *buffer, size_t bufLen)
 
 RETURN_CODE IpHexStr2SockAddr(const char *ipstr, struct sockaddr *addr)
 { 
-    if (UNLIKELY(addr == NULL || ipstr == NULL)) {
-        HLC_LOG_ERROR("addr or ipstr is NULL.");
-        return HLC_ERR;
-    }
     char *copy = strdup(ipstr);
     if (UNLIKELY(!copy)) {
         HLC_LOG_ERROR("Failed to duplicate the string. errno=%d.", errno);
@@ -201,10 +197,6 @@ bool IsMulticastAddrStr(const char *addrStr)
 
 int Ipv4AddrComparator(const struct sockaddr_in *ipv4Addr1, const struct sockaddr_in *ipv4Addr2)
 {
-    if (UNLIKELY(ipv4Addr1 == NULL || ipv4Addr2 == NULL)) {
-        HLC_LOG_ERROR("Invalid param, ipv4 addr is null.");
-        return 0;
-    }
     uint32_t hostIpv4Addr1 = ntohl(ipv4Addr1->sin_addr.s_addr);
     uint32_t hostIpv4Addr2 = ntohl(ipv4Addr2->sin_addr.s_addr);
     if (hostIpv4Addr1 < hostIpv4Addr2) {
@@ -266,8 +258,8 @@ bool IsValidUdpRemoteMulticastSAddr(const in_addr_t multiSAddr)
 
 bool IsInList(const struct sockaddr *addr, LIST_TYPE type)
 {
-    if (UNLIKELY(addr == NULL || g_hlcConfig == NULL)) {
-        HLC_LOG_ERROR("Invalid param, addr or config is null.");
+    if (UNLIKELY(g_hlcConfig == NULL)) {
+        HLC_LOG_ERROR("Invalid param, config is null.");
         return false;
     }
     if (UNLIKELY(addr->sa_family != AF_INET)) {
