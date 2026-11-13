@@ -8,6 +8,12 @@
 #include <unistd.h>
 #include "common.h"
 
+/* 定义在 statistics.c，未在头文件导出，此处按需声明 */
+extern "C" {
+extern uint32_t g_maxSize;
+STATIC void SanitizeControlChars(const char *src, char *dst, size_t dstLen);
+}
+
 int StatMock(const char *__restrict __file, struct stat *__restrict __buf)
 {
     UNREFERENCE_PARAM(__file);
@@ -401,6 +407,29 @@ TEST_F(StatisticsTest, HLC_FULL_DATA_PRINTF) {
     DestroyFdStats(0);
 }
 
+int FcloseMock(FILE *__stream)
+{
+    UNREFERENCE_PARAM(__stream);
+    errno = EIO;
+    return -1;
+}
+
+int MkdirExistMock(const char *__path, __mode_t __mode)
+{
+    UNREFERENCE_PARAM(__path);
+    UNREFERENCE_PARAM(__mode);
+    errno = EEXIST;
+    return -1;
+}
+
+int RenameMock(const char *oldPath, const char *newPath)
+{
+    UNREFERENCE_PARAM(oldPath);
+    UNREFERENCE_PARAM(newPath);
+    errno = EACCES;
+    return -1;
+}
+
 int StatNotDirMock(const char *__restrict __file, struct stat *__restrict __buf)
 {
     UNREFERENCE_PARAM(__file);
@@ -436,4 +465,221 @@ TEST_F(StatisticsTest, HLC_PRINTF_FULL_DATA_SNPRINTF_FAIL) {
 TEST_F(StatisticsTest, UNLOCK_AND_CLOSE_FILE_NULLPTR) {
     FILE *filePtr = NULL;
     EXPECT_EQ(UnlockAndCloseFile(&filePtr, LOCK), HLC_OK);
+}
+
+/* 用例：PrintfConnectDelay 打印建链各阶段时延并清理 SHM_REMOTE_FREE 槽位 */
+TEST_F(StatisticsTest, STAT_PRINTF_CONNECT_DELAY) {
+    InitFdStats(3);
+    uint64_t start = LatencyStart();
+    LatencyEnd(3, UBR_CONNECT_LATENCY, start);
+    start = LatencyStart();
+    LatencyEnd(3, SHM_LOCAL_MALLOC_LATENCY, start);
+    start = LatencyStart();
+    LatencyEnd(3, SHM_REMOTE_MALLOC_LATENCY, start);
+    start = LatencyStart();
+    LatencyEnd(3, SHM_REMOTE_FREE_LATENCY, start);
+
+    PrintfConnectDelay(3, UBR_CONNECT_LATENCY);
+
+    /* SHM_REMOTE_FREE 槽位已被 ClearFreeDelay 弹出清空 */
+    EXPECT_EQ(LatencyPeekByType(SHM_REMOTE_FREE_LATENCY, 3), 0u);
+    DestroyFdStats(3);
+}
+
+/* 用例：PrintfConnectDelay 类型越界时直接返回，不做任何打印 */
+TEST_F(StatisticsTest, STAT_PRINTF_CONNECT_DELAY_INVALID_TYPE) {
+    PrintfConnectDelay(0, LATENCY_TASK_TYPE_NUM);
+    PrintfConnectDelay(0, (LatencyTaskType)-1);
+    SUCCEED();
+}
+
+/* 用例：HlcPrintfLinkInfo 遍历 USED 状态的 listener，控制字符被替换为下划线 */
+TEST_F(StatisticsTest, STAT_LINK_INFO_SANITIZE_NAME) {
+    ASSERT_NE(g_ubrMgr.listenerMgr, (void *)NULL);
+    ASSERT_NE(g_ubrMgr.listenerMgrUnitStatus, (void *)NULL);
+
+    uint32_t savedNum = g_ubrMgr.listenerNum;
+    UbrMgrUnitStatus savedStatus = g_ubrMgr.listenerMgrUnitStatus[0];
+    char savedName[SHM_MAX_NAME_BUFF_LEN] = {0};
+    (void)strncpy_s(savedName, sizeof(savedName), g_ubrMgr.listenerMgr[0].listenerShm.name,
+        SHM_MAX_NAME_BUFF_LEN - 1);
+
+    g_ubrMgr.listenerNum = 1;
+    g_ubrMgr.listenerMgrUnitStatus[0] = UBR_MGR_UNIT_USED;
+    (void)strncpy_s(g_ubrMgr.listenerMgr[0].listenerShm.name,
+        sizeof(g_ubrMgr.listenerMgr[0].listenerShm.name), "bad\nname\x7f", SHM_MAX_NAME_BUFF_LEN - 1);
+
+    FILE *filePtr = NULL;
+    ASSERT_EQ(OpenAndLockFile(HLC_LINK_FILE_BASE_NAME, &filePtr, UNLOCK), HLC_OK);
+    EXPECT_EQ(HlcPrintfLinkInfo(filePtr), HLC_OK);
+    EXPECT_EQ(UnlockAndCloseFile(&filePtr, UNLOCK), HLC_OK);
+
+    g_ubrMgr.listenerNum = savedNum;
+    g_ubrMgr.listenerMgrUnitStatus[0] = savedStatus;
+    (void)strncpy_s(g_ubrMgr.listenerMgr[0].listenerShm.name,
+        sizeof(g_ubrMgr.listenerMgr[0].listenerShm.name), savedName, SHM_MAX_NAME_BUFF_LEN - 1);
+}
+
+/* 用例：HlcStatPathCreate 覆盖 mkdir 返回 EEXIST 的两条分支 */
+TEST_F(StatisticsTest, STAT_PATH_CREATE_BRANCHES) {
+    /* mkdir 返回 EEXIST 且 lstat 显示是目录 -> OK */
+    Stub stub;
+    stub.set(mkdir, MkdirExistMock);
+    EXPECT_EQ(HlcStatPathCreate(HLC_STATISTICS_PATH), HLC_OK);
+    stub.reset(mkdir);
+
+    /* mkdir 返回 EEXIST 但 lstat 失败 -> 不是真实目录 */
+    stub.set(mkdir, MkdirExistMock);
+    stub.set(lstat, StatMock);
+    EXPECT_EQ(HlcStatPathCreate(HLC_STATISTICS_PATH), HLC_ERR);
+    stub.reset(lstat);
+    stub.reset(mkdir);
+}
+
+/* 用例：BackupStatFile 在旧文件存在时改名备份，rename 失败返回错误 */
+TEST_F(StatisticsTest, STAT_BACKUP_FILE_RENAME) {
+    const char *fileBaseName = HLC_DELAY_FILE_BASE_NAME;
+    /* BackupStatFile 处理的是 "<base><ext>"，与 OpenAndLockFile 的 "<base>_<pid><ext>" 不同，
+     * 这里直接创建前者 */
+    char oldPath[MAX_FILE_PATH_SIZE] = {0};
+    ASSERT_GE(snprintf(oldPath, sizeof(oldPath), "%s/%s%s", HLC_STATISTICS_PATH, fileBaseName,
+        HLC_STAT_FILE_EXTENSION), 0);
+    FILE *oldFile = fopen(oldPath, "a");
+    ASSERT_NE(oldFile, (FILE *)NULL);
+    (void)fclose(oldFile);
+
+    EXPECT_EQ(BackupStatFile(fileBaseName, HLC_STAT_FILE_EXTENSION), HLC_OK);
+
+    /* rename 失败分支：旧文件存在但改名失败 */
+    oldFile = fopen(oldPath, "a");
+    ASSERT_NE(oldFile, (FILE *)NULL);
+    (void)fclose(oldFile);
+    Stub stub;
+    stub.set(rename, RenameMock);
+    EXPECT_EQ(BackupStatFile(fileBaseName, HLC_STAT_FILE_EXTENSION), HLC_ERR);
+    stub.reset(rename);
+    (void)remove(oldPath);
+}
+
+/* 用例：HlcPrintfLinkInfo 遍历 USED 状态的 link，连接名与 listener 名均做控制字符过滤 */
+TEST_F(StatisticsTest, STAT_LINK_INFO_PRINT_LINKS) {
+    ASSERT_NE(g_linkInfoMgr.allLinkInfo, (void *)NULL);
+    ASSERT_NE(g_linkInfoMgr.linkMgrUnitStatus, (void *)NULL);
+
+    uint32_t savedNum = g_linkInfoMgr.linkNum;
+    UbrMgrUnitStatus savedStatus = g_linkInfoMgr.linkMgrUnitStatus[0];
+    UbrLinkInfo savedInfo = g_linkInfoMgr.allLinkInfo[0];
+
+    g_linkInfoMgr.linkNum = 1;
+    g_linkInfoMgr.linkMgrUnitStatus[0] = UBR_MGR_UNIT_USED;
+    (void)strncpy_s(g_linkInfoMgr.allLinkInfo[0].connectName,
+        sizeof(g_linkInfoMgr.allLinkInfo[0].connectName), "10.0.0.1:50000\n", SHM_MAX_NAME_BUFF_LEN - 1);
+    (void)strncpy_s(g_linkInfoMgr.allLinkInfo[0].listenerName,
+        sizeof(g_linkInfoMgr.allLinkInfo[0].listenerName), "10.0.0.2:50001\x7f", SHM_MAX_NAME_BUFF_LEN - 1);
+
+    FILE *filePtr = NULL;
+    ASSERT_EQ(OpenAndLockFile(HLC_LINK_FILE_BASE_NAME, &filePtr, UNLOCK), HLC_OK);
+    EXPECT_EQ(HlcPrintfLinkInfo(filePtr), HLC_OK);
+    EXPECT_EQ(UnlockAndCloseFile(&filePtr, UNLOCK), HLC_OK);
+
+    g_linkInfoMgr.linkNum = savedNum;
+    g_linkInfoMgr.linkMgrUnitStatus[0] = savedStatus;
+    g_linkInfoMgr.allLinkInfo[0] = savedInfo;
+}
+
+/* 用例：HlcPrintfLinkInfo 在 linkMgrUnitStatus 为空时返回错误 */
+TEST_F(StatisticsTest, STAT_LINK_INFO_NULL_STATUS) {
+    uint32_t savedNum = g_linkInfoMgr.linkNum;
+    UbrMgrUnitStatus *savedStatus = g_linkInfoMgr.linkMgrUnitStatus;
+
+    g_linkInfoMgr.linkNum = 1;
+    g_linkInfoMgr.linkMgrUnitStatus = NULL;
+
+    FILE *filePtr = NULL;
+    ASSERT_EQ(OpenAndLockFile(HLC_LINK_FILE_BASE_NAME, &filePtr, UNLOCK), HLC_OK);
+    EXPECT_EQ(HlcPrintfLinkInfo(filePtr), HLC_ERR);
+    EXPECT_EQ(UnlockAndCloseFile(&filePtr, UNLOCK), HLC_OK);
+
+    g_linkInfoMgr.linkNum = savedNum;
+    g_linkInfoMgr.linkMgrUnitStatus = savedStatus;
+}
+
+/* 用例：SanitizeControlChars 对空指针/零长度入参直接返回，控制字符替换为下划线 */
+TEST_F(StatisticsTest, STAT_SANITIZE_CONTROL_CHARS) {
+    char dst[8] = {0};
+    SanitizeControlChars(NULL, dst, sizeof(dst));
+    SanitizeControlChars("abc", NULL, sizeof(dst));
+    SanitizeControlChars("abc", dst, 0);
+    EXPECT_EQ(dst[0], '\0');
+
+    SanitizeControlChars("a\nb\x7f" "c", dst, sizeof(dst));
+    EXPECT_STREQ(dst, "a_b_c");
+
+    /* 超出 dstLen 时截断并补 '\0' */
+    char small[4] = {0};
+    SanitizeControlChars("abcdef", small, sizeof(small));
+    EXPECT_STREQ(small, "abc");
+}
+
+/* 用例：HlcPrintfLinkInfo 取时间失败、写 listener 计数失败时返回错误 */
+TEST_F(StatisticsTest, STAT_LINK_INFO_FAIL_BRANCH) {
+    Stub stub;
+    stub.set(HlcGetTimeStr, ReturnNullptr);
+    FILE *filePtr = NULL;
+    ASSERT_EQ(OpenAndLockFile(HLC_LINK_FILE_BASE_NAME, &filePtr, UNLOCK), HLC_OK);
+    EXPECT_EQ(HlcPrintfLinkInfo(filePtr), HLC_ERR);
+    stub.reset(HlcGetTimeStr);
+
+    /* listenerNum>0 时写计数失败 */
+    uint32_t savedNum = g_ubrMgr.listenerNum;
+    g_ubrMgr.listenerNum = 1;
+    stub.set(fprintf, FprintfMock);
+    EXPECT_EQ(HlcPrintfLinkInfo(filePtr), HLC_ERR);
+    stub.reset(fprintf);
+    g_ubrMgr.listenerNum = savedNum;
+
+    EXPECT_EQ(UnlockAndCloseFile(&filePtr, UNLOCK), HLC_OK);
+}
+
+/* 用例：HlcPrintfLinkInfo 写计数失败、listener 写失败等错误分支 */
+TEST_F(StatisticsTest, STAT_LINK_INFO_WRITE_FAIL) {
+    FILE *filePtr = NULL;
+    ASSERT_EQ(OpenAndLockFile(HLC_LINK_FILE_BASE_NAME, &filePtr, UNLOCK), HLC_OK);
+
+    /* listener 写失败 */
+    uint32_t savedListenerNum = g_ubrMgr.listenerNum;
+    g_ubrMgr.listenerNum = 1;
+    Stub stub;
+    stub.set(fprintf, FprintfMock);
+    EXPECT_EQ(HlcPrintfLinkInfo(filePtr), HLC_ERR);
+    stub.reset(fprintf);
+    g_ubrMgr.listenerNum = savedListenerNum;
+
+    /* link 计数写失败 */
+    uint32_t savedNum = g_linkInfoMgr.linkNum;
+    g_linkInfoMgr.linkNum = 1;
+    stub.set(fprintf, FprintfMock);
+    EXPECT_EQ(HlcPrintfLinkInfo(filePtr), HLC_ERR);
+    stub.reset(fprintf);
+    g_linkInfoMgr.linkNum = savedNum;
+
+    EXPECT_EQ(UnlockAndCloseFile(&filePtr, UNLOCK), HLC_OK);
+}
+
+/* 用例：HlcPrintfLatencyFullData 传入非法 type 时走全类型打印分支（表头拼接） */
+TEST_F(StatisticsTest, STAT_FULL_DATA_ALL_TYPE) {
+    /* PrintfFullDataInfoALLType 在 g_maxSize>0 时会解引用 g_printfTaskStats，
+     * 而该指针仅在 HlcPrintfDelayStatInfo 内部创建；此处置 0 只覆盖表头分支 */
+    uint32_t savedMaxSize = g_maxSize;
+    g_maxSize = 0;
+
+    InitFdStats(4);
+    for (uint32_t i = 0; i < 100; i++) {
+        uint64_t start = LatencyStart();
+        LatencyEnd(4, TCP_RTT_LATENCY, start);
+    }
+    EXPECT_EQ(HlcPrintfLatencyFullData(LATENCY_TASK_TYPE_NUM, 4, HLC_STATISTICS_PATH), HLC_OK);
+    DestroyFdStats(4);
+
+    g_maxSize = savedMaxSize;
 }

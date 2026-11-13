@@ -9,12 +9,15 @@
 #include <unistd.h>
 #include <dirent.h>
 #include <pthread.h>
+#include <sched.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <fcntl.h>
 #include <arpa/inet.h>
 #include "gtest/gtest.h"
 #include "common.h"
+#include "common_stub.h"
+#include "stub.h"
 #include "hlc.h"
 #include "hlc_config.h"
 #include "dump_mgr.h"
@@ -448,4 +451,55 @@ TEST_F(DumpMgrTest, TEST_DUMP_ENTER_FAULT_ON_OPEN_FAIL) {
     /* 恢复为目录，供 TearDown 正常清理 */
     (void)remove(DUMP_UT_DIR);
     (void)mkdir(DUMP_UT_DIR, 0700);
+}
+
+/* 配置了 dump_cpu_cores 时落盘线程按配置绑核，InitDumpCpuSet 走完整循环 */
+TEST_F(DumpMgrTest, TEST_DUMP_INIT_WITH_CPU_CORES) {
+    EnableDumpConfig();
+    uint32_t savedSize = g_hlcConfig->dumpCpuCores.arraySize;
+    uint32_t *savedArray = g_hlcConfig->dumpCpuCores.arrayList.intArray;
+
+    uint32_t *cores = (uint32_t *)malloc(2 * sizeof(uint32_t));
+    ASSERT_NE(cores, (void *)nullptr);
+    cores[0] = 0;
+    cores[1] = CPU_SETSIZE + 8; // 越界项应被跳过，不进入 cpuset
+    g_hlcConfig->dumpCpuCores.arraySize = 2;
+    g_hlcConfig->dumpCpuCores.arrayList.intArray = cores;
+
+    EXPECT_EQ(DumpInit(), DUMP_OK);
+    DumpStop();
+
+    g_hlcConfig->dumpCpuCores.arraySize = savedSize;
+    g_hlcConfig->dumpCpuCores.arrayList.intArray = savedArray;
+    free(cores);
+}
+
+/* 落盘线程创建失败时 DumpInit 返回错误并撤销已准备资源（DumpInitFail） */
+TEST_F(DumpMgrTest, TEST_DUMP_INIT_THREAD_FAIL) {
+    EnableDumpConfig();
+    Stub stub;
+    stub.set(pthread_create, ReturnOsFail);
+    EXPECT_EQ(DumpInit(), DUMP_ERROR);
+    stub.reset(pthread_create);
+
+    /* 失败后 dump 保持关闭，DumpPut 不写入 */
+    EXPECT_FALSE(DumpIsEnabled());
+    DumpPktMeta meta = MakeMeta(DUMP_PROTO_TCP);
+    uint8_t payload[8] = {0};
+    EXPECT_EQ(DumpPut(DUMP_DIRECTION_TX, &meta, payload, sizeof(payload)), DUMP_ERROR);
+}
+
+/* 停机时仍有未落盘数据，DumpLogStopSummary 打印 pending 告警分支 */
+TEST_F(DumpMgrTest, TEST_DUMP_STOP_WITH_PENDING) {
+    EnableDumpConfig();
+    ASSERT_EQ(DumpInit(), DUMP_OK);
+
+    /* 立即停机，不给 flush 定时器机会，让环形缓冲区残留数据 */
+    DumpPktMeta meta = MakeMeta(DUMP_PROTO_UDP);
+    uint8_t payload[128] = {0};
+    for (int i = 0; i < 4; i++) {
+        EXPECT_EQ(DumpPut(DUMP_DIRECTION_TX, &meta, payload, sizeof(payload)), DUMP_OK);
+    }
+    DumpStop();
+    SUCCEED();
 }

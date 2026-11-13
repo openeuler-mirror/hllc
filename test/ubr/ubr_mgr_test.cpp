@@ -193,3 +193,40 @@ TEST_F(UbrMgrTest, TEST_UBRMGR_END) {
     UbrMgrFini();
     UbrMgrInit();
 }
+
+/**
+ * 场景: LinkInfoInit 申请链路信息表，LinkInfoFini 释放并复位计数
+ * 预期: 初始化后两张表非空；释放后均为空且 linkNum 归零，重复 Fini 安全
+ */
+TEST_F(UbrMgrTest, TEST_LINK_INFO_INIT_FINI) {
+    LinkInfoInit();
+    EXPECT_NE(g_linkInfoMgr.allLinkInfo, (void *)NULL);
+    EXPECT_NE(g_linkInfoMgr.linkMgrUnitStatus, (void *)NULL);
+
+    g_linkInfoMgr.linkNum = 1;
+    LinkInfoFini();
+    EXPECT_EQ(g_linkInfoMgr.allLinkInfo, (void *)NULL);
+    EXPECT_EQ(g_linkInfoMgr.linkMgrUnitStatus, (void *)NULL);
+    EXPECT_EQ(g_linkInfoMgr.linkNum, 0u);
+
+    /* 已释放后再次调用应直接返回 */
+    LinkInfoFini();
+    EXPECT_EQ(g_linkInfoMgr.allLinkInfo, (void *)NULL);
+
+    /* 恢复现场，避免影响后续用例 */
+    LinkInfoInit();
+}
+
+/**
+ * 场景: 配置未初始化时 LinkInfoInit 直接返回
+ * 预期: g_hlcConfig 为 NULL 时不做任何分配
+ */
+TEST_F(UbrMgrTest, TEST_LINK_INFO_INIT_NO_CONFIG) {
+    LinkInfoFini(); // 先释放，确认 NULL 配置不会重新分配
+    HlcConfig *saved = g_hlcConfig;
+    g_hlcConfig = NULL;
+    LinkInfoInit();
+    EXPECT_EQ(g_linkInfoMgr.allLinkInfo, (void *)NULL);
+    g_hlcConfig = saved;
+    LinkInfoInit();
+}
