@@ -1857,8 +1857,8 @@ RETURN_CODE UbrAddAsynClearTimer(UbrTrx *trx)
     }
 
 #ifdef UT
+    /* UT 下异步清理直接在调用线程同步执行，不存在需要等待的在途 IO，不做延迟。 */
     ATOMIC_ADD(g_ubrAsyncClearNum, 1);
-    usleep(g_hlcConfig->flyingIoTimeOut);
     UbrAsynClearCallback((void *)trx);
 #else
     struct itimerspec timeSpec = {.it_interval = {.tv_sec = 0, .tv_nsec = 0},
@@ -1884,7 +1884,10 @@ static RETURN_CODE ClearTrxResource(UbrTrx *trx, uint64_t startTime, UbrCloseTyp
     // CALL_BACK_CLOSE修改为同步处理，避免业务主动触发CLOSE时、CALL_BACK也同时触发并发争用资源，导致业务主动CLOSE失败
     if (closeType == UBR_CALL_BACK_CLOSE) {
         ATOMIC_ADD(g_ubrAsyncClearNum, 1);
+#ifndef UT
+        /* UT 下无真实在途 IO，且 UbrAddAsynClearTimer 的 UT 分支同样不延迟，保持一致。 */
         sleep(g_hlcConfig->flyingIoTimeOut);
+#endif
         UbrAsynClearCallback((void *)trx);
         return HLC_OK;
     }
@@ -1894,7 +1897,9 @@ static RETURN_CODE ClearTrxResource(UbrTrx *trx, uint64_t startTime, UbrCloseTyp
         HLC_LOG_ERROR("Trx close, add %s close clear timer failed, fallback to sync clear.", trx->localShm.name);
         // 异步清理定时器启动失败时回退为同步清理，避免 closeCnt 已被占用且资源无法释放
         ATOMIC_ADD(g_ubrAsyncClearNum, 1);
+#ifndef UT
         sleep(g_hlcConfig->flyingIoTimeOut);
+#endif
         UbrAsynClearCallback((void *)trx);
         return HLC_OK;
     }

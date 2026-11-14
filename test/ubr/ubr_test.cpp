@@ -866,6 +866,31 @@ TEST_F(UbrTest, TEST_UBR_DATA_CHECK_FAILED) {
     clientTh.join();
 }
 
+/* 等待所有异步清理任务结束。前序用例遗留的清理定时器若在本用例执行期间到期，
+ * 会删除其定时器使 GetActiveTimerNum() 的基线漂移，导致绝对计数断言误判。 */
+void WaitAsyncClearDone(uint32_t timeoutMs = 5000)
+{
+    uint64_t deadline = GetCurNanoSeconds() + (uint64_t)timeoutMs * MSEC_TO_NSEC;
+    while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0 && GetCurNanoSeconds() < deadline) {
+        usleep(1000);
+    }
+}
+
+/* 轮询等待活跃定时器数量回落到基线以内（只校验无泄漏，不要求精确相等）。
+ * 异步清理与定时器回调都在独立线程执行，固定 sleep 后断言绝对值会因调度抖动偶发失败；
+ * 且前序用例遗留的定时器可能在本用例期间到期自删，使计数低于基线，精确相等断言不成立。 */
+bool WaitActiveTimerNumNoMoreThan(uint32_t baseline, uint32_t timeoutMs = 5000)
+{
+    uint64_t deadline = GetCurNanoSeconds() + (uint64_t)timeoutMs * MSEC_TO_NSEC;
+    while (GetCurNanoSeconds() < deadline) {
+        if (GetActiveTimerNum() <= baseline) {
+            return true;
+        }
+        usleep(1000);
+    }
+    return GetActiveTimerNum() <= baseline;
+}
+
 void CloseMsg(UbrTrx *trx, RETURN_CODE &rc)
 {
     rc = UbrTrxClose(trx);
@@ -1082,11 +1107,11 @@ TEST_F(UbrTest, TEST_UBR_SYN_CLOSE_CLIENT) {
     if (rc == HLC_OK || rc1 == HLC_OK) {
         printf("Disconnect success.\n");
     }
-    sleep(1);
-    ASSERT_EQ(GetActiveTimerNum(), timerNum);
+    WaitAsyncClearDone();
+    EXPECT_TRUE(WaitActiveTimerNumNoMoreThan(timerNum));
     UbrListenerDestroy(listener);
 }
- 
+
 TEST_F(UbrTest, TEST_UBR_SYN_CLOSE_CLIENT_SERVER) {
     UbrListener *listener = nullptr;
     UbrTrx *clientTrx = nullptr;
@@ -1103,9 +1128,9 @@ TEST_F(UbrTest, TEST_UBR_SYN_CLOSE_CLIENT_SERVER) {
     }
     closeT.join();
     close1T.join();
-    sleep(1);
-    ASSERT_EQ(GetActiveTimerNum(), timerNum);
- 
+    WaitAsyncClearDone();
+    EXPECT_TRUE(WaitActiveTimerNumNoMoreThan(timerNum));
+
     UbrListenerDestroy(listener);
     HLC_LOG_ERROR("TEST_UBR_SYN_CLOSE_CLIENT end.");
     sleep(1);
