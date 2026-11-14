@@ -48,10 +48,16 @@ STATIC INLINE RETURN_CODE CheckJoinedStatus(const UdpSocket *sock, uint32_t node
 STATIC RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sockaddr *multicastAddr,
     uint32_t nodeIndex, uint32_t offset);
 
+/* 组播状态表 joinedStatus 的合法下标上界（不含）。与 GetMulticastStatusTableShmSize 使用同一公式，
+ * 供写入路径校验 offset，避免 nodeLocation 越界时写到表外或串到相邻槽位。 */
+static inline size_t GetMulticastStatusCount(void)
+{
+    return (size_t)g_hlcConfig->udpTotalPorts * MAX_NODE_NUM * (size_t)g_hlcConfig->udpMulticastIpRangeSize;
+}
+
 size_t GetMulticastStatusTableShmSize(void)
 {
-    size_t statusCount =
-        (size_t)g_hlcConfig->udpTotalPorts * MAX_NODE_NUM * (size_t)g_hlcConfig->udpMulticastIpRangeSize;
+    size_t statusCount = GetMulticastStatusCount();
     if (statusCount > (size_t)MULTICAST_STATUS_CAP) {
         HLC_LOG_ERROR("Multicast status count=%zu exceeds cap=%zu.", statusCount, (size_t)MULTICAST_STATUS_CAP);
         return 0;
@@ -762,6 +768,12 @@ static RETURN_CODE StartMulticastNotifyTimer(UdpSocket *sock, uint32_t ipIndex, 
     uint32_t portIndex = GetPortOffset(realPort);
     uint32_t offset = ((uint32_t)ipIndex * (uint32_t)sock->trxTable.portRangeSize * MAX_NODE_NUM) +
         portIndex * MAX_NODE_NUM + g_hlcConfig->nodeLocation - 1;
+    // nodeLocation 为 0 时上式会下溢为 UINT32_MAX，越界写共享内存，必须先校验再写
+    if (UNLIKELY((size_t)offset >= GetMulticastStatusCount())) {
+        HLC_LOG_ERROR("Joined status offset out of range. offset=%u, count=%zu, fd=%d.",
+            offset, GetMulticastStatusCount(), sock->sock.fd);
+        return HLC_ERR;
+    }
     // 定时器创建成功后才提交 joinedStatus 置位，失败不残留“假 join”
     MulticastStatus *status = g_statusTable->statusTableAddr;
     __atomic_store_n(&status->joinedStatus[offset], 1, __ATOMIC_RELAXED);
@@ -807,8 +819,15 @@ static RETURN_CODE MulticastNotifyNode(uint32_t nodeLocation, uint32_t mulRangeI
     }
 
     MulticastStatus *mem = (MulticastStatus *)g_multicastShms[nodeLocation - 1].addr;
-    uint64_t offset = (mulRangeIndex * g_hlcConfig->udpTotalPorts * MAX_NODE_NUM) +
-        portIndex * MAX_NODE_NUM + g_hlcConfig->nodeLocation - 1;
+    uint64_t offset = ((uint64_t)mulRangeIndex * g_hlcConfig->udpTotalPorts * MAX_NODE_NUM) +
+        (uint64_t)portIndex * MAX_NODE_NUM + g_hlcConfig->nodeLocation - 1;
+    /* 与 StartMulticastNotifyTimer 同理：nodeLocation 越界或参数异常会让 offset 落到表外，
+     * 这里写的是远端节点的状态表，越界会破坏他人共享内存，必须先校验再写。 */
+    if (UNLIKELY(offset >= (uint64_t)GetMulticastStatusCount())) {
+        HLC_LOG_ERROR("Notify node joined status offset out of range. offset=%llu, count=%zu, node=%u.",
+            (unsigned long long)offset, GetMulticastStatusCount(), nodeLocation);
+        return HLC_ERR;
+    }
     mem->joinedStatus[offset] = 1;
 
     return HLC_OK;

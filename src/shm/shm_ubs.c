@@ -603,6 +603,15 @@ static RETURN_CODE UbsShmInitRegionAndTimer(void)
         (void)ubsmem_finalize();
         return HLC_ERR;
     }
+    /* 此处用超节点 nid 覆盖配置值，绕过了 HlcConfigParse 的 [1, MAX_NODE_NUM] 校验，
+     * 而 nodeLocation 会作为组播状态表下标和 g_multicastShms 下标（nodeLocation - 1）使用，
+     * 超界会导致越界写/下标下溢，必须在覆盖后重新校验。 */
+    if (UNLIKELY(g_hlcConfig->nodeLocation < 1 || g_hlcConfig->nodeLocation > MAX_NODE_NUM)) {
+        HLC_LOG_ERROR("Ubs local nid=%u out of range [1, %d].",
+            g_hlcConfig->nodeLocation, MAX_NODE_NUM);
+        (void)ubsmem_finalize();
+        return HLC_ERR;
+    }
 
     if (CreateUbsShmRegion(g_regionName) != HLC_OK) {
         HLC_LOG_ERROR("Create Ubs region failed.");
