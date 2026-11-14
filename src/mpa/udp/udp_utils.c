@@ -368,7 +368,7 @@ RETURN_CODE FillRdList(uint32_t ipIndex, uint32_t portIndex, const UdpSocket *so
     if (component->type == UDP_TRX_TYPE_MULTICAST) {
         return FillRdListMulticast(ipIndex, portIndex, sock, rdList, component);
     }
-    RETURN_CODE ret = Index2Ip(ipIndex, portIndex, &rdList->components[rdList->size].remoteAddr);
+    ret = Index2Ip(ipIndex, portIndex, &rdList->components[rdList->size].remoteAddr);
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("Failed to constuct sockaddr from indexes. ret=%d, fd=%d.", ret, sock->sock.fd);
         return HLC_ERR;
