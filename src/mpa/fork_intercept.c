@@ -117,10 +117,8 @@ pid_t hlc_fork(void)
         UbrForkBarrierWriteUnlock();
     }
 
-    if (pid == 0) {
-        // 子进程仅剩当前线程，写锁仍由当前线程持有；重建完成后释放。
-        UbrForkBarrierWriteUnlock();
-    }
+    // 子进程的 g_ubrForkBarrier 已由 HlcForkChildHandler -> UbrMgrResetLockAfterFork 重新初始化，
+    // 不能在这里再调用 UbrForkBarrierWriteUnlock，否则会操作一个未加锁的新 barrier。
     return pid;
 }
 

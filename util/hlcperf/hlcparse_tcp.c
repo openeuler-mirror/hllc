@@ -12,6 +12,7 @@
 #include <limits.h>
 #include <stdint.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdatomic.h>
 #include <string.h>
 #include <signal.h>
@@ -1711,6 +1712,30 @@ static void *RttcVRecvMsg(void*)
     return NULL;
 }
 
+
+static int GetNextAllowedCore(int curCore)
+{
+    if (curCore < 0) {
+        return 0;
+    }
+    cpu_set_t allowedMask;
+    CPU_ZERO(&allowedMask);
+    if (sched_getaffinity(0, sizeof(cpu_set_t), &allowedMask) != 0) {
+        return curCore;
+    }
+    for (int core = curCore + 1; core < CPU_SETSIZE; ++core) {
+        if (CPU_ISSET(core, &allowedMask)) {
+            return core;
+        }
+    }
+    for (int core = 0; core < curCore; ++core) {
+        if (CPU_ISSET(core, &allowedMask)) {
+            return core;
+        }
+    }
+    return curCore;
+}
+
 static int RttcVCreateThread(pthread_t *recvThread)
 {
     pthread_attr_t attr;
@@ -1722,11 +1747,12 @@ static int RttcVCreateThread(pthread_t *recvThread)
     cpu_set_t cpuset;
     CPU_ZERO(&cpuset);
     int mainCore = sched_getcpu();
-    CPU_SET(mainCore + 1, &cpuset);
+    int targetCore = GetNextAllowedCore(mainCore);
+    CPU_SET(targetCore, &cpuset);
     rc = pthread_attr_setaffinity_np(&attr, sizeof(cpu_set_t), &cpuset);
     if (rc != 0) {
         printf("Rttcv set thread affinity failed, cpuCore=%d, rc=%d, reason=%s.\n",
-            mainCore + 1, rc, strerror(rc));
+            targetCore, rc, strerror(rc));
         pthread_attr_destroy(&attr);
         return HLC_ERR;
     }

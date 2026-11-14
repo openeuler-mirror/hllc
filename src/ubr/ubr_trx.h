@@ -69,8 +69,8 @@ extern "C" {
 #else
 #define LOCK_FILE_DIR_PATH "/opt/hlc/tmp"
 #endif
-#define LOCK_FILE_DIR_MODE 0755
-#define LOCK_FILE_MODE 0644
+#define LOCK_FILE_DIR_MODE 02775
+#define LOCK_FILE_MODE 0664
 #define LOCK_FILE_NAME_SUFFIX ".lock"
 #define LOCK_FILE_PATH_LEN 128
 

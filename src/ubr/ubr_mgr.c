@@ -187,8 +187,17 @@ void UbrMgrFini(void)
     LinkInfoFini();
 }
 
+/* 子进程继承的写锁无法通过 unlock 可靠释放：fork 后线程 tid 已变化，unlock 可能返回成功
+ * 但写锁状态并未真正恢复。这里直接重新初始化 barrier，且必须在任何提前 return 之前执行。 */
+static void UbrForkBarrierResetAfterFork(void)
+{
+    (void)pthread_rwlock_destroy(&g_ubrForkBarrier);
+    (void)pthread_rwlock_init(&g_ubrForkBarrier, NULL);
+}
+
 void UbrMgrResetLockAfterFork(void)
 {
+    UbrForkBarrierResetAfterFork();
     (void)pthread_mutex_init(&g_ubrTrxMgrMtx, NULL);
     (void)pthread_mutex_init(&g_ubrListenerMgrMtx, NULL);
     (void)pthread_mutex_init(&g_linkInfoMgrMtx, NULL);
