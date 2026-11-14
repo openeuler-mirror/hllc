@@ -481,10 +481,10 @@ TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_read) {
 
     socket.type = SOCKET_TYPE_UDP;
     Stub stubUdp;
-    stubUdp.set(UdpSocketRecv, ReturnOk);
+    stubUdp.set(UdpSocketRecvMeta, ReturnOk);
     ret = read(fd, buf, sizeof(buf));
     EXPECT_EQ(ret, 0);
-    stubUdp.reset(UdpSocketRecv);
+    stubUdp.reset(UdpSocketRecvMeta);
 
     socket.type = (SOCKET_TYPE)999;
     ret = read(fd, buf, sizeof(buf));
@@ -1100,6 +1100,64 @@ TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_dump_meta_rx)
 
     stubDump.reset(DumpPut);
     stubRecv.reset(TcpRecv);
+    g_dumpEnable = false;
+    CloseSocketFd(fd);
+}
+
+/* 组播 RX：源为发端地址，目的为组播域地址（而非本端单播地址） */
+static ssize_t UdpRecvfromMetaMulticast(UdpSocket *udpSock, uint8_t *buf, size_t size, int flag,
+    struct sockaddr *srcAddr, socklen_t *addrLen, UdpRecvMeta *meta)
+{
+    UNREFERENCE_PARAM(udpSock);
+    UNREFERENCE_PARAM(buf);
+    UNREFERENCE_PARAM(size);
+    UNREFERENCE_PARAM(flag);
+    UNREFERENCE_PARAM(srcAddr);
+    UNREFERENCE_PARAM(addrLen);
+    if (meta != NULL) {
+        struct sockaddr_in *sender = (struct sockaddr_in *)&meta->srcAddr;
+        struct sockaddr_in *group = (struct sockaddr_in *)&meta->groupAddr;
+        sender->sin_family = AF_INET;
+        sender->sin_addr.s_addr = inet_addr("10.0.0.9");
+        sender->sin_port = htons(50009);
+        group->sin_family = AF_INET;
+        group->sin_addr.s_addr = inet_addr("225.0.0.1");
+        group->sin_port = htons(50000);
+        meta->isMulticast = 1;
+    }
+    return 8;
+}
+ 
+TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_dump_meta_rx_multicast)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GT(fd, 0);
+    Socket *sock = g_socketMgr.table[fd];
+    ASSERT_NE(sock, nullptr);
+    sock->type = SOCKET_TYPE_UDP;
+    /* 本端单播地址与组播域不同，用于确认目的地址取的是组播域地址 */
+    FillSockAddrV4(sock, "10.0.0.1", 50000, "10.0.0.2", 50001);
+ 
+    g_dumpPutCnt = 0;
+    g_dumpEnable = true;
+    Stub stubRecv;
+    stubRecv.set(UdpSocketRecvfromMeta, UdpRecvfromMetaMulticast);
+    Stub stubDump;
+    stubDump.set(DumpPut, DumpPutCapture);
+ 
+    uint8_t buf[8] = {0};
+    (void)recvfrom(fd, buf, sizeof(buf), 0, nullptr, nullptr);
+ 
+    EXPECT_EQ(g_dumpPutCnt, 1);
+    EXPECT_EQ(g_capturedDir, DUMP_DIRECTION_RX);
+    EXPECT_EQ(g_capturedMeta.protocol, DUMP_PROTO_UDP);
+    EXPECT_EQ(g_capturedMeta.srcIp, inet_addr("10.0.0.9"));  // 发端地址
+    EXPECT_EQ(g_capturedMeta.dstIp, inet_addr("225.0.0.1")); // 组播域地址
+    EXPECT_EQ(g_capturedMeta.srcPort, htons(50009));
+    EXPECT_EQ(g_capturedMeta.dstPort, htons(50000));
+ 
+    stubDump.reset(DumpPut);
+    stubRecv.reset(UdpSocketRecvfromMeta);
     g_dumpEnable = false;
     CloseSocketFd(fd);
 }

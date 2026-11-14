@@ -216,6 +216,13 @@ ssize_t UdpSocketRecv(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag)
     return UdpSocketRecvfrom(udpSocket, buf, size, flag, NULL, 0);
 }
 
+ssize_t UdpSocketRecvMeta(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag, UdpRecvMeta *meta)
+{
+    UNREFERENCE_PARAM(flag);
+ 
+    return UdpSocketRecvfromMeta(udpSocket, buf, size, flag, NULL, 0, meta);
+}
+
 ssize_t UdpSocketSendmsg(UdpSocket *udpSock, const struct msghdr *msg, int flags)
 {
     UNREFERENCE_PARAM(flags);
@@ -317,7 +324,7 @@ ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
             2. 考虑control msg 如何传递 （msg_controllen， msg_control）
         */
         ssize_t recvSize = FairRecvmsg(udpSock, iov, (int)message->msg_iovlen,
-            message->msg_name, &message->msg_namelen);
+            message->msg_name, &message->msg_namelen, NULL);
         if (recvSize == MPA_UDP_OLD_RDLIST) {
             continue;
         }
@@ -395,8 +402,14 @@ RETURN_CODE HlcUdpListen(UdpSocket *udpSocket)
     return HLC_OK;
 }
 
-ssize_t UdpSocketRecvfrom(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag,
-    struct sockaddr *srcAddr, socklen_t *addrLen)
+ssize_t UdpSocketRecvfrom(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag, struct sockaddr *srcAddr,
+                          socklen_t *addrLen)
+{
+    return UdpSocketRecvfromMeta(udpSocket, buf, size, flag, srcAddr, addrLen, NULL);
+}
+
+ssize_t UdpSocketRecvfromMeta(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag, struct sockaddr *srcAddr,
+                              socklen_t *addrLen, UdpRecvMeta *meta)
 {
     UNREFERENCE_PARAM(flag);
     if (udpSocket == NULL) {
@@ -414,7 +427,7 @@ scann:
         if (UNLIKELY(udpSocket == NULL || udpSocket->sock.status >= SOCKET_STATUS_CLOSING)) {
             errno = EBADF;
             HLC_LOG_ERROR("Udp recvfrom fail, socket fd=%d is null or closing, errno=%d.",
-                udpSocket == NULL ? -1 : udpSocket->sock.fd, errno);
+                          udpSocket == NULL ? -1 : udpSocket->sock.fd, errno);
             return -1;
         }
         /*  还未进行第一次建链，无法接收消息, 默认阻塞，退避避免忙等空转 */
@@ -431,13 +444,13 @@ scann:
         udpSocket->trxTable.lastVersion = curVersion;
     }
 
-    ssize_t recvSize = FairRecv(udpSocket, buf, size, srcAddr, addrLen);
+    ssize_t recvSize = FairRecv(udpSocket, buf, size, srcAddr, addrLen, meta);
     if (UNLIKELY(recvSize == MPA_UDP_OLD_RDLIST)) {
         goto scann;
     }
     if (recvSize < 0) {
-        HLC_LOG_ERROR("UbrTrx failed to receive message. ret = %ld, rdlist_version = %ld, errno = %d",
-            recvSize, udpSocket->trxTable.version, errno);
+        HLC_LOG_ERROR("UbrTrx failed to receive message. ret = %ld, rdlist_version = %ld, errno = %d", recvSize,
+                      udpSocket->trxTable.version, errno);
         return -1;
     }
     return recvSize;

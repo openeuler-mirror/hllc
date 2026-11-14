@@ -93,7 +93,7 @@ RETURN_CODE InitUdpSocketTrxTable(UdpTrxTable *trxTable)
     }
     // 申请portAccessBitMap, 空间大小为round(portRangeSize / 8)
     size_t portBitmapSize = (portRangeSize + sizeof(uint8_t) - 1) / sizeof(uint8_t);
-    trxTable->portAccessBitMap = (AtomicUintFast8*)calloc(portBitmapSize, sizeof(AtomicUintFast8));
+    trxTable->portAccessBitMap = (AtomicUintFast8 *)calloc(portBitmapSize, sizeof(AtomicUintFast8));
     if (trxTable->portAccessBitMap == NULL) {
         HLC_LOG_ERROR("Allocate udp socket trx table's port access bitmap failed.");
         return HLC_ERR;
@@ -111,10 +111,14 @@ RETURN_CODE InitUdpSocketTrxTable(UdpTrxTable *trxTable)
 
 static void CloseUdpTrxTableList(UbrTrx **trxList, size_t size)
 {
-    if (trxList == NULL) { return; }
+    if (trxList == NULL) {
+        return;
+    }
 
     for (size_t i = 0; i < size; i++) {
-        if (trxList[i] == NULL) { continue; }
+        if (trxList[i] == NULL) {
+            continue;
+        }
         UbrTrxClose(trxList[i]);
         trxList[i] = NULL;
     }
@@ -122,11 +126,13 @@ static void CloseUdpTrxTableList(UbrTrx **trxList, size_t size)
 
 static void DestroyUdpTrxComponentsInner(UdpTrxComponent **components, size_t portRangeSize, size_t ipAddrRangeSize)
 {
-    if (components == NULL) { return; }
+    if (components == NULL) {
+        return;
+    }
 
     for (size_t i = 0; i < portRangeSize; i++) {
         if (components[i] == NULL) {
-            continue; // 未申请的则跳过
+            continue;  // 未申请的则跳过
         }
         for (size_t j = 0; j < ipAddrRangeSize; j++) {
             // clear single component
@@ -139,13 +145,15 @@ static void DestroyUdpTrxComponentsInner(UdpTrxComponent **components, size_t po
             CloseUdpTrxTableList(trxList, size);
             FREE_PTR(trxList);
         }
-        FREE_PTR(components[i]); // free and setnull for components[i]
-    } // components 在外部释放
+        FREE_PTR(components[i]);  // free and setnull for components[i]
+    }                             // components 在外部释放
 }
 
 void DestroyUdpSocketTrxTable(UdpTrxTable *trxTable)
 {
-    if (trxTable == NULL) { return; }
+    if (trxTable == NULL) {
+        return;
+    }
     // save data pointer
     size_t portRangeSize = trxTable->portRangeSize;
     size_t ipAddrRangeSize = trxTable->ipAddrRangeSize;
@@ -166,7 +174,9 @@ void DestroyUdpSocketTrxTable(UdpTrxTable *trxTable)
 
 RETURN_CODE UdpAutoBind(UdpSocket *sock)
 {
-    if (sock->sock.status >= SOCKET_STATUS_BIND) { return HLC_OK; }
+    if (sock->sock.status >= SOCKET_STATUS_BIND) {
+        return HLC_OK;
+    }
     struct sockaddr_in addrIn = *(struct sockaddr_in *)&sock->sock.localAddr;
     addrIn.sin_port = htons(0);
     int ret = BindAddrToSocket(&sock->sock, *(struct sockaddr *)&addrIn);
@@ -178,7 +188,7 @@ RETURN_CODE UdpAutoBind(UdpSocket *sock)
     return HLC_OK;
 }
 
-const struct sockaddr* GetValidAddress(UdpSocket * const udpSock, const struct sockaddr *destAddr)
+const struct sockaddr *GetValidAddress(UdpSocket *const udpSock, const struct sockaddr *destAddr)
 {
     if (UNLIKELY(destAddr == NULL && udpSock->connectedAddrSet == 0)) {
         /* 没有有效地址 */
@@ -186,10 +196,14 @@ const struct sockaddr* GetValidAddress(UdpSocket * const udpSock, const struct s
         HLC_LOG_ERROR("Destination required. fd=%d", udpSock->sock.fd);
         return NULL;
     }
-    if (destAddr == NULL) { return &udpSock->sock.remoteAddr; }
+    if (destAddr == NULL) {
+        return &udpSock->sock.remoteAddr;
+    }
 
-    uint16_t port = ntohs(((const struct sockaddr_in*)destAddr)->sin_port);
-    if (IsPortIntercepted(port, SOCKET_TYPE_UDP)) { return destAddr; }
+    uint16_t port = ntohs(((const struct sockaddr_in *)destAddr)->sin_port);
+    if (IsPortIntercepted(port, SOCKET_TYPE_UDP)) {
+        return destAddr;
+    }
 
     errno = EINVAL;
     return NULL;
@@ -197,8 +211,7 @@ const struct sockaddr* GetValidAddress(UdpSocket * const udpSock, const struct s
 
 UdpTrxComponent *GetTrxComponent(const UdpSocket *sock, const struct sockaddr *addr)
 {
-    if (UNLIKELY(sock == NULL || addr == NULL || sock->trxTable.components == NULL ||
-        g_hlcConfig == NULL)) {
+    if (UNLIKELY(sock == NULL || addr == NULL || sock->trxTable.components == NULL || g_hlcConfig == NULL)) {
         HLC_LOG_ERROR("Invalid input param, sock/addr/trxTable/config is NULL.");
         return NULL;
     }
@@ -210,9 +223,8 @@ UdpTrxComponent *GetTrxComponent(const UdpSocket *sock, const struct sockaddr *a
     /* 端口可能来自对端共享内存（伪造的连接请求），需先确认端口范围与映射有效性，
      * 再以映射结果作为 components 下标，避免 uint16 下溢或越界读。 */
     uint32_t realPort = ntohs(addrIn->sin_port);
-    if (UNLIKELY(realPort < MIN_PORT || realPort > MAX_PORT ||
-        g_hlcConfig->udpPortMapping == NULL ||
-        g_hlcConfig->udpPortMapping[realPort] >= sock->trxTable.portRangeSize)) {
+    if (UNLIKELY(realPort < MIN_PORT || realPort > MAX_PORT || g_hlcConfig->udpPortMapping == NULL ||
+                 g_hlcConfig->udpPortMapping[realPort] >= sock->trxTable.portRangeSize)) {
         HLC_LOG_ERROR("Port %u is out of udp intercept range.", realPort);
         return NULL;
     }
@@ -267,6 +279,77 @@ RETURN_CODE Index2Ip(uint32_t ipIndex, uint32_t portIndex, struct sockaddr *addr
     return HLC_OK;
 }
 
+/* 组播域地址换算：ipIndex 为 trxTable 内的下标（含单播区间基址），需先减去基址，
+ * 再以组播区间起始地址为基准偏移，得到本端加入的组播域地址。 */
+static RETURN_CODE MulticastIndex2Ip(uint32_t ipIndex, uint32_t portIndex, struct sockaddr *addr)
+{
+    if (UNLIKELY(addr == NULL || g_hlcConfig == NULL)) {
+        return HLC_ERR;
+    }
+    if (UNLIKELY(ipIndex < (uint32_t)g_hlcConfig->udpRemoteIpRangeSize)) {
+        HLC_LOG_ERROR("Multicast ip index %u is less than unicast range %u.", ipIndex,
+                      (uint32_t)g_hlcConfig->udpRemoteIpRangeSize);
+        return HLC_ERR;
+    }
+    uint32_t multiIndex = ipIndex - (uint32_t)g_hlcConfig->udpRemoteIpRangeSize;
+    struct sockaddr_in *addrIn = (struct sockaddr_in *)addr;
+    if (UNLIKELY(memset_s(addrIn, sizeof(*addrIn), 0, sizeof(*addrIn)) != EOK)) {
+        HLC_LOG_ERROR("Failed to clear multicast sockaddr.");
+        return HLC_ERR;
+    }
+    addrIn->sin_family = AF_INET;
+    if (inet_pton(AF_INET, g_hlcConfig->minMulticastIp.ip, &addrIn->sin_addr) != 1) {
+        HLC_LOG_ERROR("Failed to convert multicast ip str to sockaddr. ip str:%s", g_hlcConfig->minMulticastIp.ip);
+        return HLC_ERR;
+    }
+    addrIn->sin_addr.s_addr += htonl(multiIndex);
+    addrIn->sin_port = htons(GetRealPortFromIndex(portIndex));
+    return HLC_OK;
+}
+
+/* 填充单条组播 rdlist 表项：remoteAddr 取发端地址，multicastAddr 取本端加入的组播域地址。
+ * 组播在 trxTable 中的 ipIndex 含单播区间基址，由 MulticastIndex2Ip 负责换算。 */
+static RETURN_CODE FillRdListMulticastItem(uint32_t ipIndex, uint32_t portIndex, const UdpSocket *sock,
+                                           UdpTrxRdlist *rdList, UbrTrx *trx)
+{
+    UdpRdListComponent *item = &rdList->components[rdList->size];
+    RETURN_CODE ret =
+        GetRemoteAddrFromMemName(trx->remoteShm.name, &sock->sock.localAddr, &item->remoteAddr, UDP_TRX_TYPE_MULTICAST);
+    if (UNLIKELY(ret != HLC_OK)) {
+        HLC_LOG_ERROR("Failed to get sender addr from mem name. ret=%d, fd=%d.", ret, sock->sock.fd);
+        return HLC_ERR;
+    }
+    ret = MulticastIndex2Ip(ipIndex, portIndex, &item->multicastAddr);
+    if (UNLIKELY(ret != HLC_OK)) {
+        HLC_LOG_ERROR("Failed to constuct multicast addr from indexes. ret=%d, fd=%d.", ret, sock->sock.fd);
+        return HLC_ERR;
+    }
+    item->isMulticast = 1;
+    item->trx = trx;
+    rdList->size++;
+    return HLC_OK;
+}
+
+/* 已加入组播域时，把所有 node 对应的 trx 加入 rdlist */
+static RETURN_CODE FillRdListMulticast(uint32_t ipIndex, uint32_t portIndex, const UdpSocket *sock,
+                                       UdpTrxRdlist *rdList, UdpTrxComponent *component)
+{
+    for (uint8_t trxIndex = 0; trxIndex < MAX_NODE_NUM; trxIndex++) {
+        if (component->trxlist[trxIndex] == NULL) {
+            continue;
+        }
+        if (UNLIKELY(rdList->size >= UDP_TRX_READLIST_CAP)) {
+            HLC_LOG_ERROR("Reaches the maxium of rdlist, fd=%d.", sock->sock.fd);
+            return MPA_UDP_RDLIST_FULL;
+        }
+        RETURN_CODE ret = FillRdListMulticastItem(ipIndex, portIndex, sock, rdList, component->trxlist[trxIndex]);
+        if (UNLIKELY(ret != HLC_OK)) {
+            return ret;
+        }
+    }
+    return HLC_OK;
+}
+
 RETURN_CODE FillRdList(uint32_t ipIndex, uint32_t portIndex, const UdpSocket *sock, UdpTrxRdlist *rdList)
 {
     if (rdList->size >= UDP_TRX_READLIST_CAP) {
@@ -282,27 +365,16 @@ RETURN_CODE FillRdList(uint32_t ipIndex, uint32_t portIndex, const UdpSocket *so
         /* 如果该socket没有加入该组播域，用作组播的trx则不用作收 */
         return HLC_OK;
     }
-    if (component->type == UDP_TRX_TYPE_NORMAL) {
-        ret = Index2Ip(ipIndex, portIndex, &rdList->components[rdList->size].remoteAddr);
-        if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Failed to constuct sockaddr from indexes. ret=%d, fd=%d.", ret, sock->sock.fd);
-            return HLC_ERR;
-        }
-        rdList->components[rdList->size++].trx = component->trxlist[0];
-    } else if (component->type == UDP_TRX_TYPE_MULTICAST) {
-        /* 如果已加入该组播域，需要把所有node对应port trx加入 rdlist中 */
-        for (uint8_t trxIndex = 0; trxIndex < MAX_NODE_NUM; trxIndex++) {
-            if (UNLIKELY(rdList->size >= UDP_TRX_READLIST_CAP)) {
-                HLC_LOG_ERROR("Reaches the maxium of rdlist, fd=%d.", sock->sock.fd);
-                return MPA_UDP_RDLIST_FULL;
-            }
-            if (component->trxlist[trxIndex] != NULL) {
-                ret = GetRemoteAddrFromMemName(component->trxlist[trxIndex]->remoteShm.name,
-                    &sock->sock.localAddr, &rdList->components[rdList->size].remoteAddr, UDP_TRX_TYPE_MULTICAST);
-                rdList->components[rdList->size++].trx = component->trxlist[trxIndex];
-            }
-        }
+    if (component->type == UDP_TRX_TYPE_MULTICAST) {
+        return FillRdListMulticast(ipIndex, portIndex, sock, rdList, component);
     }
+    RETURN_CODE ret = Index2Ip(ipIndex, portIndex, &rdList->components[rdList->size].remoteAddr);
+    if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Failed to constuct sockaddr from indexes. ret=%d, fd=%d.", ret, sock->sock.fd);
+        return HLC_ERR;
+    }
+    rdList->components[rdList->size].isMulticast = 0;
+    rdList->components[rdList->size++].trx = component->trxlist[0];
     return HLC_OK;
 }
 
@@ -441,8 +513,26 @@ static int FillUdpSrcSockAddr(struct sockaddr *srcAddr, socklen_t *addrLen, cons
     return 0;
 }
 
+/* 填充接收报文的地址元信息：单播时 srcAddr 为对端地址；组播时 srcAddr 为发端地址，
+ * groupAddr 为本端加入的组播域地址（dump 需要用它作为目的地址）。 */
+static void FillUdpRecvMeta(UdpRecvMeta *meta, const UdpRdListComponent *curComponent)
+{
+    if (meta == NULL || curComponent == NULL) {
+        return;
+    }
+    if (UNLIKELY(memset_s(meta, sizeof(*meta), 0, sizeof(*meta)) != EOK)) {
+        HLC_LOG_ERROR("Failed to clear udp recv meta.");
+        return;
+    }
+    meta->srcAddr = curComponent->remoteAddr;
+    meta->isMulticast = curComponent->isMulticast;
+    if (curComponent->isMulticast != 0) {
+        meta->groupAddr = curComponent->multicastAddr;
+    }
+}
+
 ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov, int iovcnt,
-    struct sockaddr *srcAddr, socklen_t *addrLen)
+    struct sockaddr *srcAddr, socklen_t *addrLen, UdpRecvMeta *meta)
 {
     /* 如果socket没有被connected则尝试用公平轮转去接收消息 */
     size_t curIndex = udpSocket->rdlist.statIdx;
@@ -480,6 +570,9 @@ ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov, int io
         if (recvSize > 0 && srcAddr != NULL && FillUdpSrcSockAddr(srcAddr, addrLen, curComponent) != 0) {
             return -1;
         }
+        if (recvSize > 0 && meta != NULL) {
+            FillUdpRecvMeta(meta, curComponent);
+        }
         if (UNLIKELY(recvSize < 0 && cnt >= udpSocket->rdlist.size && udpSocket->sock.sflag & O_NONBLOCK)) {
             /* 存在trx，但是所有trx都没数据，非阻塞模式返回 */
             errno = EAGAIN;
@@ -492,7 +585,7 @@ ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov, int io
 }
 
 ssize_t FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
-    struct sockaddr *srcAddr, socklen_t *addrLen)
+    struct sockaddr *srcAddr, socklen_t *addrLen, UdpRecvMeta *meta)
 {
     /* 如果socket没有被connected则尝试用公平轮转去接收消息 */
     size_t curIndex = udpSocket->rdlist.statIdx;
@@ -529,6 +622,9 @@ ssize_t FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
         }
         if (recvSize > 0 && srcAddr != NULL && FillUdpSrcSockAddr(srcAddr, addrLen, curComponent) != 0) {
             return -1;
+        }
+        if (recvSize > 0 && meta != NULL) {
+            FillUdpRecvMeta(meta, curComponent);
         }
         if (UNLIKELY(recvSize <= 0 && (cnt == udpSocket->rdlist.size) &&
             (udpSocket->sock.sflag & O_NONBLOCK))) {

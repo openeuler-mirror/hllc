@@ -73,17 +73,30 @@ static int IsSupportedSocketFields(int field, const int *supportedFieldList, siz
 
 /* 从 HLC Socket 缓存（localAddr/remoteAddr）与调用侧对端地址构造四层元信息；
  * peer 为 NULL 时回退到 socket 缓存的对端地址（send/recv 无地址参数时）。 */
-static inline void DumpFillMeta(DumpPktMeta *meta, const Socket *sock,
-    const struct sockaddr *peer, DumpDirection dir)
+static inline void DumpFillMeta(DumpPktMeta *meta, const Socket *sock, const struct sockaddr *peer, DumpDirection dir,
+                                const UdpRecvMeta *recvMeta)
 {
     if (meta == NULL || sock == NULL) {
         return;
     }
     (void)memset(meta, 0, sizeof(*meta));
     const struct sockaddr_in *local = (const struct sockaddr_in *)&sock->localAddr;
-    const struct sockaddr_in *remote = (peer != NULL) ?
-        (const struct sockaddr_in *)peer : (const struct sockaddr_in *)&sock->remoteAddr;
+    const struct sockaddr_in *remote =
+        (peer != NULL) ? (const struct sockaddr_in *)peer : (const struct sockaddr_in *)&sock->remoteAddr;
     meta->protocol = (sock->type == SOCKET_TYPE_UDP) ? DUMP_PROTO_UDP : DUMP_PROTO_TCP;
+    if (dir == DUMP_DIRECTION_RX && recvMeta != NULL && recvMeta->isMulticast != 0) {
+        /* 组播接收：源为发端地址，目的为本端加入的组播域地址（而非本端单播地址） */
+        const struct sockaddr_in *sender = (const struct sockaddr_in *)&recvMeta->srcAddr;
+        const struct sockaddr_in *group = (const struct sockaddr_in *)&recvMeta->groupAddr;
+        if (sender->sin_family != AF_INET || group->sin_family != AF_INET) {
+            return;  // 非 IPv4 无法合成头，使用全 0 地址，仅记录载荷
+        }
+        meta->srcIp = sender->sin_addr.s_addr;
+        meta->dstIp = group->sin_addr.s_addr;
+        meta->srcPort = sender->sin_port;
+        meta->dstPort = group->sin_port;
+        return;
+    }
     if (local->sin_family != AF_INET || remote->sin_family != AF_INET) {
         return; // 非 IPv4 无法合成头，使用全 0 地址，仅记录载荷
     }
@@ -113,14 +126,14 @@ static inline void DumpTryRecordTx(Socket *sock, const void *data, size_t len,
     }
     int savedErrno = errno;
     DumpPktMeta meta;
-    DumpFillMeta(&meta, sock, peer, DUMP_DIRECTION_TX);
+    DumpFillMeta(&meta, sock, peer, DUMP_DIRECTION_TX, NULL);
     (void)DumpPut(DUMP_DIRECTION_TX, &meta, data, len);
     errno = savedErrno;
 }
 
 /* RX：接收成功后按实际有效字节记录（ret>0），不越界读取未填充尾部和超出入参容量的数据（R04） */
 static inline void DumpRecordRx(Socket *sock, ssize_t ret, const void *data, size_t cap,
-    const struct sockaddr *peer)
+    const struct sockaddr *peer, const UdpRecvMeta *recvMeta)
 {
     if (!DumpIsEnabled()) {
         return;
@@ -137,7 +150,7 @@ static inline void DumpRecordRx(Socket *sock, ssize_t ret, const void *data, siz
     }
     int savedErrno = errno;
     DumpPktMeta meta;
-    DumpFillMeta(&meta, sock, peer, DUMP_DIRECTION_RX);
+    DumpFillMeta(&meta, sock, peer, DUMP_DIRECTION_RX, recvMeta);
     (void)DumpPut(DUMP_DIRECTION_RX, &meta, data, recvLen);
     errno = savedErrno;
 }
@@ -833,7 +846,7 @@ HLC_INTERCEPT(ssize_t, recvfrom,
     }
 
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
-        if (UNLIKELY(addr != NULL && addrLen != NULL)) { // 内核中addr异常仍会填充，可能会导致core
+        if (UNLIKELY(addr != NULL && addrLen != NULL)) {  // 内核中addr异常仍会填充，可能会导致core
             // 填充地址, 按照AF_INET填充, 拷贝量受限于应用声明的缓冲容量
             size_t addrSize = sizeof(struct sockaddr_in);
             size_t copySize = (*addrLen < addrSize) ? *addrLen : addrSize;
@@ -842,12 +855,14 @@ HLC_INTERCEPT(ssize_t, recvfrom,
             }
             *addrLen = (socklen_t)addrSize;
         }
-        ssize_t recvRet = TcpRecv(GET_TCP_COM_SOCKET(sock), buf, n, flags); // 是否要拆开打印日志
-        DumpRecordRx(sock, recvRet, buf, n, addr); // RX：ret>0 时按实际有效字节记录
+        ssize_t recvRet = TcpRecv(GET_TCP_COM_SOCKET(sock), buf, n, flags);  // 是否要拆开打印日志
+        DumpRecordRx(sock, recvRet, buf, n, addr, NULL);                     // RX：ret>0 时按实际有效字节记录
         return recvRet;
     } else if (sock->type == SOCKET_TYPE_UDP) {
-        ssize_t recvRet = UdpSocketRecvfrom(GET_UDP_SOCKET(sock), (uint8_t *)buf, n, flags, addr, addrLen);
-        DumpRecordRx(sock, recvRet, buf, n, addr);
+        UdpRecvMeta recvMeta = {0};
+        ssize_t recvRet =
+            UdpSocketRecvfromMeta(GET_UDP_SOCKET(sock), (uint8_t *)buf, n, flags, addr, addrLen, &recvMeta);
+        DumpRecordRx(sock, recvRet, buf, n, addr, &recvMeta);
         return recvRet;
     }
 
@@ -883,11 +898,12 @@ HLC_INTERCEPT(ssize_t, recv, (int fd, void *buf, size_t n, int flags))
 
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
         ssize_t recvRet = TcpRecv(GET_TCP_COM_SOCKET(sock), buf, n, flags); // 是否要拆开打印日志
-        DumpRecordRx(sock, recvRet, buf, n, NULL);
+        DumpRecordRx(sock, recvRet, buf, n, NULL, NULL);
         return recvRet;
     } else if (sock->type == SOCKET_TYPE_UDP) {
-        ssize_t recvRet = UdpSocketRecv(GET_UDP_SOCKET(sock), (uint8_t *)buf, n, flags);
-        DumpRecordRx(sock, recvRet, buf, n, NULL);
+        UdpRecvMeta recvMeta = {0};
+        ssize_t recvRet = UdpSocketRecvMeta(GET_UDP_SOCKET(sock), (uint8_t *)buf, n, flags, &recvMeta);
+        DumpRecordRx(sock, recvRet, buf, n, NULL, &recvMeta);
         return recvRet;
     }
 
