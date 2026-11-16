@@ -35,8 +35,18 @@ typedef struct {
 
 typedef struct {
     struct sockaddr remoteAddr;
+    struct sockaddr multicastAddr; // 组播域地址，仅 isMulticast=1 时有效
+    uint8_t isMulticast;
     UbrTrx *trx;
 } UdpRdListComponent;
+
+/* 接收报文的地址元信息：发端地址与组播域地址，供 dump 合成五元组使用。
+ * 单播报文 isMulticast=0，groupAddr 无效；组播报文 srcAddr 为发端地址、groupAddr 为组播域地址。 */
+typedef struct {
+    struct sockaddr srcAddr;
+    struct sockaddr groupAddr;
+    uint8_t isMulticast;
+} UdpRecvMeta;
 
 typedef struct {
     UdpRdListComponent *components;

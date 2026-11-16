@@ -27,6 +27,10 @@ ssize_t UdpSocketSendTo(UdpSocket * const udpSock, const uint8_t *buf, const siz
 ssize_t UdpSocketRecv(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag);
 ssize_t UdpSocketRecvfrom(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag,
     struct sockaddr *srcAddr, socklen_t *addrLen);
+/* 带地址元信息的接收接口：额外返回发端地址与组播域地址，供 dump 合成五元组使用 */
+ssize_t UdpSocketRecvMeta(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag, UdpRecvMeta *meta);
+ssize_t UdpSocketRecvfromMeta(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag,
+    struct sockaddr *srcAddr, socklen_t *addrLen, UdpRecvMeta *meta);
 ssize_t UdpSocketSendmsg(UdpSocket *udpSock, const struct msghdr *msg, int flags);
 ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags);
 int UdpSocketSendmmsg(UdpSocket *udpSock, struct mmsghdr *msgvec, unsigned int vlen, int flags);

@@ -36,9 +36,9 @@ RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
 RETURN_CODE UdpTrxConnect(UdpSocket * const udpSock, const char *remoteIpHex, const char *memName,
     UbrTrx **sockTrx, uint32_t shmNameFlag);
 ssize_t FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
-    struct sockaddr *srcAddr, socklen_t *addrLen);
+    struct sockaddr *srcAddr, socklen_t *addrLen, UdpRecvMeta *meta);
 ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov, int iovcnt,
-    struct sockaddr *srcAddr, socklen_t *addrLen);
+    struct sockaddr *srcAddr, socklen_t *addrLen, UdpRecvMeta *meta);
 RETURN_CODE GetRemoteAddrFromMemName(const char *name, const struct sockaddr *localAddr, struct sockaddr *addr,
     UDP_TRX_TYPE type);
 RETURN_CODE CheckMemNameFormat(const char *name, UDP_TRX_TYPE type);
