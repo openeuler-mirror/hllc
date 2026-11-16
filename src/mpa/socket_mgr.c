@@ -6,6 +6,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <stdint.h>
+#include <stdbool.h>
 #include <errno.h>
 #include <sys/epoll.h>
 #include <sys/resource.h>
@@ -132,7 +133,14 @@ void SocketMgrDeInit(void)
     g_socketMgr.table = NULL;
 }
 
-int MpaCloseFd(int fd)
+/* MpaCloseFd / MpaDetachFd 的公共实现。
+ *
+ * closeKernelFd 区分两种语义：
+ * - true ：真正的 close(fd)，内核描述符必须关闭（dup 出的每个 fd 在内核层是独立描述符，
+ *          各自都要 close，否则泄漏）；
+ * - false：仅拆除 HLC 侧的接管状态，保留内核 fd（dup2/dup3 覆盖 newfd 时，内核已自行关闭
+ *          旧的 newfd，此时绝不能再 close 一次，否则会把刚复制出的新描述符关掉）。 */
+static int MpaReleaseFd(int fd, bool closeKernelFd)
 {
     RETURN_CODE ret = HLC_OK;
     // 并发close(epfd)修复: per-socket的sock->lock随socket一起释放, 在释放后仍可能被
@@ -150,9 +158,14 @@ int MpaCloseFd(int fd)
     HLC_LOG_INFO("hlc_close, fd=%d, sock_type=%d, sock_refCount=%d", fd, sock->type, sock->refCount);
     sock->refCount--;
     if (sock->refCount > 0) {
-        // 仍有引用(dup等), 仅置空表项不释放; 表锁已持有
+        /* 仍有其它 dup 引用：只摘除本 fd 的表项，Socket 对象由最后一个引用释放。
+         * 但内核描述符是每个 fd 独立的，必须在这里关闭，否则每次 dup+close 都泄漏一个 fd。
+         * 仅当调用方要求保留内核 fd（dup2/dup3 覆盖场景）时跳过。 */
         g_socketMgr.table[fd] = NULL;
         pthread_mutex_unlock(&g_socketMgr.lock);
+        if (closeKernelFd) {
+            (void)hlc_nic_close(fd);
+        }
         DestroyFdStats(fd);
         return ret;
     }
@@ -172,7 +185,9 @@ int MpaCloseFd(int fd)
         EpollListDestroy(epSocket->ep.rdllist);
         EpollListDestroy(epSocket->ep.waitList);
         FREE_PTR(epSocket);
-        hlc_nic_close(fd);
+        if (closeKernelFd) {
+            hlc_nic_close(fd);
+        }
         return HLC_OK;
     }
 
@@ -193,14 +208,27 @@ int MpaCloseFd(int fd)
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Failed to close udp socket, fd=%d, ret=%d.", fd, ret);
         }
-        hlc_nic_close(fd);
     } else {
         ret = TcpSocketClose(GET_TCP_SOCKET(sock));
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Failed to close tcp socket, fd=%d, ret=%d.", fd, ret);
         }
+    }
+    if (closeKernelFd) {
         hlc_nic_close(fd);
     }
     DestroyFdStats(fd);
     return ret;
+}
+
+int MpaCloseFd(int fd)
+{
+    return MpaReleaseFd(fd, true);
+}
+
+/* 仅拆除 HLC 侧接管状态，保留内核 fd。供 dup2/dup3 覆盖 newfd 时使用：
+ * 内核已自行关闭旧的 newfd 并把 oldfd 复制过来，此处若再 close 会把新描述符关掉。 */
+int MpaDetachFd(int fd)
+{
+    return MpaReleaseFd(fd, false);
 }

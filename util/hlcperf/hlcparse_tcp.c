@@ -33,8 +33,6 @@
 #define PARAM_MAX_LENGTH 32
 #define MEMSTORE_MULTICAST_NUM 7
 #define MAX_ACCEPT_CONCURRENT_THREAD_NUM 128  // accept并发线程数上限
-#define UBR_RETRY_MAX_CNT 1000000  // 等待/重试上限，避免无限循环
-#define UBR_RETRY_SLEEP_US 1       // 等待/重试间隔
 
 typedef enum {
     SOCK_MODE_BLOCK = 0,
@@ -1836,19 +1834,6 @@ static int RttcVSendAll(const struct iovec *writevec, size_t nvec, int *fd, int 
     return HLC_OK;
 }
 
-static int RttcVWaitCbDone(int linkCnt)
-{
-    uint32_t waitCnt = 0;
-    while (ATOMIC_LOAD(g_rttcVCbDone) != linkCnt && !ATOMIC_LOAD(g_rttcVBroken)) {
-        if (++waitCnt >= UBR_RETRY_MAX_CNT) {
-            printf("Rttcv wait callback timeout.\n");
-            return HLC_ERR;
-        }
-        (void)usleep(UBR_RETRY_SLEEP_US);
-    }
-    return HLC_OK;
-}
-
 void DoRttcV(DataExParam *p)
 {
     int linkCnt = 0;
@@ -1879,10 +1864,7 @@ void DoRttcV(DataExParam *p)
             ATOMIC_STORE(g_rttcVBroken, true);
             break;
         }
-        if (RttcVWaitCbDone(linkCnt) != HLC_OK) {
-            ATOMIC_STORE(g_rttcVBroken, true);
-            break;
-        }
+        while (ATOMIC_LOAD(g_rttcVCbDone) != linkCnt && !ATOMIC_LOAD(g_rttcVBroken)) {}
         ATOMIC_STORE(g_rttcVCbDone, 0);
         if (ATOMIC_LOAD(g_rttcVBroken)) {
             break;

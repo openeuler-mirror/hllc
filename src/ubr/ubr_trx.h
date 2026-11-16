@@ -183,6 +183,10 @@ typedef struct TagUbrTrx {
     AtomicInt closeCnt;
     AtomicInt closeState;
     AtomicInt forkCloseState;
+    /* 0=未排清理，1=已排：保证 UbrAsynClearCallback 对同一 trx 只执行一次。
+     * 关闭回调与 UbrTrxClose 可能先后都走到 ClearTrxResource，重复排清理会对已释放的
+     * trx 槽再执行一次 unmap/Release（UAF / double free）。 */
+    AtomicInt clearScheduled;
     uint32_t isLocal;
 } UbrTrx;
 

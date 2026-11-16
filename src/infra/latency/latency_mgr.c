@@ -278,30 +278,50 @@ uint64_t LatencyPeekByType(const uint32_t type, const uint32_t fd)
 
     return g_latencyStats[fd].tasks[type].slots[0].latency;
 }
+/* 取走当前统计窗口的快照副本。
+ *
+ * 旧实现把 task->slots 整个换出交给调用方、调用方打印完 free，而数据面 LatencyEnd 是无锁
+ * 写 slots 的（热路径不能加锁）。换出与打印之间存在窗口，业务线程仍会写旧 slots → UAF 写。
+ *
+ * 现改为：数据面的 slots 永远只由本模块持有并复用，这里在 fdLock 内 memcpy 出一份副本返回，
+ * 调用方只读副本并 free 副本。代价是每次取数多一次内存拷贝（统计定时器周期级，非热路径），
+ * 换来数据面完全无锁且无生命周期依赖。 */
 LatencyStatSlot *LatencyPopFullData(const LatencyTaskType type, const uint32_t fd, uint32_t *size)
 {
-    if (fd >= g_hlcConfig->maxSystemFd) {
-        HLC_LOG_ERROR("fd=%u Exceeds max system fd=%u", fd, g_hlcConfig->maxSystemFd);
-        *size = 0;
+    if (size == NULL) {
+        return NULL;
+    }
+    *size = 0;
+    if (UNLIKELY(g_latencyStats == NULL || g_hlcConfig == NULL || fd >= g_hlcConfig->maxSystemFd)) {
+        HLC_LOG_ERROR("fd=%u exceeds max system fd.", fd);
         return NULL;
     }
     LOCK_GUARD(g_latencyStats[fd].fdLock);
     if (g_latencyStats[fd].tasks == NULL) {
-        *size = 0;
         return NULL;
     }
 
     LatencyTaskStat *task = &g_latencyStats[fd].tasks[type];
-    LatencyStatSlot *newSlots = calloc(task->capacity, sizeof(LatencyStatSlot));
-    if (UNLIKELY(newSlots == NULL)) {
-        HLC_LOG_ERROR("Failed to create space for new slots. errno=%d.", errno);
+    if (UNLIKELY(task->slots == NULL || task->capacity == 0)) {
         return NULL;
     }
 
-    LatencyStatSlot *oldSlot = task->slots;
-    task->slots = newSlots;
+    LatencyStatSlot *snapshot = calloc(task->capacity, sizeof(LatencyStatSlot));
+    if (UNLIKELY(snapshot == NULL)) {
+        HLC_LOG_ERROR("Failed to create latency snapshot. errno=%d.", errno);
+        return NULL;
+    }
+    /* 数据面可能正在写 slots[cur]，读到的是"某个时刻"的值，对统计而言可接受；
+     * 关键是副本独立于数据面缓冲区，调用方 free 副本不会影响 LatencyEnd。 */
+    (void)memcpy_s(snapshot, task->capacity * sizeof(LatencyStatSlot),
+        task->slots, task->capacity * sizeof(LatencyStatSlot));
+
+    /* 保持原语义：取走后开启新的统计窗口（旧实现靠换入全新 calloc 缓冲区达到同样效果）。
+     * 清零期间数据面的并发写可能丢失，与原实现一致。 */
+    (void)memset_s(task->slots, task->capacity * sizeof(LatencyStatSlot), 0,
+        task->capacity * sizeof(LatencyStatSlot));
     task->cur = 0;
     *size = task->capacity;
-    return oldSlot;
+    return snapshot;
 }
 

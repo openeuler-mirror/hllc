@@ -37,6 +37,8 @@ RETURN_CODE SocketMgrInit(void);
 void SocketMgrResetLockAfterFork(void);
 void SocketMgrDeInit(void);
 int MpaCloseFd(int fd);
+/* 仅拆除 HLC 侧接管状态，保留内核 fd（dup2/dup3 覆盖 newfd 时使用） */
+int MpaDetachFd(int fd);
 
 #ifdef __cplusplus
 }

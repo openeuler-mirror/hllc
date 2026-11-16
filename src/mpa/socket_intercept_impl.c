@@ -343,25 +343,51 @@ static inline bool IsHlcDataSocket(SOCKET_TYPE type)
     return type == SOCKET_TYPE_TCP_CLIENT || type == SOCKET_TYPE_TCP_SERVER || type == SOCKET_TYPE_UDP;
 }
 
-static void FreeRealSocketPtr(Socket **sockPtr)
+/* 回退到系统接口前，安全拆除 HLC 侧的接管状态。
+ *
+ * 与 MpaCloseFd 的区别：内核 fd 必须保留（调用方随后要用同一个 fd 走系统 bind/connect），
+ * 因此这里只摘除影子表项并释放 Socket 对象，不调用 hlc_nic_close。
+ *
+ * 不能像旧实现那样在表锁外直接 free：并发 poll/epoll 读者可能已通过表锁取得该 Socket 引用
+ * （cnt / epInUse），直接释放会造成 UAF；与并发 close 同时发生则是 double free。
+ * 必须先在表锁内置 quit + 置空表项，再在锁外等待在途引用归零后才释放对象。
+ * 返回 HLC_OK 表示已摘除；HLC_RETRY 表示该 fd 无 HLC 接管或已被其它线程摘除。 */
+static RETURN_CODE DetachHlcSocketForSysFallback(int fd)
 {
-    if (sockPtr == NULL || *sockPtr == NULL) {
-        // dont need to be free
-        return;
+    if (UNLIKELY(IsFdOutOfCapacity(fd))) {
+        return HLC_RETRY;
     }
 
-    Socket *sock = *sockPtr;
-    switch (sock->type) {
-        case SOCKET_TYPE_TCP:
-            HLC_LOG_WARN("Switch from hlc_interface to sys_interface. fd = %d", sock->fd);
-            free(GET_TCP_SOCKET(sock));
-            break;
-        default:
-            HLC_LOG_WARN("Can't run here, don't allocate 'Socket' directly.");
-            free(sock);
+    pthread_mutex_lock(&g_socketMgr.lock);
+    Socket *sock = g_socketMgr.table[fd];
+    if (sock == NULL) {
+        pthread_mutex_unlock(&g_socketMgr.lock);
+        return HLC_RETRY;
+    }
+    ATOMIC_STORE(sock->quit, true);
+    g_socketMgr.table[fd] = NULL;
+    pthread_mutex_unlock(&g_socketMgr.lock);
+
+    /* 置空表项后新读者只会拿到 NULL，不会新增引用，等待一定能收敛 */
+    while (ATOMIC_LOAD(sock->cnt) > 0 || ATOMIC_LOAD(sock->epInUse) > 0) {
+        usleep(WAIT_UNLOCK_TIME_US);
     }
 
-    *sockPtr = NULL;
+    HLC_LOG_WARN("Switch from hlc_interface to sys_interface. fd = %d, type = %d.", fd, sock->type);
+    if (sock->type == SOCKET_TYPE_UDP) {
+        /* UdpSocket 内部还持有 rdlist/trxTable/multitConnect 等堆资源，必须走完整析构，
+         * 旧实现对 UDP 走 default 分支只 free 外层对象，内部资源全部泄漏。 */
+        UdpSocketFree(GET_UDP_SOCKET(sock));
+    } else if (sock->type == SOCKET_TYPE_EPOLL) {
+        EpollSocket *epSocket = (EpollSocket *)sock;
+        EpollListDestroy(epSocket->ep.rdllist);
+        EpollListDestroy(epSocket->ep.waitList);
+        FREE_PTR(epSocket);
+    } else {
+        /* TcpSocket 是各 TCP 派生结构的首成员，free 基址即释放整块分配 */
+        free(GET_TCP_SOCKET(sock));
+    }
+    return HLC_OK;
 }
 
 RETURN_CODE EnsureHlcInit(void)
@@ -474,13 +500,17 @@ static int HandleEpollEvents(EpollSocket *epSocket, int epfd, int op, int fd, st
 {
     int ret = -1;
     struct epoll_event oev = {0, {0}};
-    ATOMIC_ADD(epSocket->ep.cnt, 1);
-    if (IsExistInEpollList(epSocket->ep.waitList, fd, &oev) == HLC_OK) {
-        HLC_LOG_WARN("EpollListRemove. fd=%d, oev.data.u64=%lu, oev.events=%u", fd, oev.data.u64, oev.events);
-        (void)EpollListRemove(epSocket->ep.waitList, fd);
+    /* waitList 是 epoll 线程与 epoll_ctl 共享的链表：HlcEpollProcess 全程持 spinLock 遍历/摘除，
+     * EpollCtl 也持同一把锁。此处若不持锁就查找并 EpollListRemove，会与它们并发改链表，
+     * 造成节点 UAF/双重释放。锁必须在调用 EpollCtlSysFd 之前释放（后者同样要取这把锁）。 */
+    {
+        SPIN_LOCK_GUARD(epSocket->ep.waitList->spinLock);
+        if (IsExistInEpollList(epSocket->ep.waitList, fd, &oev) == HLC_OK) {
+            HLC_LOG_WARN("EpollListRemove. fd=%d, oev.data.u64=%lu, oev.events=%u", fd, oev.data.u64, oev.events);
+            (void)EpollListRemove(epSocket->ep.waitList, fd);
+        }
     }
-    ATOMIC_SUB(epSocket->ep.cnt, 1);
-            
+
     bool isExist = (oev.events != 0 || oev.data.u64 != 0);
     if (isExist) {
         switch (op) {
@@ -585,7 +615,7 @@ HLC_INTERCEPT(int, bind, (int fd, const struct sockaddr *addr, socklen_t len))
     uint16_t port = ntohs(iaddr->sin_port);
     if (IsPortOutOfRange(port, g_socketMgr.table[fd]->type)) {
         // debug: unsupported port.
-        FreeRealSocketPtr(&g_socketMgr.table[fd]);
+        (void)DetachHlcSocketForSysFallback(fd);
         DestroyFdStats(fd);
         return hlc_nic_bind(fd, addr, len);
     }
@@ -644,7 +674,7 @@ HLC_INTERCEPT(int, connect, (int fd, const struct sockaddr *addr, socklen_t len)
     // unsupported port or not in white list
     if (IsPortOutOfRange(port, g_socketMgr.table[fd]->type) ||
         IsInList(addr, LIST_TYPE_BLACK) || !IsInList(addr, LIST_TYPE_WHITE)) {
-        FreeRealSocketPtr(&g_socketMgr.table[fd]);
+        (void)DetachHlcSocketForSysFallback(fd);
         DestroyFdStats(fd);
         return hlc_nic_connect(fd, addr, len);
     }
@@ -690,7 +720,7 @@ HLC_INTERCEPT(int, accept, (int fd, struct sockaddr *addr, socklen_t * addrLen))
         // debug: unsupported fd or socket is clearified.
         int ret = hlc_nic_accept(fd, addr, addrLen);
         if (ret >= 0 && !IsFdOutOfCapacity(ret)) { // 中科加速场景规避(preload顺序:hlc->yusur)
-            FreeRealSocketPtr(&g_socketMgr.table[ret]);
+            (void)DetachHlcSocketForSysFallback(ret);
         }
         return ret;
     }
@@ -992,16 +1022,12 @@ HLC_INTERCEPT(int, dup2, (int oldfd, int newfd))
     if (g_socketMgr.table == NULL) {
         return hlc_nic_dup2(oldfd, newfd);
     }
-    Socket *newFdOriSock = NULL;
-    if (!IsFdOutOfCapacity(newfd) && oldfd != newfd) {
-        newFdOriSock = g_socketMgr.table[newfd];
-    }
-
     int retfd = hlc_nic_dup2(oldfd, newfd);
     if (retfd >= 0 && oldfd != newfd) {
-        if (newFdOriSock != NULL) {
-            (void)MpaCloseFd(newfd);
-        }
+        /* newfd 原先可能被 HLC 接管：内核在 dup2 内部已关闭旧的 newfd 并复制了 oldfd，
+         * 此处只能拆除 HLC 侧状态，绝不能再次 close 内核 fd，否则会把刚复制出的描述符关掉。
+         * 不预先读表判断是否需要清理：MpaDetachFd 对未接管/已被摘除的 fd 直接返回，避免 TOCTOU。 */
+        (void)MpaDetachFd(newfd);
         HlcDoDup(oldfd, retfd);
     }
     return retfd;
@@ -1013,16 +1039,10 @@ HLC_INTERCEPT(int, dup3, (int oldfd, int newfd, int flags))
     if (g_socketMgr.table == NULL) {
         return hlc_nic_dup3(oldfd, newfd, flags);
     }
-    Socket *newFdOriSock = NULL;
-    if (!IsFdOutOfCapacity(newfd) && oldfd != newfd) {
-        newFdOriSock = g_socketMgr.table[newfd];
-    }
-
     int retfd = hlc_nic_dup3(oldfd, newfd, flags);
     if (retfd >= 0 && oldfd != newfd) {
-        if (newFdOriSock != NULL) {
-            (void)MpaCloseFd(newfd);
-        }
+        /* 同 dup2：内核已关闭旧 newfd，只拆 HLC 侧状态，不再 close 内核 fd。 */
+        (void)MpaDetachFd(newfd);
         HlcDoDup(oldfd, retfd);
     }
     return retfd;

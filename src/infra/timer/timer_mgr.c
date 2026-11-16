@@ -492,7 +492,7 @@ void DeleteTimer(uint32_t fd)
 
 void *UbrTrxHBCallback(void *args);
 
-static int CreateTimerFd(void (*freeFn)(void *), void *args)
+static int CreateTimerFd(void)
 {
     int timerFd = timerfd_create(CLOCK_MONOTONIC, 0);
     if (UNLIKELY(timerFd >= (int)g_hlcConfig->maxSystemFd || timerFd == -1)) {
@@ -504,9 +504,6 @@ static int CreateTimerFd(void (*freeFn)(void *), void *args)
         }
         if (timerFd != -1) {
             (void)sys_close(timerFd);
-        }
-        if (freeFn != NULL) {
-            freeFn(args);
         }
         return -1;
     }
@@ -534,28 +531,25 @@ static void InitTimerFdContext(int timerFd, void *(*cb)(void *), void *args,
 int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *args,
                    void (*freeFn)(void *))
 {
+    /* 失败时一律不释放 args：调用方（如 udp_mcast）在失败分支自己负责释放，
+     * 这里再 free 会与调用方构成 double free。freeFn 只在定时器成功注册、
+     * 后续 DeleteTimerSafe/CloseTimerFd 时由本模块调用。 */
     /* 子进程首次注册 timer 前，先重建 timer 模块（fork 后 HLC-TimerEpoll 线程已丢失） */
     if (UNLIKELY(atomic_exchange_explicit(&g_timerForkRebuild, false, memory_order_acq_rel))) {
         RETURN_CODE reinitRet = TimerReinitAfterFork();
         if (UNLIKELY(reinitRet != HLC_OK)) {
             atomic_store_explicit(&g_timerForkRebuild, true, memory_order_release);
             HLC_LOG_ERROR("Failed to reinit timer after fork. ret=%d", reinitRet);
-            if (freeFn != NULL) {
-                freeFn(args);
-            }
             return -1;
         }
     }
 
     if (g_epollFd == -1) {
         HLC_LOG_ERROR("Timer epoll encountered internal error.");
-        if (freeFn != NULL) {
-            freeFn(args);
-        }
         return -1;
     }
 
-    int timerFd = CreateTimerFd(freeFn, args);
+    int timerFd = CreateTimerFd();
     if (timerFd == -1) {
         return -1;
     }
@@ -568,6 +562,8 @@ int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *arg
     };
 
     if (UNLIKELY(sys_epoll_ctl(g_epollFd, EPOLL_CTL_ADD, timerFd, &event) != 0)) {
+        /* 注册失败，args 归调用方负责，先摘掉 freeFn 避免 CloseTimerFd 代为释放 */
+        g_timerFdCtxMap[timerFd].freeFn = NULL;
         CloseTimerFd((uint32_t)timerFd);
         HLC_LOG_ERROR("Failed to add event to epoll. errno=%d", errno);
         return -1;
@@ -579,6 +575,7 @@ int32_t TimerStart(const struct itimerspec *time, void *(*cb)(void *), void *arg
         if (sys_epoll_ctl(g_epollFd, EPOLL_CTL_DEL, timerFd, NULL) != 0) {
             HLC_LOG_ERROR("Failed to delete the timer fd=%d with errno=%d.", timerFd, errno);
         }
+        g_timerFdCtxMap[timerFd].freeFn = NULL;
         CloseTimerFd((uint32_t)timerFd);
         atomic_fetch_sub(&g_totalTimerNum, 1);
         HLC_LOG_ERROR("Failed to set timer");
