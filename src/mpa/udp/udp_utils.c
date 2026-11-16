@@ -259,6 +259,9 @@ RETURN_CODE Index2Ip(uint32_t ipIndex, uint32_t portIndex, struct sockaddr *addr
 {
     int64_t normalRange = IPV4Offset(g_hlcConfig->minRemoteIp.addr.s_addr, g_hlcConfig->maxRemoteIp.addr.s_addr);
     struct sockaddr_in *addrIn = (struct sockaddr_in *)addr;
+    /* 地址族必须显式赋值：rdlist 的 remoteAddr 会作为接收元信息交给 dump 合成五元组，
+     * 未赋值时 sin_family 为 0，dump 会判定为非 IPv4 而写出全 0 地址。 */
+    addrIn->sin_family = AF_INET;
     if (ipIndex > normalRange) {
         /* index 在组播的范围 */
         if (inet_pton(AF_INET, g_hlcConfig->minMulticastIp.ip, &addrIn->sin_addr) != 1) {

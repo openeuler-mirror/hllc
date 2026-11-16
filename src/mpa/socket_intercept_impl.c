@@ -83,6 +83,12 @@ static inline void DumpFillMeta(DumpPktMeta *meta, const Socket *sock, const str
     const struct sockaddr_in *local = (const struct sockaddr_in *)&sock->localAddr;
     const struct sockaddr_in *remote =
         (peer != NULL) ? (const struct sockaddr_in *)peer : (const struct sockaddr_in *)&sock->remoteAddr;
+    /* UDP 未 connect 时 socket 缓存的对端地址为空（sendto/recvfrom 场景），
+     * 接收方向改用本次实际收到报文的发端地址，避免五元组退化为全 0。 */
+    if (dir == DUMP_DIRECTION_RX && peer == NULL && recvMeta != NULL &&
+        ((const struct sockaddr_in *)&recvMeta->srcAddr)->sin_family == AF_INET) {
+        remote = (const struct sockaddr_in *)&recvMeta->srcAddr;
+    }
     meta->protocol = (sock->type == SOCKET_TYPE_UDP) ? DUMP_PROTO_UDP : DUMP_PROTO_TCP;
     if (dir == DUMP_DIRECTION_RX && recvMeta != NULL && recvMeta->isMulticast != 0) {
         /* 组播接收：源为发端地址，目的为本端加入的组播域地址（而非本端单播地址） */
@@ -941,7 +947,11 @@ HLC_INTERCEPT(ssize_t, read, (int fd, void *buf, size_t count))
     if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
         return TcpRecv(GET_TCP_COM_SOCKET(sock), buf, count, 0);  // read接口
     } else if (sock->type == SOCKET_TYPE_UDP) {
-        return UdpSocketRecv(GET_UDP_SOCKET(sock), (uint8_t *)buf, count, 0);
+        /* read 无地址出参，但仍需接收元信息，否则组播收包 dump 的目的地址会退化 */
+        UdpRecvMeta recvMeta = {0};
+        ssize_t recvRet = UdpSocketRecvMeta(GET_UDP_SOCKET(sock), (uint8_t *)buf, count, 0, &recvMeta);
+        DumpRecordRx(sock, recvRet, buf, count, NULL, &recvMeta);
+        return recvRet;
     }
 
     HLC_LOG_ERROR("Protocal not supported yet, fd=%d, type=%d.", fd, sock->type);

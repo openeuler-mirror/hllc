@@ -481,10 +481,10 @@ TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_read) {
 
     socket.type = SOCKET_TYPE_UDP;
     Stub stubUdp;
-    stubUdp.set(UdpSocketRecv, ReturnOk);
+    stubUdp.set(UdpSocketRecvMeta, ReturnOk);
     ret = read(fd, buf, sizeof(buf));
     EXPECT_EQ(ret, 0);
-    stubUdp.reset(UdpSocketRecv);
+    stubUdp.reset(UdpSocketRecvMeta);
 
     socket.type = (SOCKET_TYPE)999;
     ret = read(fd, buf, sizeof(buf));
