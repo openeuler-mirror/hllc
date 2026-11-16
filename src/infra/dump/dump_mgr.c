@@ -819,9 +819,9 @@ static DumpRetCode DumpInitFail(DumpMgr *mgr)
     return DUMP_ERROR;
 }
 
-static DumpRetCode PrepareDumpResources(void)
+/* 校验配置项并把与本次会话相关的参数快照到 g_dumpMgr */
+static DumpRetCode CheckDumpConfig(void)
 {
-    /* 启用时的资源条件检查与准备：任一失败则撤销此前已准备资源并返回 DUMP_ERROR */
     if (strncpy_s(g_dumpMgr.path, sizeof(g_dumpMgr.path), g_hlcConfig->dumpPath,
         MAX_FILE_PATH_LEN - 1) != 0) {
         HLC_LOG_ERROR("Dump: copy dump path failed.");
@@ -846,13 +846,16 @@ static DumpRetCode PrepareDumpResources(void)
     }
     g_dumpMgr.writeIovLimit = (iovLimit < DUMP_WRITE_BATCH_IOVS) ?
         (int)iovLimit : DUMP_WRITE_BATCH_IOVS;
-
     g_dumpMgr.flushIntervalUs = g_hlcConfig->dumpFlushIntervalUs;
     g_dumpMgr.maxFileBytes = (uint64_t)g_hlcConfig->dumpMaxFileBytes;
     g_dumpMgr.pid = (int)getpid();
+    return DUMP_OK;
+}
 
-    /* 一次性打开目录并常驻：后续所有文件创建都相对该 fd 进行，路径不再被重复解析，
-     * 消除 access(path) 与 openat 之间的 TOCTOU，也拒绝最终组件为符号链接。 */
+/* 一次性打开目录并常驻：后续所有文件创建都相对该 fd 进行，路径不再被重复解析，
+ * 消除 access(path) 与 openat 之间的 TOCTOU，也拒绝最终组件为符号链接。 */
+static DumpRetCode OpenDumpDir(void)
+{
     g_dumpMgr.dirFd = SysOpenDir(g_dumpMgr.path);
     if (g_dumpMgr.dirFd < 0) {
         HLC_LOG_ERROR("Dump: open dump path %s failed, errno=%d.", g_dumpMgr.path, errno);
@@ -864,13 +867,20 @@ static DumpRetCode PrepareDumpResources(void)
         g_dumpMgr.dirFd = -1;
         return DUMP_ERROR;
     }
+    return DUMP_OK;
+}
 
+static DumpRetCode PrepareDumpResources(void)
+{
+    /* 启用时的资源条件检查与准备：任一失败则撤销此前已准备资源并返回 DUMP_ERROR */
+    if (CheckDumpConfig() != DUMP_OK || OpenDumpDir() != DUMP_OK) {
+        return DUMP_ERROR;
+    }
     if (DumpRingInit(&g_dumpMgr.rings[DUMP_DIRECTION_TX], DUMP_BUFFER_SIZE_BYTES) != DUMP_OK ||
         DumpRingInit(&g_dumpMgr.rings[DUMP_DIRECTION_RX], DUMP_BUFFER_SIZE_BYTES) != DUMP_OK) {
         HLC_LOG_ERROR("Dump: alloc ring buf failed.");
         return DumpInitFail(&g_dumpMgr);
     }
-
     g_dumpMgr.eventFd = (int)syscall(SYS_eventfd2, 0, EFD_CLOEXEC);
     if (g_dumpMgr.eventFd < 0) {
         HLC_LOG_ERROR("Dump: create eventfd failed, errno=%d.", errno);
