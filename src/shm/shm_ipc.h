@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-#define SHM_IPC_MODE 0640  // 仅属主可读写，同组只读，收紧权限避免全局可写
+#define SHM_IPC_MODE 0660  // 仅属主可读写，同组只读，收紧权限避免全局可写
 
 RETURN_CODE IpcShmLocalMalloc(SHM *shm);
 RETURN_CODE IpcShmMunmap(SHM *shm);

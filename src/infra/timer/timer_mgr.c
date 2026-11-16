@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <stdatomic.h>
+#include <sys/stat.h>
 #include "common.h"
 #include "hlc_config.h"
 #include "log.h"
@@ -156,6 +157,14 @@ void PrintHeartbeatInfo(const char *fileName, const char *fmt, ...)
         HLC_LOG_ERROR("Hlc print heartbeat info failed, fileName=%s, fmt=%s.",
             fileName ? fileName : "(null)", fmt ? fmt : "(null)");
         return;
+    }
+
+    struct stat st;
+    if (stat(HLC_STATISTICS_PATH, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        if (mkdir(HLC_STATISTICS_PATH, HLC_STATISTICS_MODE) == -1 && errno != EEXIST) {
+            HLC_LOG_ERROR("Failed to create directory path=%s, errno= %d", HLC_STATISTICS_PATH, errno);
+            return;
+        }
     }
 
     va_list args;

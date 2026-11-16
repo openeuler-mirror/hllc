@@ -8,6 +8,7 @@
 #include <sys/epoll.h>
 #include <pthread.h>
 #include <sys/timerfd.h>
+#include <sys/stat.h>
 #include <errno.h>
 #include "gtest/gtest.h"
 #include "timer_utils.h"
@@ -262,4 +263,66 @@ TEST_F(TimerTest, TEST_PRINT_HEARTBEAT_INFO_FOPEN_FAIL) {
     stub.set(fopen, FOpenFailMock);
     PrintHeartbeatInfo("/tmp/test_heartbeat.txt", "test format %d", 1);
     stub.reset(fopen);
+}
+
+int StatFailMock(const char *path, struct stat *buf)
+{
+    UNREFERENCE_PARAM(path);
+    UNREFERENCE_PARAM(buf);
+    errno = ENOENT;
+    return -1;
+}
+
+int MkdirEexistMock(const char *path, mode_t mode)
+{
+    UNREFERENCE_PARAM(path);
+    UNREFERENCE_PARAM(mode);
+    errno = EEXIST;
+    return -1;
+}
+
+int MkdirEaccesMock(const char *path, mode_t mode)
+{
+    UNREFERENCE_PARAM(path);
+    UNREFERENCE_PARAM(mode);
+    errno = EACCES;
+    return -1;
+}
+
+static int g_fopenMockCnt = 0;
+
+FILE* FOpenCountMock(const char *__restrict __filename, const char *__restrict __modes)
+{
+    UNREFERENCE_PARAM(__filename);
+    UNREFERENCE_PARAM(__modes);
+    g_fopenMockCnt++;
+    return NULL;
+}
+
+TEST_F(TimerTest, TEST_PRINT_HEARTBEAT_INFO_MKDIR_EEXIST_CONTINUE) {
+    Stub stub;
+    g_fopenMockCnt = 0;
+    stub.set(stat, StatFailMock);
+    stub.set(mkdir, MkdirEexistMock);
+    stub.set(fopen, FOpenCountMock);
+    PrintHeartbeatInfo("/tmp/test_heartbeat.txt", "test format %d", 1);
+    stub.reset(stat);
+    stub.reset(mkdir);
+    stub.reset(fopen);
+
+    EXPECT_EQ(g_fopenMockCnt, 1);
+}
+
+TEST_F(TimerTest, TEST_PRINT_HEARTBEAT_INFO_MKDIR_REAL_FAIL_ABORT) {
+    Stub stub;
+    g_fopenMockCnt = 0;
+    stub.set(stat, StatFailMock);
+    stub.set(mkdir, MkdirEaccesMock);
+    stub.set(fopen, FOpenCountMock);
+    PrintHeartbeatInfo("/tmp/test_heartbeat.txt", "test format %d", 1);
+    stub.reset(stat);
+    stub.reset(mkdir);
+    stub.reset(fopen);
+
+    EXPECT_EQ(g_fopenMockCnt, 0);
 }

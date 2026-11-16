@@ -461,6 +461,9 @@ static RETURN_CODE OpenLockFile(const char *lockFilePath, int *lockFd, mode_t mo
     for (;;) {
         *lockFd = open(lockFilePath, O_RDWR | O_CREAT | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC, mode);
         if (*lockFd != -1) {
+            if (fchmod(*lockFd, mode) == -1) {
+                HLC_LOG_WARN("fchmod failed. Path: %s, Errno: %d", lockFilePath, errno);
+            }
             return HLC_OK;
         }
         if (errno != EACCES && errno != EPERM) {

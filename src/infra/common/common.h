@@ -25,6 +25,7 @@
 #define INLINE inline
 #define HLC_STATISTICS_PATH "/opt/hlc/run"
 #endif
+#define HLC_STATISTICS_MODE 0770
 
 #ifdef __cplusplus
 #include <atomic>
