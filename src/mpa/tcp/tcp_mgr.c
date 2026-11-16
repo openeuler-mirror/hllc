@@ -761,7 +761,7 @@ static RETURN_CODE TcpWaitPeerCloseCallback(TcpComSocket *tcpComSock, int fd)
     uint64_t closeWaitStart = GetCurNanoSeconds();
     while (ATOMIC_LOAD(tcpComSock->closingCnt) > 0) {
         if (GetCurNanoSeconds() - closeWaitStart >
-            (uint64_t)g_hlcConfig->disconnectTimeout * SEC_TO_NSEC) {
+            (uint64_t)(g_hlcConfig->disconnectTimeout + g_hlcConfig->flyingIoTimeOut) * SEC_TO_NSEC) {
             HLC_LOG_ERROR("Wait peer close callback timeout, closingCnt=%d, fd=%d, timeout=%u s.",
                 ATOMIC_LOAD(tcpComSock->closingCnt), fd, g_hlcConfig->disconnectTimeout);
             break;
@@ -930,7 +930,7 @@ RETURN_CODE TcpSocketCreate(Socket **out, int fd, int domain, int sflag)
 ssize_t TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
 {
     if (sock->trx == NULL) {
-        printf("Tcp connection has been closed, sock is NULL %u", errno);
+        HLC_LOG_ERROR("Tcp connection has been closed, sock is NULL %u", errno);
         errno = EPIPE;
         return HLC_ERR;
     }
@@ -1107,6 +1107,11 @@ ssize_t TcpWritev(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
 ssize_t TcpReadv(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
 {
     Socket *innerSock = &sock->sock.sock;
+    if (sock->trx == NULL) {
+        HLC_LOG_ERROR("Tcp connection has been closed, sock->trx is NULL");
+        errno = EPIPE;
+        return HLC_ERR;
+    }
 
     if (UNLIKELY(innerSock->status >= SOCKET_STATUS_CLOSING)) { // close后调用, 链接被关闭
         HLC_LOG_ERROR("Tcp connection has been closed normally, fd=%d.", innerSock->fd);
@@ -1118,11 +1123,6 @@ ssize_t TcpReadv(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
     if (UNLIKELY(ret != HLC_OK)) {
         HLC_LOG_ERROR("Tcp socket has not connected, fd=%d.", innerSock->fd);
         return ret;
-    }
-    if (sock->trx == NULL) {
-        HLC_LOG_ERROR("Tcp connection has been closed, sock->trx is NULL");
-        errno = EPIPE;
-        return HLC_ERR;
     }
 
     if (UNLIKELY(sock->trx->ubrRx.trxState == UBR_STATE_SHUTDOWN)) {

@@ -916,8 +916,10 @@ static RETURN_CODE BuildPortMappingTable(void)
 RETURN_CODE HlcConfigParse(cJSON **json)
 {
     ConfigItem configItems[] = {
+        /* node_location 直接作为组播状态表/节点数组下标（nodeLocation - 1）使用，必须落在 [1, MAX_NODE_NUM]：
+         * 0 会让 nodeLocation - 1 下溢为 UINT32_MAX，> MAX_NODE_NUM 会越界。 */
         {"node_location", "infra", HLC_CONFIG_TYPE_UINT32, &g_hlcConfig->nodeLocation,
-            SERVER_PORT_MIN_CONNECT_NUM - 1, SERVER_PORT_MAX_CONNECT_NUM - 1, 0, ValidateNumberRange},
+            1, MAX_NODE_NUM, 0, ValidateNumberRange},
         {"latency_stat_num", "infra", HLC_CONFIG_TYPE_UINT32,
             &g_hlcConfig->latencyStatNum, MIN_LATENCY_STAT_NUM_CONFIG,
             MAX_LATENCY_STAT_NUM_CONFIG, 0, ValidateNumberRange},
