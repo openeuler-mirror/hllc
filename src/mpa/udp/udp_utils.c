@@ -532,7 +532,7 @@ static void FillUdpRecvMeta(UdpRecvMeta *meta, const UdpRdListComponent *curComp
 }
 
 ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov, int iovcnt,
-    struct sockaddr *srcAddr, socklen_t *addrLen, UdpRecvMeta *meta)
+    struct sockaddr *srcAddr, socklen_t *addrLen, UdpRecvMeta *meta, bool nonBlock)
 {
     /* 如果socket没有被connected则尝试用公平轮转去接收消息 */
     size_t curIndex = udpSocket->rdlist.statIdx;
@@ -544,7 +544,7 @@ ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov, int io
         }
 
         if (udpSocket->rdlist.size == 0) {
-            if (udpSocket->sock.sflag & O_NONBLOCK) {
+            if (nonBlock) {
                 errno = EAGAIN;
                 /* 如果非阻塞则返回负1 */
                 return -1;
@@ -573,7 +573,7 @@ ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov, int io
         if (recvSize > 0 && meta != NULL) {
             FillUdpRecvMeta(meta, curComponent);
         }
-        if (UNLIKELY(recvSize < 0 && cnt >= udpSocket->rdlist.size && udpSocket->sock.sflag & O_NONBLOCK)) {
+        if (UNLIKELY(recvSize < 0 && cnt >= udpSocket->rdlist.size && nonBlock)) {
             /* 存在trx，但是所有trx都没数据，非阻塞模式返回 */
             errno = EAGAIN;
             return -1;
@@ -585,7 +585,7 @@ ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov, int io
 }
 
 ssize_t FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
-    struct sockaddr *srcAddr, socklen_t *addrLen, UdpRecvMeta *meta)
+    struct sockaddr *srcAddr, socklen_t *addrLen, UdpRecvMeta *meta, bool nonBlock)
 {
     /* 如果socket没有被connected则尝试用公平轮转去接收消息 */
     size_t curIndex = udpSocket->rdlist.statIdx;
@@ -601,7 +601,7 @@ ssize_t FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
             return MPA_UDP_OLD_RDLIST;
         }
         if (udpSocket->rdlist.size == 0) {
-            if (udpSocket->sock.sflag & O_NONBLOCK) {
+            if (nonBlock) {
                 errno = EAGAIN;
                 /* 如果非阻塞则返回负1 */
                 return -1;
@@ -627,7 +627,7 @@ ssize_t FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
             FillUdpRecvMeta(meta, curComponent);
         }
         if (UNLIKELY(recvSize <= 0 && (cnt == udpSocket->rdlist.size) &&
-            (udpSocket->sock.sflag & O_NONBLOCK))) {
+            (nonBlock))) {
             /* 存在trx，但是所有trx都没数据，非阻塞模式返回 */
             errno = EAGAIN;
             return -1;

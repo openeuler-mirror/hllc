@@ -211,15 +211,11 @@ ssize_t UdpSocketSendTo(UdpSocket * const udpSock, const uint8_t *buf, const siz
 
 ssize_t UdpSocketRecv(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag)
 {
-    UNREFERENCE_PARAM(flag);
-
     return UdpSocketRecvfrom(udpSocket, buf, size, flag, NULL, 0);
 }
 
 ssize_t UdpSocketRecvMeta(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag, UdpRecvMeta *meta)
 {
-    UNREFERENCE_PARAM(flag);
- 
     return UdpSocketRecvfromMeta(udpSocket, buf, size, flag, NULL, 0, meta);
 }
 
@@ -272,7 +268,6 @@ ssize_t UdpSocketSendmsg(UdpSocket *udpSock, const struct msghdr *msg, int flags
 
 ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
 {
-    UNREFERENCE_PARAM(flags);
     if (udpSock == NULL) {
         errno = EBADF;
         HLC_LOG_ERROR("Invalid socket, udpSock is NULL.");
@@ -290,6 +285,7 @@ ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
     if (ret != HLC_OK) {
         return -1;
     }
+    bool nonBlock = ((udpSock->sock.sflag & O_NONBLOCK) != 0) || ((flags & MSG_DONTWAIT) != 0);
 
     uint64_t curVersion = 0;
     struct iovec iov[MAX_SUPPORTED_IOVEC_LEN] = {0};
@@ -303,7 +299,7 @@ ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
         if (curVersion == 0) {
             /*  还未进行第一次建链，无法接收消息, 默认阻塞，退避避免忙等空转 */
             HLC_LOG_WARN_LIMIT("There is no connection in socket fd=%d.", udpSock->sock.fd);
-            if (udpSock->sock.sflag & O_NONBLOCK) {
+            if (nonBlock) {
                 errno = EAGAIN;
                 /* 非阻塞模式 */
                 return -1;
@@ -324,7 +320,7 @@ ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
             2. 考虑control msg 如何传递 （msg_controllen， msg_control）
         */
         ssize_t recvSize = FairRecvmsg(udpSock, iov, (int)message->msg_iovlen,
-            message->msg_name, &message->msg_namelen, NULL);
+            message->msg_name, &message->msg_namelen, NULL, nonBlock);
         if (recvSize == MPA_UDP_OLD_RDLIST) {
             continue;
         }
@@ -411,7 +407,6 @@ ssize_t UdpSocketRecvfrom(UdpSocket *udpSocket, uint8_t *buf, size_t size, int f
 ssize_t UdpSocketRecvfromMeta(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag, struct sockaddr *srcAddr,
                               socklen_t *addrLen, UdpRecvMeta *meta)
 {
-    UNREFERENCE_PARAM(flag);
     if (udpSocket == NULL) {
         errno = EBADF;
         HLC_LOG_ERROR("Invalid socket, udpSocket is NULL.");
@@ -421,6 +416,7 @@ ssize_t UdpSocketRecvfromMeta(UdpSocket *udpSocket, uint8_t *buf, size_t size, i
     if (ret != HLC_OK) {
         return -1;
     }
+    bool nonBlock = ((udpSocket->sock.sflag & O_NONBLOCK) != 0) || ((flag & MSG_DONTWAIT) != 0);
     uint64_t curVersion = 0;
 scann:
     while ((curVersion = udpSocket->trxTable.version) == 0) {
@@ -430,8 +426,12 @@ scann:
                           udpSocket == NULL ? -1 : udpSocket->sock.fd, errno);
             return -1;
         }
-        /*  还未进行第一次建链，无法接收消息, 默认阻塞，退避避免忙等空转 */
+        /*  还未进行第一次建链，无法接收消息：非阻塞返回 EAGAIN，阻塞则退避避免忙等空转 */
         HLC_LOG_WARN_LIMIT("There is no connection is sockect fd=%d.", udpSocket->sock.fd);
+        if (nonBlock) {
+            errno = EAGAIN;
+            return -1;
+        }
         usleep(UDP_SOCKET_BUSY_WAIT_US);
     }
 
@@ -444,7 +444,7 @@ scann:
         udpSocket->trxTable.lastVersion = curVersion;
     }
 
-    ssize_t recvSize = FairRecv(udpSocket, buf, size, srcAddr, addrLen, meta);
+    ssize_t recvSize = FairRecv(udpSocket, buf, size, srcAddr, addrLen, meta, nonBlock);
     if (UNLIKELY(recvSize == MPA_UDP_OLD_RDLIST)) {
         goto scann;
     }
@@ -855,8 +855,15 @@ static RETURN_CODE ClearMulticastTrx(UdpSocket *udpSocket, UbrTrx **trxList,
         return HLC_ERR;
     }
 
-    if (trxList[acceptNode] != NULL) {
-        uint64_t offset = GetMulticastAddrOffset(udpSocket, (const struct sockaddr_in *)remoteAddr, acceptNode);
+    /* shm 名中的两个 node 字段恒有一个是本节点：连接侧为 (本节点, 对端)，接收侧为
+     * (对端, 本节点)。只能按“被关闭 trx”的身份精确摘除槽位，绝不能按下标无条件清空
+     * connectNode/acceptNode，否则会摘掉本节点环回 trx（更严重的是它不会被 UbrTrxClose，
+     * 变成脱离 trxlist/rdlist 的悬挂 trx，映射与定时器永久泄漏）。 */
+    uint32_t localNode = g_hlcConfig->nodeLocation - 1;
+    uint32_t remoteNode = (connectNode == localNode) ? acceptNode : connectNode;
+
+    if (remoteNode != localNode && trxList[remoteNode] != NULL) {
+        uint64_t offset = GetMulticastAddrOffset(udpSocket, (const struct sockaddr_in *)remoteAddr, remoteNode);
         uint64_t multiTableSize = (uint64_t)g_hlcConfig->udpMulticastIpRangeSize *
             udpSocket->trxTable.portRangeSize * MAX_NODE_NUM;
         if (UNLIKELY(offset == UINT64_MAX || offset >= multiTableSize)) {
@@ -865,8 +872,22 @@ static RETURN_CODE ClearMulticastTrx(UdpSocket *udpSocket, UbrTrx **trxList,
         }
         udpSocket->multitConnect[offset].connectedStatus = UDP_MULTI_CONNECTING;
     }
-    trxList[connectNode] = NULL;
-    trxList[acceptNode] = NULL;
+
+    /* 仅摘除与本次关闭 trx 同名的槽位；不做“按对端节点兜底清空”，以免误删同一对端另一
+     * 方向仍存活的 trx。shm 名（remote/local）在回调前已由调用方拷贝，清理后仍可精确匹配。
+     * 恒不触碰本节点环回槽位，避免产生脱离 trxlist 的悬挂 trx。 */
+    for (uint32_t i = 0; i < MAX_NODE_NUM; i++) {
+        UbrTrx *trx = trxList[i];
+        if (trx == NULL) {
+            continue;
+        }
+        if ((trx->remoteShm.name[0] != '\0' &&
+             strncmp(trx->remoteShm.name, shmName, SHM_MAX_NAME_BUFF_LEN) == 0) ||
+            (trx->localShm.name[0] != '\0' &&
+             strncmp(trx->localShm.name, shmName, SHM_MAX_NAME_BUFF_LEN) == 0)) {
+            trxList[i] = NULL;
+        }
+    }
     return HLC_OK;
 }
 

@@ -525,7 +525,8 @@ HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
             HLC_LOG_INFO("Create tcp socket, fd=%d, domain=%d, type=%d, protocol=%d.", fd, domain, type, protocol);
         }
     } else if (type & SOCK_DGRAM) {
-        ret = UdpSocketCreate(&sock, fd, domain, 0); /* udp中flag暂时用不到 */
+        /* 保留 socket() 传入的 SOCK_NONBLOCK/SOCK_CLOEXEC，UDP 下游按 sflag 判定非阻塞语义 */
+        ret = UdpSocketCreate(&sock, fd, domain, type & ~SOCK_DGRAM);
         if (ret != HLC_OK) {
             HLC_LOG_ERROR("Create udp socket failed, fd=%d, domain=%d, ret=%d.", fd, domain, ret);
         } else {
@@ -1393,6 +1394,14 @@ HLC_INTERCEPT(ssize_t, writev, (int fd, const struct iovec *iov, int iovcnt))
         errno = EFAULT;
         return HLC_ERR;
     }
+    /* 内核仅接受 iovcnt <= IOV_MAX(1024)；HLC 接管后必须在此兜底，避免下游按超界
+     * iovcnt 遍历调用方 iovec 数组造成越界读/任意地址访问。 */
+    if (UNLIKELY(iovcnt > MAX_SUPPORTED_IOVEC_LEN)) {
+        HLC_LOG_ERROR("Tcp writev failed, iovcnt=%d exceeds limit=%d, fd=%d.",
+            iovcnt, MAX_SUPPORTED_IOVEC_LEN, fd);
+        errno = EINVAL;
+        return HLC_ERR;
+    }
 
     Socket *sock = g_socketMgr.table[fd];
     if (UNLIKELY(sock->type < SOCKET_TYPE_TCP_SERVER)) {
@@ -1417,6 +1426,12 @@ HLC_INTERCEPT(ssize_t, readv, (int fd, const struct iovec *iov, int iovcnt))
     if (UNLIKELY(iov == NULL)) {
         HLC_LOG_ERROR("Tcp readv failed, input iovec is NULL, fd=%d.", fd);
         errno = EFAULT;
+        return HLC_ERR;
+    }
+    if (UNLIKELY(iovcnt > MAX_SUPPORTED_IOVEC_LEN)) {
+        HLC_LOG_ERROR("Tcp readv failed, iovcnt=%d exceeds limit=%d, fd=%d.",
+            iovcnt, MAX_SUPPORTED_IOVEC_LEN, fd);
+        errno = EINVAL;
         return HLC_ERR;
     }
 

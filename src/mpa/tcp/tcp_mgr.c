@@ -1042,6 +1042,11 @@ ssize_t TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags)
 
 ssize_t TcpWritev(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
 {
+    if (UNLIKELY(iov == NULL || iovcnt <= 0 || iovcnt > MAX_SUPPORTED_IOVEC_LEN)) {
+        HLC_LOG_ERROR("Tcp writev invalid iovec, iov=%p, iovcnt=%d.", (const void *)iov, iovcnt);
+        errno = (iov == NULL) ? EFAULT : EINVAL;
+        return HLC_ERR;
+    }
     if (sock->trx == NULL) {
         HLC_LOG_ERROR("Tcp connection has been closed, sock is NULL");
         errno = EPIPE;
@@ -1106,6 +1111,11 @@ ssize_t TcpWritev(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
 
 ssize_t TcpReadv(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
 {
+    if (UNLIKELY(iov == NULL || iovcnt <= 0 || iovcnt > MAX_SUPPORTED_IOVEC_LEN)) {
+        HLC_LOG_ERROR("Tcp readv invalid iovec, iov=%p, iovcnt=%d.", (const void *)iov, iovcnt);
+        errno = (iov == NULL) ? EFAULT : EINVAL;
+        return HLC_ERR;
+    }
     Socket *innerSock = &sock->sock.sock;
     if (sock->trx == NULL) {
         HLC_LOG_ERROR("Tcp connection has been closed, sock->trx is NULL");

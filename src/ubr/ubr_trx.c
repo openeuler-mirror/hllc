@@ -1453,6 +1453,11 @@ ssize_t UbrTrxWritevMultiBlock(UbrTrx *trx, const struct iovec *iov, int iovcnt,
 
 ssize_t UbrTrxWritev(UbrTrx *trx, const struct iovec *iov, int iovcnt)
 {
+    if (UNLIKELY(iov == NULL || iovcnt <= 0 || iovcnt > MAX_SUPPORTED_IOVEC_LEN)) {
+        HLC_LOG_ERROR("Writev invalid iovec, iov=%p, iovcnt=%d.", (const void *)iov, iovcnt);
+        errno = (iov == NULL) ? EFAULT : EINVAL;
+        return HLC_ERR;
+    }
     if (UNLIKELY(CheckTrxSendPreCheck(trx) != HLC_OK)) {
         return HLC_ERR;
     }
@@ -1487,6 +1492,11 @@ ssize_t UbrTrxRecvmsg(UbrTrx *trx, const struct iovec *iov, int iovcnt)
 
 ssize_t UbrTrxReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt)
 {
+    if (UNLIKELY(iov == NULL || iovcnt <= 0 || iovcnt > MAX_SUPPORTED_IOVEC_LEN)) {
+        HLC_LOG_ERROR("Readv invalid iovec, iov=%p, iovcnt=%d.", (const void *)iov, iovcnt);
+        errno = (iov == NULL) ? EFAULT : EINVAL;
+        return HLC_ERR;
+    }
     /* 同 UbrTrxRecv：对端已关闭的 UDP trx 在 rdlist 中暂存时按无数据处理（recvmsg 路径），
      * 该判断在 CheckTrxRecvParam 之前执行，避免良性轮询进入错误日志；仅覆盖 UDP_TRX（与
      * version-bump 作用域一致，避免阻塞 FairRecvmsg 永久自旋）。 */
