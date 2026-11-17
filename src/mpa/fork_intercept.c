@@ -113,6 +113,8 @@ pid_t hlc_fork(void)
         }
         /* 父进程统计 timer 已被子进程 timer 重建过程回收，按需重新挂载统计定时器。 */
         HlcStatReArmAfterFork();
+        /* shm 清理定时器线程在 fork 后丢失，重建子进程自己的定时器（继承列表不可用）。 */
+        UbsShmReinitAfterFork();
         /* fork 后父进程的 dump 落盘线程已丢失：重建子进程自己的落盘线程，丢弃继承的待落盘
          * 数据与文件 fd（共享文件偏移会与父进程互相覆盖），并使用子进程 PID 命名新文件。 */
         DumpReinitAfterFork();
