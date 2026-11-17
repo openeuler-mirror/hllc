@@ -1087,12 +1087,12 @@ static void DoPrePing(uint32_t buflen, uint8_t *sntf, uint8_t *rcvf, struct sock
     ssize_t receiveByte = 0;
     ssize_t sendByte = 0;
     for (uint32_t i = 0, recvCount = 0; i < DEFAULT_WARMUP_ITERS; i++, recvCount = 0) {
-        sendByte = sendto(g_sockfd, sntf, buflen, MSG_DONTWAIT, serverAddr, sizeof(struct sockaddr_in));
+        sendByte = sendto(g_sockfd, sntf, buflen, 0, serverAddr, sizeof(struct sockaddr_in));
         if (UNLIKELY(sendByte < 0)) {
             break;
         }
         do {
-                receiveByte = recvfrom(g_sockfd, rcvf, buflen, MSG_DONTWAIT, NULL, NULL);
+                receiveByte = recvfrom(g_sockfd, rcvf, buflen, 0, NULL, NULL);
                 if (LIKELY(receiveByte > 0)) {
                     recvCount++;
                 } else if (UNLIKELY(receiveByte < 0)) {
@@ -1113,12 +1113,12 @@ static void DoPrePong(uint32_t buflen, uint8_t *buffer, struct sockaddr *clientA
 
     socklen_t len = sizeof(struct sockaddr_in);
     for (uint32_t i = 0; i < DEFAULT_WARMUP_ITERS; i++) {
-        ssize_t rcc = recvfrom(g_sockfd, buffer, buflen, MSG_DONTWAIT, clientAddr, &len);
+        ssize_t rcc = recvfrom(g_sockfd, buffer, buflen, 0, clientAddr, &len);
         if (UNLIKELY(rcc < 0)) {
             break;
         }
         ssize_t rcs = sendto(g_sockfd, buffer, (rcc <= buflen ? rcc : buflen),
-            MSG_DONTWAIT, clientAddr, sizeof(struct sockaddr_in));
+            0, clientAddr, sizeof(struct sockaddr_in));
         if (UNLIKELY(rcs < 0)) {
             break;
         }
@@ -1158,7 +1158,7 @@ static void UdpDoNormalRttc(const UdpDataExParam *p)
         }
 
         uint64_t startT = LatencyStart(); // 计时起始
-        sendByte = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
+        sendByte = sendto(g_sockfd, sntf, p->buflen, 0,
             (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
         if (UNLIKELY(sendByte < 0)) {
             printf("Rttc fd=%d send fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", g_sockfd, i, sendByte, errno);
@@ -1166,7 +1166,7 @@ static void UdpDoNormalRttc(const UdpDataExParam *p)
             break;
         }
 
-        receiveByte = recvfrom(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT, NULL, NULL);
+        receiveByte = recvfrom(g_sockfd, rcvf, p->buflen, 0, NULL, NULL);
         if (UNLIKELY(receiveByte < 0)) {
             printf("Rtts fd=%d recv fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", g_sockfd, i, receiveByte, errno);
             isFail = 1;
@@ -1203,14 +1203,14 @@ static void UdpDoNormalRtts(const UdpDataExParam *p)
     DoPrePong(p->buflen, rcvf, (struct sockaddr *)&clientAddr);
 
     for (uint64_t i = 0; i < p->times; i++) {
-        rcc = recvfrom(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT, (struct sockaddr *)&clientAddr, &len);
+        rcc = recvfrom(g_sockfd, rcvf, p->buflen, 0, (struct sockaddr *)&clientAddr, &len);
         if (UNLIKELY(rcc < 0)) {
             printf("Rtts fd=%d recv fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", g_sockfd, i, rcc, errno);
             isFail = 1;
             break;
         }
         /* 此处有概率失败，调用sendto时对端listener还未创建完成 */
-        ssize_t rcs = sendto(g_sockfd, rcvf, (rcc <= p->buflen ? rcc : p->buflen), MSG_DONTWAIT,
+        ssize_t rcs = sendto(g_sockfd, rcvf, (rcc <= p->buflen ? rcc : p->buflen), 0,
             (const struct sockaddr *)&clientAddr, sizeof(struct sockaddr_in));
         if (UNLIKELY(rcs < 0)) {
             printf("Rtts fd=%d send fail, idx=%" PRIu64 ", ret=%zd, errno=%d\n", g_sockfd, i, rcs, errno);
@@ -1272,7 +1272,7 @@ static void UdpDoMultRttc(UdpDataExParam *p)
         }
 
         uint64_t startT = LatencyStart(); // 计时起始
-        sendSize = sendto(g_sockfd, sntf, p->buflen, MSG_DONTWAIT,
+        sendSize = sendto(g_sockfd, sntf, p->buflen, 0,
             (const struct sockaddr *)&serverAddr, sizeof(struct sockaddr_in));
         if (UNLIKELY(sendSize < 0)) {
             printf("Rttc fd=%d send fail, idx=%" PRIu64 ", ret=%zd, errno=%d.\n", g_sockfd, i, sendSize, errno);
@@ -1280,7 +1280,7 @@ static void UdpDoMultRttc(UdpDataExParam *p)
             goto exit;
         }
         do {
-            recvSize = recv(g_sockfd, rcvf, p->buflen, MSG_DONTWAIT);
+            recvSize = recv(g_sockfd, rcvf, p->buflen, 0);
             if (LIKELY(recvSize > 0)) {
                 recvCount++;
             } else if (UNLIKELY(recvSize <= 0)) {
