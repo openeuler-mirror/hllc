@@ -66,6 +66,8 @@ initialize_deb()
     mkdir -p "${HLC_WORK_DIR}${INSTALL_DIR}/lib"
     mkdir -p "${HLC_WORK_DIR}${INSTALL_DIR}/conf"
     mkdir -p "${HLC_WORK_DIR}${INSTALL_DIR}/bin"
+    mkdir -p "${HLC_WORK_DIR}${INSTALL_DIR}/run"
+    mkdir -p "${HLC_WORK_DIR}${INSTALL_DIR}/tmp"
     mkdir -p "$HLC_DEBIAN_DIR"
 
     #so文件

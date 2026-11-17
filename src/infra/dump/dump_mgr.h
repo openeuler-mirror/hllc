@@ -106,6 +106,16 @@ DumpRetCode DumpInit(void);
  */
 void DumpStop(void);
 
+/**
+ * @brief fork 子进程中重置继承自父进程的线程/定时器标识（atfork child handler 调用，轻量）
+ */
+void DumpNotifyForkChild(void);
+
+/**
+ * @brief fork 子进程中重建 dump 落盘线程、ring 状态与文件（与父进程资源隔离）
+ */
+void DumpReinitAfterFork(void);
+
 #ifdef __cplusplus
 }
 #endif

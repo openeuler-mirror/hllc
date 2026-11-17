@@ -40,6 +40,7 @@ RETURN_CODE UbsRemapMulticastInheritedShm(void);
 void *UbsShmCallback(void* args);
 RETURN_CODE UbsShmAddTimer(ShmList *shmList);
 RETURN_CODE InitShmTimer(ShmList **shmList);
+void UbsShmReinitAfterFork(void);
 RETURN_CODE DestroyShmTimer(ShmList *shmList);
 RETURN_CODE AddShmToList(ShmList *shmList, SHM *shm);
 RETURN_CODE IsExistInShmList(ShmList *shmList, const SHM *shm);

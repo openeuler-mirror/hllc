@@ -108,6 +108,7 @@ typedef struct {
     AtomicBool stopping;                // 原子：DumpStop 用 CAS 保证并发调用只有一个进入停机流程
     int eventFd;
     pthread_t thread;
+    pid_t threadPid;                    // 落盘线程创建者 PID，用于 fork 后识别继承的线程 ID
     int flushTimerFd;
     uint32_t flushIntervalUs;
     uint64_t maxFileBytes;
@@ -852,6 +853,7 @@ static DumpRetCode StartDumpWorker(void)
         return DumpInitFail(&g_dumpMgr);
     }
     (void)pthread_setname_np(g_dumpMgr.thread, DUMP_THREAD_NAME);
+    g_dumpMgr.threadPid = getpid();
 
     uint64_t flushNs = (uint64_t)g_dumpMgr.flushIntervalUs * USEC_TO_NSEC;
     struct itimerspec flushTimer = {
@@ -885,6 +887,7 @@ DumpRetCode DumpInit(void)
     atomic_init(&g_dumpMgr.stopping, false);
     g_dumpMgr.eventFd = -1;
     g_dumpMgr.thread = 0;
+    g_dumpMgr.threadPid = 0;
     g_dumpMgr.flushTimerFd = -1;
     for (DumpDirection dir = DUMP_DIRECTION_TX; dir < DUMP_DIRECTION_NUM; dir++) {
         g_dumpMgr.fileFd[dir] = -1;
@@ -966,9 +969,16 @@ void DumpStop(void)
         uint64_t one = 1;
         (void)SysWrite(mgr->eventFd, &one, sizeof(one));
     }
-    if (mgr->thread != 0) {
+    /* fork 后子进程只保留调用线程，mgr->thread 仍是父进程的线程 ID，子进程内没有对应线程会
+     * 退出并清零，join 会永久等待。仅当线程由当前进程创建时才 join。 */
+    if (mgr->thread != 0 && mgr->threadPid == getpid()) {
         (void)pthread_join(mgr->thread, NULL);
+    } else if (mgr->thread != 0) {
+        HLC_LOG_INFO("Dump: skip joining thread inherited from parent pid=%d, current pid=%d.",
+            (int)mgr->threadPid, (int)getpid());
     }
+    mgr->thread = 0;
+    mgr->threadPid = 0;
     if (mgr->flushTimerFd >= 0) {
         DeleteTimerSafe((uint32_t)mgr->flushTimerFd);
         mgr->flushTimerFd = -1;
@@ -992,4 +1002,89 @@ void DumpStop(void)
     }
     atomic_store_explicit(&mgr->running, false, memory_order_release);
     HLC_LOG_INFO("Dump stopped.");
+}
+
+/* atfork child handler 中调用：仅重置继承自父进程的线程/定时器标识，不做资源重建。
+   fork 后子进程只保留调用线程，父进程的落盘线程已不存在；flush 定时器 fd 将由
+   TimerReinitAfterFork 统一回收，这里先清空避免后续误删被复用的 fd 号。 */
+void DumpNotifyForkChild(void)
+{
+    /* dump 未按配置启用（或初始化失败）时没有任何线程/定时器需要处理。 */
+    if (!atomic_load_explicit(&g_dumpMgr.running, memory_order_acquire)) {
+        return;
+    }
+    g_dumpMgr.thread = 0;
+    g_dumpMgr.threadPid = 0;
+    g_dumpMgr.flushTimerFd = -1;
+    /* fork 瞬间父进程生产者可能持有 wlock，子进程未重建 dump 时若走到 DumpStop 会自旋死锁，
+     * 这里重置为未持有状态（子进程内无并发持有者）。 */
+    for (DumpDirection dir = DUMP_DIRECTION_TX; dir < DUMP_DIRECTION_NUM; dir++) {
+        if (g_dumpMgr.rings[dir].buf != NULL) {
+            (void)pthread_spin_init(&g_dumpMgr.rings[dir].wlock, PTHREAD_PROCESS_PRIVATE);
+        }
+    }
+}
+
+/* 在子进程中重建 dump 落盘线程（fork 后父进程的落盘线程已丢失）。
+   必须丢弃父进程遗留的待落盘数据与文件 fd：
+   1. 继承的 ring 数据属于父进程，写入子进程文件会重复记录；
+   2. 继承的文件 fd 与父进程共享同一打开文件描述（共享文件偏移），继续写会互相覆盖；
+   3. 文件名含 PID，更新为子进程 PID 后与父进程文件天然隔离；
+   4. 继承的 eventfd/timer fd 只关闭子进程引用，不影响父进程。
+   线程/文件均属于进程私有资源，重建不会与父进程冲突。 */
+void DumpReinitAfterFork(void)
+{
+    DumpMgr *mgr = &g_dumpMgr;
+    if (!atomic_load_explicit(&mgr->running, memory_order_acquire)) {
+        return;
+    }
+
+    /* 重建期间先关闭子进程采集入口，避免生产者写入正在重置的 ring。 */
+    atomic_store_explicit(&g_dumpEnable, false, memory_order_relaxed);
+    atomic_store_explicit(&mgr->stopping, false, memory_order_relaxed);
+    atomic_store_explicit(&mgr->stopFlag, 0, memory_order_relaxed);
+    atomic_store_explicit(&mgr->faulted, 0, memory_order_relaxed);
+
+    for (DumpDirection dir = DUMP_DIRECTION_TX; dir < DUMP_DIRECTION_NUM; dir++) {
+        DumpRing *ring = &mgr->rings[dir];
+        /* fork 瞬间父进程其它线程可能持有 wlock，子进程内必须重新初始化。 */
+        if (ring->buf != NULL) {
+            (void)pthread_spin_init(&ring->wlock, PTHREAD_PROCESS_PRIVATE);
+        }
+        atomic_store_explicit(&ring->head, 0, memory_order_relaxed);
+        atomic_store_explicit(&ring->tail, 0, memory_order_relaxed);
+        atomic_store_explicit(&ring->dropped, 0, memory_order_relaxed);
+        atomic_store_explicit(&ring->lockBusyDropped, 0, memory_order_relaxed);
+        DumpCloseFile(mgr, dir);
+        mgr->fileSeq[dir] = 0;
+        (void)memset_s(mgr->activePath[dir], sizeof(mgr->activePath[dir]), 0,
+            sizeof(mgr->activePath[dir]));
+    }
+    atomic_store_explicit(&mgr->ipId, 0, memory_order_relaxed);
+    atomic_store_explicit(&mgr->tcpSeq[DUMP_DIRECTION_TX], 0, memory_order_relaxed);
+    atomic_store_explicit(&mgr->tcpSeq[DUMP_DIRECTION_RX], 0, memory_order_relaxed);
+
+    if (mgr->eventFd >= 0) {
+        (void)SysClose(mgr->eventFd);
+        mgr->eventFd = -1;
+    }
+    mgr->eventFd = (int)syscall(SYS_eventfd2, 0, EFD_CLOEXEC);
+    if (mgr->eventFd < 0) {
+        HLC_LOG_ERROR("Dump: recreate eventfd after fork failed, errno=%d.", errno);
+        (void)DumpInitFail(mgr);
+        return;
+    }
+
+    mgr->thread = 0;
+    mgr->threadPid = 0;
+    mgr->flushTimerFd = -1; // 继承的 flush 定时器 fd 由 timer 模块重建过程回收
+    mgr->pid = (int)getpid();
+
+    if (StartDumpWorker() != DUMP_OK) {
+        HLC_LOG_ERROR("Dump: restart worker after fork failed, diagnosis disabled in child.");
+        return;
+    }
+    atomic_store_explicit(&mgr->running, true, memory_order_release);
+    atomic_store_explicit(&g_dumpEnable, true, memory_order_relaxed);
+    HLC_LOG_INFO("Dump: reinit after fork success, pid=%d, path=%s.", mgr->pid, mgr->path);
 }

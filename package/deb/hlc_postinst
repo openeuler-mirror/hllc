@@ -4,10 +4,20 @@ set -e
 INSTALL_DIR=/opt/hlc
 echo "========================================"
 
+if ! getent group hlc >/dev/null 2>&1; then
+    groupadd -r hlc 2>/dev/null || true
+fi
+if ! getent passwd hlc >/dev/null 2>&1; then
+    useradd -r -g hlc -s /sbin/nologin hlc 2>/dev/null || true
+fi
+chown hlc:hlc $INSTALL_DIR/run $INSTALL_DIR/tmp
+
 chmod 750 $INSTALL_DIR
 chmod 550 $INSTALL_DIR/lib
 chmod 550 $INSTALL_DIR/bin
 chmod 750 $INSTALL_DIR/conf
+chmod 2775 $INSTALL_DIR/tmp
+chmod 770 $INSTALL_DIR/run
 
 chmod 550 $INSTALL_DIR/lib/libhlc.so
 chmod 550 $INSTALL_DIR/bin/hlc

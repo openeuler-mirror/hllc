@@ -7,6 +7,8 @@
 %define _topdir %(echo $PWD)/..
 %define hlcbuilddir %{_builddir}/%{name}-%{version}
 %define hlcinstalldir /opt
+%define hlcuser hlc
+%define hlcgroup hlc
 
 Name:           %{name}
 Version:        %{version}
@@ -27,18 +29,29 @@ HLC interface functions hlc rpm
 %install
 mkdir -p %buildroot%{hlcinstalldir}/hlc
 mkdir -p %buildroot%{hlcinstalldir}/hlc/run
+mkdir -p %buildroot%{hlcinstalldir}/hlc/tmp
 cp -rf %{hlcbuilddir}/hlc_rpm/lib %buildroot%{hlcinstalldir}/hlc
 cp -rf %{hlcbuilddir}/hlc_rpm/bin %buildroot%{hlcinstalldir}/hlc
 cp -rf %{hlcbuilddir}/hlc_rpm/conf %buildroot%{hlcinstalldir}/hlc
 
+%pre
+if ! getent group %{hlcgroup} >/dev/null; then
+    groupadd -r %{hlcgroup} 2>/dev/null || true
+fi
+if ! getent passwd %{hlcuser} >/dev/null; then
+    useradd -r -g %{hlcgroup} -s /sbin/nologin %{hlcuser} 2>/dev/null || true
+fi
+
 %post
 mkdir -p %{hlcinstalldir}/hlc/dump
-chmod 750 %{hlcinstalldir}/hlc/dump
-
-chmod 750 %{hlcinstalldir}/hlc
+chown -R hlc:hlc %{hlcinstalldir}/hlc
+chmod 770 %{hlcinstalldir}/hlc
 chmod 550 %{hlcinstalldir}/hlc/lib
 chmod 550 %{hlcinstalldir}/hlc/bin
 chmod 750 %{hlcinstalldir}/hlc/conf
+chmod 770 %{hlcinstalldir}/hlc/run
+chmod 2775 %{hlcinstalldir}/hlc/tmp
+chmod 750 %{hlcinstalldir}/hlc/dump
 
 chmod 550 %{hlcinstalldir}/hlc/lib/libhlc.so
 chmod 550 %{hlcinstalldir}/hlc/bin/hlc

@@ -93,6 +93,7 @@ static void HlcForkChildHandler(void)
     (void)pthread_cond_init(&g_hlcLifeWaitCond, NULL);
     atomic_store_explicit(&g_hlcActiveCalls, 0, memory_order_release);
     TimerNotifyForkChild();
+    DumpNotifyForkChild();
     HlcStatResetLockAfterFork();
     UbrMgrResetLockAfterFork();
     SocketMgrResetLockAfterFork();

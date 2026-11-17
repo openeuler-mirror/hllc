@@ -1713,27 +1713,17 @@ static void *RttcVRecvMsg(void*)
 }
 
 
+/* 从 mainCore 往后循环找一个不同的在线核；只有单核时返回 -1，由调用方决定不绑核。 */
 static int GetNextAllowedCore(int curCore)
 {
+    long cpuNum = sysconf(_SC_NPROCESSORS_ONLN);
+    if (cpuNum <= 1) {
+        return -1;
+    }
     if (curCore < 0) {
         return 0;
     }
-    cpu_set_t allowedMask;
-    CPU_ZERO(&allowedMask);
-    if (sched_getaffinity(0, sizeof(cpu_set_t), &allowedMask) != 0) {
-        return curCore;
-    }
-    for (int core = curCore + 1; core < CPU_SETSIZE; ++core) {
-        if (CPU_ISSET(core, &allowedMask)) {
-            return core;
-        }
-    }
-    for (int core = 0; core < curCore; ++core) {
-        if (CPU_ISSET(core, &allowedMask)) {
-            return core;
-        }
-    }
-    return curCore;
+    return (int)((curCore + 1) % cpuNum);
 }
 
 static int RttcVCreateThread(pthread_t *recvThread)
@@ -1748,13 +1738,21 @@ static int RttcVCreateThread(pthread_t *recvThread)
     CPU_ZERO(&cpuset);
     int mainCore = sched_getcpu();
     int targetCore = GetNextAllowedCore(mainCore);
-    CPU_SET(targetCore, &cpuset);
-    rc = pthread_attr_setaffinity_np(&attr, sizeof(cpu_set_t), &cpuset);
-    if (rc != 0) {
-        printf("Rttcv set thread affinity failed, cpuCore=%d, rc=%d, reason=%s.\n",
-            targetCore, rc, strerror(rc));
-        pthread_attr_destroy(&attr);
-        return HLC_ERR;
+    if (targetCore < 0 || targetCore == mainCore) {
+        /* 没有不同的核可用时不显式绑核，交给调度器。 */
+        printf("Rttcv no distinct cpu available, mainCore=%d, run recv thread unpinned.\n", mainCore);
+    } else {
+        CPU_SET(targetCore, &cpuset);
+        rc = pthread_attr_setaffinity_np(&attr, sizeof(cpu_set_t), &cpuset);
+        if (rc != 0) {
+            printf("Rttcv set thread affinity failed, cpuCore=%d, rc=%d, reason=%s, fallback unpinned.\n",
+                targetCore, rc, strerror(rc));
+            (void)pthread_attr_destroy(&attr);
+            if (pthread_attr_init(&attr) != 0) {
+                printf("Rttcv attr reinit failed.\n");
+                return HLC_ERR;
+            }
+        }
     }
     rc = pthread_create(recvThread, &attr, RttcVRecvMsg, NULL);
     if (rc != 0) {

@@ -1453,6 +1453,11 @@ ssize_t UbrTrxWritevMultiBlock(UbrTrx *trx, const struct iovec *iov, int iovcnt,
 
 ssize_t UbrTrxWritev(UbrTrx *trx, const struct iovec *iov, int iovcnt)
 {
+    if (UNLIKELY(iov == NULL || iovcnt <= 0 || iovcnt > MAX_SUPPORTED_IOVEC_LEN)) {
+        HLC_LOG_ERROR("Writev invalid iovec, iov=%p, iovcnt=%d.", (const void *)iov, iovcnt);
+        errno = (iov == NULL) ? EFAULT : EINVAL;
+        return HLC_ERR;
+    }
     if (UNLIKELY(CheckTrxSendPreCheck(trx) != HLC_OK)) {
         return HLC_ERR;
     }
@@ -1487,6 +1492,11 @@ ssize_t UbrTrxRecvmsg(UbrTrx *trx, const struct iovec *iov, int iovcnt)
 
 ssize_t UbrTrxReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt)
 {
+    if (UNLIKELY(iov == NULL || iovcnt <= 0 || iovcnt > MAX_SUPPORTED_IOVEC_LEN)) {
+        HLC_LOG_ERROR("Readv invalid iovec, iov=%p, iovcnt=%d.", (const void *)iov, iovcnt);
+        errno = (iov == NULL) ? EFAULT : EINVAL;
+        return HLC_ERR;
+    }
     /* 同 UbrTrxRecv：对端已关闭的 UDP trx 在 rdlist 中暂存时按无数据处理（recvmsg 路径），
      * 该判断在 CheckTrxRecvParam 之前执行，避免良性轮询进入错误日志；仅覆盖 UDP_TRX（与
      * version-bump 作用域一致，避免阻塞 FairRecvmsg 永久自旋）。 */
@@ -2553,13 +2563,11 @@ RETURN_CODE UbrSetTimeout(UbrTaskStep taskType, int timeout)
 
 static RETURN_CODE UbrTrxFreeSingleLocalShm(SHM *shm, RETURN_CODE *firstErr)
 {
+    /* 重试删除时 shm 已解映射，二次 unmap 会失败，属于预期情况：只记录日志，继续用
+     * 名字重试 deallocate，避免重试流程被 unmap 错误提前打断。 */
     RETURN_CODE rc = ShmMunmap(shm);
     if (UNLIKELY(rc != HLC_OK)) {
-        HLC_LOG_ERROR("Trx close, local unmap %s shm fail, rc=%d", shm->name, rc);
-        if (*firstErr == HLC_OK) {
-            *firstErr = rc;
-        }
-        return rc;
+        HLC_LOG_INFO("Trx close, local unmap %s shm fail, rc=%d, retry free by name.", shm->name, rc);
     }
 
     rc = ShmFree(shm);
@@ -2570,7 +2578,7 @@ static RETURN_CODE UbrTrxFreeSingleLocalShm(SHM *shm, RETURN_CODE *firstErr)
                 *firstErr = rc;
             }
         } else {
-            HLC_LOG_INFO("Wait for %s local free shm.", shm->name);
+            HLC_LOG_INFO("Wait for %s local free shm, rc=%d.", shm->name, rc);
         }
     }
     return rc;
@@ -2579,11 +2587,18 @@ static RETURN_CODE UbrTrxFreeSingleLocalShm(SHM *shm, RETURN_CODE *firstErr)
 static RETURN_CODE UbrTrxFreeLocalShm(UbrTrx *trx)
 {
     RETURN_CODE firstErr = HLC_OK;
+    bool resourceAttached = false;
 
-    (void)UbrTrxFreeSingleLocalShm(&trx->localShm, &firstErr);
-    (void)UbrTrxFreeSingleLocalShm(&trx->localMetaShm, &firstErr);
+    RETURN_CODE rc = UbrTrxFreeSingleLocalShm(&trx->localShm, &firstErr);
+    resourceAttached = resourceAttached || (rc == SHM_ERR_RESOURCE_ATTACHED);
 
-    return firstErr;
+    rc = UbrTrxFreeSingleLocalShm(&trx->localMetaShm, &firstErr);
+    resourceAttached = resourceAttached || (rc == SHM_ERR_RESOURCE_ATTACHED);
+
+    if (firstErr != HLC_OK) {
+        return firstErr;
+    }
+    return resourceAttached ? SHM_ERR_RESOURCE_ATTACHED : HLC_OK;
 }
 
 static RETURN_CODE UbrTrxFreeSingleRemoteShm(SHM *shm, RETURN_CODE *firstErr)
@@ -2629,18 +2644,33 @@ RETURN_CODE UbrTrxFreeShm(UbrTrx *trx)
         return HLC_ERR;
     }
 
-    RETURN_CODE rc = UbrTrxFreeLocalShm(trx);
-    if (UNLIKELY(rc != HLC_OK)) {
-        HLC_LOG_ERROR("Ubr free local shm failed, shmName=%s", trx->localShm.name);
-        return rc;
-    }
+    /* 断链时本端 shm 可能仍被对端映射（SHM_ERR_RESOURCE_ATTACHED），
+     * 在 disconnectTimeout 内每秒重试删除本端命名 shm；本端删除成功后再释放对端 shm。 */
+    RETURN_CODE rc = HLC_OK;
+    uint32_t retryCnt = 0;
+    uint32_t maxRetryCnt = g_hlcConfig->disconnectTimeout;
+    while (retryCnt < maxRetryCnt + 1) {
+        rc = UbrTrxFreeLocalShm(trx);
+        if (UNLIKELY(rc != HLC_OK)) {
+            HLC_LOG_ERROR("Ubr free local shm failed, shmName=%s, fd=%d, ret=%d.",
+                trx->localShm.name, trx->localShm.fd, rc);
+            if (rc != SHM_ERR_RESOURCE_ATTACHED) {
+                return rc;
+            }
+            sleep(1);
+            retryCnt++;
+            continue;
+        }
 
-    rc = UbrTrxFreeRemoteShm(trx);
-    if (UNLIKELY(rc != HLC_OK)) {
-        HLC_LOG_ERROR("Ubr free remote shm failed, shmName=%s", trx->remoteShm.name);
-        return rc;
+        rc = UbrTrxFreeRemoteShm(trx);
+        if (UNLIKELY(rc != HLC_OK)) {
+            HLC_LOG_ERROR("Ubr free remote shm failed, shmName=%s, fd=%d, ret=%d.",
+                trx->remoteShm.name, trx->localShm.fd, rc);
+            return rc;
+        }
+        return HLC_OK;
     }
-    return HLC_OK;
+    return HLC_ERR_TIMEOUT;
 }
 
 static void PreWriteAddr(uint8_t *addr, size_t len)

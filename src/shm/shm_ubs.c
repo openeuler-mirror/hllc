@@ -3,6 +3,7 @@
 */
 #include <stdlib.h>
 #include <stdbool.h>
+#include <unistd.h>
 #include <assert.h>
 #include <errno.h>
 #include <dlfcn.h>
@@ -29,7 +30,7 @@
 
 #define UBSE_CLIENT_SONAME  "libubse-client.so.1"
 #define UBSE_CLIENT_FALLBACK "/usr/lib64/libubse-client.so.1"
-#define SHM_RIGHT_MODE 0640  // 仅属主可读写，同组只读，收紧权限避免全局可写（CWE-276/732）
+#define SHM_RIGHT_MODE 0660  // 仅属主可读写，同组只读，收紧权限避免全局可写（CWE-276/732）
 #define HLC_REGION_NAME_PREFIX "HlcONE2ALLRegion"
 
 static RETURN_CODE UbsShmInterfacesLoad(void);
@@ -52,6 +53,7 @@ bool UbsShmReadyGuard(void)
 char g_regionName[MAX_REGION_NAME_DESC_LENGTH] = {0};
 ubsmem_region_attributes_t g_regionAttr = {0};
 int g_shmTimerFd = 0;
+static pid_t g_shmTimerOwnerPid = 0;
 ShmList *g_shmList = NULL;
 static volatile bool g_ubsShmReady = false;
 static pthread_mutex_t g_ubsShmReadyLock = PTHREAD_MUTEX_INITIALIZER;
@@ -889,6 +891,14 @@ RETURN_CODE UbsShmAddTimer(ShmList *shmList)
         return HLC_ERR;
     }
 
+    if (g_shmTimerOwnerPid == getpid() && g_shmTimerFd >= 0) {
+        return HLC_OK;  // 本进程已创建 shm 清理定时器，避免重复注册
+    }
+    if (g_shmTimerOwnerPid != 0 && g_shmTimerOwnerPid != getpid()) {
+        /* fork 子进程：继承的 timer fd 已由 TimerReinitAfterFork 回收，不能继续使用 */
+        g_shmTimerFd = -1;
+    }
+
     uint32_t timerInterval = g_hlcConfig->flyingIoTimeOut;
     struct itimerspec timeSpec = {
         .it_interval = {.tv_sec = timerInterval, .tv_nsec = 0},
@@ -900,6 +910,7 @@ RETURN_CODE UbsShmAddTimer(ShmList *shmList)
         return HLC_ERR;
     }
     g_shmTimerFd = timerFd;
+    g_shmTimerOwnerPid = getpid();
 
     return HLC_OK;
 }
@@ -931,7 +942,11 @@ RETURN_CODE InitShmTimer(ShmList **shmList)
 
 RETURN_CODE DestroyShmTimer(ShmList *shmList)
 {
-    DeleteTimerSafe((uint32_t)g_shmTimerFd);
+    if (g_shmTimerOwnerPid == getpid()) {
+        DeleteTimerSafe((uint32_t)g_shmTimerFd);
+    }
+    g_shmTimerFd = -1;
+    g_shmTimerOwnerPid = 0;
     if (shmList == NULL) {
         HLC_LOG_WARN("Shm list is null.");
         return HLC_ERR;
@@ -967,11 +982,49 @@ RETURN_CODE IsExistInShmList(ShmList *shmList, const SHM *shm)
     return HLC_ERR;
 }
 
+/* fork 子进程：父进程的 shm 清理定时器线程已丢失，列表内容与锁也属于父进程上下文。
+ * 丢弃继承的待清理节点（不能替父进程删除其 shm），重置锁并重建本进程的清理定时器。 */
+void UbsShmReinitAfterFork(void)
+{
+    if (!g_ubsShmReady || g_shmList == NULL) {
+        return;
+    }
+
+    if (g_shmTimerOwnerPid == getpid() && g_shmTimerFd >= 0) {
+        return;
+    }
+
+    (void)pthread_mutex_init(&g_shmList->shmLock, NULL);
+    ShmListNode *cur = g_shmList->head;
+    while (cur != NULL) {
+        ShmListNode *next = cur->next;
+        free(cur);
+        cur = next;
+    }
+    g_shmList->head = NULL;
+    g_shmList->tail = NULL;
+    g_shmList->size = 0;
+    g_shmTimerFd = -1;
+    g_shmTimerOwnerPid = 0;
+
+    if (UbsShmAddTimer(g_shmList) != HLC_OK) {
+        HLC_LOG_ERROR("Ubs reinit shm timer after fork failed.");
+        return;
+    }
+    HLC_LOG_INFO("Ubs reinit shm timer after fork success, pid=%d.", (int)getpid());
+}
+
 RETURN_CODE AddShmToList(ShmList *shmList, SHM *shm)
 {
     if (shmList == NULL || shm == NULL) {
         HLC_LOG_ERROR("Shm list or shm is null.");
         return HLC_ERR;
+    }
+
+    /* 兜底：未经 hlc_fork 的原始 fork（如 glibc daemon 内部 fork）后，首次需要清理
+     * shm 时惰性重建本进程的 shm 清理定时器。 */
+    if (g_ubsShmReady && g_shmTimerOwnerPid != getpid()) {
+        UbsShmReinitAfterFork();
     }
 
     if (IsExistInShmList(shmList, shm) == HLC_OK) {

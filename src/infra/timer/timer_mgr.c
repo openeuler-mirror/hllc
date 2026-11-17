@@ -24,6 +24,8 @@ int32_t g_epollFd = -1;
 atomic_uint g_totalTimerNum;
 TimerFdCtx *g_timerFdCtxMap = NULL;
 static pthread_t g_epollExecuteThread;
+/* 记录 g_epollExecuteThread 的创建进程，用于 fork 后识别“继承自父进程的线程 ID” */
+static pid_t g_epollExecuteThreadOwnerPid;
 static int32_t g_timerModuleInitialized;
 /* fork 后由 HlcForkChildHandler 设置，通知子进程在首次使用 timer 前重建 timer 模块
    （子进程只保留调用线程，HLC-TimerEpoll 线程已丢失，必须重新创建） */
@@ -117,6 +119,7 @@ STATIC RETURN_CODE StartTimeEpoll(void)
         goto ERR;
     }
 
+    g_epollExecuteThreadOwnerPid = getpid();
     pthread_attr_destroy(&attr);
     return HLC_OK;
 
@@ -635,11 +638,23 @@ void TimerModuleDestroy(void)
     }
     g_totalTimerNum = 0;
 
+    /* fork 后子进程只保留调用线程，g_epollExecuteThread 仍是父进程的线程 ID，子进程内没有
+     * 对应线程会退出并清零，join 会永久等待。仅当线程由当前进程创建时才 join；否则直接丢弃
+     * 继承的线程 ID（其 epoll fd 已在上面关闭，不影响父进程）。 */
+    if (g_epollExecuteThreadOwnerPid != getpid()) {
+        HLC_LOG_INFO("Skip joining timer thread inherited from parent pid=%d, current pid=%d.",
+            (int)g_epollExecuteThreadOwnerPid, (int)getpid());
+        g_epollExecuteThread = 0;
+        g_epollExecuteThreadOwnerPid = 0;
+        return;
+    }
+
     int32_t ret = pthread_join(g_epollExecuteThread, NULL);
     if (ret != EOK) {
         HLC_LOG_ERROR("Failed to join pthread, during destroying timer module. ret=%d.", ret);
         return;
     }
+    g_epollExecuteThreadOwnerPid = 0;
 }
 
 RETURN_CODE TimerFdCtxValidate(uint32_t fd)
