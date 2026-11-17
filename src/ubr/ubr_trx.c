@@ -1894,6 +1894,15 @@ static RETURN_CODE ClearTrxResource(UbrTrx *trx, uint64_t startTime, UbrCloseTyp
     if (rc != HLC_OK) {
         return rc;
     }
+    /* teardown 只允许排一次：应用线程的 close 流程与关闭回调可能先后都走到这里
+     * （回调把 closeCnt 从 1 抢到 0 后，原 close 线程不再等待、继续注册异步清理）。
+     * 第二个 UbrAsynClearCallback 会作用于已释放/已复用的 trx 槽（UAF / double free），
+     * 因此用 clearScheduled 原子保证只有一个调用方真正排清理。 */
+    int notScheduled = 0;
+    if (!ATOMIC_COMPARE_EXCHANGE_STRONG(trx->clearScheduled, notScheduled, 1)) {
+        HLC_LOG_INFO_LIMIT("Trx %s close, clear already scheduled by another flow.", trx->localShm.name);
+        return HLC_OK;
+    }
     // CALL_BACK_CLOSE修改为同步处理，避免业务主动触发CLOSE时、CALL_BACK也同时触发并发争用资源，导致业务主动CLOSE失败
     if (closeType == UBR_CALL_BACK_CLOSE) {
         ATOMIC_ADD(g_ubrAsyncClearNum, 1);

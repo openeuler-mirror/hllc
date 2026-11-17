@@ -45,8 +45,12 @@
 /* dump 文件含原始报文载荷，仅属主可读写，避免同机其它用户读取 */
 #define DUMP_FILE_OPEN_MODE     0600
 #define DUMP_FILE_FMT           "%s/%s_%d_%05u.pcap"
+#define DUMP_FILE_NAME_FMT      "%s_%d_%05u.pcap"
 #define DUMP_NAME_TX            "tx"
 #define DUMP_NAME_RX            "rx"
+/* 候选名连续被占用（EEXIST）的最大重试次数：目录若被攻击者预置同名文件，可预测的
+ * pid/seq 会让序号无休止递增。限制重试次数，避免在落盘线程里形成无界循环。 */
+#define DUMP_OPEN_EEXIST_MAX_RETRY 64
 #define DUMP_THREAD_NAME        "hlc_dump"
 
 /* pcap 会话格式（libpcap 经典版，微秒精度，链路类型 RAW：完整 IPv4 报文） */
@@ -114,6 +118,10 @@ typedef struct {
     uint64_t maxFileBytes;
     int pid;                            // 本进程 PID（数据dump初始化时获取）
     char path[MAX_FILE_PATH_LEN];
+    /* dump 目录 fd：初始化时以 O_DIRECTORY|O_NOFOLLOW 打开并常驻，后续文件一律经
+     * openat(dirFd, name) 创建。这样中间目录组件只在初始化时解析一次，且拒绝最终目录
+     * 为符号链接；避免每次落盘都按路径重新解析（access 检查与 openat 之间的 TOCTOU）。 */
+    int dirFd;
     char activePath[DUMP_DIRECTION_NUM][MAX_FILE_PATH_LEN]; // 当前打开文件的完整路径（故障告警用）
     DumpRing rings[DUMP_DIRECTION_NUM];
     int fileFd[DUMP_DIRECTION_NUM];      // 当前打开的文件 fd
@@ -139,14 +147,31 @@ static ssize_t SysWriteVec(int fd, const struct iovec *iovs, int count)
     return (ssize_t)syscall(SYS_writev, fd, iovs, count);
 }
 
-static int SysOpenAt(const char *path)
+/* 在已打开的 dump 目录 fd 下创建文件：只解析文件名，不再解析目录路径，
+ * 从而消除 access(path) 与 openat 之间的 TOCTOU，也避免中间目录被替换为符号链接。 */
+static int SysOpenAt(int dirFd, const char *name)
 {
-    return (int)syscall(SYS_openat, (int)AT_FDCWD, path, DUMP_FILE_OPEN_FLAGS, DUMP_FILE_OPEN_MODE);
+    return (int)syscall(SYS_openat, dirFd, name, DUMP_FILE_OPEN_FLAGS, DUMP_FILE_OPEN_MODE);
 }
 
 static int SysClose(int fd)
 {
     return (int)syscall(SYS_close, fd);
+}
+
+/* 打开并固定 dump 目录：O_DIRECTORY 保证是目录，O_NOFOLLOW 拒绝最终组件为符号链接，
+ * O_CLOEXEC 避免被 fork+exec 的子进程继承。后续文件创建都相对这个 fd 进行。 */
+static int SysOpenDir(const char *path)
+{
+    return (int)syscall(SYS_openat, (int)AT_FDCWD, path,
+        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC, 0);
+}
+
+/* 目录可写性检查：直接对已打开的目录 fd 做 faccessat，不再按路径二次解析，
+ * 检查对象与后续 openat 使用的目录是同一个 inode。 */
+static bool SysDirWritable(int dirFd)
+{
+    return syscall(SYS_faccessat, dirFd, ".", W_OK, 0) == 0;
 }
 
 static uint64_t DumpRingAvail(const DumpRing *ring)
@@ -501,19 +526,24 @@ static bool DumpWriteGlobalHeader(DumpMgr *mgr, int fd)
 static bool DumpOpenNewFile(DumpMgr *mgr, DumpDirection dir)
 {
     const char *name = (dir == DUMP_DIRECTION_TX) ? DUMP_NAME_TX : DUMP_NAME_RX;
+    uint32_t eexistRetry = 0;
     for (;;) {
         if (mgr->fileSeq[dir] == UINT32_MAX) {
             // 序号耗尽：禁止回绕复用旧名称，按 R03 停采并告警
             DumpEnterFault(mgr, dir, "file_seq_exhausted", NULL, EEXIST, 0);
             return false;
         }
+        char fileName[MAX_FILE_PATH_LEN] = {0};
         char filePath[MAX_FILE_PATH_LEN] = {0};
-        if (snprintf(filePath, sizeof(filePath), DUMP_FILE_FMT, mgr->path, name, mgr->pid, mgr->fileSeq[dir]) < 0) {
+        if (snprintf(fileName, sizeof(fileName), DUMP_FILE_NAME_FMT, name, mgr->pid, mgr->fileSeq[dir]) < 0 ||
+            snprintf(filePath, sizeof(filePath), DUMP_FILE_FMT, mgr->path, name, mgr->pid, mgr->fileSeq[dir]) < 0) {
             HLC_LOG_ERROR("Dump: format dump file path failed, dir=%d.", (int)dir);
             DumpEnterFault(mgr, dir, "format", NULL, EINVAL, 0);
             return false;
         }
-        int fd = SysOpenAt(filePath);
+        /* 只把文件名交给 openat(dirFd, ...)：目录在初始化时已固定，路径中的中间组件
+         * 不再参与解析，攻击者无法通过替换目录/符号链接把文件引到别处。 */
+        int fd = SysOpenAt(mgr->dirFd, fileName);
         if (fd >= 0) {
             if (!DumpWriteGlobalHeader(mgr, fd)) {
                 (void)SysClose(fd);
@@ -530,8 +560,15 @@ static bool DumpOpenNewFile(DumpMgr *mgr, DumpDirection dir)
             return true;
         }
         if (errno == EEXIST) {
-            // 候选名已被占用：递增序号重选，不覆盖历史文件（R05），属正常命名冲突而非故障
+            // 候选名已被占用：递增序号重选，不覆盖历史文件（R05），属正常命名冲突而非故障。
+            // 但 pid/seq 可预测，目录被攻击者预置同名文件时序号会被无界推高，故限制重试次数。
             mgr->fileSeq[dir]++;
+            if (++eexistRetry >= DUMP_OPEN_EEXIST_MAX_RETRY) {
+                HLC_LOG_ERROR("Dump: too many existing candidate files, dir=%d, retry=%u.",
+                    (int)dir, eexistRetry);
+                DumpEnterFault(mgr, dir, "open_eexist_churn", filePath, EEXIST, 0);
+                return false;
+            }
             continue;
         }
         // 其他不可继续的创建错误：按 R03 停采并告警
@@ -773,23 +810,22 @@ static DumpRetCode DumpInitFail(DumpMgr *mgr)
         (void)SysClose(mgr->eventFd);
         mgr->eventFd = -1;
     }
+    if (mgr->dirFd >= 0) {
+        (void)SysClose(mgr->dirFd);
+        mgr->dirFd = -1;
+    }
     DumpRingDestroy(&mgr->rings[DUMP_DIRECTION_TX]);
     DumpRingDestroy(&mgr->rings[DUMP_DIRECTION_RX]);
     atomic_store_explicit(&mgr->running, false, memory_order_release);
     return DUMP_ERROR;
 }
 
-static DumpRetCode PrepareDumpResources(void)
+/* 校验配置项并把与本次会话相关的参数快照到 g_dumpMgr */
+static DumpRetCode CheckDumpConfig(void)
 {
-    /* 启用时的资源条件检查与准备：任一失败则撤销此前已准备资源并返回 DUMP_ERROR */
     if (strncpy_s(g_dumpMgr.path, sizeof(g_dumpMgr.path), g_hlcConfig->dumpPath,
         MAX_FILE_PATH_LEN - 1) != 0) {
         HLC_LOG_ERROR("Dump: copy dump path failed.");
-        return DUMP_ERROR;
-    }
-    if (access(g_dumpMgr.path, F_OK | W_OK) != 0) {
-        HLC_LOG_ERROR("Dump: dump path %s not exist or not writable, errno=%d.",
-            g_dumpMgr.path, errno);
         return DUMP_ERROR;
     }
     if (g_hlcConfig->dumpFlushIntervalUs == 0) {
@@ -811,17 +847,41 @@ static DumpRetCode PrepareDumpResources(void)
     }
     g_dumpMgr.writeIovLimit = (iovLimit < DUMP_WRITE_BATCH_IOVS) ?
         (int)iovLimit : DUMP_WRITE_BATCH_IOVS;
-
     g_dumpMgr.flushIntervalUs = g_hlcConfig->dumpFlushIntervalUs;
     g_dumpMgr.maxFileBytes = (uint64_t)g_hlcConfig->dumpMaxFileBytes;
     g_dumpMgr.pid = (int)getpid();
+    return DUMP_OK;
+}
 
+/* 一次性打开目录并常驻：后续所有文件创建都相对该 fd 进行，路径不再被重复解析，
+ * 消除 access(path) 与 openat 之间的 TOCTOU，也拒绝最终组件为符号链接。 */
+static DumpRetCode OpenDumpDir(void)
+{
+    g_dumpMgr.dirFd = SysOpenDir(g_dumpMgr.path);
+    if (g_dumpMgr.dirFd < 0) {
+        HLC_LOG_ERROR("Dump: open dump path %s failed, errno=%d.", g_dumpMgr.path, errno);
+        return DUMP_ERROR;
+    }
+    if (!SysDirWritable(g_dumpMgr.dirFd)) {
+        HLC_LOG_ERROR("Dump: dump path %s not writable, errno=%d.", g_dumpMgr.path, errno);
+        (void)SysClose(g_dumpMgr.dirFd);
+        g_dumpMgr.dirFd = -1;
+        return DUMP_ERROR;
+    }
+    return DUMP_OK;
+}
+
+static DumpRetCode PrepareDumpResources(void)
+{
+    /* 启用时的资源条件检查与准备：任一失败则撤销此前已准备资源并返回 DUMP_ERROR */
+    if (CheckDumpConfig() != DUMP_OK || OpenDumpDir() != DUMP_OK) {
+        return DUMP_ERROR;
+    }
     if (DumpRingInit(&g_dumpMgr.rings[DUMP_DIRECTION_TX], DUMP_BUFFER_SIZE_BYTES) != DUMP_OK ||
         DumpRingInit(&g_dumpMgr.rings[DUMP_DIRECTION_RX], DUMP_BUFFER_SIZE_BYTES) != DUMP_OK) {
         HLC_LOG_ERROR("Dump: alloc ring buf failed.");
         return DumpInitFail(&g_dumpMgr);
     }
-
     g_dumpMgr.eventFd = (int)syscall(SYS_eventfd2, 0, EFD_CLOEXEC);
     if (g_dumpMgr.eventFd < 0) {
         HLC_LOG_ERROR("Dump: create eventfd failed, errno=%d.", errno);
@@ -886,6 +946,7 @@ DumpRetCode DumpInit(void)
     atomic_init(&g_dumpMgr.running, false);
     atomic_init(&g_dumpMgr.stopping, false);
     g_dumpMgr.eventFd = -1;
+    g_dumpMgr.dirFd = -1;
     g_dumpMgr.thread = 0;
     g_dumpMgr.threadPid = 0;
     g_dumpMgr.flushTimerFd = -1;
@@ -988,6 +1049,11 @@ void DumpStop(void)
     if (mgr->eventFd >= 0) {
         (void)SysClose(mgr->eventFd);
         mgr->eventFd = -1;
+    }
+    /* 落盘线程已退出，此时才可关闭常驻目录 fd */
+    if (mgr->dirFd >= 0) {
+        (void)SysClose(mgr->dirFd);
+        mgr->dirFd = -1;
     }
 
     /* 等待持锁的生产者完成写入，再持锁销毁环形缓冲区。 */

@@ -14,6 +14,8 @@
 #include <sys/types.h>
 #include <fcntl.h>
 #include <arpa/inet.h>
+#include <string>
+#include <vector>
 #include "gtest/gtest.h"
 #include "common.h"
 #include "common_stub.h"
@@ -424,17 +426,30 @@ TEST_F(DumpMgrTest, TEST_DUMP_FILE_ROLLING) {
     EXPECT_GT(totalBytes, (uint64_t)DUMP_MAX_FILE_MIN_BYTES);
 }
 
-/* 打开文件失败（目录不可写，errno=EACCES）进入 R03 全局停采：
- * 后续 DumpPut 立即返回错误，且不自动恢复 */
+/* 候选名连续被占用（EEXIST）超过上限后进入 R03 全局停采：
+ * 后续 DumpPut 立即返回错误，且不自动恢复。
+ *
+ * openat(O_WRONLY|O_CREAT|O_EXCL) 遇到已存在的路径（含同名目录）返回的都是 EEXIST，
+ * 不会返回 EISDIR，因此只能通过“序号递增重试次数耗尽”触发停采。
+ * 这里预先占满从当前序号起的 DUMP_OPEN_EEXIST_MAX_RETRY 个候选名。 */
 TEST_F(DumpMgrTest, TEST_DUMP_ENTER_FAULT_ON_OPEN_FAIL) {
     EnableDumpConfig();
     ASSERT_EQ(DumpInit(), DUMP_OK);
 
-    /* 让 dumpPath 从目录变成普通文件：此后 open("<path>/tx_...") 返回 ENOTDIR，
-     * 落盘线程进入 R03 停采。注意不能用同名目录占位（O_EXCL 对已存在路径返回 EEXIST，
-     * 会被当作序号冲突跳过），也不能靠 chmod（UT 以 root 运行会绕过权限检查）。 */
-    ASSERT_EQ(rmdir(DUMP_UT_DIR), 0);
-    ASSERT_EQ(CreatePlaceholderFile(DUMP_UT_DIR), 0);
+    /* 目录在 DumpInit 时已按 fd 固定，落盘线程只在该 fd 下按名字创建文件。
+     * 占位名必须覆盖落盘线程实际尝试的序号区间：起始序号为 0，最多重试
+     * DUMP_OPEN_EEXIST_MAX_RETRY 次，故占满 [0, DUMP_OPEN_EEXIST_MAX_RETRY) 即可。
+     * 不能用 chmod 造不可写（UT 以 root 运行会绕过权限检查）。 */
+    const int kOccupied = 64; // 与 DUMP_OPEN_EEXIST_MAX_RETRY 一致
+    std::vector<std::string> occupied;
+    occupied.reserve(kOccupied);
+    for (int i = 0; i < kOccupied; ++i) {
+        char name[MAX_FILE_PATH_LEN] = {0};
+        ASSERT_GT(snprintf(name, sizeof(name), "%s/tx_%d_%05d.pcap",
+            DUMP_UT_DIR, (int)getpid(), i), 0);
+        ASSERT_EQ(mkdir(name, 0700), 0);
+        occupied.emplace_back(name);
+    }
 
     DumpPktMeta meta = MakeMeta(DUMP_PROTO_TCP);
     uint8_t payload[32] = {0};
@@ -448,9 +463,10 @@ TEST_F(DumpMgrTest, TEST_DUMP_ENTER_FAULT_ON_OPEN_FAIL) {
     EXPECT_FALSE(DumpIsEnabled());
 
     DumpStop();
-    /* 恢复为目录，供 TearDown 正常清理 */
-    (void)remove(DUMP_UT_DIR);
-    (void)mkdir(DUMP_UT_DIR, 0700);
+    /* 删除占位目录，供 TearDown 正常清理 */
+    for (const std::string &name : occupied) {
+        (void)rmdir(name.c_str());
+    }
 }
 
 /* 配置了 dump_cpu_cores 时落盘线程按配置绑核，InitDumpCpuSet 走完整循环 */

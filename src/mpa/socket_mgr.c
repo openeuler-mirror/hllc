@@ -6,6 +6,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <stdint.h>
+#include <stdbool.h>
 #include <errno.h>
 #include <sys/epoll.h>
 #include <sys/resource.h>
@@ -132,7 +133,61 @@ void SocketMgrDeInit(void)
     g_socketMgr.table = NULL;
 }
 
-int MpaCloseFd(int fd)
+/* epoll fd 的释放：调用前已置 quit 并摘除表项、释放表锁。
+ * 防死锁: 必须先在表锁内置quit并置空table[fd], 释放表锁后再等待在途引用归零。
+ * 若持表锁等待cnt归零, 在途的epoll_pwait(PrepareEpollPwait已递增cnt)会在
+ * HlcEpollProcess 中申请同一把表锁而阻塞, 形成 "close持表锁等cnt / pwait持cnt等表锁"
+ * 的ABBA死锁。置空table[fd]后新读者只会拿到NULL并回退系统调用, 不会新增引用。 */
+static void MpaReleaseEpollFd(EpollSocket *epSocket, int fd, bool closeKernelFd)
+{
+    while (ATOMIC_LOAD(epSocket->ep.cnt) > 0 || ATOMIC_LOAD(epSocket->sock.epInUse) > 0) {
+        usleep(WAIT_UNLOCK_TIME_US);
+    }
+    EpollListDestroy(epSocket->ep.rdllist);
+    EpollListDestroy(epSocket->ep.waitList);
+    FREE_PTR(epSocket);
+    if (closeKernelFd) {
+        hlc_nic_close(fd);
+    }
+}
+
+/* TCP/UDP fd 的释放：调用前已置 quit 并摘除表项、释放表锁。
+ * 等待在途引用(poll读者的cnt + epoll target读者的epInUse)归零后释放资源。
+ * 若持表锁等待, 已持有epInUse的读者(HlcEpollProcess处理下一个节点时需再取表锁)会被阻塞,
+ * 形成 "close持表锁等引用 / 读者持引用等表锁" 的ABBA死锁。置空table[fd]后新读者
+ * 只会拿到NULL, 不会新增引用, 故等待一定能收敛。 */
+static RETURN_CODE MpaReleaseStreamFd(Socket *sock, int fd, bool closeKernelFd)
+{
+    RETURN_CODE ret = HLC_OK;
+    while (ATOMIC_LOAD(sock->cnt) > 0 || ATOMIC_LOAD(sock->epInUse) > 0) {
+        usleep(WAIT_UNLOCK_TIME_US);
+    }
+    if (sock->type == SOCKET_TYPE_UDP) {
+        ret = UdpClose(GET_UDP_SOCKET(sock));
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Failed to close udp socket, fd=%d, ret=%d.", fd, ret);
+        }
+    } else {
+        ret = TcpSocketClose(GET_TCP_SOCKET(sock));
+        if (ret != HLC_OK) {
+            HLC_LOG_ERROR("Failed to close tcp socket, fd=%d, ret=%d.", fd, ret);
+        }
+    }
+    if (closeKernelFd) {
+        hlc_nic_close(fd);
+    }
+    DestroyFdStats(fd);
+    return ret;
+}
+
+/* MpaCloseFd / MpaDetachFd 的公共实现。
+ *
+ * closeKernelFd 区分两种语义：
+ * - true ：真正的 close(fd)，内核描述符必须关闭（dup 出的每个 fd 在内核层是独立描述符，
+ *          各自都要 close，否则泄漏）；
+ * - false：仅拆除 HLC 侧的接管状态，保留内核 fd（dup2/dup3 覆盖 newfd 时，内核已自行关闭
+ *          旧的 newfd，此时绝不能再 close 一次，否则会把刚复制出的新描述符关掉）。 */
+static int MpaReleaseFd(int fd, bool closeKernelFd)
 {
     RETURN_CODE ret = HLC_OK;
     // 并发close(epfd)修复: per-socket的sock->lock随socket一起释放, 在释放后仍可能被
@@ -150,57 +205,41 @@ int MpaCloseFd(int fd)
     HLC_LOG_INFO("hlc_close, fd=%d, sock_type=%d, sock_refCount=%d", fd, sock->type, sock->refCount);
     sock->refCount--;
     if (sock->refCount > 0) {
-        // 仍有引用(dup等), 仅置空表项不释放; 表锁已持有
+        /* 仍有其它 dup 引用：只摘除本 fd 的表项，Socket 对象由最后一个引用释放。
+         * 但内核描述符是每个 fd 独立的，必须在这里关闭，否则每次 dup+close 都泄漏一个 fd。
+         * 仅当调用方要求保留内核 fd（dup2/dup3 覆盖场景）时跳过。 */
         g_socketMgr.table[fd] = NULL;
         pthread_mutex_unlock(&g_socketMgr.lock);
+        if (closeKernelFd) {
+            (void)hlc_nic_close(fd);
+        }
         DestroyFdStats(fd);
         return ret;
     }
 
     if (sock->type == SOCKET_TYPE_EPOLL) {
-        // 防死锁: 必须先在表锁内置quit并置空table[fd], 释放表锁后再等待在途引用归零。
-        // 若持表锁等待cnt归零, 在途的epoll_pwait(PrepareEpollPwait已递增cnt)会在
-        // HlcEpollProcess 中申请同一把表锁而阻塞, 形成 "close持表锁等cnt / pwait持cnt等表锁"
-        // 的ABBA死锁。置空table[fd]后新读者只会拿到NULL并回退系统调用, 不会新增引用。
         EpollSocket *epSocket = (EpollSocket*)sock;
         ATOMIC_STORE(epSocket->ep.quit, true);
         g_socketMgr.table[fd] = NULL;
         pthread_mutex_unlock(&g_socketMgr.lock);
-        while (ATOMIC_LOAD(epSocket->ep.cnt) > 0 || ATOMIC_LOAD(epSocket->sock.epInUse) > 0) {
-            usleep(WAIT_UNLOCK_TIME_US);
-        }
-        EpollListDestroy(epSocket->ep.rdllist);
-        EpollListDestroy(epSocket->ep.waitList);
-        FREE_PTR(epSocket);
-        hlc_nic_close(fd);
+        MpaReleaseEpollFd(epSocket, fd, closeKernelFd);
         return HLC_OK;
     }
 
-    // TCP/UDP: 表锁内置quit并置空table[fd]后立即释放锁, 再等待在途引用
-    // (poll读者的cnt + epoll target读者的epInUse)归零后释放资源。
-    // 若持表锁等待, 已持有epInUse的读者(HlcEpollProcess处理下一个节点时需再取表锁)会被阻塞,
-    // 形成 "close持表锁等引用 / 读者持引用等表锁" 的ABBA死锁。置空table[fd]后新读者
-    // 只会拿到NULL, 不会新增引用, 故等待一定能收敛。
     ATOMIC_STORE(sock->quit, true);
     g_socketMgr.table[fd] = NULL;
     pthread_mutex_unlock(&g_socketMgr.lock);
-    while (ATOMIC_LOAD(sock->cnt) > 0 || ATOMIC_LOAD(sock->epInUse) > 0) {
-        usleep(WAIT_UNLOCK_TIME_US);
-    }
+    return MpaReleaseStreamFd(sock, fd, closeKernelFd);
+}
 
-    if (sock->type == SOCKET_TYPE_UDP) {
-        ret = UdpClose(GET_UDP_SOCKET(sock));
-        if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Failed to close udp socket, fd=%d, ret=%d.", fd, ret);
-        }
-        hlc_nic_close(fd);
-    } else {
-        ret = TcpSocketClose(GET_TCP_SOCKET(sock));
-        if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Failed to close tcp socket, fd=%d, ret=%d.", fd, ret);
-        }
-        hlc_nic_close(fd);
-    }
-    DestroyFdStats(fd);
-    return ret;
+int MpaCloseFd(int fd)
+{
+    return MpaReleaseFd(fd, true);
+}
+
+/* 仅拆除 HLC 侧接管状态，保留内核 fd。供 dup2/dup3 覆盖 newfd 时使用：
+ * 内核已自行关闭旧的 newfd 并把 oldfd 复制过来，此处若再 close 会把新描述符关掉。 */
+int MpaDetachFd(int fd)
+{
+    return MpaReleaseFd(fd, false);
 }
