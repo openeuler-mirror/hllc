@@ -773,7 +773,11 @@ HLC_INTERCEPT(ssize_t, sendto,
         DumpTryRecordTx(sock, buf, n, addr); // 发送尝试记录：输入有效且开启时，无论结果都按请求 len 记录
         return sendRet;
     } else if (sock->type == SOCKET_TYPE_UDP) {
-        ssize_t sendRet = UdpSocketSendTo(GET_UDP_SOCKET(sock), (const uint8_t *)buf, n, flags, addr, addrLen);
+        ssize_t sendRet = 0;
+        {
+            LOCK_GUARD(sock->lock);
+            sendRet = UdpSocketSendTo(GET_UDP_SOCKET(sock), (const uint8_t *)buf, n, flags, addr, addrLen);
+        }
         DumpTryRecordTx(sock, buf, n, addr);
         return sendRet;
     }
