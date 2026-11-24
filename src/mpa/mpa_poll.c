@@ -3,6 +3,7 @@
  */
 
 #include <sys/poll.h>
+#include <errno.h>
 #include "common.h"
 #include "sock_unix.h"
 #include "hlc_config.h"
@@ -49,6 +50,52 @@ STATIC int TcpListenPollInProcess(Socket *socket)
     }
     TcpListenSocket *tcpListen = GET_TCP_LISTEN_SOCKET(socket);
     return IsUbrListenerNeedProcess(tcpListen->listener, 0);
+}
+
+STATIC int TcpCommPollOutProcess(Socket *socket)
+{
+    if ((socket->status >= SOCKET_STATUS_CLOSING) && (socket->closeType == UBR_CALL_BACK_CLOSE)) {
+        return HLC_OK;
+    }
+    if (socket->status == SOCKET_STATUS_CONNECTING) {
+        if (socket->bgErrno != EINPROGRESS) {
+            // 非阻塞连接已结束但失败（如ECONNREFUSED），报告writable，
+            // 由调用方通过getsockopt(SO_ERROR)获取具体错误码。
+            return HLC_OK;
+        }
+        return MPA_MUXER_NOT_READY;
+    }
+    if (socket->status != SOCKET_STATUS_CONNECTED) {
+        HLC_LOG_WARN("Tcp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
+        return HLC_ERR;
+    }
+    TcpComSocket *tcpComm = GET_TCP_COM_SOCKET(socket);
+    return IsUbrTrxWriteable(tcpComm->trx, 0);
+}
+
+STATIC int UdpPollOutProcess(const Socket *socket)
+{
+    if (socket->status == SOCKET_STATUS_CLOSING || socket->status == SOCKET_STATUS_CLOSED) {
+        HLC_LOG_WARN("Udp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
+STATIC int PollOutEventProcess(Socket *socket)
+{
+    switch (socket->type) {
+        case SOCKET_TYPE_TCP_CLIENT:
+        case SOCKET_TYPE_TCP_SERVER:
+            return TcpCommPollOutProcess(socket);
+        case SOCKET_TYPE_TCP:
+            return HLC_RETRY;
+        case SOCKET_TYPE_UDP:
+            return UdpPollOutProcess(socket);
+        default:
+            HLC_LOG_ERROR("Invalid socket type. type=%d", socket->type);
+            return HLC_ERR;
+    }
 }
 
 STATIC int PollInEventProcess(Socket *socket)
@@ -110,6 +157,22 @@ STATIC void PollEventProcess(struct pollfd *fds, nfds_t nfds, int *rdCnt, const 
             } else {
                 fds[i].revents &= ~POLLIN;
             }
+        }
+        uint32_t revents = (uint32_t)fds[i].revents;
+        if (((uint32_t)fds[i].events & (uint32_t)POLLOUT) != 0u) {
+            int ret = PollOutEventProcess(socket);
+            if (UNLIKELY(ret == HLC_ERR)) {
+                ATOMIC_SUB(socket->cnt, 1);
+                HLC_LOG_ERROR("Invalid fd in poll fds, fd=%d.", fd);
+                continue;
+            }
+            if (ret == HLC_OK) {
+                *rdCnt += 1;
+                revents |= (uint32_t)POLLOUT;
+            } else {
+                revents &= ~(uint32_t)POLLOUT;
+            }
+            fds[i].revents = (short)revents;
         }
         ATOMIC_SUB(socket->cnt, 1);
     }
