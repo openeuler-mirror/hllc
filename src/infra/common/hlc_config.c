@@ -536,6 +536,58 @@ static void ParseDumpMaxFileBytes(cJSON *dumpObj)
     }
 }
 
+/* dump_path：缺省 DUMP_PATH_DEFAULT，须为非空且不超长的字符串 */
+static void ParseDumpPath(cJSON *dumpObj)
+{
+    cJSON *item = cJSON_GetObjectItem(dumpObj, "dump_path");
+    if (item == NULL) {
+        return;
+    }
+    if (item->type != cJSON_String || item->valuestring == NULL || item->valuestring[0] == '\0' ||
+        strlen(item->valuestring) >= MAX_FILE_PATH_LEN) {
+        HLC_LOG_ERROR("HLC dump config item error: dump_path must be a non-empty string shorter than %d, "
+            "dump stays disabled.", MAX_FILE_PATH_LEN);
+        g_hlcConfig->dumpConfigValid = 0;
+        return;
+    }
+    if (strcpy_s(g_hlcConfig->dumpPath, MAX_FILE_PATH_LEN, item->valuestring) != 0) {
+        HLC_LOG_ERROR("HLC dump config item copy error: dump_path, dump stays disabled.");
+        g_hlcConfig->dumpConfigValid = 0;
+    }
+}
+
+/* dump_enable：缺省 0，仅允许 0 或 1 */
+static void ParseDumpEnable(cJSON *dumpObj)
+{
+    cJSON *item = cJSON_GetObjectItem(dumpObj, "dump_enable");
+    if (item == NULL) {
+        return;
+    }
+    if (item->type != cJSON_Number || (item->valueint != 0 && item->valueint != 1)) {
+        HLC_LOG_ERROR("HLC dump config item error: dump_enable must be 0 or 1, dump stays disabled.");
+        g_hlcConfig->dumpConfigValid = 0;
+        return;
+    }
+    g_hlcConfig->dumpEnable = (uint32_t)item->valueint;
+}
+
+/* dump_flush_interval_us：缺省 1000，必须 >0 且换算不溢出 */
+static void ParseDumpFlushInterval(cJSON *dumpObj)
+{
+    cJSON *item = cJSON_GetObjectItem(dumpObj, "dump_flush_interval_us");
+    if (item == NULL) {
+        return;
+    }
+    if (item->type != cJSON_Number || item->valueint <= 0 ||
+        (uint64_t)item->valueint * USEC_TO_NSEC > (uint64_t)INT32_MAX) {
+        HLC_LOG_ERROR("HLC dump config item error: dump_flush_interval_us must be positive "
+            "and not overflow, dump stays disabled.");
+        g_hlcConfig->dumpConfigValid = 0;
+        return;
+    }
+    g_hlcConfig->dumpFlushIntervalUs = (uint32_t)item->valueint;
+}
+
 /* 解析 dump 诊断配置段（可选）：诊断配置缺失采用默认值；格式/数值非法或使用旧配置项时
  * 告警并置 dumpConfigValid=0（保持诊断关闭），但绝不升级为整体业务配置失败（hlc_dump_design V1.1）。 */
 static RETURN_CODE ParseDumpConfig(cJSON **json)
@@ -569,42 +621,13 @@ static RETURN_CODE ParseDumpConfig(cJSON **json)
     }
 
     // 3. dump_path：缺省 DUMP_PATH_DEFAULT，须为非空且不超长的字符串
-    cJSON *item = cJSON_GetObjectItem(dumpObj, "dump_path");
-    if (item != NULL) {
-        if (item->type != cJSON_String || item->valuestring == NULL || item->valuestring[0] == '\0' ||
-            strlen(item->valuestring) >= MAX_FILE_PATH_LEN) {
-            HLC_LOG_ERROR("HLC dump config item error: dump_path must be a non-empty string shorter than %d, "
-                "dump stays disabled.", MAX_FILE_PATH_LEN);
-            g_hlcConfig->dumpConfigValid = 0;
-        } else if (strcpy_s(g_hlcConfig->dumpPath, MAX_FILE_PATH_LEN, item->valuestring) != 0) {
-            HLC_LOG_ERROR("HLC dump config item copy error: dump_path, dump stays disabled.");
-            g_hlcConfig->dumpConfigValid = 0;
-        }
-    }
+    ParseDumpPath(dumpObj);
 
     // 4. dump_enable：缺省 0，仅允许 0 或 1
-    item = cJSON_GetObjectItem(dumpObj, "dump_enable");
-    if (item != NULL) {
-        if (item->type != cJSON_Number || (item->valueint != 0 && item->valueint != 1)) {
-            HLC_LOG_ERROR("HLC dump config item error: dump_enable must be 0 or 1, dump stays disabled.");
-            g_hlcConfig->dumpConfigValid = 0;
-        } else {
-            g_hlcConfig->dumpEnable = (uint32_t)item->valueint;
-        }
-    }
+    ParseDumpEnable(dumpObj);
 
     // 5. dump_flush_interval_us：缺省 1000，必须 >0 且换算不溢出
-    item = cJSON_GetObjectItem(dumpObj, "dump_flush_interval_us");
-    if (item != NULL) {
-        if (item->type != cJSON_Number || item->valueint <= 0 ||
-            (uint64_t)item->valueint * USEC_TO_NSEC > (uint64_t)INT32_MAX) {
-            HLC_LOG_ERROR("HLC dump config item error: dump_flush_interval_us must be positive "
-                "and not overflow, dump stays disabled.");
-            g_hlcConfig->dumpConfigValid = 0;
-        } else {
-            g_hlcConfig->dumpFlushIntervalUs = (uint32_t)item->valueint;
-        }
-    }
+    ParseDumpFlushInterval(dumpObj);
 
     // 6. dump_max_file_bytes：缺省 1GiB，须不小于 1MiB 且不溢出
     ParseDumpMaxFileBytes(dumpObj);

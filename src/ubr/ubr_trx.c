@@ -1070,6 +1070,29 @@ static inline bool UbrMsgHeaderValid(uint8_t chunkMsgLen, uint8_t curIndex)
            curIndex <= chunkMsgLen;
 }
 
+/* 拷贝一个 inline chunk 的剩余数据到 buf，并推进块内游标；整块读完时置空并更新队列尾 */
+static RETURN_CODE UbrTrxRecvInlineChunk(UbrTrx *trx, UbrMsgFormat *currentChunk, uint8_t *buf,
+    int32_t *totalCopied, int32_t *remainingLen)
+{
+    uint8_t chunkMsgLen = currentChunk->header[UBR_MSG_LEN_INDEX];
+    uint8_t curIndex = currentChunk->header[UBR_MSG_CUR_INDEX];
+    if (!UbrMsgHeaderValid(chunkMsgLen, curIndex)) {
+        HLC_LOG_ERROR("Recv inline invalid header, len=%u cur=%u.", chunkMsgLen, curIndex);
+        return HLC_ERR;
+    }
+    uint8_t availableData = chunkMsgLen - curIndex;
+    int32_t copyLen = (*remainingLen < availableData) ? *remainingLen : availableData;
+    memcpy(buf + *totalCopied, currentChunk->payload.inner + curIndex, (size_t)copyLen);
+    *totalCopied += copyLen;
+    *remainingLen -= copyLen;
+    currentChunk->header[UBR_MSG_CUR_INDEX] += (uint8_t)copyLen;
+    if (LIKELY(currentChunk->header[UBR_MSG_CUR_INDEX] == chunkMsgLen)) {
+        currentChunk->header[UBR_MSG_FLAG_INDEX] = UBR_MSG_CHUNK_NONE;
+        UpdateDataQTail(trx);
+    }
+    return HLC_OK;
+}
+
 int UbrTrxRecvBlockModeInline(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
 {
     if (UNLIKELY(bufLen > (uint32_t)INT32_MAX)) {
@@ -1107,27 +1130,8 @@ int UbrTrxRecvBlockModeInline(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
             notEofEncountered = false;
         }
         // 2.2 数据拷贝，接收数据包
-        uint8_t chunkMsgLen = currentChunk->header[UBR_MSG_LEN_INDEX];
-        uint8_t curIndex = currentChunk->header[UBR_MSG_CUR_INDEX];
-        if (!UbrMsgHeaderValid(chunkMsgLen, curIndex)) {
-            HLC_LOG_ERROR("Recv inline invalid header, len=%u cur=%u.", chunkMsgLen, curIndex);
+        if (UbrTrxRecvInlineChunk(trx, currentChunk, buf, &totalCopied, &remainingLen) != HLC_OK) {
             return HLC_ERR;
-        }
-        uint8_t availableData = chunkMsgLen - curIndex;
-
-        // 计算本次可拷贝的数据量
-        int32_t copyLen = (remainingLen < availableData) ? remainingLen : availableData;
-        memcpy(buf + totalCopied, dataMsg[ubrRx->metaReadPos].payload.inner + curIndex, (size_t)copyLen);
-        // 更新状态
-        totalCopied += copyLen;
-        remainingLen -= copyLen;
-        currentChunk->header[UBR_MSG_CUR_INDEX] += (uint8_t)copyLen;
-
-        // 2.3 非对其接收包判断，检查当前块是否已完全读取
-        if (LIKELY(currentChunk->header[UBR_MSG_CUR_INDEX] == chunkMsgLen)) {
-            // 标记当前块为空
-            currentChunk->header[UBR_MSG_FLAG_INDEX] = UBR_MSG_CHUNK_NONE;
-            UpdateDataQTail(trx);
         }
     }
 
@@ -1545,6 +1549,31 @@ static inline bool CheckReadvHeader(uint8_t chunkMsgLen, uint8_t curIndex)
     return true;
 }
 
+/* 将当前 chunk 剩余数据拷贝到 iov 序列，推进 iov 游标、块内游标与剩余长度 */
+static void ReadvCopyChunk(UbrMsgFormat *currentChunk, const struct iovec *iov, int iovcnt,
+    int *iovIndex, size_t *iovPos, size_t *localRemainBufLen, ssize_t *totalRecvLen)
+{
+    uint8_t chunkMsgLen = currentChunk->header[UBR_MSG_LEN_INDEX];
+    uint8_t curIndex = currentChunk->header[UBR_MSG_CUR_INDEX];
+    uint8_t recvLen = *localRemainBufLen > (size_t)(chunkMsgLen - curIndex) ?
+        (chunkMsgLen - curIndex) : (uint8_t)*localRemainBufLen;
+    while (*iovIndex < iovcnt && recvLen > 0) {
+        size_t copyLen = recvLen > (iov[*iovIndex].iov_len - *iovPos) ?
+            iov[*iovIndex].iov_len - *iovPos : (size_t)recvLen;
+        memcpy((uint8_t *)iov[*iovIndex].iov_base + *iovPos, currentChunk->payload.inner + curIndex, copyLen);
+        recvLen -= (uint8_t)copyLen;
+        *iovPos += copyLen;
+        curIndex += (uint8_t)copyLen;
+        if (*iovPos == iov[*iovIndex].iov_len) {
+            (*iovIndex)++;
+            *iovPos = 0;
+        }
+        *localRemainBufLen -= copyLen;
+        *totalRecvLen += (ssize_t)copyLen;
+    }
+    currentChunk->header[UBR_MSG_CUR_INDEX] = curIndex;
+}
+
 static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size_t remainBufLen)
 {
     ssize_t totalRecvLen = 0;
@@ -1574,23 +1603,7 @@ static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size
         if (!CheckReadvHeader(chunkMsgLen, curIndex)) {
             return HLC_ERR;
         }
-        uint8_t recvLen = localRemainBufLen > (size_t)(chunkMsgLen - curIndex) ? (chunkMsgLen - curIndex) :
-                                                                                 (uint8_t)localRemainBufLen;
-        while (iovIndex < iovcnt && recvLen > 0) {
-            size_t copyLen = recvLen > (iov[iovIndex].iov_len - iovPos) ?
-                iov[iovIndex].iov_len - iovPos : (size_t)recvLen;
-            memcpy((uint8_t *)iov[iovIndex].iov_base + iovPos, currentChunk->payload.inner + curIndex, copyLen);
-            recvLen -= (uint8_t)copyLen;
-            iovPos += copyLen;
-            curIndex += (uint8_t)copyLen;
-            if (iovPos == iov[iovIndex].iov_len) {
-                iovIndex++;
-                iovPos = 0;
-            }
-            localRemainBufLen -= copyLen;
-            totalRecvLen += (ssize_t)copyLen;
-        }
-        currentChunk->header[UBR_MSG_CUR_INDEX] = curIndex;
+        ReadvCopyChunk(currentChunk, iov, iovcnt, &iovIndex, &iovPos, &localRemainBufLen, &totalRecvLen);
         if (currentChunk->header[UBR_MSG_CUR_INDEX] == chunkMsgLen) {
             currentChunk->header[UBR_MSG_FLAG_INDEX] = UBR_MSG_CHUNK_NONE;
             UpdateDataQTail(trx);

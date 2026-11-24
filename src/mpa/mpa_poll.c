@@ -116,6 +116,69 @@ STATIC int PollInEventProcess(Socket *socket)
     }
 }
 
+/* 表锁内取引用并递增生命周期引用计数, 与关闭侧“持表锁置quit+等cnt归零+置空table”互斥,
+ * 保证读者拿到引用后(cnt>0)关闭线程不会并发free该socket(UAF) */
+STATIC Socket *PollAcquireSocket(int fd)
+{
+    pthread_mutex_lock(&g_socketMgr.lock);
+    Socket *socket = g_socketMgr.table[fd];
+    if (socket != NULL) {
+        ATOMIC_ADD(socket->cnt, 1);
+    }
+    pthread_mutex_unlock(&g_socketMgr.lock);
+    return socket;
+}
+
+/* 非加速fd: 直接透传系统接口做一次非阻塞poll */
+STATIC int PollProcessNoSocket(struct pollfd *pfd, const sigset_t *sigmask)
+{
+    struct timespec timeout = {.tv_sec = 0, .tv_nsec = 0};
+    int ret = hlc_nic_ppoll(pfd, 1, &timeout, sigmask);
+    if (UNLIKELY(ret < 0)) {
+        HLC_LOG_ERROR("Poll system call failed, ret=%d, errno=%d, fd=%d", ret, errno, pfd->fd);
+        return HLC_ERR;
+    }
+    return ret;
+}
+
+STATIC int PollProcessInEvent(Socket *socket, struct pollfd *pfd, int *rdCnt)
+{
+    if ((pfd->events & POLLIN) == 0) {
+        return HLC_OK;
+    }
+    int ret = PollInEventProcess(socket);
+    if (UNLIKELY(ret == HLC_ERR)) {
+        return HLC_ERR;
+    }
+    if (ret == HLC_OK) {
+        *rdCnt += 1;
+        pfd->revents |= POLLIN;
+    } else {
+        pfd->revents &= ~POLLIN;
+    }
+    return HLC_OK;
+}
+
+STATIC int PollProcessOutEvent(Socket *socket, struct pollfd *pfd, int *rdCnt)
+{
+    if (((uint32_t)pfd->events & (uint32_t)POLLOUT) == 0u) {
+        return HLC_OK;
+    }
+    int ret = PollOutEventProcess(socket);
+    if (UNLIKELY(ret == HLC_ERR)) {
+        return HLC_ERR;
+    }
+    uint32_t revents = (uint32_t)pfd->revents;
+    if (ret == HLC_OK) {
+        *rdCnt += 1;
+        revents |= (uint32_t)POLLOUT;
+    } else {
+        revents &= ~(uint32_t)POLLOUT;
+    }
+    pfd->revents = (short)revents;
+    return HLC_OK;
+}
+
 STATIC void PollEventProcess(struct pollfd *fds, nfds_t nfds, int *rdCnt, const sigset_t *sigmask)
 {
     for (uint32_t i = 0; i < nfds; i++) {
@@ -124,58 +187,67 @@ STATIC void PollEventProcess(struct pollfd *fds, nfds_t nfds, int *rdCnt, const 
             HLC_LOG_ERROR("Invalid fd in poll fds, fd=%d.", fd);
             continue;
         }
-        // 表锁内取引用并递增生命周期引用计数, 与关闭侧“持表锁置quit+等cnt归零+置空table”互斥,
-        // 保证读者拿到引用后(cnt>0)关闭线程不会并发free该socket(UAF)
-        pthread_mutex_lock(&g_socketMgr.lock);
-        Socket *socket = g_socketMgr.table[fd];
-        if (socket != NULL) {
-            ATOMIC_ADD(socket->cnt, 1);
-        }
-        pthread_mutex_unlock(&g_socketMgr.lock);
-
+        Socket *socket = PollAcquireSocket(fd);
         if (socket == NULL) {
-            struct timespec timeout = {.tv_sec = 0, .tv_nsec = 0};
-            int ret = hlc_nic_ppoll(&fds[i], 1, &timeout, sigmask);
-            if (UNLIKELY(ret < 0)) {
-                HLC_LOG_ERROR("Poll system call failed, ret=%d, errno=%d, fd=%d", ret, errno, fd);
+            int ret = PollProcessNoSocket(&fds[i], sigmask);
+            if (UNLIKELY(ret == HLC_ERR)) {
                 *rdCnt = HLC_ERR;
                 return;
             }
             *rdCnt += ret;
             continue;
         }
-        if (fds[i].events & POLLIN) {
-            int ret = PollInEventProcess(socket);
-            if (UNLIKELY(ret == HLC_ERR)) {
-                ATOMIC_SUB(socket->cnt, 1);
-                HLC_LOG_ERROR("Invalid fd in poll fds, fd=%d.", fd);
-                continue;
-            }
-            if (ret == HLC_OK) {
-                *rdCnt += 1;
-                fds[i].revents |= POLLIN;
-            } else {
-                fds[i].revents &= ~POLLIN;
-            }
-        }
-        uint32_t revents = (uint32_t)fds[i].revents;
-        if (((uint32_t)fds[i].events & (uint32_t)POLLOUT) != 0u) {
-            int ret = PollOutEventProcess(socket);
-            if (UNLIKELY(ret == HLC_ERR)) {
-                ATOMIC_SUB(socket->cnt, 1);
-                HLC_LOG_ERROR("Invalid fd in poll fds, fd=%d.", fd);
-                continue;
-            }
-            if (ret == HLC_OK) {
-                *rdCnt += 1;
-                revents |= (uint32_t)POLLOUT;
-            } else {
-                revents &= ~(uint32_t)POLLOUT;
-            }
-            fds[i].revents = (short)revents;
+        int ret = PollProcessInEvent(socket, &fds[i], rdCnt);
+        if (ret == HLC_OK) {
+            ret = PollProcessOutEvent(socket, &fds[i], rdCnt);
         }
         ATOMIC_SUB(socket->cnt, 1);
+        if (UNLIKELY(ret == HLC_ERR)) {
+            HLC_LOG_ERROR("Invalid fd in poll fds, fd=%d.", fd);
+        }
     }
+}
+
+STATIC int PollBlocking(struct pollfd *fds, nfds_t nfds, const sigset_t *sigmask)
+{
+    int rdCnt = 0;
+    MUXER_BLOCK_STATE state = GetMuxerBlockState();
+    uint64_t spinEndTime = GetCurNanoSeconds() + (uint64_t)g_hlcConfig->muxerSpinUsec * USEC_TO_NSEC;
+    uint32_t sleepTime = 1;
+    while (1) {
+        switch (state) {
+            case MUXER_POLLING:
+            case MUXER_SPINNING:
+                PollEventProcess(fds, nfds, &rdCnt, sigmask);
+                state = spinEndTime < GetCurNanoSeconds() ? MUXER_SLEEPING : state;
+                break;
+            case MUXER_SLEEPING:
+                usleep(sleepTime == 0 ? 1 : sleepTime);
+                sleepTime = (sleepTime << 1) > g_hlcConfig->muxerMaxUsleep ?
+                    g_hlcConfig->muxerMaxUsleep : (sleepTime << 1);
+                state = MUXER_SPINNING;
+                break;
+            default:
+                HLC_LOG_ERROR("Block mode poll state is error. state=%d, nfds=%lu.", state, nfds);
+                return HLC_ERR;
+        }
+        if (rdCnt != 0) {
+            return rdCnt;
+        }
+    }
+}
+
+STATIC int PollNonBlocking(struct pollfd *fds, nfds_t nfds, uint64_t timeout, const sigset_t *sigmask)
+{
+    int rdCnt = 0;
+    uint64_t timeoutStamp = GetCurNanoSeconds() + timeout;
+    do {
+        PollEventProcess(fds, nfds, &rdCnt, sigmask);
+        if (rdCnt == 0 && timeoutStamp > GetCurNanoSeconds()) {
+            usleep(1); // 无就绪fd时退避，避免忙等占满CPU
+        }
+    } while (rdCnt == 0 && timeoutStamp > GetCurNanoSeconds());
+    return rdCnt;
 }
 
 int Poll(struct pollfd *fds, nfds_t nfds, const struct timespec *ptimeout, const sigset_t *sigmask)
@@ -197,43 +269,8 @@ int Poll(struct pollfd *fds, nfds_t nfds, const struct timespec *ptimeout, const
         timeout = (int64_t)ptimeout->tv_sec * SEC_TO_NSEC + (int64_t)ptimeout->tv_nsec;
     }
 
-    int rdCnt = 0;
     if (timeout < 0) {  // 阻塞模式poll
-        MUXER_BLOCK_STATE state = GetMuxerBlockState();
-        uint64_t spinEndTime = GetCurNanoSeconds() + (uint64_t)g_hlcConfig->muxerSpinUsec * USEC_TO_NSEC;
-        uint32_t sleepTime = 1;
-        while (1) {
-            switch (state) {
-                case MUXER_POLLING:
-                    PollEventProcess(fds, nfds, &rdCnt, sigmask);
-                    state = spinEndTime < GetCurNanoSeconds() ? MUXER_SLEEPING : state;
-                    break;
-                case MUXER_SPINNING:
-                    PollEventProcess(fds, nfds, &rdCnt, sigmask);
-                    state = spinEndTime < GetCurNanoSeconds() ? MUXER_SLEEPING : state;
-                    break;
-                case MUXER_SLEEPING:
-                    usleep(sleepTime == 0 ? 1 : sleepTime);
-                    sleepTime = (sleepTime << 1) > g_hlcConfig->muxerMaxUsleep ?
-                        g_hlcConfig->muxerMaxUsleep : (sleepTime << 1);
-                    state = MUXER_SPINNING;
-                    break;
-                default:
-                    HLC_LOG_ERROR("Block mode poll state is error. state=%d, nfds=%lu.", state, nfds);
-                    return HLC_ERR;
-            }
-            if (rdCnt != 0) {
-                return rdCnt;
-            }
-        }
-    } else {  // 非阻塞模式epoll_wait
-        uint64_t timeoutStamp = GetCurNanoSeconds() + (uint64_t)timeout;
-        do {
-            PollEventProcess(fds, nfds, &rdCnt, sigmask);
-            if (rdCnt == 0 && timeoutStamp > GetCurNanoSeconds()) {
-                usleep(1); // 无就绪fd时退避，避免忙等占满CPU
-            }
-        } while (rdCnt == 0 && timeoutStamp > GetCurNanoSeconds());
+        return PollBlocking(fds, nfds, sigmask);
     }
-    return rdCnt;
+    return PollNonBlocking(fds, nfds, (uint64_t)timeout, sigmask);
 }

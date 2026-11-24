@@ -697,24 +697,66 @@ static int IsFdRegistered(int fd)
     return (g_lstFds[fd] != 0 || g_commFds[fd] != 0);
 }
 
+/* 只在构建fd集合时持锁，select期间不持锁，避免阻塞期间长期占用锁；返回-1表示无已注册fd */
+static int SelectBuildFdSet(fd_set *rdset)
+{
+    (void)pthread_mutex_lock(&g_selectMutex);
+    int maxFd = FillRdSet(rdset);
+    (void)pthread_mutex_unlock(&g_selectMutex);
+    if (maxFd < 0) {
+        return -1;
+    }
+    if (g_selectWakeFd >= 0) {
+        FD_SET(g_selectWakeFd, rdset);
+        if (g_selectWakeFd > maxFd) {
+            maxFd = g_selectWakeFd;
+        }
+    }
+    return maxFd;
+}
+
+/* fd集合变化时会被eventfd唤醒，排空计数后丢弃本轮结果重新构建 */
+static int SelectDrainWakeup(fd_set *rdset)
+{
+    if (g_selectWakeFd < 0 || !FD_ISSET(g_selectWakeFd, rdset)) {
+        return 0;
+    }
+    uint64_t wakeCnt = 0;
+    ssize_t ret = read(g_selectWakeFd, &wakeCnt, sizeof(wakeCnt));
+    (void)ret;
+    return 1;
+}
+
+/* 处理本轮就绪fd；返回1表示需要退出select线程 */
+static int SelectProcessReadyFds(fd_set *rdset, int maxFd)
+{
+    for (int fd = 0; fd < maxFd + 1; fd++) {
+        if (!FD_ISSET(fd, rdset)) {
+            continue;
+        }
+        // fd可能在select返回后被close，处理前确认仍处于注册态
+        (void)pthread_mutex_lock(&g_selectMutex);
+        int registered = IsFdRegistered(fd);
+        (void)pthread_mutex_unlock(&g_selectMutex);
+        if (!registered) {
+            continue;
+        }
+        if (ProcessReadyFd(fd) == HLC_ERR) {
+            printf("Command failed.\n");
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void *DoTcpSelect(void *arg)
 {
     fd_set rdset;
     while (1) {
-        // 只在构建fd集合时持锁，select期间不持锁，避免阻塞期间长期占用锁
-        (void)pthread_mutex_lock(&g_selectMutex);
-        int realMaxFd = FillRdSet(&rdset);
-        (void)pthread_mutex_unlock(&g_selectMutex);
-        if (realMaxFd < 0) {
+        int maxFd = SelectBuildFdSet(&rdset);
+        if (maxFd < 0) {
             (void)usleep(1000); // 无已注册fd时短暂休眠，避免CPU空转
             continue;
-        }
-        int maxFd = realMaxFd;
-        if (g_selectWakeFd >= 0) {
-            FD_SET(g_selectWakeFd, &rdset);
-            if (g_selectWakeFd > maxFd) {
-                maxFd = g_selectWakeFd;
-            }
         }
 
         // 调用select。阻塞模式传入NULL即可，fd集合变化时会通过g_selectWakeFd唤醒
@@ -728,35 +770,10 @@ static void *DoTcpSelect(void *arg)
             break;
         }
 
-        // 被唤醒说明fd集合可能已变化，丢弃本轮结果重新构建
-        if (g_selectWakeFd >= 0 && FD_ISSET(g_selectWakeFd, &rdset)) {
-            uint64_t wakeCnt = 0;
-            ssize_t ret = read(g_selectWakeFd, &wakeCnt, sizeof(wakeCnt));
-            (void)ret;
+        if (SelectDrainWakeup(&rdset)) {
             continue;
         }
-
-        int breakFlag = 0;
-        for (int fd = 0; fd < maxFd + 1; fd++) {
-            if (!FD_ISSET(fd, &rdset)) {
-                continue;
-            }
-            // fd可能在select返回后被close，处理前确认仍处于注册态
-            (void)pthread_mutex_lock(&g_selectMutex);
-            int registered = IsFdRegistered(fd);
-            (void)pthread_mutex_unlock(&g_selectMutex);
-            if (!registered) {
-                continue;
-            }
-            int rc = ProcessReadyFd(fd);
-            if (rc == HLC_ERR) {
-                printf("Command failed.\n");
-                breakFlag = 1;
-                break;
-            }
-        }
-
-        if (breakFlag) {
+        if (SelectProcessReadyFds(&rdset, maxFd)) {
             break;
         }
     }
