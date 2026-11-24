@@ -1923,3 +1923,22 @@ TEST_F(UbrTest, TEST_UBR_TRX_RECV_CLOSED_UDP_RETRY) {
     trx.type = TCP_TRX;
     EXPECT_EQ(UbrTrxRecv(&trx, buf, sizeof(buf)), HLC_ERR);
 }
+
+TEST_F(UbrTest, CheckListenerAcceptParam_ShmNull_Branch_Cover)
+{
+    // listenerShm.addr判空移入锁内后的新增错误分支
+    UbrListener listener;
+    memset(&listener, 0, sizeof(UbrListener));
+    listener.listenerShm.addr = NULL;
+    UbrListenerData curlistenerData;
+    memset(&curlistenerData, 0, sizeof(curlistenerData));
+    RETURN_CODE rc = CheckListenerAcceptParam(&listener, &curlistenerData);
+    ASSERT_EQ(rc, HLC_ERR);
+
+    // addr非空且共享内存中无建链请求时, 应返回HLC_RETRY, 验证新增分支未误伤正常路径
+    UbrListenerData listenerData[ALL_NODE_NUM];
+    memset(listenerData, 0, sizeof(listenerData));
+    listener.listenerShm.addr = (uint8_t *)listenerData;
+    rc = CheckListenerAcceptParam(&listener, &curlistenerData);
+    ASSERT_EQ(rc, HLC_RETRY);
+}

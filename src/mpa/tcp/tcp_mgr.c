@@ -309,6 +309,14 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
 
     UbrTrx *ubrTrxPtr = NULL;
     while (1) {
+        if (tcpSock->sock.status >= SOCKET_STATUS_CLOSING || tcpListenSock->listener == NULL) {
+            HLC_LOG_INFO("Listen socket is closing or listener is destroyed (fd=%d, status=%d).",
+                tcpSock->sock.fd, tcpSock->sock.status);
+            errno = EBADF;
+            DestroyFdStats(fd);
+            hlc_nic_close(fd);
+            return -1;
+        }
         int status = UbrListenerAccept(tcpListenSock->listener, (uint32_t)fd, &ubrTrxPtr, TCP_TRX);
         if (status == HLC_RETRY) {
             if (tcpSock->sock.sflag & SOCK_NONBLOCK) {
