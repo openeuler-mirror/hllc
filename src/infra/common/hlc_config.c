@@ -568,8 +568,22 @@ static RETURN_CODE ParseDumpConfig(cJSON **json)
         return HLC_OK;
     }
 
-    // 3. dump_enable：缺省 0，仅允许 0 或 1
-    cJSON *item = cJSON_GetObjectItem(dumpObj, "dump_enable");
+    // 3. dump_path：缺省 DUMP_PATH_DEFAULT，须为非空且不超长的字符串
+    cJSON *item = cJSON_GetObjectItem(dumpObj, "dump_path");
+    if (item != NULL) {
+        if (item->type != cJSON_String || item->valuestring == NULL || item->valuestring[0] == '\0' ||
+            strlen(item->valuestring) >= MAX_FILE_PATH_LEN) {
+            HLC_LOG_ERROR("HLC dump config item error: dump_path must be a non-empty string shorter than %d, "
+                "dump stays disabled.", MAX_FILE_PATH_LEN);
+            g_hlcConfig->dumpConfigValid = 0;
+        } else if (strcpy_s(g_hlcConfig->dumpPath, MAX_FILE_PATH_LEN, item->valuestring) != 0) {
+            HLC_LOG_ERROR("HLC dump config item copy error: dump_path, dump stays disabled.");
+            g_hlcConfig->dumpConfigValid = 0;
+        }
+    }
+
+    // 4. dump_enable：缺省 0，仅允许 0 或 1
+    item = cJSON_GetObjectItem(dumpObj, "dump_enable");
     if (item != NULL) {
         if (item->type != cJSON_Number || (item->valueint != 0 && item->valueint != 1)) {
             HLC_LOG_ERROR("HLC dump config item error: dump_enable must be 0 or 1, dump stays disabled.");
@@ -579,7 +593,7 @@ static RETURN_CODE ParseDumpConfig(cJSON **json)
         }
     }
 
-    // 4. dump_flush_interval_us：缺省 1000，必须 >0 且换算不溢出
+    // 5. dump_flush_interval_us：缺省 1000，必须 >0 且换算不溢出
     item = cJSON_GetObjectItem(dumpObj, "dump_flush_interval_us");
     if (item != NULL) {
         if (item->type != cJSON_Number || item->valueint <= 0 ||
@@ -592,10 +606,10 @@ static RETURN_CODE ParseDumpConfig(cJSON **json)
         }
     }
 
-    // 5. dump_max_file_bytes：缺省 1GiB，须不小于 1MiB 且不溢出
+    // 6. dump_max_file_bytes：缺省 1GiB，须不小于 1MiB 且不溢出
     ParseDumpMaxFileBytes(dumpObj);
 
-    // 6. dump_cpu_cores：缺省空（不绑核）；非空时每项须为有效 CPU 编号
+    // 7. dump_cpu_cores：缺省空（不绑核）；非空时每项须为有效 CPU 编号
     ParseDumpCpuCores(dumpObj);
     return HLC_OK;
 }
