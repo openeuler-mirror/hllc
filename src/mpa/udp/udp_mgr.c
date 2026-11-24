@@ -427,7 +427,7 @@ ssize_t ProcessUdpRecvResult(UdpSocket *udpSocket, ssize_t recvSize)
 // 等待trxTable首次建链完成(版本号非0), 期间处理socket关闭/接收超时/非阻塞返回
 RETURN_CODE WaitUdpRdlistReady(UdpSocket *udpSocket, int flag, uint64_t recvEndNs, uint64_t *curVersion)
 {
-    while ((*curVersion = udpSocket->trxTable.version) == 0) {
+    while ((*curVersion = ATOMIC_LOAD(udpSocket->trxTable.version)) == 0) {
         if (UNLIKELY(udpSocket->sock.status >= SOCKET_STATUS_CLOSING)) {
             errno = EBADF;
             HLC_LOG_ERROR("Udp recvfrom fail, socket fd=%d is null or closing, errno=%d.",
@@ -927,14 +927,41 @@ static RETURN_CODE ClearMulticastTrx(UdpSocket *udpSocket, UbrTrx **trxList,
     return HLC_OK;
 }
 
-RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket)
+/*
+ * 校验异步close回调时的socket是否仍然有效, 并返回对应的UdpSocket.
+ * 回调由异步 close 定时器触发，socket 可能已被 UdpAsyncClearCallback 释放并被该 fd 复用，不能信任裸指针.
+ * 返回NULL表示socket已失效(调用方按HLC_OK处理).
+ */
+UdpSocket *GetValidUdpSocketForClose(const char *shmName, Socket *socket, int fd)
 {
-    if (UNLIKELY(socket == NULL || socket->status >= SOCKET_STATUS_CLOSING)) { // 主动close时后，socket此时已释放
-        HLC_LOG_ERROR("Sock is null or closing, fd=%d.", socket == NULL ? -1 : socket->fd);
-        return HLC_OK;
+    if (UNLIKELY(socket == NULL || fd < 0 || (uint32_t)fd >= g_socketMgr.capacity)) {
+        HLC_LOG_ERROR("Sock is null or fd invalid, fd=%d.", fd);
+        return NULL;
+    }
+    if (UNLIKELY(g_socketMgr.table[fd] != socket || socket->type != SOCKET_TYPE_UDP)) {
+        HLC_LOG_WARN_LIMIT("Udp socket is stale or reused, fd=%d, name=%s.", fd, shmName);
+        return NULL;
+    }
+    if (UNLIKELY(socket->status >= SOCKET_STATUS_CLOSING)) { // 主动close时后，socket此时已释放
+        HLC_LOG_ERROR("Sock is closing, fd=%d.", fd);
+        return NULL;
     }
 
     UdpSocket *udpSocket = GET_UDP_SOCKET(socket);
+    if (UNLIKELY(udpSocket->trxTable.components == NULL)) {
+        HLC_LOG_WARN_LIMIT("Udp trx table has been destroyed, fd=%d, name=%s.", fd, shmName);
+        return NULL;
+    }
+    return udpSocket;
+}
+
+RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket, int fd)
+{
+    UdpSocket *udpSocket = GetValidUdpSocketForClose(shmName, socket, fd);
+    if (udpSocket == NULL) {
+        return HLC_OK;
+    }
+
     struct sockaddr remoteAddr = {0};
     UDP_TRX_TYPE type = UDP_TRX_TYPE_NORMAL;
     if (ResolveUdpRemoteAddr(shmName, udpSocket, &remoteAddr, &type) != HLC_OK) {

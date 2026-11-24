@@ -31,7 +31,7 @@ uint32_t g_sleepTime[UBR_TASK_STEP_NUM] = {0};
 AtomicInt g_ubrAsyncClearNum = ATOMIC_VAR_INIT(0);
 extern RETURN_CODE (*g_beforeSocketClose)(Socket *);
 extern RETURN_CODE (*g_afterSocketClose)(Socket *);
-extern RETURN_CODE (*g_afterUdpClose)(const char *, Socket *);
+extern RETURN_CODE (*g_afterUdpClose)(const char *, Socket *, int);
 
 pthread_mutex_t *GetListenerMutex(const char *listenerMutexName)
 {
@@ -1957,17 +1957,22 @@ static RETURN_CODE UbrTrxCloseCheck(UbrTrx *trx)
         HLC_LOG_ERROR("Trx close failed, hlc config is null.");
         return HLC_ERR;
     }
-    int expected = MAX_CLOSE_COUNT;
-    if (!ATOMIC_COMPARE_EXCHANGE_STRONG(trx->closeCnt, expected, MAX_CLOSE_COUNT - 1)) {
-        HLC_LOG_ERROR("Trx close failed, exist other close acquire, trx local name=%s.", trx->localShm.name);
-        return HLC_ERR;
-    }
 
     if (UNLIKELY(trx->ubrTx.localTxEventQ.addr == NULL || trx->ubrRx.remoteTxEventQ.addr == NULL ||
                  trx->ubrTx.remoteRxEventQ.addr == NULL || trx->ubrRx.localRxEventQ.addr == NULL)) {
         HLC_LOG_ERROR("Trx close failed, localTxEventQ addr is NULL, trx local name=%s.", trx->localShm.name);
         // 已通过 CAS 获取关闭权限，错误返回前需恢复 closeCnt，避免该 trx 永远无法再进入关闭清理流程
         ATOMIC_STORE(trx->closeCnt, MAX_CLOSE_COUNT);
+        return HLC_ERR;
+    }
+    if (UNLIKELY(trx->ubrTx.remoteRxEventQ.addr == NULL || trx->ubrRx.remoteTxEventQ.addr == NULL)) {
+        HLC_LOG_ERROR("Trx close failed, remoteRxEventQ addr is NULL, trx local name=%s.", trx->localShm.name);
+        return HLC_ERR;
+    }
+ 
+    int expected = MAX_CLOSE_COUNT;
+    if (!ATOMIC_COMPARE_EXCHANGE_STRONG(trx->closeCnt, expected, MAX_CLOSE_COUNT - 1)) {
+        HLC_LOG_ERROR("Trx close failed, exist other close acquire, trx local name=%s.", trx->localShm.name);
         return HLC_ERR;
     }
     return HLC_OK;
@@ -2236,13 +2241,13 @@ static void HandleCloseCallbackCleanup(UbrTrx *trx, UbrEventQMsg *localTxEventQ)
 }
 
 /* 关闭完成后的 after 钩子：按 trx 类型通知 socket 层做对端回收。 */
-static void NotifyAfterClose(UbrTrxType trxType, Socket *callbackArgs, const char *remoteShmName)
+static void NotifyAfterClose(UbrTrxType trxType, Socket *callbackArgs, const char *remoteShmName, int sockFd)
 {
     if (trxType == TCP_TRX && g_afterSocketClose != NULL) {
         g_afterSocketClose(callbackArgs);
     }
     if (trxType == UDP_TRX && g_afterUdpClose != NULL) {
-        g_afterUdpClose(remoteShmName, callbackArgs);
+        g_afterUdpClose(remoteShmName, callbackArgs, sockFd);
     }
 }
 
@@ -2276,7 +2281,7 @@ void *UbrTrxCloseCallback(void *args)
     if (UNLIKELY(!UbrTrxForkCloseIsLast(trx))) {
         trx->ubrTx.trxState = UBR_STATE_CLOSED;
         if (trx->type == UDP_TRX && g_afterUdpClose != NULL) {
-            (void)g_afterUdpClose(trx->remoteShm.name, trx->callbackArgs);
+            (void)g_afterUdpClose(trx->remoteShm.name, trx->callbackArgs, (int)trx->localShm.fd);
         }
         HLC_LOG_INFO("Fork-shared trx %s: peer closed, sibling holder(s) remain, local-only notify.",
             trx->localShm.name);
@@ -2290,9 +2295,11 @@ void *UbrTrxCloseCallback(void *args)
     Socket *callbackArgs = (Socket *)trx->callbackArgs;
     char remoteShmName[SHM_MAX_NAME_BUFF_LEN];
     CopyTrxRemoteShmName(trx, remoteShmName);
+    /* ClearTrxResource 会把 trx 归还对象池并可能被其它连接复用，需提前保存所属 socket fd */
+    int sockFd = (int)trx->localShm.fd;
 
     HandleCloseCallbackCleanup(trx, localTxEventQ);
-    NotifyAfterClose(trxType, callbackArgs, remoteShmName);
+    NotifyAfterClose(trxType, callbackArgs, remoteShmName, sockFd);
     return NULL;
 }
 
@@ -2393,7 +2400,7 @@ RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
     trx->ubrRx.trxState = UBR_STATE_CLOSED;  // 本端要关闭了，停止recv
     if (UNLIKELY(!UbrTrxForkCloseIsLast(trx))) {
         if (trxType == UDP_TRX && g_afterUdpClose != NULL) {
-            (void)g_afterUdpClose(remoteShmName, sock);
+            (void)g_afterUdpClose(remoteShmName, sock, fd);
         }
         HLC_LOG_INFO("Fork-shared trx %s: passive clear, sibling holder(s) remain, local-only.",
             trx->localShm.name);
@@ -2410,7 +2417,7 @@ RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
     }
 
     if (trxType == UDP_TRX && g_afterUdpClose != NULL) {
-        g_afterUdpClose(remoteShmName, sock);
+        g_afterUdpClose(remoteShmName, sock, fd);
     }
     return HLC_OK;
 }
