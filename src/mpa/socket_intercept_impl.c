@@ -1247,6 +1247,10 @@ HLC_INTERCEPT(int, epoll_pwait,
         HLC_LOG_ERROR("Epoll wait must be quit. epfd=%d.", epfd);
         errno = EBADF;
         rc = HLC_ERR;
+    } else if (epSocket->ep.waitList->length == 0) {
+        // 无加速fd, 直接透传系统接口
+        ATOMIC_SUB(epSocket->ep.cnt, 1);
+        return hlc_nic_epoll_pwait(epfd, events, maxevents, timeout, sigmask);
     } else {
         rc = EpollWait(epfd, events, maxevents, timeout, sigmask);
     }
@@ -1290,8 +1294,14 @@ HLC_INTERCEPT(int, poll, (struct pollfd *fds, nfds_t nfds, int timeout))
         errno = EFAULT;
         return HLC_ERR;
     }
-    int rc = Poll(fds, nfds, timeout, MSEC_TO_NSEC, NULL);
-    return rc;
+    // poll的毫秒超时归一化为ppoll的timespec语义, timeout为负表示无限阻塞
+    struct timespec ts = {0};
+    if (timeout >= 0) {
+        ts.tv_sec = timeout / MSEC_TO_SEC;
+        ts.tv_nsec = (timeout % MSEC_TO_SEC) * MSEC_TO_NSEC;
+        return Poll(fds, nfds, &ts, NULL);
+    }
+    return Poll(fds, nfds, NULL, NULL);
 }
 
 HLC_INTERCEPT(int, ppoll, (struct pollfd *fds, nfds_t nfds, const struct timespec *timeout, const sigset_t *sigmask))
@@ -1302,7 +1312,6 @@ HLC_INTERCEPT(int, ppoll, (struct pollfd *fds, nfds_t nfds, const struct timespe
         errno = EFAULT;
         return HLC_ERR;
     }
-    int64_t nanoTime = -1;
     if (timeout != NULL) {
         /* tv_nsec 需在 [0, 1e9) 内；tv_sec 需限制上界，避免换算纳秒时溢出回绕。
          * 负 tv_sec 按 ppoll 语义等价于无限等待，直接置 -1，避免负数乘法溢出。 */
@@ -1317,10 +1326,9 @@ HLC_INTERCEPT(int, ppoll, (struct pollfd *fds, nfds_t nfds, const struct timespe
                 errno = EINVAL;
                 return HLC_ERR;
             }
-            nanoTime = (int64_t)timeout->tv_sec * SEC_TO_NSEC + timeout->tv_nsec;
         }
     }
-    int rc = Poll(fds, nfds, nanoTime, 1, sigmask);
+    int rc = Poll(fds, nfds, timeout, sigmask);
     return rc;
 }
 

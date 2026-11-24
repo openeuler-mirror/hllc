@@ -178,8 +178,25 @@ STATIC void PollEventProcess(struct pollfd *fds, nfds_t nfds, int *rdCnt, const 
     }
 }
 
-int Poll(struct pollfd *fds, nfds_t nfds, int64_t timeout, uint32_t timeConvert, const sigset_t *sigmask)
+int Poll(struct pollfd *fds, nfds_t nfds, const struct timespec *ptimeout, const sigset_t *sigmask)
 {
+    uint32_t idx = 0;
+    for (; idx < nfds; idx++) {
+        if (g_socketMgr.table[fds[idx].fd] != NULL) {
+            break;
+        }
+    }
+
+    if (idx == nfds) { // 无加速fd, 直接透传系统接口(sigmask为NULL时ppoll等价于poll)
+        return hlc_nic_ppoll(fds, nfds, ptimeout, sigmask);
+    }
+
+    // 由timespec超时换算纳秒时长, ptimeout为NULL表示无限阻塞
+    int64_t timeout = -1;
+    if (ptimeout != NULL) {
+        timeout = (int64_t)ptimeout->tv_sec * SEC_TO_NSEC + (int64_t)ptimeout->tv_nsec;
+    }
+
     int rdCnt = 0;
     if (timeout < 0) {  // 阻塞模式poll
         MUXER_BLOCK_STATE state = GetMuxerBlockState();
@@ -210,7 +227,7 @@ int Poll(struct pollfd *fds, nfds_t nfds, int64_t timeout, uint32_t timeConvert,
             }
         }
     } else {  // 非阻塞模式epoll_wait
-        uint64_t timeoutStamp = GetCurNanoSeconds() + (uint64_t)timeout * timeConvert;
+        uint64_t timeoutStamp = GetCurNanoSeconds() + (uint64_t)timeout;
         do {
             PollEventProcess(fds, nfds, &rdCnt, sigmask);
             if (rdCnt == 0 && timeoutStamp > GetCurNanoSeconds()) {

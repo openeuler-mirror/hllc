@@ -214,20 +214,29 @@ TEST_F(PollTest, TEST_HLC_POLL_TCP) {
     close(listenFd);
 }
 
-void PollEventProcessStub(struct pollfd *fds, nfds_t nfds, int *rdCnt) {
+void PollEventProcessStub(struct pollfd *fds, nfds_t nfds, int *rdCnt, const sigset_t *sigmask) {
+    (void)fds;
+    (void)nfds;
+    (void)sigmask;
     *rdCnt = -1;
 }
 TEST_F(PollTest, TEST_Poll) {
     Stub stub;
     uint32_t muxerMaxUsleep = g_hlcConfig->muxerMaxUsleep;
     g_hlcConfig->muxerMaxUsleep = 8;
+    // 保证fds中存在加速fd, 使Poll走加速路径从而触发PollEventProcess
+    Socket socket;
+    socket.type = SOCKET_TYPE_TCP;
+    int fd = 2;
     struct pollfd fds[1];
-    fds[0].fd = 2;
+    fds[0].fd = fd;
     fds[0].events = POLLIN;
+    g_socketMgr.table[fd] = &socket;
     stub.set(PollEventProcess, PollEventProcessStub);
-    int ret = Poll(fds, 1, -1, MSEC_TO_NSEC, nullptr);
+    int ret = Poll(fds, 1, nullptr, nullptr); // ptimeout为NULL, 阻塞模式
     EXPECT_EQ(ret, HLC_ERR);
     stub.reset(PollEventProcess);
+    g_socketMgr.table[fd] = nullptr;
     g_hlcConfig->muxerMaxUsleep = muxerMaxUsleep;
 }
 
