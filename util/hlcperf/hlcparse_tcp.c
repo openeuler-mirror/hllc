@@ -5,6 +5,7 @@
 #include <sys/socket.h>
 #include <sys/epoll.h>
 #include <sys/select.h>
+#include <sys/eventfd.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <time.h>
@@ -62,7 +63,8 @@ uint8_t g_acceptFds[MEMSTORE_MULTICAST_NUM] = {0};
 int g_activeStandbyFds[FD_SETSIZE] = {0};  // fd 可达 FD_SETSIZE-1，不能用 uint8_t 存(>255 会截断)
 pthread_mutex_t g_commMutexs[FD_SETSIZE] = {[0 ... FD_SETSIZE - 1] = PTHREAD_MUTEX_INITIALIZER};
 struct timeval g_selectTimeout = {0};
-pthread_mutex_t g_selectMutex = PTHREAD_MUTEX_INITIALIZER;  // 用于防止select和close fd并发执行
+int g_selectWakeFd = -1;  // 唤醒select线程的eventfd，fd集合变化时写入
+pthread_mutex_t g_selectMutex = PTHREAD_MUTEX_INITIALIZER;  // 仅保护fd集合，select期间不持锁
 pthread_mutex_t g_acceptMutex = PTHREAD_MUTEX_INITIALIZER;  // 用于防止多线程accept并发执行
 #define DEFAULT_WARMUP_ITERS 100000
 typedef enum {
@@ -70,6 +72,8 @@ typedef enum {
     DO_WARMUP_OFF,
 } WarmupMode;
 WarmupMode g_doWarmupMode = DO_WARMUP_ON;
+
+static void WakeSelectThread(void);
 
 void ExecuteSwitchDataCheck(int argc, char *argv[]);
 void ExecuteSetSockMode(int argc, char *argv[]);
@@ -373,7 +377,10 @@ static void AddListenFdToMuxer(int fd)
         }
         g_lstFds[fd] = 1;
     } else if (g_muxerMode == MUXER_SELECT) {
+        (void)pthread_mutex_lock(&g_selectMutex);
         g_lstFds[fd] = 1;
+        (void)pthread_mutex_unlock(&g_selectMutex);
+        WakeSelectThread();
     }
 }
 
@@ -624,7 +631,9 @@ static int SelectListenFdProcess(int listenFd)
     printf("[Server] commFd=%d, accept success.\n", cfd);
     PrintShm(cfd);
     (void)InitFdStats(cfd);
+    (void)pthread_mutex_lock(&g_selectMutex);
     g_commFds[cfd] = 1;
+    (void)pthread_mutex_unlock(&g_selectMutex);
     return HLC_OK;
 }
 
@@ -673,31 +682,70 @@ static int ProcessReadyFd(int fd)
     }
 }
 
+static void WakeSelectThread(void)
+{
+    if (g_selectWakeFd < 0) {
+        return;
+    }
+    uint64_t one = 1;
+    ssize_t ret = write(g_selectWakeFd, &one, sizeof(one));
+    (void)ret;
+}
+
+static int IsFdRegistered(int fd)
+{
+    return (g_lstFds[fd] != 0 || g_commFds[fd] != 0);
+}
+
 static void *DoTcpSelect(void *arg)
 {
     fd_set rdset;
-    int maxFd = -1;
     while (1) {
-        {
-            LOCK_GUARD(g_selectMutex);
-            maxFd = FillRdSet(&rdset);
-            if (maxFd < 0) {
-                (void)usleep(1000); // 无已注册fd时短暂休眠，避免CPU空转
+        // 只在构建fd集合时持锁，select期间不持锁，避免阻塞期间长期占用锁
+        (void)pthread_mutex_lock(&g_selectMutex);
+        int realMaxFd = FillRdSet(&rdset);
+        (void)pthread_mutex_unlock(&g_selectMutex);
+        if (realMaxFd < 0) {
+            (void)usleep(1000); // 无已注册fd时短暂休眠，避免CPU空转
+            continue;
+        }
+        int maxFd = realMaxFd;
+        if (g_selectWakeFd >= 0) {
+            FD_SET(g_selectWakeFd, &rdset);
+            if (g_selectWakeFd > maxFd) {
+                maxFd = g_selectWakeFd;
+            }
+        }
+
+        // 调用select。阻塞模式传入NULL即可，fd集合变化时会通过g_selectWakeFd唤醒
+        int activity = select(maxFd + 1, &rdset, NULL, NULL,
+                              (g_selectTimeout.tv_sec < 0 ? NULL : &g_selectTimeout));
+        if (activity < 0) {
+            if (errno == EINTR) {
                 continue;
             }
+            printf("select failed, errno=%d.\n", errno);
+            break;
+        }
 
-            // 调用select
-            int activity = select(maxFd + 1, &rdset, NULL, NULL,
-                                  (g_selectTimeout.tv_sec < 0 ? NULL : &g_selectTimeout));
-            if (activity < 0) {
-                printf("select failed, errno=%d.\n", errno);
-                break;
-            }
+        // 被唤醒说明fd集合可能已变化，丢弃本轮结果重新构建
+        if (g_selectWakeFd >= 0 && FD_ISSET(g_selectWakeFd, &rdset)) {
+            uint64_t wakeCnt = 0;
+            ssize_t ret = read(g_selectWakeFd, &wakeCnt, sizeof(wakeCnt));
+            (void)ret;
+            continue;
         }
 
         int breakFlag = 0;
         for (int fd = 0; fd < maxFd + 1; fd++) {
             if (!FD_ISSET(fd, &rdset)) {
+                continue;
+            }
+            // fd可能在select返回后被close，处理前确认仍处于注册态
+            (void)pthread_mutex_lock(&g_selectMutex);
+            int registered = IsFdRegistered(fd);
+            (void)pthread_mutex_unlock(&g_selectMutex);
+            if (!registered) {
                 continue;
             }
             int rc = ProcessReadyFd(fd);
@@ -834,10 +882,21 @@ int CheckEpollPwaitParams(int argc, char *argv[])
 
 static void StartTcpSelectThread(void)
 {
+    g_selectWakeFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (g_selectWakeFd < 0 || g_selectWakeFd >= FD_SETSIZE) {
+        printf("Failed to create select wake eventfd, errno=%d, fd=%d.\n", errno, g_selectWakeFd);
+        if (g_selectWakeFd >= 0) {
+            (void)close(g_selectWakeFd);
+        }
+        g_selectWakeFd = -1;
+        return;
+    }
     pthread_t selectTid;
     int rc = pthread_create(&selectTid, NULL, DoTcpSelect, NULL);
     if (rc != 0) {
         printf("Failed to create tcp select thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        (void)close(g_selectWakeFd);
+        g_selectWakeFd = -1;
         return;
     }
     (void)pthread_detach(selectTid);
@@ -1062,6 +1121,9 @@ void ExecuteClose(int argc, char *argv[])
         printf("Invalid fd=%d, out of range [0, %d).\n", fd, FD_SETSIZE);
         return;
     }
+    int rc = 0;
+    // 短临界区：只摘除fd，select线程不持锁，无需等待其阻塞返回
+    (void)pthread_mutex_lock(&g_selectMutex);
     g_lstFds[fd] = 0;
     g_commFds[fd] = 0;
     for (int i = 0; i < MEMSTORE_MULTICAST_NUM; ++i) {
@@ -1069,25 +1131,9 @@ void ExecuteClose(int argc, char *argv[])
             g_acceptFds[i] = 0;
         }
     }
-    int rc = 0;
-    if (g_muxerTimeout == -1) {
-        struct timespec lockTimeout;
-        (void)clock_gettime(CLOCK_MONOTONIC, &lockTimeout);
-        lockTimeout.tv_sec = 1;   // 等待1秒
-        lockTimeout.tv_nsec = 0;
-        int ret = pthread_mutex_timedlock(&g_selectMutex, &lockTimeout);
-        if (ret != 0) {
-            printf("Close fd=%d fail: failed to acquire select mutex within 1s.\n", fd);
-            return;    // 未持锁时不执行 close，避免与 select 线程的数据竞争
-        }
-        rc = close(fd);
-        if (ret == 0) {
-            (void)pthread_mutex_unlock(&g_selectMutex);
-        }
-    } else {
-        LOCK_GUARD(g_selectMutex);
-        rc = close(fd);
-    }
+    (void)pthread_mutex_unlock(&g_selectMutex);
+    rc = close(fd);
+    WakeSelectThread();    // 唤醒select线程重建fd集合，避免继续等待已关闭的fd
     if (rc < 0) {
         printf("Close fd=%d fail, ret=%d, errno=%d.\n", fd, rc, errno);
         fd = -1;
@@ -1116,21 +1162,9 @@ void ExecuteShutdown(int argc, char *argv[])
     }
     int rc = 0;
 
-    if (g_muxerTimeout == -1) {
-        struct timespec timeout = { .tv_sec = 1, .tv_nsec = 0 };
-        int ret = pthread_mutex_timedlock(&g_selectMutex, &timeout);
-        if (ret != 0) {
-            printf("Shutdown fd=%d fail: failed to acquire select mutex within 1s.\n", fd);
-            return;    // 未持锁时不执行 shutdown，避免与 select 线程的数据竞争
-        }
-        rc = shutdown(fd, how);
-        if (ret == 0) {
-            (void)pthread_mutex_unlock(&g_selectMutex);
-        }
-    } else {
-        LOCK_GUARD(g_selectMutex);
-        rc = shutdown(fd, how);
-    }
+    // shutdown 不改变fd集合，无需持锁；唤醒select线程使其重新检查该fd状态
+    rc = shutdown(fd, how);
+    WakeSelectThread();
 
     if (rc < 0) {
         printf("Shutdown fd=%d fail, errno=%d.\n", fd, errno);
