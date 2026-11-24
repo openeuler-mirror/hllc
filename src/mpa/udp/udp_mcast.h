@@ -39,6 +39,7 @@ ssize_t MulticastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr,
 RETURN_CODE AddTrxMulticast(UdpTrxComponent *component, UbrTrx *trx, UDP_MULTICAST_PARAM multicastFlag);
 RETURN_CODE JoinMulticastGroup(UdpSocket * const sock, const struct ip_mreq *mreq);
 RETURN_CODE LeaveMulticastGroup(UdpSocket * const sock, const struct ip_mreq *mreq);
+RETURN_CODE StartMulticastTimers(UdpSocket *sock, uint32_t ipRangeIndex, struct sockaddr_in *addrIn);
 RETURN_CODE GetNodeFromMemName(const char *name, uint32_t *connectNode, uint32_t *acceptNode);
 RETURN_CODE GetMulticastIpFromMemName(const char *name, struct sockaddr *addr);
 /**

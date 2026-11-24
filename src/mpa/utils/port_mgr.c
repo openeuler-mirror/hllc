@@ -27,7 +27,7 @@ RETURN_CODE MemcpyForAddr(Socket *sock, struct sockaddr_in *addrIn)
         HLC_LOG_ERROR("memcpy_s in bind failed, ret=%d.", ret);
         return HLC_ERR;
     }
-    HLC_LOG_INFO("Bind port %d success.", ntohs(addrIn->sin_port));
+    HLC_LOG_INFO("Bind port %d success. fd=%d", ntohs(addrIn->sin_port), sock->fd);
     return HLC_OK;
 }
 
@@ -172,7 +172,7 @@ static RETURN_CODE BindUdpPort(int fd, Socket *sock, struct sockaddr_in *addrIn)
             sock->localAddr = temp;
             return HLC_ERR;
         }
-        HLC_LOG_INFO("Bind port %d success.", ntohs(addrIn->sin_port));
+        HLC_LOG_INFO("Bind port %d success. fd=%d", ntohs(addrIn->sin_port), fd);
         return HLC_OK;
     }
     // 未指定port，自动分配
@@ -190,7 +190,7 @@ static RETURN_CODE BindUdpPort(int fd, Socket *sock, struct sockaddr_in *addrIn)
             sock->localAddr = temp;
             continue;
         }
-        HLC_LOG_INFO("Bind port %d success.", ntohs(addrIn->sin_port));
+        HLC_LOG_INFO("Bind port %d success. fd=%d", ntohs(addrIn->sin_port), fd);
         return HLC_OK;
     }
     HLC_LOG_ERROR("No available port for binding (fd=%d).", fd);

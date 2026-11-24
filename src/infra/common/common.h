@@ -5,6 +5,7 @@
 #define COMMON_H_
 #include <unistd.h>
 #include <stdint.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <time.h>
 #include "securec.h"
@@ -127,6 +128,7 @@ static inline void Copy32Byte(int8_t *dst, const int8_t *src)
 
 
 #define SEC_TO_NSEC 1000000000
+#define SEC_TO_USEC 1000000
 #define MSEC_TO_NSEC 1000000
 #define USEC_TO_NSEC 1000
 #define MSEC_TO_SEC 1000
@@ -139,6 +141,12 @@ static inline uint64_t GetCurNanoSeconds(void)
     clock_gettime(CLOCK_MONOTONIC, &ts);
     uint64_t timestamp = (uint64_t)ts.tv_sec * SEC_TO_NSEC + (uint64_t)ts.tv_nsec;
     return timestamp;
+}
+
+// 判断是否已到达超时截止时间(纳秒), endNs为0表示未设置超时(永不超时)
+static inline bool SockIsTimeoutExpired(uint64_t endNs)
+{
+    return endNs != 0 && GetCurNanoSeconds() >= endNs;
 }
 
 #define FREE_PTR(ptr) \

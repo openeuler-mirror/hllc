@@ -30,11 +30,6 @@
 #define PORT_MAX_LEN 6
 #define SLEEP_TIME   10
 
-static inline int IsSocketNonBlock(int interfaceFlag, int socketFlag)
-{
-    return ((uint32_t)interfaceFlag & MSG_DONTWAIT) ? 1 : ((uint32_t)socketFlag & SOCK_NONBLOCK);
-}
-
 static inline int InsertSocket(Socket *sock)
 {
     if (sock->fd >= (int) g_socketMgr.capacity || sock->fd < 0) {
@@ -973,10 +968,16 @@ ssize_t TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
     }
 
     // Block mode
+    uint64_t sendEndNs = SockTimeoutEndNs(&innerSock->sntTimeout);
     while ((rc = UbrTrxSend(sock->trx, buf, (uint32_t)buflen)) == HLC_RETRY) {
         if (sock->trx->ubrTx.trxState == UBR_STATE_SHUTDOWN) {
             HLC_LOG_INFO("Send failed due to local SHUT_WR, return EPIPE, fd=%d.", innerSock->fd);
             errno = EPIPE;
+            return HLC_ERR;
+        }
+        if (UNLIKELY(SockIsTimeoutExpired(sendEndNs))) {
+            HLC_LOG_ERROR("Send timed out, fd=%d.", innerSock->fd);
+            errno = EAGAIN;
             return HLC_ERR;
         }
     }
@@ -1018,9 +1019,12 @@ ssize_t TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags)
         return 0;
     }
 
+    // SO_RCVTIMEO: 阻塞接收前设置等待截止时间, 由ubr收包等待路径判定超时; 0表示无超时
+    sock->trx->ubrRx.recvEndNs = SockTimeoutEndNs(&innerSock->rcvTimeout);
+
     int rc = (isNonBlock == 1) ? UbrTrxRecv(sock->trx, buf, (uint32_t)buflen) :
         UbrTrxRecvBlockMode(sock->trx, (uint8_t *)buf, (uint32_t)buflen);
-    if ((bool)isNonBlock && UNLIKELY(rc == HLC_RETRY)) {
+    if (UNLIKELY(rc == HLC_RETRY)) { // 非阻塞无数据或阻塞接收超时
         errno = EAGAIN;
         return HLC_ERR;
     }
@@ -1089,10 +1093,16 @@ ssize_t TcpWritev(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
     }
 
     // Block mode
+    uint64_t sendEndNs = SockTimeoutEndNs(&innerSock->sntTimeout);
     while ((rc = UbrTrxWritev(sock->trx, iov, iovcnt)) == HLC_RETRY) {
         if (sock->trx->ubrTx.trxState == UBR_STATE_SHUTDOWN) {
             HLC_LOG_INFO("Send failed due to local SHUT_WR, return EPIPE, fd=%d.", innerSock->fd);
             errno = EPIPE;
+            return HLC_ERR;
+        }
+        if (UNLIKELY(SockIsTimeoutExpired(sendEndNs))) {
+            HLC_LOG_ERROR("Writev timed out, fd=%d.", innerSock->fd);
+            errno = EAGAIN;
             return HLC_ERR;
         }
     }
@@ -1106,6 +1116,7 @@ ssize_t TcpWritev(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
         errno = EPIPE;
         return HLC_ERR;
     }
+
     return rc;
 }
 
@@ -1140,9 +1151,12 @@ ssize_t TcpReadv(TcpComSocket *sock, const struct iovec *iov, int iovcnt)
         return 0;
     }
 
+    // SO_RCVTIMEO: 阻塞接收前设置等待截止时间, 由ubr收包等待路径判定超时; 0表示无超时
+    sock->trx->ubrRx.recvEndNs = SockTimeoutEndNs(&innerSock->rcvTimeout);
+
     ssize_t rc = (bool)isNonBlock ? UbrTrxReadv(sock->trx, iov, iovcnt) :
                              UbrTrxReadvBlockMode(sock->trx, iov, iovcnt);
-    if ((bool)isNonBlock && UNLIKELY(rc == HLC_RETRY)) {
+    if (UNLIKELY(rc == HLC_RETRY)) { // 非阻塞无数据或阻塞接收超时
         errno = EAGAIN;
         return HLC_ERR;
     }

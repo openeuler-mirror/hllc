@@ -164,6 +164,7 @@ typedef struct TagUbrRx {
     volatile EventQState trxState;   // 异常断链场景下不能访问共享内存（会触发新的故障），使用私有内存作为状态标志
     uint32_t handledChunkCnt;       // 已读取的块数量
     uint32_t chunkMsgPos;           // Chunk内已读偏移
+    uint64_t recvEndNs;             // 阻塞收包超时截止时间(纳秒), 0表示无超时, 仅在阻塞接收前由socket层设置
 } UbrRx;
 
 typedef struct TagUbrTrx {
@@ -189,6 +190,12 @@ typedef struct TagUbrTrx {
     AtomicInt clearScheduled;
     uint32_t isLocal;
 } UbrTrx;
+
+// 判断阻塞收包是否已超时, recvEndNs为0表示未设置超时
+static inline int UbrRxRecvTimeoutExpired(const UbrTrx *trx)
+{
+    return SockIsTimeoutExpired(trx->ubrRx.recvEndNs);
+}
 
 typedef struct TagFileLock {
     int lockFd;

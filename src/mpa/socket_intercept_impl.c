@@ -53,7 +53,7 @@ const int SUPPORTED_SOCKET_PROTOCOL[] = {IPPROTO_IP, IPPROTO_TCP, IPPROTO_UDP};
 
 // setsockopt 支持的选项由hlc处理, 其余透传系统调用;
 const int SUPPORTED_SOCKOPT_IP[] = {IP_ADD_MEMBERSHIP, IP_DROP_MEMBERSHIP, IP_MULTICAST_LOOP};
-const int SUPPORTED_SOCKOPT_SOCKET[] = {SO_REUSEADDR};
+const int SUPPORTED_SOCKOPT_SOCKET[] = {SO_REUSEADDR, SO_RCVTIMEO, SO_SNDTIMEO};
 
 static int IsSupportedSocketFields(int field, const int *supportedFieldList, size_t n)
 {
@@ -1351,6 +1351,27 @@ HLC_INTERCEPT(int, setsockopt, (int socket, int level, int option_name,
         }
     }
 
+    // 记录接收/发送超时, 供阻塞IO路径使用; 数据面不走内核, 无需透传底层fd
+    if (level == SOL_SOCKET && (option_name == SO_RCVTIMEO || option_name == SO_SNDTIMEO)) {
+        if (UNLIKELY(option_value == NULL || option_len < (socklen_t)sizeof(struct timeval))) {
+            HLC_LOG_ERROR("Failed to set sock timeout, option_value or option_len is invalid, fd=%d.", socket);
+            errno = EINVAL;
+            return HLC_ERR;
+        }
+        const struct timeval *timeout = (const struct timeval *)option_value;
+        if (UNLIKELY(timeout->tv_sec < 0 || timeout->tv_usec < 0 ||
+            timeout->tv_usec >= (suseconds_t)SEC_TO_USEC)) {
+            HLC_LOG_ERROR("Failed to set sock timeout, timeout value is invalid, fd=%d.", socket);
+            errno = EINVAL;
+            return HLC_ERR;
+        }
+        if (option_name == SO_RCVTIMEO) {
+            sock->rcvTimeout = *timeout;
+        } else {
+            sock->sntTimeout = *timeout;
+        }
+    }
+
     if (option_name != SO_REUSEADDR) {
         return HLC_OK;
     }
@@ -1390,6 +1411,18 @@ HLC_INTERCEPT(int, getsockopt, (int fd, int level, int optname, void *optval, so
 
     if (optval == NULL || optlen == NULL) {
         return hlc_nic_getsockopt(fd, level, optname, optval, optlen);
+    }
+    if (level == SOL_SOCKET && (optname == SO_RCVTIMEO || optname == SO_SNDTIMEO)) {
+        // 返回setsockopt保存的超时值, 数据面不走内核, 避免查询与设置不一致
+        Socket *sock = g_socketMgr.table[fd];
+        if (*optlen < (socklen_t)sizeof(struct timeval)) {
+            HLC_LOG_ERROR("getsockopt socket timeout failed, optlen too small.");
+            return HLC_ERR;
+        }
+        *optlen = (socklen_t)sizeof(struct timeval);
+        *(struct timeval *)optval =
+            (optname == SO_RCVTIMEO) ? sock->rcvTimeout : sock->sntTimeout;
+        return HLC_OK;
     }
     if (level == SOL_SOCKET && optname == SO_ERROR) {
         Socket *sock = g_socketMgr.table[fd];

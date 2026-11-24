@@ -1097,6 +1097,9 @@ int UbrTrxRecvBlockModeInline(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
         UbrMsgFormat *currentChunk = &dataMsg[ubrRx->metaReadPos];
         uint8_t flag = currentChunk->header[UBR_MSG_FLAG_INDEX];
         if (flag == UBR_MSG_CHUNK_NONE) {
+            if (UNLIKELY(UbrRxRecvTimeoutExpired(trx) && totalCopied == 0)) {
+                return HLC_RETRY;
+            }
             asm volatile("yield");
             continue;
         }
@@ -1237,13 +1240,16 @@ int UbrTrxRecvBlockModeMultiBlock(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
         UbrMultiBlockMeta *curMeta = &metaMsg[ubrRx->metaReadPos];
         uint8_t flag = __atomic_load_n(&curMeta->flag, __ATOMIC_ACQUIRE);
         if (flag == UBR_MSG_CHUNK_NONE) {
+            if (UNLIKELY(UbrRxRecvTimeoutExpired(trx) && totalCopied == 0)) {
+                return HLC_RETRY;
+            }
             asm volatile("yield");
             continue;
         }
         if (flag == UBR_MULTI_BLOCK_EOF) {
             notEofEncountered = false;
         }
- 
+
         uint32_t copyLen = UbrTrxRecvDataFromMeta(trx, buf, curMeta, totalCopied, remainingLen);
         totalCopied += copyLen;
         remainingLen -= copyLen;
@@ -1277,6 +1283,9 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
         flag = __atomic_load_n(&metaMsg[metaReadPos].flag, __ATOMIC_ACQUIRE);
         if (flag != UBR_MSG_CHUNK_NONE) {
             break;
+        }
+        if (UNLIKELY(UbrRxRecvTimeoutExpired(trx))) {
+            return HLC_RETRY;
         }
         asm volatile("yield");
     }
@@ -1551,6 +1560,9 @@ static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size
         UbrMsgFormat *currentChunk = &dataMsg[trx->ubrRx.metaReadPos];
         uint8_t flag = currentChunk->header[UBR_MSG_FLAG_INDEX];
         if (flag == UBR_MSG_CHUNK_NONE) {
+            if (UNLIKELY(UbrRxRecvTimeoutExpired(trx) && totalRecvLen == 0)) {
+                return HLC_RETRY;
+            }
             asm volatile("yield");
             continue;
         }
@@ -1768,13 +1780,16 @@ ssize_t UbrTrxReadvBlockModeMultiBlock(UbrTrx *trx, const struct iovec *iov, int
         UbrMultiBlockMeta *curMeta = &metaMsg[ubrRx->metaReadPos];
         uint8_t flag = __atomic_load_n(&curMeta->flag, __ATOMIC_ACQUIRE);
         if (flag == UBR_MSG_CHUNK_NONE) {
+            if (UNLIKELY(UbrRxRecvTimeoutExpired(trx) && totalRecvLen == 0)) {
+                return HLC_RETRY;
+            }
             asm volatile("yield");
             continue;
         }
         if (flag == UBR_MULTI_BLOCK_EOF) {
             notEofEncountered = false;
         }
- 
+
         size_t copyLen = UbrTrxReadvDataFromMeta(trx, ubrRx, iov, iovcnt, curMeta, remainBufLen, &iovIndex, &iovPos);
         remainBufLen -= copyLen;
         totalRecvLen += (ssize_t)copyLen;
@@ -1809,6 +1824,9 @@ ssize_t UbrTrxReadvBlockMode(UbrTrx *trx, const struct iovec *iov, int iovcnt)
         flag = __atomic_load_n(&metaMsg[metaReadPos].flag, __ATOMIC_ACQUIRE);
         if (flag != UBR_MSG_CHUNK_NONE) {
             break;
+        }
+        if (UNLIKELY(UbrRxRecvTimeoutExpired(trx))) {
+            return HLC_RETRY;
         }
         asm volatile("yield");
     }

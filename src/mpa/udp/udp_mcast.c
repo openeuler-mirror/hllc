@@ -257,10 +257,8 @@ STATIC RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
     retCode = UdpTrxConnect(sock, remoteName, memName, &ubrTrx, shmNameFlag);
     if (retCode != HLC_OK) {
         HLC_LOG_ERROR("Failed to connect with node %d, retcode=%d, fd=%d.", nodeIndex + 1, retCode, sock->sock.fd);
-        if (retCode == HLC_ERR_TIMEOUT) { // 超时返回时，为不影响其他正常节点通信，在后台持续尝试建链
-            sock->multitConnect[offset].connectedStatus = UDP_MULTI_CONNECTING;
-            UdpSocketConnectTimer(sock, multicastAddr, nodeIndex, offset, shmNameFlag);
-        }
+        sock->multitConnect[offset].connectedStatus = UDP_MULTI_CONNECTING;
+        UdpSocketConnectTimer(sock, multicastAddr, nodeIndex, offset, shmNameFlag);
         return retCode;
     }
 
@@ -560,6 +558,24 @@ static RETURN_CODE CheckMulticastMreq(const struct ip_mreq *mreq)
     return HLC_OK;
 }
 
+// 依次启动组播accept与notify定时器, 失败时回滚已创建的定时器与listener
+RETURN_CODE StartMulticastTimers(UdpSocket *sock, uint32_t ipRangeIndex, struct sockaddr_in *addrIn)
+{
+    if (StartMulticastAcceptTimer(sock, ipRangeIndex) != HLC_OK) {
+        UbrListenerDestroy(sock->multicastListener[ipRangeIndex].listener);
+        sock->multicastListener[ipRangeIndex].listener = NULL;
+        return HLC_ERR;
+    }
+
+    if (StartMulticastNotifyTimer(sock, ipRangeIndex, addrIn) != HLC_OK) {
+        DeleteTimerSafe(sock->multicastListener[ipRangeIndex].timerFd);
+        UbrListenerDestroy(sock->multicastListener[ipRangeIndex].listener);
+        sock->multicastListener[ipRangeIndex].listener = NULL;
+        return HLC_ERR;
+    }
+    return HLC_OK;
+}
+
 static RETURN_CODE BuildMulticastAddrIn(const struct ip_mreq *mreq, const UdpSocket *sock, const char *action,
     struct sockaddr_in **addrIn, int64_t *ipRangeIndex)
 {
@@ -652,21 +668,13 @@ RETURN_CODE JoinMulticastGroup(UdpSocket * const sock, const struct ip_mreq * mr
         return HLC_ERR;
     }
 
-    if (StartMulticastAcceptTimer(sock, (uint32_t)ipRangeIndex) != HLC_OK) {
-        UbrListenerDestroy(sock->multicastListener[ipRangeIndex].listener);
-        sock->multicastListener[ipRangeIndex].listener = NULL;
+    if (UNLIKELY(StartMulticastTimers(sock, (uint32_t)ipRangeIndex, addrIn) != HLC_OK)) {
         FREE_PTR(addrIn);
         return HLC_ERR;
     }
 
-    if (StartMulticastNotifyTimer(sock, (uint32_t)ipRangeIndex, addrIn) != HLC_OK) {
-        DeleteTimerSafe(sock->multicastListener[ipRangeIndex].timerFd);
-        UbrListenerDestroy(sock->multicastListener[ipRangeIndex].listener);
-        sock->multicastListener[ipRangeIndex].listener = NULL;
-        FREE_PTR(addrIn);
-        return HLC_ERR;
-    }
-
+    HLC_LOG_INFO("JoinMulticastGroup success, fd=%d, shmName=%s",
+                 sock->sock.fd, sock->multicastListener[ipRangeIndex].listener->listenerShm.name);
     return HLC_OK;
 }
 
