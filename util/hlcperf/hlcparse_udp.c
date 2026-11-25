@@ -94,12 +94,17 @@ void ExecuteUdpRead(int argc, char *argv[]);
 
 
 static uint8_t *ConstructSendBuf(size_t size);
+static int SetUdpMultiMode(char *argv[]);
+static void SetUdpPortReuse(void);
+static void SetUdpTimeout(char *argv[]);
+static void SetUdpMultiloop(char *argv[]);
 
 Command g_udpCommands[] = {
     {"setmode", ExecuteUdpSetMode, "setmode [none/select/epoll/epoll1] [lt/et] [timeout]"},
     {"setsockopt", ExecuteUdpSetSockOpt, "setsockopt [multi] [multicast ip]\n"
                           "                          [reuse] [on/off]\n"
-                          "                          [multiloop] [1/0]"},
+                          "                          [multiloop] [1/0]\n"
+                          "                          [timeout] [recv/send] [value(s)]"},
     {"bind", ExecuteBind, "bind [local_ip:port]"},
     {"send", ExecuteUdpSend,
         "send [remote_ip:remote_port] [blocksize] [iops] [times]"},
@@ -277,6 +282,66 @@ static void ApplyMulticastMembership(struct ip_mreq *mreq)
         multicastListener->listener->listenerShm.name);
 }
 
+// 设置组播模式并加入组播组
+static int SetUdpMultiMode(char *argv[])
+{
+    if (GetSocketStatus() < SOCKET_STATUS_BIND) {
+        printf("Please explicitly bind the socket first.\n");
+        return HLC_ERR;
+    }
+    g_udpSockMode = SOCK_MODE_MULIT;
+    struct ip_mreq mreq;
+    struct sockaddr_in *addrIn = (struct sockaddr_in *)&(((UdpSocket *)g_socketMgr.table[g_sockfd])
+        ->sock.localAddr);
+    uint16_t port = ntohs(addrIn->sin_port);
+    if (ConstructMulticastAddr(argv[2], port, &mreq) != HLC_OK) { // argv[2]为组播ip
+        return HLC_ERR;
+    }
+    ApplyMulticastMembership(&mreq);
+    return HLC_OK;
+}
+
+// 设置端口复用
+static void SetUdpPortReuse(void)
+{
+    int reuse = 1;
+    int ret = setsockopt(g_sockfd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+    if (ret != 0) {
+        printf("Failed to set portreuse.\n");
+        return;
+    }
+    printf("Set portreuse success.\n");
+}
+
+// 设置收/发超时: timeout recv/send <seconds>
+static void SetUdpTimeout(char *argv[])
+{
+    if (strcmp(argv[ARGS_NUM_2], "recv") != 0 && strcmp(argv[ARGS_NUM_2], "send") != 0) {
+        printf("Invalid option.\n");
+        return;
+    }
+    int optionName = (strcmp(argv[ARGS_NUM_2], "recv") == 0) ? SO_RCVTIMEO : SO_SNDTIMEO;
+    struct timeval timeout = { .tv_sec = atoi(argv[ARGS_NUM_3]), .tv_usec = 0 };
+    int ret = setsockopt(g_sockfd, SOL_SOCKET, optionName, &timeout, sizeof(timeout));
+    if (ret != 0) {
+        printf("Failed to set timeout.\n");
+        return;
+    }
+    printf("Set timeout success.\n");
+}
+
+// 设置组播回环开关
+static void SetUdpMultiloop(char *argv[])
+{
+    int enable = atoi(argv[2]);
+    int ret = setsockopt(g_sockfd, IPPROTO_IP, IP_MULTICAST_LOOP, &enable, sizeof(enable));
+    if (ret != 0) {
+        printf("Failed to set multiloop.\n");
+        return;
+    }
+    printf("Set multiloop success.\n");
+}
+
 void ExecuteUdpSetSockOpt(int argc, char *argv[])
 {
     if (GetSocketStatus() < SOCKET_STATUS_BIND) {
@@ -284,49 +349,29 @@ void ExecuteUdpSetSockOpt(int argc, char *argv[])
         return;
     }
 
-    if (argc != ARGS_NUM_3) {
+    if (!(argc == ARGS_NUM_3 || (strcmp(argv[1], "timeout") == 0 && argc == ARGS_NUM_4))) {
         printf("Invalid arg num.\n");
         return;
     }
 
     if (strcmp(argv[1], "multi") == 0) {
-        if (GetSocketStatus() < SOCKET_STATUS_BIND) {
-            printf("Please explicitly bind the socket first.\n");
-            return;
+        if (SetUdpMultiMode(argv) == HLC_OK) {
+            printf("Set socket mode to \"%s\".\n", argv[1]);
         }
-        g_udpSockMode = SOCK_MODE_MULIT;
-        struct ip_mreq mreq;
-        struct sockaddr_in *addrIn = (struct sockaddr_in *)&(((UdpSocket *)g_socketMgr.table[g_sockfd])
-            ->sock.localAddr);
-        uint16_t port = ntohs(addrIn->sin_port);
-        if (ConstructMulticastAddr(argv[2], port, &mreq) != HLC_OK) { // argv[2]为组播ip
-            return;
-        }
-        ApplyMulticastMembership(&mreq);
+        return;
     } else if (strcmp(argv[1], "reuse") == 0) {
-        int reuse = 1;
-        int ret = setsockopt(g_sockfd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
-        if (ret != 0) {
-            printf("Failed to set portreuse.\n");
-            return;
-        }
-        printf("Set portreuse success.\n");
+        SetUdpPortReuse();
+        return;
+    } else if (strcmp(argv[1], "timeout") == 0) {
+        SetUdpTimeout(argv);
         return;
     } else if (strcmp(argv[1], "multiloop") == 0) {
-        int enable = atoi(argv[2]);
-        int ret = setsockopt(g_sockfd, IPPROTO_IP, IP_MULTICAST_LOOP, &enable, sizeof(enable));
-        if (ret != 0) {
-            printf("Failed to set multiloop.\n");
-            return;
-        }
-        printf("Set multiloop success.\n");
+        SetUdpMultiloop(argv);
         return;
     } else {
         printf("Invalid sock mode, \"multi\" or \"normal\" are needed.\n");
         return;
     }
-
-    printf("Set socket mode to \"%s\".\n", argv[1]);
 }
 
 static int CheckDataExchangeParam(int argc, char *argv[], UdpDataExParam *out)

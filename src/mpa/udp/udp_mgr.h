@@ -48,8 +48,13 @@ RETURN_CODE CreateMulticastStatusTable(void);
 void DestroyMulticastStatusTable(void);
 RETURN_CODE StartMulticastMapTimer(void);
 RETURN_CODE HlcUdpListen(UdpSocket *udpSocket);
-RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket);
+RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket, int fd);
+UdpSocket *GetValidUdpSocketForClose(const char *shmName, Socket *socket, int fd);
 RETURN_CODE CloseUdpSocketListener(UdpSocket * const udpSocket);
+
+RETURN_CODE CheckUdpRecvmsgParam(UdpSocket *udpSock, const struct msghdr *message);
+RETURN_CODE WaitUdpRdlistReady(UdpSocket *udpSocket, int flag, uint64_t recvEndNs, uint64_t *curVersion);
+ssize_t ProcessUdpRecvResult(UdpSocket *udpSocket, ssize_t recvSize);
 
 #ifdef __cplusplus
 }

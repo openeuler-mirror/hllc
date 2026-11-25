@@ -214,20 +214,29 @@ TEST_F(PollTest, TEST_HLC_POLL_TCP) {
     close(listenFd);
 }
 
-void PollEventProcessStub(struct pollfd *fds, nfds_t nfds, int *rdCnt) {
+void PollEventProcessStub(struct pollfd *fds, nfds_t nfds, int *rdCnt, const sigset_t *sigmask) {
+    (void)fds;
+    (void)nfds;
+    (void)sigmask;
     *rdCnt = -1;
 }
 TEST_F(PollTest, TEST_Poll) {
     Stub stub;
     uint32_t muxerMaxUsleep = g_hlcConfig->muxerMaxUsleep;
     g_hlcConfig->muxerMaxUsleep = 8;
+    // 保证fds中存在加速fd, 使Poll走加速路径从而触发PollEventProcess
+    Socket socket;
+    socket.type = SOCKET_TYPE_TCP;
+    int fd = 2;
     struct pollfd fds[1];
-    fds[0].fd = 2;
+    fds[0].fd = fd;
     fds[0].events = POLLIN;
+    g_socketMgr.table[fd] = &socket;
     stub.set(PollEventProcess, PollEventProcessStub);
-    int ret = Poll(fds, 1, -1, MSEC_TO_NSEC, nullptr);
+    int ret = Poll(fds, 1, nullptr, nullptr); // ptimeout为NULL, 阻塞模式
     EXPECT_EQ(ret, HLC_ERR);
     stub.reset(PollEventProcess);
+    g_socketMgr.table[fd] = nullptr;
     g_hlcConfig->muxerMaxUsleep = muxerMaxUsleep;
 }
 
@@ -287,6 +296,97 @@ TEST_F(PollTest, TEST_TcpCommPollInProcess) {
 }
 
 RETURN_CODE ReturnOk();
+
+// IsUbrTrxWriteable 的桩：返回 MPA_MUXER_NOT_READY，用于覆盖“不可写”分支
+RETURN_CODE ReturnNotReady() {
+    return MPA_MUXER_NOT_READY;
+}
+
+TEST_F(PollTest, TEST_TcpCommPollOutProcess_CallBackClose) {
+    // 场景1：status=CLOSED 且 closeType=UBR_CALL_BACK_CLOSE，命中 L57 首个条件分支
+    Socket s{};
+    s.status = SOCKET_STATUS_CLOSED;
+    s.closeType = UBR_CALL_BACK_CLOSE;
+    EXPECT_EQ(TcpCommPollOutProcess(&s), HLC_OK);
+
+    // 场景2：status=CLOSING 且 closeType=UBR_CALL_BACK_CLOSE，命中 L57 的 status>=CLOSING 边界
+    s.status = SOCKET_STATUS_CLOSING;
+    EXPECT_EQ(TcpCommPollOutProcess(&s), HLC_OK);
+
+    // 场景3：status=CLOSED 但 closeType=UBR_SEND_CLOSE，L57 短路不成立，落到 L68 返回 HLC_ERR
+    s.status = SOCKET_STATUS_CLOSED;
+    s.closeType = UBR_SEND_CLOSE;
+    EXPECT_EQ(TcpCommPollOutProcess(&s), HLC_ERR);
+}
+
+TEST_F(PollTest, TEST_TcpCommPollOutProcess_Connecting) {
+    // 场景1：CONNECTING 且 bgErrno=EINPROGRESS，连接未结束，命中 L61 假分支后 L66 返回 NOT_READY
+    Socket s{};
+    s.status = SOCKET_STATUS_CONNECTING;
+    s.closeType = UBR_NOT_CLOSE;
+    s.bgErrno = EINPROGRESS;
+    EXPECT_EQ(TcpCommPollOutProcess(&s), MPA_MUXER_NOT_READY);
+
+    // 场景2：CONNECTING 且 bgErrno=ECONNREFUSED，连接已失败，命中 L61 真分支返回 HLC_OK
+    s.bgErrno = ECONNREFUSED;
+    EXPECT_EQ(TcpCommPollOutProcess(&s), HLC_OK);
+
+    // 场景3：CONNECTING 且 bgErrno=0，同样命中 L61 真分支返回 HLC_OK
+    s.bgErrno = 0;
+    EXPECT_EQ(TcpCommPollOutProcess(&s), HLC_OK);
+}
+
+TEST_F(PollTest, TEST_TcpCommPollOutProcess_NotConnected) {
+    // 场景：status=CREATED（非 CONNECTING/CONNECTED），命中 L68 返回 HLC_ERR
+    Socket s{};
+    s.status = SOCKET_STATUS_CREATED;
+    s.closeType = UBR_NOT_CLOSE;
+    EXPECT_EQ(TcpCommPollOutProcess(&s), HLC_ERR);
+}
+
+TEST_F(PollTest, TEST_TcpCommPollOutProcess_Connected) {
+    // 场景：status=CONNECTED，命中 L72-73，按 IsUbrTrxWriteable 返回值分流
+    Stub stub;
+    TcpComSocket tcs{};
+    tcs.sock.sock.status = SOCKET_STATUS_CONNECTED;
+    tcs.sock.sock.closeType = UBR_NOT_CLOSE;
+    tcs.trx = nullptr;
+
+    // 分支1：trx 可写返回 HLC_OK
+    stub.set(IsUbrTrxWriteable, ReturnOk);
+    EXPECT_EQ(TcpCommPollOutProcess(&tcs.sock.sock), HLC_OK);
+    stub.reset(IsUbrTrxWriteable);
+
+    // 分支2：trx 不可写返回 MPA_MUXER_NOT_READY
+    stub.set(IsUbrTrxWriteable, ReturnNotReady);
+    EXPECT_EQ(TcpCommPollOutProcess(&tcs.sock.sock), MPA_MUXER_NOT_READY);
+    stub.reset(IsUbrTrxWriteable);
+
+    // 分支3：trx 校验失败返回 HLC_ERR
+    stub.set(IsUbrTrxWriteable, ReturnError);
+    EXPECT_EQ(TcpCommPollOutProcess(&tcs.sock.sock), HLC_ERR);
+    stub.reset(IsUbrTrxWriteable);
+}
+
+TEST_F(PollTest, TEST_UdpPollOutProcess) {
+    // 场景1：status=CLOSING，命中 L78 前半条件返回 HLC_ERR
+    Socket s{};
+    s.status = SOCKET_STATUS_CLOSING;
+    EXPECT_EQ(UdpPollOutProcess(&s), HLC_ERR);
+
+    // 场景2：status=CLOSED，命中 L78 后半条件返回 HLC_ERR
+    s.status = SOCKET_STATUS_CLOSED;
+    EXPECT_EQ(UdpPollOutProcess(&s), HLC_ERR);
+
+    // 场景3：status=CONNECTED，不命中 L78，落到 L82 返回 HLC_OK
+    s.status = SOCKET_STATUS_CONNECTED;
+    EXPECT_EQ(UdpPollOutProcess(&s), HLC_OK);
+
+    // 场景4：status=CREATED，不命中 L78，落到 L82 返回 HLC_OK
+    s.status = SOCKET_STATUS_CREATED;
+    EXPECT_EQ(UdpPollOutProcess(&s), HLC_OK);
+}
+
 TEST_F(PollTest, TEST_PPoll) {
     Stub stub;
     struct pollfd fds[1];

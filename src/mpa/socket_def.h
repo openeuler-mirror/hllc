@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <pthread.h>
@@ -103,4 +104,15 @@ typedef struct Socket {
     }
 #endif
 } Socket; // socket的父类
+
+// 计算阻塞IO的超时截止时间(纳秒), 返回0表示未设置超时(无限阻塞)
+static inline uint64_t SockTimeoutEndNs(const struct timeval *timeout)
+{
+    if (timeout == NULL || (timeout->tv_sec == 0 && timeout->tv_usec == 0)) {
+        return 0;
+    }
+    return GetCurNanoSeconds() + (uint64_t)timeout->tv_sec * SEC_TO_NSEC +
+        (uint64_t)timeout->tv_usec * USEC_TO_NSEC;
+}
+ 
 #endif // SOCKET_DEF_H_

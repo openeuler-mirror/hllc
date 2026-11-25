@@ -710,3 +710,43 @@ TEST_F(TcpMgrTest, TCP_MGR_TEST_RECVMSG) {
     EXPECT_EQ(TcpRecvmsg(&comSock, &msg, 0), 0);
     stub.reset(TcpReadv);
 }
+static RETURN_CODE UbrListenerAcceptSuccessBadShmNameStub(UbrListener *listener, uint32_t fd, UbrTrx **ubrTrxPtr,
+    const UbrTrxType type)
+{
+    // remoteShm.name无":"分隔符, 触发FillSockAddrAfterAccept内部FillSockAddrByShmName解析失败
+    *ubrTrxPtr = (UbrTrx *)calloc(1, sizeof(UbrTrx));
+    strcpy((*ubrTrxPtr)->remoteShm.name, "HLC_InvalidNameNoColon_CLIENT");
+    return HLC_OK;
+}
+
+TEST_F(TcpMgrTest, TCP_MGR_TEST_ACCEPT_FILLADDR_FAIL) {
+    // FillSockAddrAfterAccept失败路径(补MpaCloseFd防fd泄漏)
+    UbrListener dummyListener;
+    memset(&dummyListener, 0, sizeof(dummyListener));
+    TcpListenSocket listenSock;
+    memset(&listenSock, 0, sizeof(listenSock));
+    listenSock.sock.sock.fd = 10;
+    listenSock.sock.sock.type = SOCKET_TYPE_TCP_LISTEN;
+    listenSock.sock.sock.status = SOCKET_STATUS_LISTENED;
+    listenSock.listener = &dummyListener;
+
+    Stub stub;
+    stub.set(UbrListenerAccept, UbrListenerAcceptSuccessBadShmNameStub);
+    stub.set(UbrTrxClose, UbrTrxCloseStub);
+    struct sockaddr addr;
+    socklen_t addrLen = sizeof(addr);
+    // 对端shmName非法 → 地址填充失败, 关闭新分配fd并返回失败
+    EXPECT_EQ(TcpListenSocketAccept(&listenSock, &addr, &addrLen), -1);
+
+    // addr/addrLen均为NULL: 不向应用回填地址, accept仍成功
+    stub.set(UbrListenerAccept, UbrListenerAcceptSuccessStub);
+    int fdClient = TcpListenSocketAccept(&listenSock, NULL, NULL);
+    EXPECT_NE(fdClient, -1);
+    TcpComSocket *tcpComSocket = GET_TCP_COM_SOCKET(g_socketMgr.table[fdClient]);
+    free(tcpComSocket->trx);
+    tcpComSocket->trx = NULL;
+    g_socketMgr.table[fdClient] = NULL;
+    free(tcpComSocket);
+    stub.reset(UbrListenerAccept);
+    stub.reset(UbrTrxClose);
+}

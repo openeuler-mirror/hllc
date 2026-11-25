@@ -198,6 +198,10 @@ STATIC RETURN_CODE CheckListenerAcceptParam(UbrListener *listener, UbrListenerDa
         return HLC_ERR;
     }
     LOCK_GUARD(listener->listenerLock);
+    if (UNLIKELY(listener->listenerShm.addr == NULL)) {
+        HLC_LOG_ERROR("The listener shared memory is null.");
+        return HLC_ERR;
+    }
     uint32_t readListenCurPos = listener->readListenCurPos;
     for (uint32_t i = 0; i < ALL_NODE_NUM; i++) {
         uint8_t idx = (readListenCurPos + i) % ALL_NODE_NUM;

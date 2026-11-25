@@ -17,6 +17,13 @@
 #define HLC_MK_DECL(ret, fn, args) extern ret hlc_##fn args
 #include "declare_syscall.h.tmpl"
 
+// Linux平台SOCK_NONBLOCK与O_NONBLOCK等价
+static inline bool IsSocketNonBlock(int interfaceFlag, int socketFlag)
+{
+    return (((uint32_t)interfaceFlag & MSG_DONTWAIT) != 0U) ||
+           (((uint32_t)socketFlag & SOCK_NONBLOCK) != 0U);
+}
+
 #ifdef __cplusplus
 extern "C"
 {

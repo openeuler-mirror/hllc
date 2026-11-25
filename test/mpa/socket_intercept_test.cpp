@@ -588,13 +588,34 @@ TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_epoll_pwait) {
     EXPECT_EQ(ret, -1);
     EXPECT_EQ(errno, EPERM);
 
-    socket.type = SOCKET_TYPE_EPOLL;
+    // 伪造完整的EpollSocket, 保证ep.waitList等字段有效, 避免越界读到垃圾指针
+    EpollSocket epSocket;
+    (void)memset_s(&epSocket, sizeof(epSocket), 0, sizeof(epSocket));
+    epSocket.sock.type = SOCKET_TYPE_EPOLL;
+    epSocket.ep.epfd = epfd;
+    epSocket.ep.waitList = EpollListInit();
+    ASSERT_NE(epSocket.ep.waitList, nullptr);
+    g_socketMgr.table[epfd] = &epSocket.sock;
+
+    // waitList为空(无加速fd), 直接调用系统接口
+    Stub stubSysEmpty;
+    stubSysEmpty.set(sys_epoll_pwait, ReturnOk);
+    ret = epoll_pwait(epfd, events, maxevents, timeout, &sigmask);
+    EXPECT_EQ(ret, 0);
+    stubSysEmpty.reset(sys_epoll_pwait);
+
+    // waitList非空, 走加速路径EpollWait
+    EpItem epItem;
+    epItem.fd = 3;
+    ASSERT_EQ(EpollListInsert(epSocket.ep.waitList, epItem), HLC_OK);
     Stub stubWait;
     stubWait.set(EpollWait, ReturnOk);
     ret = epoll_pwait(epfd, events, maxevents, timeout, &sigmask);
     EXPECT_EQ(ret, 0);
     stubWait.reset(EpollWait);
 
+    EpollListDestroy(epSocket.ep.waitList);
+    epSocket.ep.waitList = nullptr;
     g_socketMgr.table[epfd] = nullptr;
 }
 

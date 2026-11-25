@@ -31,7 +31,7 @@ uint32_t g_sleepTime[UBR_TASK_STEP_NUM] = {0};
 AtomicInt g_ubrAsyncClearNum = ATOMIC_VAR_INIT(0);
 extern RETURN_CODE (*g_beforeSocketClose)(Socket *);
 extern RETURN_CODE (*g_afterSocketClose)(Socket *);
-extern RETURN_CODE (*g_afterUdpClose)(const char *, Socket *);
+extern RETURN_CODE (*g_afterUdpClose)(const char *, Socket *, int);
 
 pthread_mutex_t *GetListenerMutex(const char *listenerMutexName)
 {
@@ -1070,6 +1070,29 @@ static inline bool UbrMsgHeaderValid(uint8_t chunkMsgLen, uint8_t curIndex)
            curIndex <= chunkMsgLen;
 }
 
+/* 拷贝一个 inline chunk 的剩余数据到 buf，并推进块内游标；整块读完时置空并更新队列尾 */
+static RETURN_CODE UbrTrxRecvInlineChunk(UbrTrx *trx, UbrMsgFormat *currentChunk, uint8_t *buf,
+    int32_t *totalCopied, int32_t *remainingLen)
+{
+    uint8_t chunkMsgLen = currentChunk->header[UBR_MSG_LEN_INDEX];
+    uint8_t curIndex = currentChunk->header[UBR_MSG_CUR_INDEX];
+    if (!UbrMsgHeaderValid(chunkMsgLen, curIndex)) {
+        HLC_LOG_ERROR("Recv inline invalid header, len=%u cur=%u.", chunkMsgLen, curIndex);
+        return HLC_ERR;
+    }
+    uint8_t availableData = chunkMsgLen - curIndex;
+    int32_t copyLen = (*remainingLen < availableData) ? *remainingLen : availableData;
+    memcpy(buf + *totalCopied, currentChunk->payload.inner + curIndex, (size_t)copyLen);
+    *totalCopied += copyLen;
+    *remainingLen -= copyLen;
+    currentChunk->header[UBR_MSG_CUR_INDEX] += (uint8_t)copyLen;
+    if (LIKELY(currentChunk->header[UBR_MSG_CUR_INDEX] == chunkMsgLen)) {
+        currentChunk->header[UBR_MSG_FLAG_INDEX] = UBR_MSG_CHUNK_NONE;
+        UpdateDataQTail(trx);
+    }
+    return HLC_OK;
+}
+
 int UbrTrxRecvBlockModeInline(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
 {
     if (UNLIKELY(bufLen > (uint32_t)INT32_MAX)) {
@@ -1097,6 +1120,9 @@ int UbrTrxRecvBlockModeInline(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
         UbrMsgFormat *currentChunk = &dataMsg[ubrRx->metaReadPos];
         uint8_t flag = currentChunk->header[UBR_MSG_FLAG_INDEX];
         if (flag == UBR_MSG_CHUNK_NONE) {
+            if (UNLIKELY(UbrRxRecvTimeoutExpired(trx) && totalCopied == 0)) {
+                return HLC_RETRY;
+            }
             asm volatile("yield");
             continue;
         }
@@ -1104,27 +1130,8 @@ int UbrTrxRecvBlockModeInline(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
             notEofEncountered = false;
         }
         // 2.2 数据拷贝，接收数据包
-        uint8_t chunkMsgLen = currentChunk->header[UBR_MSG_LEN_INDEX];
-        uint8_t curIndex = currentChunk->header[UBR_MSG_CUR_INDEX];
-        if (!UbrMsgHeaderValid(chunkMsgLen, curIndex)) {
-            HLC_LOG_ERROR("Recv inline invalid header, len=%u cur=%u.", chunkMsgLen, curIndex);
+        if (UbrTrxRecvInlineChunk(trx, currentChunk, buf, &totalCopied, &remainingLen) != HLC_OK) {
             return HLC_ERR;
-        }
-        uint8_t availableData = chunkMsgLen - curIndex;
-
-        // 计算本次可拷贝的数据量
-        int32_t copyLen = (remainingLen < availableData) ? remainingLen : availableData;
-        memcpy(buf + totalCopied, dataMsg[ubrRx->metaReadPos].payload.inner + curIndex, (size_t)copyLen);
-        // 更新状态
-        totalCopied += copyLen;
-        remainingLen -= copyLen;
-        currentChunk->header[UBR_MSG_CUR_INDEX] += (uint8_t)copyLen;
-
-        // 2.3 非对其接收包判断，检查当前块是否已完全读取
-        if (LIKELY(currentChunk->header[UBR_MSG_CUR_INDEX] == chunkMsgLen)) {
-            // 标记当前块为空
-            currentChunk->header[UBR_MSG_FLAG_INDEX] = UBR_MSG_CHUNK_NONE;
-            UpdateDataQTail(trx);
         }
     }
 
@@ -1237,13 +1244,16 @@ int UbrTrxRecvBlockModeMultiBlock(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
         UbrMultiBlockMeta *curMeta = &metaMsg[ubrRx->metaReadPos];
         uint8_t flag = __atomic_load_n(&curMeta->flag, __ATOMIC_ACQUIRE);
         if (flag == UBR_MSG_CHUNK_NONE) {
+            if (UNLIKELY(UbrRxRecvTimeoutExpired(trx) && totalCopied == 0)) {
+                return HLC_RETRY;
+            }
             asm volatile("yield");
             continue;
         }
         if (flag == UBR_MULTI_BLOCK_EOF) {
             notEofEncountered = false;
         }
- 
+
         uint32_t copyLen = UbrTrxRecvDataFromMeta(trx, buf, curMeta, totalCopied, remainingLen);
         totalCopied += copyLen;
         remainingLen -= copyLen;
@@ -1277,6 +1287,9 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
         flag = __atomic_load_n(&metaMsg[metaReadPos].flag, __ATOMIC_ACQUIRE);
         if (flag != UBR_MSG_CHUNK_NONE) {
             break;
+        }
+        if (UNLIKELY(UbrRxRecvTimeoutExpired(trx))) {
+            return HLC_RETRY;
         }
         asm volatile("yield");
     }
@@ -1536,6 +1549,31 @@ static inline bool CheckReadvHeader(uint8_t chunkMsgLen, uint8_t curIndex)
     return true;
 }
 
+/* 将当前 chunk 剩余数据拷贝到 iov 序列，推进 iov 游标、块内游标与剩余长度 */
+static void ReadvCopyChunk(UbrMsgFormat *currentChunk, const struct iovec *iov, int iovcnt,
+    int *iovIndex, size_t *iovPos, size_t *localRemainBufLen, ssize_t *totalRecvLen)
+{
+    uint8_t chunkMsgLen = currentChunk->header[UBR_MSG_LEN_INDEX];
+    uint8_t curIndex = currentChunk->header[UBR_MSG_CUR_INDEX];
+    uint8_t recvLen = *localRemainBufLen > (size_t)(chunkMsgLen - curIndex) ?
+        (chunkMsgLen - curIndex) : (uint8_t)*localRemainBufLen;
+    while (*iovIndex < iovcnt && recvLen > 0) {
+        size_t copyLen = recvLen > (iov[*iovIndex].iov_len - *iovPos) ?
+            iov[*iovIndex].iov_len - *iovPos : (size_t)recvLen;
+        memcpy((uint8_t *)iov[*iovIndex].iov_base + *iovPos, currentChunk->payload.inner + curIndex, copyLen);
+        recvLen -= (uint8_t)copyLen;
+        *iovPos += copyLen;
+        curIndex += (uint8_t)copyLen;
+        if (*iovPos == iov[*iovIndex].iov_len) {
+            (*iovIndex)++;
+            *iovPos = 0;
+        }
+        *localRemainBufLen -= copyLen;
+        *totalRecvLen += (ssize_t)copyLen;
+    }
+    currentChunk->header[UBR_MSG_CUR_INDEX] = curIndex;
+}
+
 static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size_t remainBufLen)
 {
     ssize_t totalRecvLen = 0;
@@ -1551,6 +1589,9 @@ static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size
         UbrMsgFormat *currentChunk = &dataMsg[trx->ubrRx.metaReadPos];
         uint8_t flag = currentChunk->header[UBR_MSG_FLAG_INDEX];
         if (flag == UBR_MSG_CHUNK_NONE) {
+            if (UNLIKELY(UbrRxRecvTimeoutExpired(trx) && totalRecvLen == 0)) {
+                return HLC_RETRY;
+            }
             asm volatile("yield");
             continue;
         }
@@ -1562,23 +1603,7 @@ static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size
         if (!CheckReadvHeader(chunkMsgLen, curIndex)) {
             return HLC_ERR;
         }
-        uint8_t recvLen = localRemainBufLen > (size_t)(chunkMsgLen - curIndex) ? (chunkMsgLen - curIndex) :
-                                                                                 (uint8_t)localRemainBufLen;
-        while (iovIndex < iovcnt && recvLen > 0) {
-            size_t copyLen = recvLen > (iov[iovIndex].iov_len - iovPos) ?
-                iov[iovIndex].iov_len - iovPos : (size_t)recvLen;
-            memcpy((uint8_t *)iov[iovIndex].iov_base + iovPos, currentChunk->payload.inner + curIndex, copyLen);
-            recvLen -= (uint8_t)copyLen;
-            iovPos += copyLen;
-            curIndex += (uint8_t)copyLen;
-            if (iovPos == iov[iovIndex].iov_len) {
-                iovIndex++;
-                iovPos = 0;
-            }
-            localRemainBufLen -= copyLen;
-            totalRecvLen += (ssize_t)copyLen;
-        }
-        currentChunk->header[UBR_MSG_CUR_INDEX] = curIndex;
+        ReadvCopyChunk(currentChunk, iov, iovcnt, &iovIndex, &iovPos, &localRemainBufLen, &totalRecvLen);
         if (currentChunk->header[UBR_MSG_CUR_INDEX] == chunkMsgLen) {
             currentChunk->header[UBR_MSG_FLAG_INDEX] = UBR_MSG_CHUNK_NONE;
             UpdateDataQTail(trx);
@@ -1768,13 +1793,16 @@ ssize_t UbrTrxReadvBlockModeMultiBlock(UbrTrx *trx, const struct iovec *iov, int
         UbrMultiBlockMeta *curMeta = &metaMsg[ubrRx->metaReadPos];
         uint8_t flag = __atomic_load_n(&curMeta->flag, __ATOMIC_ACQUIRE);
         if (flag == UBR_MSG_CHUNK_NONE) {
+            if (UNLIKELY(UbrRxRecvTimeoutExpired(trx) && totalRecvLen == 0)) {
+                return HLC_RETRY;
+            }
             asm volatile("yield");
             continue;
         }
         if (flag == UBR_MULTI_BLOCK_EOF) {
             notEofEncountered = false;
         }
- 
+
         size_t copyLen = UbrTrxReadvDataFromMeta(trx, ubrRx, iov, iovcnt, curMeta, remainBufLen, &iovIndex, &iovPos);
         remainBufLen -= copyLen;
         totalRecvLen += (ssize_t)copyLen;
@@ -1809,6 +1837,9 @@ ssize_t UbrTrxReadvBlockMode(UbrTrx *trx, const struct iovec *iov, int iovcnt)
         flag = __atomic_load_n(&metaMsg[metaReadPos].flag, __ATOMIC_ACQUIRE);
         if (flag != UBR_MSG_CHUNK_NONE) {
             break;
+        }
+        if (UNLIKELY(UbrRxRecvTimeoutExpired(trx))) {
+            return HLC_RETRY;
         }
         asm volatile("yield");
     }
@@ -1939,17 +1970,22 @@ static RETURN_CODE UbrTrxCloseCheck(UbrTrx *trx)
         HLC_LOG_ERROR("Trx close failed, hlc config is null.");
         return HLC_ERR;
     }
-    int expected = MAX_CLOSE_COUNT;
-    if (!ATOMIC_COMPARE_EXCHANGE_STRONG(trx->closeCnt, expected, MAX_CLOSE_COUNT - 1)) {
-        HLC_LOG_ERROR("Trx close failed, exist other close acquire, trx local name=%s.", trx->localShm.name);
-        return HLC_ERR;
-    }
 
     if (UNLIKELY(trx->ubrTx.localTxEventQ.addr == NULL || trx->ubrRx.remoteTxEventQ.addr == NULL ||
                  trx->ubrTx.remoteRxEventQ.addr == NULL || trx->ubrRx.localRxEventQ.addr == NULL)) {
         HLC_LOG_ERROR("Trx close failed, localTxEventQ addr is NULL, trx local name=%s.", trx->localShm.name);
         // 已通过 CAS 获取关闭权限，错误返回前需恢复 closeCnt，避免该 trx 永远无法再进入关闭清理流程
         ATOMIC_STORE(trx->closeCnt, MAX_CLOSE_COUNT);
+        return HLC_ERR;
+    }
+    if (UNLIKELY(trx->ubrTx.remoteRxEventQ.addr == NULL || trx->ubrRx.remoteTxEventQ.addr == NULL)) {
+        HLC_LOG_ERROR("Trx close failed, remoteRxEventQ addr is NULL, trx local name=%s.", trx->localShm.name);
+        return HLC_ERR;
+    }
+ 
+    int expected = MAX_CLOSE_COUNT;
+    if (!ATOMIC_COMPARE_EXCHANGE_STRONG(trx->closeCnt, expected, MAX_CLOSE_COUNT - 1)) {
+        HLC_LOG_ERROR("Trx close failed, exist other close acquire, trx local name=%s.", trx->localShm.name);
         return HLC_ERR;
     }
     return HLC_OK;
@@ -2218,13 +2254,13 @@ static void HandleCloseCallbackCleanup(UbrTrx *trx, UbrEventQMsg *localTxEventQ)
 }
 
 /* 关闭完成后的 after 钩子：按 trx 类型通知 socket 层做对端回收。 */
-static void NotifyAfterClose(UbrTrxType trxType, Socket *callbackArgs, const char *remoteShmName)
+static void NotifyAfterClose(UbrTrxType trxType, Socket *callbackArgs, const char *remoteShmName, int sockFd)
 {
     if (trxType == TCP_TRX && g_afterSocketClose != NULL) {
         g_afterSocketClose(callbackArgs);
     }
     if (trxType == UDP_TRX && g_afterUdpClose != NULL) {
-        g_afterUdpClose(remoteShmName, callbackArgs);
+        g_afterUdpClose(remoteShmName, callbackArgs, sockFd);
     }
 }
 
@@ -2258,7 +2294,7 @@ void *UbrTrxCloseCallback(void *args)
     if (UNLIKELY(!UbrTrxForkCloseIsLast(trx))) {
         trx->ubrTx.trxState = UBR_STATE_CLOSED;
         if (trx->type == UDP_TRX && g_afterUdpClose != NULL) {
-            (void)g_afterUdpClose(trx->remoteShm.name, trx->callbackArgs);
+            (void)g_afterUdpClose(trx->remoteShm.name, trx->callbackArgs, (int)trx->localShm.fd);
         }
         HLC_LOG_INFO("Fork-shared trx %s: peer closed, sibling holder(s) remain, local-only notify.",
             trx->localShm.name);
@@ -2272,9 +2308,11 @@ void *UbrTrxCloseCallback(void *args)
     Socket *callbackArgs = (Socket *)trx->callbackArgs;
     char remoteShmName[SHM_MAX_NAME_BUFF_LEN];
     CopyTrxRemoteShmName(trx, remoteShmName);
+    /* ClearTrxResource 会把 trx 归还对象池并可能被其它连接复用，需提前保存所属 socket fd */
+    int sockFd = (int)trx->localShm.fd;
 
     HandleCloseCallbackCleanup(trx, localTxEventQ);
-    NotifyAfterClose(trxType, callbackArgs, remoteShmName);
+    NotifyAfterClose(trxType, callbackArgs, remoteShmName, sockFd);
     return NULL;
 }
 
@@ -2375,7 +2413,7 @@ RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
     trx->ubrRx.trxState = UBR_STATE_CLOSED;  // 本端要关闭了，停止recv
     if (UNLIKELY(!UbrTrxForkCloseIsLast(trx))) {
         if (trxType == UDP_TRX && g_afterUdpClose != NULL) {
-            (void)g_afterUdpClose(remoteShmName, sock);
+            (void)g_afterUdpClose(remoteShmName, sock, fd);
         }
         HLC_LOG_INFO("Fork-shared trx %s: passive clear, sibling holder(s) remain, local-only.",
             trx->localShm.name);
@@ -2392,7 +2430,7 @@ RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
     }
 
     if (trxType == UDP_TRX && g_afterUdpClose != NULL) {
-        g_afterUdpClose(remoteShmName, sock);
+        g_afterUdpClose(remoteShmName, sock, fd);
     }
     return HLC_OK;
 }

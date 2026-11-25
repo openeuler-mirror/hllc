@@ -953,6 +953,107 @@ TEST_F(HlcConfigTest, TEST_DUMP_CONFIG_VALID_CPU_CORES) {
     ASSERT_EQ(HlcConfigInit(), HLC_OK);
 }
 
+/* dump_path 合法字符串：解析生效，dumpPath 写入配置且 dumpConfigValid 保持 1 */
+TEST_F(HlcConfigTest, TEST_DUMP_PATH_VALID_STRING) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    cJSON *dumpObj = cJSON_CreateObject();
+    cJSON_AddStringToObject(dumpObj, "dump_path", "/var/log/hlc_dump");
+    HlcSetDumpSection(json, dumpObj);
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+    EXPECT_EQ(g_hlcConfig->dumpConfigValid, 1);
+    EXPECT_STREQ(g_hlcConfig->dumpPath, "/var/log/hlc_dump");
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+/* dump_path 类型错误（数字）：判为非法，dumpConfigValid=0 */
+TEST_F(HlcConfigTest, TEST_DUMP_PATH_TYPE_ERROR) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    cJSON *dumpObj = cJSON_CreateObject();
+    cJSON_AddNumberToObject(dumpObj, "dump_path", 123);
+    HlcSetDumpSection(json, dumpObj);
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+    EXPECT_EQ(g_hlcConfig->dumpConfigValid, 0);
+    EXPECT_STREQ(g_hlcConfig->dumpPath, DUMP_PATH_DEFAULT);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+/* dump_path 空串：判为非法，dumpConfigValid=0 */
+TEST_F(HlcConfigTest, TEST_DUMP_PATH_EMPTY_STRING) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    cJSON *dumpObj = cJSON_CreateObject();
+    cJSON_AddStringToObject(dumpObj, "dump_path", "");
+    HlcSetDumpSection(json, dumpObj);
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+    EXPECT_EQ(g_hlcConfig->dumpConfigValid, 0);
+    EXPECT_STREQ(g_hlcConfig->dumpPath, DUMP_PATH_DEFAULT);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+}
+
+/* dump_path 超长（长度 == MAX_FILE_PATH_LEN，须严格小于）：判为非法，dumpConfigValid=0 */
+TEST_F(HlcConfigTest, TEST_DUMP_PATH_TOO_LONG) {
+    std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);
+    std::string longPath(MAX_FILE_PATH_LEN, 'a');
+
+    cJSON *json = NULL;
+    ASSERT_EQ(HlcConfigLoad(HLC_CONFIG_PATH, &json), HLC_OK);
+    cJSON *dumpObj = cJSON_CreateObject();
+    cJSON_AddStringToObject(dumpObj, "dump_path", longPath.c_str());
+    HlcSetDumpSection(json, dumpObj);
+    char *out = cJSON_Print(json);
+    ASSERT_NE(out, (void *)NULL);
+    HlcWriteFileContent(HLC_CONFIG_PATH, out);
+    free(out);
+    cJSON_Delete(json);
+
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+    EXPECT_EQ(g_hlcConfig->dumpConfigValid, 0);
+    EXPECT_STREQ(g_hlcConfig->dumpPath, DUMP_PATH_DEFAULT);
+
+    HlcWriteFileContent(HLC_CONFIG_PATH, origin);
+    HlcConfigFini();
+    ASSERT_EQ(HlcConfigInit(), HLC_OK);
+}
+
 /* 随机端口区间越界：校验失败 */
 TEST_F(HlcConfigTest, TEST_RANDOM_PORT_OUT_OF_BOUNDS) {
     std::string origin = HlcReadFileContent(HLC_CONFIG_PATH);

@@ -925,12 +925,13 @@ TEST_F(UdpTest, UDP_AFTER_CLOSE_TEST) {
     ASSERT_EQ(ret, 0);
     ret = AddTrx(sock, (const struct sockaddr *)&remoteMaddr, &mTrx, MP_JOINED);
     ASSERT_EQ(ret, 0);
-    ret = AfterUdpSocketClose(unicastShmName, &sock->sock);
+    ret = AfterUdpSocketClose(unicastShmName, &sock->sock, fd);
     ASSERT_EQ(ret, 0);
-    ret = AfterUdpSocketClose(multicastShmName, &sock->sock);
+    ret = AfterUdpSocketClose(multicastShmName, &sock->sock, fd);
     ASSERT_EQ(ret, 0);
     close(fd);
-    ret = AfterUdpSocketClose(multicastShmName, &sock->sock);
+    // close后socket已失效, 命中stale/CLOSING校验提前返回HLC_OK
+    ret = AfterUdpSocketClose(multicastShmName, &sock->sock, fd);
     ASSERT_EQ(ret, 0);
     while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {
         usleep(1000);
@@ -954,11 +955,11 @@ TEST_F(UdpTest, UDP_AFTER_CLOSE_MALFORMED_SHM_NAME_TEST) {
     char oneSeparatorName[SHM_MAX_NAME_BUFF_LEN] = "HLC_7F000001:C350";
     char shortMulticastName[SHM_MAX_NAME_BUFF_LEN] = "HLC_7F000001:C350_1_E1000001";
  
-    ret = AfterUdpSocketClose(noSeparatorName, &sock->sock);
+    ret = AfterUdpSocketClose(noSeparatorName, &sock->sock, fd);
     ASSERT_EQ(ret, HLC_ERR);
-    ret = AfterUdpSocketClose(oneSeparatorName, &sock->sock);
+    ret = AfterUdpSocketClose(oneSeparatorName, &sock->sock, fd);
     ASSERT_EQ(ret, HLC_ERR);
-    ret = AfterUdpSocketClose(shortMulticastName, &sock->sock);
+    ret = AfterUdpSocketClose(shortMulticastName, &sock->sock, fd);
     ASSERT_EQ(ret, HLC_ERR);
     close(fd);
 }

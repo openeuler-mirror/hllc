@@ -23,7 +23,7 @@
 SocketMgr g_socketMgr = {NULL, 0, PTHREAD_MUTEX_INITIALIZER};
 RETURN_CODE(*g_beforeSocketClose)(Socket*) = NULL;
 RETURN_CODE(*g_afterSocketClose)(Socket*) = NULL;
-RETURN_CODE(*g_afterUdpClose)(const char *, Socket*) = NULL;
+RETURN_CODE(*g_afterUdpClose)(const char *, Socket*, int) = NULL;
 
 void SocketMgrResetLockAfterFork(void)
 {

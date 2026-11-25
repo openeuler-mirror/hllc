@@ -266,12 +266,13 @@ ssize_t UdpSocketSendmsg(UdpSocket *udpSock, const struct msghdr *msg, int flags
     return UnicastSendmsg(udpSock, queryKey, iov, (int)msg->msg_iovlen, (ssize_t)totalSize);
 }
 
-ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
+// 校验recvmsg入参: socket非空且iov数量不超上限
+RETURN_CODE CheckUdpRecvmsgParam(UdpSocket *udpSock, const struct msghdr *message)
 {
     if (udpSock == NULL) {
         errno = EBADF;
         HLC_LOG_ERROR("Invalid socket, udpSock is NULL.");
-        return -1;
+        return HLC_ERR;
     }
 
     // msg_iovlen为size_t无符号类型，需避免“1 + msg_iovlen”在SIZE_MAX时回绕绕过检查
@@ -280,14 +281,21 @@ ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
             (unsigned long)message->msg_iovlen, MAX_SUPPORTED_IOVEC_LEN);
         return HLC_ERR;
     }
+    return HLC_OK;
+}
+
+ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
+{
+    if (CheckUdpRecvmsgParam(udpSock, message) != HLC_OK) {
+        return -1;
+    }
 
     RETURN_CODE ret = UdpAutoBind(udpSock);
     if (ret != HLC_OK) {
         return -1;
     }
-    bool nonBlock = ((udpSock->sock.sflag & O_NONBLOCK) != 0) || ((flags & MSG_DONTWAIT) != 0);
-
     uint64_t curVersion = 0;
+    uint64_t recvEndNs = SockTimeoutEndNs(&udpSock->sock.rcvTimeout);
     struct iovec iov[MAX_SUPPORTED_IOVEC_LEN] = {0};
     for (size_t iovIndex = 0; iovIndex < message->msg_iovlen; iovIndex++) {
         iov[iovIndex].iov_len = message->msg_iov[iovIndex].iov_len;
@@ -297,9 +305,13 @@ ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
     while (1) {
         curVersion = ATOMIC_LOAD(udpSock->trxTable.version);
         if (curVersion == 0) {
+            if (UNLIKELY(SockIsTimeoutExpired(recvEndNs))) {
+                errno = EAGAIN;
+                return -1;
+            }
             /*  还未进行第一次建链，无法接收消息, 默认阻塞，退避避免忙等空转 */
             HLC_LOG_WARN_LIMIT("There is no connection in socket fd=%d.", udpSock->sock.fd);
-            if (nonBlock) {
+            if (IsSocketNonBlock(flags, (int)udpSock->sock.sflag)) {
                 errno = EAGAIN;
                 /* 非阻塞模式 */
                 return -1;
@@ -320,7 +332,7 @@ ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
             2. 考虑control msg 如何传递 （msg_controllen， msg_control）
         */
         ssize_t recvSize = FairRecvmsg(udpSock, iov, (int)message->msg_iovlen,
-            message->msg_name, &message->msg_namelen, NULL, nonBlock);
+            message->msg_name, &message->msg_namelen, NULL, flags, recvEndNs);
         if (recvSize == MPA_UDP_OLD_RDLIST) {
             continue;
         }
@@ -398,6 +410,46 @@ RETURN_CODE HlcUdpListen(UdpSocket *udpSocket)
     return HLC_OK;
 }
 
+// 处理FairRecv结果: 超时/非阻塞返回-1(上层已设置errno), 其他负值记录日志, 非负值原样返回
+ssize_t ProcessUdpRecvResult(UdpSocket *udpSocket, ssize_t recvSize)
+{
+    if (recvSize >= 0) {
+        return recvSize;
+    }
+    if (errno == EAGAIN) {
+        return -1; // 接收超时或非阻塞无数据, 上层已设置errno
+    }
+    HLC_LOG_ERROR("UbrTrx failed to receive message. ret = %ld, rdlist_version = %ld, errno = %d",
+        recvSize, udpSocket->trxTable.version, errno);
+    return -1;
+}
+
+// 等待trxTable首次建链完成(版本号非0), 期间处理socket关闭/接收超时/非阻塞返回
+RETURN_CODE WaitUdpRdlistReady(UdpSocket *udpSocket, int flag, uint64_t recvEndNs, uint64_t *curVersion)
+{
+    while ((*curVersion = ATOMIC_LOAD(udpSocket->trxTable.version)) == 0) {
+        if (UNLIKELY(udpSocket->sock.status >= SOCKET_STATUS_CLOSING)) {
+            errno = EBADF;
+            HLC_LOG_ERROR("Udp recvfrom fail, socket fd=%d is null or closing, errno=%d.",
+                udpSocket->sock.fd, errno);
+            return HLC_ERR;
+        }
+        if (UNLIKELY(SockIsTimeoutExpired(recvEndNs))) {
+            errno = EAGAIN;
+            return HLC_ERR;
+        }
+        /*  还未进行第一次建链，无法接收消息, 默认阻塞 */
+        if (IsSocketNonBlock(flag, (int)udpSocket->sock.sflag)) {
+            errno = EAGAIN;
+            HLC_LOG_WARN_LIMIT("UbrTrx failed to receive message. rdlist_version = %ld, errno = %d, flag1=%u, flag2=%d",
+                               udpSocket->trxTable.version, errno, udpSocket->sock.sflag, flag);
+            /* 如果非阻塞则返回负1 */
+            return HLC_ERR;
+        }
+    }
+    return HLC_OK;
+}
+
 ssize_t UdpSocketRecvfrom(UdpSocket *udpSocket, uint8_t *buf, size_t size, int flag, struct sockaddr *srcAddr,
                           socklen_t *addrLen)
 {
@@ -416,44 +468,28 @@ ssize_t UdpSocketRecvfromMeta(UdpSocket *udpSocket, uint8_t *buf, size_t size, i
     if (ret != HLC_OK) {
         return -1;
     }
-    bool nonBlock = ((udpSocket->sock.sflag & O_NONBLOCK) != 0) || ((flag & MSG_DONTWAIT) != 0);
     uint64_t curVersion = 0;
-scann:
-    while ((curVersion = udpSocket->trxTable.version) == 0) {
-        if (UNLIKELY(udpSocket == NULL || udpSocket->sock.status >= SOCKET_STATUS_CLOSING)) {
-            errno = EBADF;
-            HLC_LOG_ERROR("Udp recvfrom fail, socket fd=%d is null or closing, errno=%d.",
-                          udpSocket == NULL ? -1 : udpSocket->sock.fd, errno);
+    uint64_t recvEndNs = SockTimeoutEndNs(&udpSocket->sock.rcvTimeout);
+    while (1) {
+        if (WaitUdpRdlistReady(udpSocket, flag, recvEndNs, &curVersion) != HLC_OK) {
             return -1;
         }
-        /*  还未进行第一次建链，无法接收消息：非阻塞返回 EAGAIN，阻塞则退避避免忙等空转 */
-        HLC_LOG_WARN_LIMIT("There is no connection is sockect fd=%d.", udpSocket->sock.fd);
-        if (nonBlock) {
-            errno = EAGAIN;
-            return -1;
-        }
-        usleep(UDP_SOCKET_BUSY_WAIT_US);
-    }
 
-    if (curVersion != udpSocket->trxTable.lastVersion) {
-        ret = ConstructRdList(udpSocket, RD_NORMAL);
-        if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Failed to re-scan rd list. ret=%d, fd=%d", ret, udpSocket->sock.fd);
-            return HLC_ERR;
+        if (curVersion != udpSocket->trxTable.lastVersion) {
+            ret = ConstructRdList(udpSocket, RD_NORMAL);
+            if (ret != HLC_OK) {
+                HLC_LOG_ERROR("Failed to re-scan rd list. ret=%d, fd=%d", ret, udpSocket->sock.fd);
+                return HLC_ERR;
+            }
+            udpSocket->trxTable.lastVersion = curVersion;
         }
-        udpSocket->trxTable.lastVersion = curVersion;
-    }
 
-    ssize_t recvSize = FairRecv(udpSocket, buf, size, srcAddr, addrLen, meta, nonBlock);
-    if (UNLIKELY(recvSize == MPA_UDP_OLD_RDLIST)) {
-        goto scann;
+        ssize_t recvSize = FairRecv(udpSocket, buf, size, srcAddr, addrLen, meta, flag, recvEndNs);
+        if (LIKELY(recvSize != MPA_UDP_OLD_RDLIST)) {
+            return ProcessUdpRecvResult(udpSocket, recvSize);
+        }
+        // rdlist已过期, 重扫
     }
-    if (recvSize < 0) {
-        HLC_LOG_ERROR("UbrTrx failed to receive message. ret = %ld, rdlist_version = %ld, errno = %d", recvSize,
-                      udpSocket->trxTable.version, errno);
-        return -1;
-    }
-    return recvSize;
 }
 
 static RETURN_CODE CheckSetSockOptArg(int optionName, const void *optionValue,
@@ -891,14 +927,41 @@ static RETURN_CODE ClearMulticastTrx(UdpSocket *udpSocket, UbrTrx **trxList,
     return HLC_OK;
 }
 
-RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket)
+/*
+ * 校验异步close回调时的socket是否仍然有效, 并返回对应的UdpSocket.
+ * 回调由异步 close 定时器触发，socket 可能已被 UdpAsyncClearCallback 释放并被该 fd 复用，不能信任裸指针.
+ * 返回NULL表示socket已失效(调用方按HLC_OK处理).
+ */
+UdpSocket *GetValidUdpSocketForClose(const char *shmName, Socket *socket, int fd)
 {
-    if (UNLIKELY(socket == NULL || socket->status >= SOCKET_STATUS_CLOSING)) { // 主动close时后，socket此时已释放
-        HLC_LOG_ERROR("Sock is null or closing, fd=%d.", socket == NULL ? -1 : socket->fd);
-        return HLC_OK;
+    if (UNLIKELY(socket == NULL || fd < 0 || (uint32_t)fd >= g_socketMgr.capacity)) {
+        HLC_LOG_ERROR("Sock is null or fd invalid, fd=%d.", fd);
+        return NULL;
+    }
+    if (UNLIKELY(g_socketMgr.table[fd] != socket || socket->type != SOCKET_TYPE_UDP)) {
+        HLC_LOG_WARN_LIMIT("Udp socket is stale or reused, fd=%d, name=%s.", fd, shmName);
+        return NULL;
+    }
+    if (UNLIKELY(socket->status >= SOCKET_STATUS_CLOSING)) { // 主动close时后，socket此时已释放
+        HLC_LOG_ERROR("Sock is closing, fd=%d.", fd);
+        return NULL;
     }
 
     UdpSocket *udpSocket = GET_UDP_SOCKET(socket);
+    if (UNLIKELY(udpSocket->trxTable.components == NULL)) {
+        HLC_LOG_WARN_LIMIT("Udp trx table has been destroyed, fd=%d, name=%s.", fd, shmName);
+        return NULL;
+    }
+    return udpSocket;
+}
+
+RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket, int fd)
+{
+    UdpSocket *udpSocket = GetValidUdpSocketForClose(shmName, socket, fd);
+    if (udpSocket == NULL) {
+        return HLC_OK;
+    }
+
     struct sockaddr remoteAddr = {0};
     UDP_TRX_TYPE type = UDP_TRX_TYPE_NORMAL;
     if (ResolveUdpRemoteAddr(shmName, udpSocket, &remoteAddr, &type) != HLC_OK) {

@@ -15,6 +15,7 @@
 #include "securec.h"
 #include "hlc_config.h"
 #include "common.h"
+#include "socket_mgr.h"
 #include "shm_def.h"
 #include "ubr_trx.h"
 #include "ip_utils.h"
@@ -442,10 +443,12 @@ RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
         ret = AddTrxMulticast(component, trx, multicastFlag);
     }
     if (ret != HLC_OK) {
+        HLC_LOG_ERROR("Add trx failed. shmName=%s, fd=%d", trx->localShm.name, sock->sock.fd);
         return ret;
     }
     DSB();
     ATOMIC_ADD(sock->trxTable.version, 1);
+    HLC_LOG_INFO("Add trx success. shmName=%s, fd=%d", trx->localShm.name, sock->sock.fd);
     return HLC_OK;
 }
 
@@ -535,7 +538,7 @@ static void FillUdpRecvMeta(UdpRecvMeta *meta, const UdpRdListComponent *curComp
 }
 
 ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov, int iovcnt,
-    struct sockaddr *srcAddr, socklen_t *addrLen, UdpRecvMeta *meta, bool nonBlock)
+    struct sockaddr *srcAddr, socklen_t *addrLen, UdpRecvMeta *meta, int flag, uint64_t endNs)
 {
     /* 如果socket没有被connected则尝试用公平轮转去接收消息 */
     size_t curIndex = udpSocket->rdlist.statIdx;
@@ -545,9 +548,13 @@ ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov, int io
         if (UNLIKELY(udpSocket->trxTable.version != udpSocket->trxTable.lastVersion)) {
             return MPA_UDP_OLD_RDLIST;
         }
+        if (UNLIKELY(SockIsTimeoutExpired(endNs))) {
+            errno = EAGAIN;
+            return -1;
+        }
 
         if (udpSocket->rdlist.size == 0) {
-            if (nonBlock) {
+            if (IsSocketNonBlock(flag, (int)udpSocket->sock.sflag)) {
                 errno = EAGAIN;
                 /* 如果非阻塞则返回负1 */
                 return -1;
@@ -576,7 +583,8 @@ ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov, int io
         if (recvSize > 0 && meta != NULL) {
             FillUdpRecvMeta(meta, curComponent);
         }
-        if (UNLIKELY(recvSize < 0 && cnt >= udpSocket->rdlist.size && nonBlock)) {
+        if (UNLIKELY(recvSize < 0 && cnt >= udpSocket->rdlist.size &&
+                     IsSocketNonBlock(flag, (int)udpSocket->sock.sflag))) {
             /* 存在trx，但是所有trx都没数据，非阻塞模式返回 */
             errno = EAGAIN;
             return -1;
@@ -588,7 +596,7 @@ ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov, int io
 }
 
 ssize_t FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
-    struct sockaddr *srcAddr, socklen_t *addrLen, UdpRecvMeta *meta, bool nonBlock)
+    struct sockaddr *srcAddr, socklen_t *addrLen, UdpRecvMeta *meta, int flag, uint64_t endNs)
 {
     /* 如果socket没有被connected则尝试用公平轮转去接收消息 */
     size_t curIndex = udpSocket->rdlist.statIdx;
@@ -603,8 +611,12 @@ ssize_t FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
         if (UNLIKELY(udpSocket->trxTable.version != udpSocket->trxTable.lastVersion)) {
             return MPA_UDP_OLD_RDLIST;
         }
+        if (UNLIKELY(SockIsTimeoutExpired(endNs))) {
+            errno = EAGAIN;
+            return -1;
+        }
         if (udpSocket->rdlist.size == 0) {
-            if (nonBlock) {
+            if (IsSocketNonBlock(flag, (int)udpSocket->sock.sflag)) {
                 errno = EAGAIN;
                 /* 如果非阻塞则返回负1 */
                 return -1;
@@ -630,7 +642,7 @@ ssize_t FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
             FillUdpRecvMeta(meta, curComponent);
         }
         if (UNLIKELY(recvSize <= 0 && (cnt == udpSocket->rdlist.size) &&
-            (nonBlock))) {
+            IsSocketNonBlock(flag, (int)udpSocket->sock.sflag))) {
             /* 存在trx，但是所有trx都没数据，非阻塞模式返回 */
             errno = EAGAIN;
             return -1;

@@ -53,7 +53,7 @@ const int SUPPORTED_SOCKET_PROTOCOL[] = {IPPROTO_IP, IPPROTO_TCP, IPPROTO_UDP};
 
 // setsockopt 支持的选项由hlc处理, 其余透传系统调用;
 const int SUPPORTED_SOCKOPT_IP[] = {IP_ADD_MEMBERSHIP, IP_DROP_MEMBERSHIP, IP_MULTICAST_LOOP};
-const int SUPPORTED_SOCKOPT_SOCKET[] = {SO_REUSEADDR};
+const int SUPPORTED_SOCKOPT_SOCKET[] = {SO_REUSEADDR, SO_RCVTIMEO, SO_SNDTIMEO};
 
 static int IsSupportedSocketFields(int field, const int *supportedFieldList, size_t n)
 {
@@ -773,7 +773,11 @@ HLC_INTERCEPT(ssize_t, sendto,
         DumpTryRecordTx(sock, buf, n, addr); // 发送尝试记录：输入有效且开启时，无论结果都按请求 len 记录
         return sendRet;
     } else if (sock->type == SOCKET_TYPE_UDP) {
-        ssize_t sendRet = UdpSocketSendTo(GET_UDP_SOCKET(sock), (const uint8_t *)buf, n, flags, addr, addrLen);
+        ssize_t sendRet = 0;
+        {
+            LOCK_GUARD(sock->lock);
+            sendRet = UdpSocketSendTo(GET_UDP_SOCKET(sock), (const uint8_t *)buf, n, flags, addr, addrLen);
+        }
         DumpTryRecordTx(sock, buf, n, addr);
         return sendRet;
     }
@@ -1243,6 +1247,10 @@ HLC_INTERCEPT(int, epoll_pwait,
         HLC_LOG_ERROR("Epoll wait must be quit. epfd=%d.", epfd);
         errno = EBADF;
         rc = HLC_ERR;
+    } else if (epSocket->ep.waitList->length == 0) {
+        // 无加速fd, 直接透传系统接口
+        ATOMIC_SUB(epSocket->ep.cnt, 1);
+        return hlc_nic_epoll_pwait(epfd, events, maxevents, timeout, sigmask);
     } else {
         rc = EpollWait(epfd, events, maxevents, timeout, sigmask);
     }
@@ -1286,8 +1294,14 @@ HLC_INTERCEPT(int, poll, (struct pollfd *fds, nfds_t nfds, int timeout))
         errno = EFAULT;
         return HLC_ERR;
     }
-    int rc = Poll(fds, nfds, timeout, MSEC_TO_NSEC, NULL);
-    return rc;
+    // poll的毫秒超时归一化为ppoll的timespec语义, timeout为负表示无限阻塞
+    struct timespec ts = {0};
+    if (timeout >= 0) {
+        ts.tv_sec = timeout / MSEC_TO_SEC;
+        ts.tv_nsec = (timeout % MSEC_TO_SEC) * MSEC_TO_NSEC;
+        return Poll(fds, nfds, &ts, NULL);
+    }
+    return Poll(fds, nfds, NULL, NULL);
 }
 
 HLC_INTERCEPT(int, ppoll, (struct pollfd *fds, nfds_t nfds, const struct timespec *timeout, const sigset_t *sigmask))
@@ -1298,7 +1312,6 @@ HLC_INTERCEPT(int, ppoll, (struct pollfd *fds, nfds_t nfds, const struct timespe
         errno = EFAULT;
         return HLC_ERR;
     }
-    int64_t nanoTime = -1;
     if (timeout != NULL) {
         /* tv_nsec 需在 [0, 1e9) 内；tv_sec 需限制上界，避免换算纳秒时溢出回绕。
          * 负 tv_sec 按 ppoll 语义等价于无限等待，直接置 -1，避免负数乘法溢出。 */
@@ -1313,10 +1326,9 @@ HLC_INTERCEPT(int, ppoll, (struct pollfd *fds, nfds_t nfds, const struct timespe
                 errno = EINVAL;
                 return HLC_ERR;
             }
-            nanoTime = (int64_t)timeout->tv_sec * SEC_TO_NSEC + timeout->tv_nsec;
         }
     }
-    int rc = Poll(fds, nfds, nanoTime, 1, sigmask);
+    int rc = Poll(fds, nfds, timeout, sigmask);
     return rc;
 }
 
@@ -1344,6 +1356,27 @@ HLC_INTERCEPT(int, setsockopt, (int socket, int level, int option_name,
             HLC_LOG_ERROR("Failed to set udp sock opt, fd=%d, level=%d, optname=%d, ret=%d.",
                 socket, level, option_name, ret);
             return HLC_ERR;
+        }
+    }
+
+    // 记录接收/发送超时, 供阻塞IO路径使用; 数据面不走内核, 无需透传底层fd
+    if (level == SOL_SOCKET && (option_name == SO_RCVTIMEO || option_name == SO_SNDTIMEO)) {
+        if (UNLIKELY(option_value == NULL || option_len < (socklen_t)sizeof(struct timeval))) {
+            HLC_LOG_ERROR("Failed to set sock timeout, option_value or option_len is invalid, fd=%d.", socket);
+            errno = EINVAL;
+            return HLC_ERR;
+        }
+        const struct timeval *timeout = (const struct timeval *)option_value;
+        if (UNLIKELY(timeout->tv_sec < 0 || timeout->tv_usec < 0 ||
+            timeout->tv_usec >= (suseconds_t)SEC_TO_USEC)) {
+            HLC_LOG_ERROR("Failed to set sock timeout, timeout value is invalid, fd=%d.", socket);
+            errno = EINVAL;
+            return HLC_ERR;
+        }
+        if (option_name == SO_RCVTIMEO) {
+            sock->rcvTimeout = *timeout;
+        } else {
+            sock->sntTimeout = *timeout;
         }
     }
 
@@ -1386,6 +1419,18 @@ HLC_INTERCEPT(int, getsockopt, (int fd, int level, int optname, void *optval, so
 
     if (optval == NULL || optlen == NULL) {
         return hlc_nic_getsockopt(fd, level, optname, optval, optlen);
+    }
+    if (level == SOL_SOCKET && (optname == SO_RCVTIMEO || optname == SO_SNDTIMEO)) {
+        // 返回setsockopt保存的超时值, 数据面不走内核, 避免查询与设置不一致
+        Socket *sock = g_socketMgr.table[fd];
+        if (*optlen < (socklen_t)sizeof(struct timeval)) {
+            HLC_LOG_ERROR("getsockopt socket timeout failed, optlen too small.");
+            return HLC_ERR;
+        }
+        *optlen = (socklen_t)sizeof(struct timeval);
+        *(struct timeval *)optval =
+            (optname == SO_RCVTIMEO) ? sock->rcvTimeout : sock->sntTimeout;
+        return HLC_OK;
     }
     if (level == SOL_SOCKET && optname == SO_ERROR) {
         Socket *sock = g_socketMgr.table[fd];
