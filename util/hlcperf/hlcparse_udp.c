@@ -1573,7 +1573,7 @@ void ExecuteMultiRttc(int argc, char *argv[])
         printf("buflen should be greater than 0\n");
         return;
     }
-    if (StrToInt(argv[ARGS_NUM_3], &arg.iops) != HLC_OK || arg.iops <= 0) {
+    if (StrToInt(argv[ARGS_NUM_3], &arg.iops) != HLC_OK || arg.iops < 0) {
         printf("iops should be greater than 0\n");
         return;
     }
