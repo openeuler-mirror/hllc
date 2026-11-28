@@ -17,9 +17,10 @@
 extern "C" {
 #endif
 
-#define MULTICAST_STATUS_TABLE_MAX_SIZE_BYTE 4194304
+#define MULTICAST_STATUS_TABLE_MAX_SIZE_BYTE MAX_MULTICAST_STATUS_TABLE_SIZE
 #define UDP_SOCKET_LOCK_NAME "hlc_udp_socket"
-#define MULTICAST_STATUS_TABLE_NAME "MULTICAST_STATUS_TABLE"
+/* 加入状态表已由稠密数组改为固定容量哈希表，换名避免映射到旧版本遗留的稠密 shm。 */
+#define MULTICAST_STATUS_TABLE_NAME "MULTICAST_STATUS_TABLE_V2"
 #define MULTICAST_NOTIFY_FREQ 1000000 // 1 ms
 #define MULTICAST_MAP_FREQ 100000000 // 100 ms
 
@@ -30,8 +31,10 @@ uint64_t GetMulticastAddrOffset(const UdpSocket *sock, const struct sockaddr_in 
 RETURN_CODE UdpMultiListenerDestroy(MultiListener *multicastListener);
 RETURN_CODE CloseUdpMultiListener(UdpSocket * const udpSocket);
 
-RETURN_CODE InitUdpSocketConnectStatusTable(MultitConnect **multicastConnectStatusTable);
-void DestroyUdpSocketMultitConnect(MultitConnect *multitConnect);
+RETURN_CODE InitUdpSocketConnectStatusTable(MultitConnectTable *table);
+void DestroyUdpSocketMultitConnect(MultitConnectTable *table);
+MultitConnect *GetMultitConnect(MultitConnectTable *table, uint64_t offset, bool create);
+void ResetMultitConnectLockAfterFork(MultitConnectTable *table);
 ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t size, int flags,
     const struct sockaddr *destAddr, socklen_t addrLen);
 ssize_t MulticastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr,

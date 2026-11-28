@@ -1112,7 +1112,7 @@ TEST_F(UdpTest, UDP_INIT_UDP_SOCKET_TRX_TABLE_COMPONENTS_FAIL) {
 }
 
 TEST_F(UdpTest, UDP_INIT_UDP_SOCKET_CONNECT_STATUS_TABLE_FAIL) {
-    MultitConnect *table = NULL;
+    MultitConnectTable table = {0};
     Stub stub;
     stub.set(calloc, ReturnNull);
     RETURN_CODE ret = InitUdpSocketConnectStatusTable(&table);

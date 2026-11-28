@@ -18,17 +18,22 @@ typedef struct UbrTrxLinkNode {
     struct UbrTrxLinkNode *next;
 } UbrTrxLinkNode;
 
+/* 组播加入状态按需存储：固定容量开放寻址哈希表，大小与配置的组播范围/端口数无关。
+ * entries[i] == 0 表示空槽；否则 entries[i] = ((offset + 1) << 1) | joined，
+ * offset 为 (组播IP下标, 端口下标, 节点下标) 组合键，用单个 64 位原子量发布键与状态。 */
+#define MULTICAST_STATUS_HASH_CAP (256 * 1024)
+
 typedef struct {
     uint32_t nodeStatus;
-    uint8_t joinedStatus[];
+    uint32_t reserved;
+    uint64_t entries[MULTICAST_STATUS_HASH_CAP];
 } MulticastStatus;
 
-#define MULTICAST_STATUS_CAP (8 * 1024 * 256 * 2)
-#define MAX_MULTICAST_STATUS_TABLE_SIZE (sizeof(MulticastStatus) + (size_t)MULTICAST_STATUS_CAP * sizeof(uint8_t))
+#define MAX_MULTICAST_STATUS_TABLE_SIZE sizeof(MulticastStatus)
 
 typedef struct {
     MulticastStatus *statusTableAddr;   // shm addr
-    size_t len; // MULTICAST_STATUS_CAP
+    size_t len; // sizeof(MulticastStatus) 向上对齐后的 shm 长度
 } MulticastStatusTable;
 
 #define UDP_TRX_READLIST_CAP 1024 // 依据连接数，超过暂时drop
@@ -106,6 +111,21 @@ typedef struct {
     uint32_t timerFd;
 } MultitConnect;
 
+/* 组播建链状态按需分配：以 offset 为键的哈希表，仅为实际使用到的
+ * (组播IP, 端口, 节点) 组合创建条目，避免按配置范围预分配整表。 */
+typedef struct MultitConnectNode {
+    uint64_t offset;
+    MultitConnect conn;
+    struct MultitConnectNode *next;
+} MultitConnectNode;
+
+typedef struct {
+    MultitConnectNode **buckets;
+    size_t bucketNum;
+    size_t nodeNum;
+    pthread_mutex_t lock;
+} MultitConnectTable;
+
 typedef struct {
     UbrListener *listener;
     uint32_t reuseIndex;
@@ -118,7 +138,7 @@ typedef struct {
     UbrListener *listener;
     uint32_t reuseIndex;
     MultiListener *multicastListener;
-    MultitConnect *multitConnect;
+    MultitConnectTable multitConnect;
     uint32_t listenerTimerFd;
     UdpTrxRdlist rdlist;
     UdpTrxRdlist epollRdList;
@@ -130,7 +150,7 @@ typedef struct {
 typedef struct {
     UdpSocket *sock;
     struct sockaddr *multicastAddr;
-    uint32_t offset;
+    uint64_t offset;
     uint32_t nodeIndex;
     uint32_t shmNameFlag;
 } UdpConnect;

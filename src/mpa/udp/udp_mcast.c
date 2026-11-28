@@ -40,31 +40,88 @@ static pthread_mutex_t g_mapLock = PTHREAD_MUTEX_INITIALIZER;
 static RETURN_CODE ConstructNamesForConnect(const struct sockaddr *remoteAddr, const struct sockaddr *localAddr,
     char *remoteName, char *memName, uint32_t node);
 static void UdpSocketConnectTimer(UdpSocket * const sock, const struct sockaddr *multicastAddr,
-    uint32_t nodeIndex, uint32_t offset, uint32_t shmNameFlag);
+    uint32_t nodeIndex, uint64_t offset, uint32_t shmNameFlag);
 static RETURN_CODE StartMulticastAcceptTimer(UdpSocket *sock, uint32_t ipIndex);
 static RETURN_CODE StartMulticastNotifyTimer(UdpSocket *sock, uint32_t ipIndex, struct sockaddr_in *addrIn);
 static RETURN_CODE MulticastNotifyNode(uint32_t nodeLocation, uint32_t mulRangeIndex, uint32_t portIndex);
-STATIC INLINE RETURN_CODE CheckJoinedStatus(const UdpSocket *sock, uint32_t nodeIndex, uint32_t offset);
+STATIC INLINE RETURN_CODE CheckJoinedStatus(const UdpSocket *sock, uint32_t nodeIndex, uint64_t offset);
 STATIC RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sockaddr *multicastAddr,
-    uint32_t nodeIndex, uint32_t offset);
+    uint32_t nodeIndex, uint64_t offset);
 
-/* 组播状态表 joinedStatus 的合法下标上界（不含）。与 GetMulticastStatusTableShmSize 使用同一公式，
- * 供写入路径校验 offset，避免 nodeLocation 越界时写到表外或串到相邻槽位。 */
-static inline size_t GetMulticastStatusCount(void)
-{
-    return (size_t)g_hlcConfig->udpTotalPorts * MAX_NODE_NUM * (size_t)g_hlcConfig->udpMulticastIpRangeSize;
-}
-
+/* 组播状态表大小固定，与配置的组播 IP 范围、端口数无关。 */
 size_t GetMulticastStatusTableShmSize(void)
 {
-    size_t statusCount = GetMulticastStatusCount();
-    if (statusCount > (size_t)MULTICAST_STATUS_CAP) {
-        HLC_LOG_ERROR("Multicast status count=%zu exceeds cap=%zu.", statusCount, (size_t)MULTICAST_STATUS_CAP);
-        return 0;
-    }
-
-    size_t requiredMemory = sizeof(MulticastStatus) + statusCount * sizeof(uint8_t);
+    size_t requiredMemory = sizeof(MulticastStatus);
     return ((requiredMemory + SHM_ALLOC_UNIT_SIZE - 1) / SHM_ALLOC_UNIT_SIZE) * SHM_ALLOC_UNIT_SIZE;
+}
+
+static inline uint64_t MulticastStatusHash(uint64_t key)
+{
+    /* splitmix64：offset 低位随 nodeIndex 呈固定步长，必须混淆后再取桶 */
+    uint64_t hash = key;
+    hash ^= hash >> 33;
+    hash *= 0xff51afd7ed558ccdULL;
+    hash ^= hash >> 33;
+    hash *= 0xc4ceb9fe1a85ec53ULL;
+    hash ^= hash >> 33;
+    return hash;
+}
+
+/* 键与 joined 位打包进单个 64 位原子量，避免“键已发布、状态未写入”的中间态。 */
+static RETURN_CODE SetMulticastJoinedStatus(MulticastStatus *status, uint64_t key, uint8_t joined)
+{
+    if (UNLIKELY(status == NULL || key >= (UINT64_MAX >> 1))) {
+        return HLC_ERR;
+    }
+    const uint64_t target = (key + 1) << 1;
+    size_t idx = (size_t)(MulticastStatusHash(key) & (MULTICAST_STATUS_HASH_CAP - 1));
+    for (size_t probe = 0; probe < MULTICAST_STATUS_HASH_CAP; probe++) {
+        uint64_t state = __atomic_load_n(&status->entries[idx], __ATOMIC_ACQUIRE);
+        if (state == 0) {
+            if (joined == 0) {
+                /* 清除一个从未置位的 key 无需占坑 */
+                return HLC_OK;
+            }
+            uint64_t expected = 0;
+            if (__atomic_compare_exchange_n(&status->entries[idx], &expected, target | joined,
+                false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                return HLC_OK;
+            }
+            state = expected;
+        }
+        if ((state >> 1) == (target >> 1)) {
+            /* 键已发布后只改最低位，键位不变，可用原子位操作并发更新 */
+            if (joined != 0) {
+                (void)__atomic_fetch_or(&status->entries[idx], 1ULL, __ATOMIC_ACQ_REL);
+            } else {
+                (void)__atomic_fetch_and(&status->entries[idx], ~1ULL, __ATOMIC_ACQ_REL);
+            }
+            return HLC_OK;
+        }
+        idx = (idx + 1) & (MULTICAST_STATUS_HASH_CAP - 1);
+    }
+    HLC_LOG_ERROR("Multicast status hash table is full, key=%llu.", (unsigned long long)key);
+    return HLC_ERR;
+}
+
+static bool IsMulticastJoinedStatus(MulticastStatus *status, uint64_t key)
+{
+    if (UNLIKELY(status == NULL || key >= (UINT64_MAX >> 1))) {
+        return false;
+    }
+    const uint64_t target = (key + 1) << 1;
+    size_t idx = (size_t)(MulticastStatusHash(key) & (MULTICAST_STATUS_HASH_CAP - 1));
+    for (size_t probe = 0; probe < MULTICAST_STATUS_HASH_CAP; probe++) {
+        uint64_t state = __atomic_load_n(&status->entries[idx], __ATOMIC_ACQUIRE);
+        if (state == 0) {
+            return false;
+        }
+        if ((state >> 1) == (target >> 1)) {
+            return (state & 1ULL) != 0;
+        }
+        idx = (idx + 1) & (MULTICAST_STATUS_HASH_CAP - 1);
+    }
+    return false;
 }
 
 UDP_TRX_TYPE ShmType(const char *name)
@@ -154,29 +211,156 @@ RETURN_CODE CloseUdpMultiListener(UdpSocket * const udpSocket)
     return ret;
 }
 
-RETURN_CODE InitUdpSocketConnectStatusTable(MultitConnect **multicastConnectStatusTable)
+#define MULTIT_CONNECT_INIT_BUCKETS 64
+
+static uint64_t MultitConnectHash(uint64_t offset)
 {
-    size_t size = (size_t)g_hlcConfig->udpMulticastIpRangeSize * (size_t)g_hlcConfig->udpTotalPorts * MAX_NODE_NUM;
-    *multicastConnectStatusTable = (MultitConnect *)calloc(size, sizeof(MultitConnect));
-    if (*multicastConnectStatusTable == NULL) {
-        HLC_LOG_ERROR("Failed to calloc the table, errno=%d.", errno);
+    /* splitmix64 混淆，避免 offset 低位规律（nodeIndex 固定步长）造成桶分布不均 */
+    uint64_t hash = offset;
+    hash ^= hash >> 33;
+    hash *= 0xff51afd7ed558ccdULL;
+    hash ^= hash >> 33;
+    hash *= 0xc4ceb9fe1a85ec53ULL;
+    hash ^= hash >> 33;
+    return hash;
+}
+
+static MultitConnectNode *FindMultitConnect(MultitConnectTable *table, uint64_t offset)
+{
+    size_t idx = (size_t)(MultitConnectHash(offset) & (uint64_t)(table->bucketNum - 1));
+    for (MultitConnectNode *node = table->buckets[idx]; node != NULL; node = node->next) {
+        if (node->offset == offset) {
+            return node;
+        }
+    }
+    return NULL;
+}
+
+static void RehashMultitConnect(MultitConnectTable *table, MultitConnectNode **newBuckets, size_t newBucketNum)
+{
+    for (size_t i = 0; i < table->bucketNum; i++) {
+        MultitConnectNode *node = table->buckets[i];
+        while (node != NULL) {
+            MultitConnectNode *next = node->next;
+            size_t idx = (size_t)(MultitConnectHash(node->offset) & (uint64_t)(newBucketNum - 1));
+            node->next = newBuckets[idx];
+            newBuckets[idx] = node;
+            node = next;
+        }
+    }
+}
+
+/* 扩容失败不阻断业务：继续使用现有桶，仅链表变长。 */
+static void GrowMultitConnect(MultitConnectTable *table)
+{
+    size_t newBucketNum = table->bucketNum * 2;
+    MultitConnectNode **newBuckets = (MultitConnectNode **)calloc(newBucketNum, sizeof(MultitConnectNode *));
+    if (newBuckets == NULL) {
+        HLC_LOG_WARN("Grow multicast connect table failed, keep bucket num=%zu, errno=%d.", table->bucketNum, errno);
+        return;
+    }
+    RehashMultitConnect(table, newBuckets, newBucketNum);
+    FREE_PTR(table->buckets);
+    table->buckets = newBuckets;
+    table->bucketNum = newBucketNum;
+}
+
+RETURN_CODE InitUdpSocketConnectStatusTable(MultitConnectTable *table)
+{
+    if (UNLIKELY(table == NULL)) {
+        return HLC_ERR;
+    }
+    table->buckets = (MultitConnectNode **)calloc(MULTIT_CONNECT_INIT_BUCKETS, sizeof(MultitConnectNode *));
+    if (table->buckets == NULL) {
+        HLC_LOG_ERROR("Failed to calloc the multicast connect table, errno=%d.", errno);
+        return HLC_ERR;
+    }
+    table->bucketNum = MULTIT_CONNECT_INIT_BUCKETS;
+    table->nodeNum = 0;
+    int rc = pthread_mutex_init(&table->lock, NULL);
+    if (UNLIKELY(rc != 0)) {
+        HLC_LOG_ERROR("Init multicast connect table mutex failed, rc=%d, errno=%d.", rc, errno);
+        FREE_PTR(table->buckets);
+        table->bucketNum = 0;
         return HLC_ERR;
     }
     return HLC_OK;
 }
 
-void DestroyUdpSocketMultitConnect(MultitConnect *multitConnect)
+/* 按 offset 取条目；create=true 时不存在则新建（初始状态为 NOT_CONNECTED）。
+ * 条目一经创建地址保持稳定，返回指针可跨多次调用使用，直到 Destroy。 */
+MultitConnect *GetMultitConnect(MultitConnectTable *table, uint64_t offset, bool create)
 {
-    if (multitConnect == NULL) { return; }
-    // 当前配置规格可确保size不溢出
-    size_t size = (size_t)g_hlcConfig->udpMulticastIpRangeSize * (size_t)g_hlcConfig->udpTotalPorts * MAX_NODE_NUM;
-    for (size_t idx = 0;idx < size; idx++) {
-        if (multitConnect[idx].timerFd == 0) {
-            continue;
-        }
-        DeleteTimerSafe(multitConnect[idx].timerFd);
+    if (UNLIKELY(table == NULL || table->buckets == NULL)) {
+        return NULL;
     }
-    FREE_PTR(multitConnect);
+    pthread_mutex_lock(&table->lock);
+    MultitConnectNode *node = FindMultitConnect(table, offset);
+    if (node == NULL && create) {
+        if (table->nodeNum >= table->bucketNum * 2) {
+            GrowMultitConnect(table);
+        }
+        node = (MultitConnectNode *)calloc(1, sizeof(MultitConnectNode));
+        if (node == NULL) {
+            pthread_mutex_unlock(&table->lock);
+            HLC_LOG_ERROR("Failed to calloc multicast connect node, errno=%d.", errno);
+            return NULL;
+        }
+        node->offset = offset;
+        size_t idx = (size_t)(MultitConnectHash(offset) & (uint64_t)(table->bucketNum - 1));
+        node->next = table->buckets[idx];
+        table->buckets[idx] = node;
+        table->nodeNum++;
+    }
+    pthread_mutex_unlock(&table->lock);
+    return node == NULL ? NULL : &node->conn;
+}
+
+void DestroyUdpSocketMultitConnect(MultitConnectTable *table)
+{
+    if (UNLIKELY(table == NULL || table->buckets == NULL)) {
+        return;
+    }
+    /* 先在锁内摘链并置空桶，再在锁外删除定时器：DeleteTimerSafe 要取定时器自旋锁，
+     * 而定时器回调 MulticastConnect 会持该自旋锁再取本表锁，持表锁删定时器会 ABBA 死锁。 */
+    MultitConnectNode *pending = NULL;
+    MultitConnectNode **buckets = table->buckets;
+    size_t bucketNum = table->bucketNum;
+
+    pthread_mutex_lock(&table->lock);
+    for (size_t i = 0; i < bucketNum; i++) {
+        MultitConnectNode *node = buckets[i];
+        while (node != NULL) {
+            MultitConnectNode *next = node->next;
+            node->next = pending;
+            pending = node;
+            node = next;
+        }
+        buckets[i] = NULL;
+    }
+    table->buckets = NULL;
+    table->bucketNum = 0;
+    table->nodeNum = 0;
+    pthread_mutex_unlock(&table->lock);
+
+    while (pending != NULL) {
+        MultitConnectNode *next = pending->next;
+        if (pending->conn.timerFd != 0) {
+            DeleteTimerSafe(pending->conn.timerFd);
+        }
+        FREE_PTR(pending);
+        pending = next;
+    }
+    FREE_PTR(buckets);
+    (void)pthread_mutex_destroy(&table->lock);
+}
+
+void ResetMultitConnectLockAfterFork(MultitConnectTable *table)
+{
+    if (table == NULL) {
+        return;
+    }
+    (void)pthread_mutex_init(&table->lock, NULL);
 }
 
 RETURN_CODE AddTrxMulticast(UdpTrxComponent *component, UbrTrx *trx, UDP_MULTICAST_PARAM multicastFlag)
@@ -222,7 +406,7 @@ RETURN_CODE AddTrxMulticast(UdpTrxComponent *component, UbrTrx *trx, UDP_MULTICA
 }
 
 STATIC RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sockaddr *multicastAddr,
-    uint32_t nodeIndex, uint32_t offset)
+    uint32_t nodeIndex, uint64_t offset)
 {
     RETURN_CODE retCode = HLC_OK;
     char remoteName[SHM_MAX_NAME_LEN];
@@ -237,8 +421,13 @@ STATIC RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
     }
     if (CheckJoinedStatus(sock, nodeIndex, offset) != HLC_OK) { return HLC_ERR; }
 
-    if (sock->multitConnect[offset].connectedStatus != UDP_MULTI_NOT_CONNECTED) {
-        return sock->multitConnect[offset].connectedStatus == UDP_MULTI_CONNECTED ? HLC_OK : HLC_ERR;
+    MultitConnect *multitConnect = GetMultitConnect(&sock->multitConnect, offset, true);
+    if (UNLIKELY(multitConnect == NULL)) {
+        HLC_LOG_ERROR("Failed to get multicast connect entry, fd=%d, node=%d.", sock->sock.fd, nodeIndex + 1);
+        return HLC_ERR;
+    }
+    if (multitConnect->connectedStatus != UDP_MULTI_NOT_CONNECTED) {
+        return multitConnect->connectedStatus == UDP_MULTI_CONNECTED ? HLC_OK : HLC_ERR;
     }
 
     retCode = ConstructNamesForConnect(multicastAddr, &sock->sock.localAddr, remoteName, memName, nodeIndex + 1);
@@ -257,7 +446,7 @@ STATIC RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
     retCode = UdpTrxConnect(sock, remoteName, memName, &ubrTrx, shmNameFlag);
     if (retCode != HLC_OK) {
         HLC_LOG_ERROR("Failed to connect with node %d, retcode=%d, fd=%d.", nodeIndex + 1, retCode, sock->sock.fd);
-        sock->multitConnect[offset].connectedStatus = UDP_MULTI_CONNECTING;
+        multitConnect->connectedStatus = UDP_MULTI_CONNECTING;
         UdpSocketConnectTimer(sock, multicastAddr, nodeIndex, offset, shmNameFlag);
         return retCode;
     }
@@ -266,19 +455,24 @@ STATIC RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
     if (retCode != HLC_OK) {
         HLC_LOG_ERROR("Failed to add trx to container. rc=%d, fd=%d, node=%d.", retCode, sock->sock.fd, nodeIndex + 1);
         UbrTrxClose(ubrTrx);
-        sock->multitConnect[offset].connectedStatus = UDP_MULTI_CONNECTING;
+        multitConnect->connectedStatus = UDP_MULTI_CONNECTING;
         UdpSocketConnectTimer(sock, multicastAddr, nodeIndex, offset, shmNameFlag);
         return retCode;
     }
-    sock->multitConnect[offset].connectedStatus = UDP_MULTI_CONNECTED;
+    multitConnect->connectedStatus = UDP_MULTI_CONNECTED;
     UdpSocketConnectTimer(sock, multicastAddr, nodeIndex, offset, shmNameFlag); // 首次建链成功仍需创建定时器，在断链时尝试重连
     return HLC_OK;
 }
 
 static void UdpSocketConnectTimer(UdpSocket * const sock, const struct sockaddr *multicastAddr,
-    uint32_t nodeIndex, uint32_t offset, uint32_t shmNameFlag)
+    uint32_t nodeIndex, uint64_t offset, uint32_t shmNameFlag)
 {
-    if (UNLIKELY(sock->multitConnect[offset].timerFd != 0)) {
+    MultitConnect *multitConnect = GetMultitConnect(&sock->multitConnect, offset, false);
+    if (UNLIKELY(multitConnect == NULL)) {
+        HLC_LOG_ERROR("Multicast connect entry not found.(fd=%d, offset=%u)", sock->sock.fd, offset);
+        return;
+    }
+    if (UNLIKELY(multitConnect->timerFd != 0)) {
         HLC_LOG_ERROR("Connect timer has exists.(fd = %d)", sock->sock.fd);
         return;
     }
@@ -319,12 +513,12 @@ static void UdpSocketConnectTimer(UdpSocket * const sock, const struct sockaddr 
     int32_t timerFd = TimerStart(&time, MulticastConnect, (void*)connect, MulticastConnectFree);
     if (timerFd < 0) {
         HLC_LOG_ERROR("Failed to create connect timer.(fd=%d, errno=%d %s).", sock->sock.fd, errno, strerror(errno));
-        sock->multitConnect[offset].connectedStatus = UDP_MULTI_NOT_CONNECTED;
+        multitConnect->connectedStatus = UDP_MULTI_NOT_CONNECTED;
         FREE_PTR(connect->multicastAddr);
         FREE_PTR(connect);
         return;
     }
-    sock->multitConnect[offset].timerFd = (uint32_t)timerFd;
+    multitConnect->timerFd = (uint32_t)timerFd;
 }
 
 void *MulticastConnect(void *args)
@@ -337,7 +531,7 @@ void *MulticastConnect(void *args)
     UdpSocket *sock = connect->sock;
     struct sockaddr *multicastAddr = connect->multicastAddr;
     uint32_t nodeIndex = connect->nodeIndex;
-    uint32_t offset = connect->offset;
+    uint64_t offset = connect->offset;
     uint32_t shmNameFlag = connect->shmNameFlag;
 
     if (UNLIKELY(sock == NULL || sock->sock.status >= SOCKET_STATUS_CLOSING)) {
@@ -345,7 +539,12 @@ void *MulticastConnect(void *args)
         return NULL;
     }
 
-    if (sock->multitConnect[offset].connectedStatus == UDP_MULTI_CONNECTED) { return NULL; }
+    MultitConnect *multitConnect = GetMultitConnect(&sock->multitConnect, offset, false);
+    if (UNLIKELY(multitConnect == NULL)) {
+        HLC_LOG_ERROR("Multicast connect entry not found, fd=%d, offset=%u.", sock->sock.fd, offset);
+        return NULL;
+    }
+    if (multitConnect->connectedStatus == UDP_MULTI_CONNECTED) { return NULL; }
 
     char remoteName[SHM_MAX_NAME_LEN];
     char memName[SHM_MAX_NAME_LEN];
@@ -367,7 +566,7 @@ void *MulticastConnect(void *args)
         return NULL;
     }
 
-    sock->multitConnect[offset].connectedStatus = UDP_MULTI_CONNECTED;
+    multitConnect->connectedStatus = UDP_MULTI_CONNECTED;
     return NULL;
 }
 
@@ -437,8 +636,8 @@ ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t 
         return HLC_ERR;
     }
     const size_t rangeIndex = (size_t)g_hlcConfig->udpRemoteIpRangeSize + (size_t)ipRangeIndex;
-    uint32_t offset = ((uint32_t)ipRangeIndex * (uint32_t)sock->trxTable.portRangeSize * MAX_NODE_NUM) +
-        portIndex * MAX_NODE_NUM;
+    uint64_t offset = ((uint64_t)ipRangeIndex * sock->trxTable.portRangeSize * MAX_NODE_NUM) +
+        (uint64_t)portIndex * MAX_NODE_NUM;
     for (uint32_t nodeIndex = 0; nodeIndex < MAX_NODE_NUM; nodeIndex++) {
         if (UNLIKELY(CheckMulticastSockStatus(sock) != HLC_OK)) {
             return HLC_ERR;
@@ -483,8 +682,8 @@ ssize_t MulticastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr,
         return HLC_ERR;
     }
     const size_t rangeIndex = (size_t)g_hlcConfig->udpRemoteIpRangeSize + (size_t)ipRangeIndex;
-    uint32_t offset = ((uint32_t)ipRangeIndex * (uint32_t)sock->trxTable.portRangeSize * MAX_NODE_NUM) +
-        portIndex * MAX_NODE_NUM;
+    uint64_t offset = ((uint64_t)ipRangeIndex * sock->trxTable.portRangeSize * MAX_NODE_NUM) +
+        (uint64_t)portIndex * MAX_NODE_NUM;
     for (uint32_t nodeIndex = 0; nodeIndex < MAX_NODE_NUM; nodeIndex++) {
         if (UNLIKELY(CheckMulticastSockStatus(sock) != HLC_OK)) {
             return HLC_ERR;
@@ -608,12 +807,8 @@ static void ClearMulticastJoinedStatus(const UdpSocket *sock, int64_t ipRangeInd
         MAX_NODE_NUM + g_hlcConfig->nodeLocation - 1;
     if (UNLIKELY(g_statusTable == NULL || g_statusTable->statusTableAddr == NULL)) {
         HLC_LOG_ERROR("Multicast status table is not initialized.");
-    } else if (UNLIKELY(joinedOffset >= MULTICAST_STATUS_CAP)) {
-        HLC_LOG_ERROR("Clear joined status offset out of range. offset:%llu, cap:%u.",
-            (unsigned long long)joinedOffset, MULTICAST_STATUS_CAP);
-    } else {
-        MulticastStatus *status = g_statusTable->statusTableAddr;
-        __atomic_store_n(&status->joinedStatus[joinedOffset], 0, __ATOMIC_RELAXED);
+    } else if (SetMulticastJoinedStatus(g_statusTable->statusTableAddr, joinedOffset, 0) != HLC_OK) {
+        HLC_LOG_ERROR("Clear joined status failed. offset:%llu.", (unsigned long long)joinedOffset);
     }
 }
 
@@ -774,21 +969,25 @@ static RETURN_CODE StartMulticastNotifyTimer(UdpSocket *sock, uint32_t ipIndex, 
 
     uint16_t realPort = ntohs(((const struct sockaddr_in *)&sock->sock.localAddr)->sin_port);
     uint32_t portIndex = GetPortOffset(realPort);
-    uint32_t offset = ((uint32_t)ipIndex * (uint32_t)sock->trxTable.portRangeSize * MAX_NODE_NUM) +
-        portIndex * MAX_NODE_NUM + g_hlcConfig->nodeLocation - 1;
-    // nodeLocation 为 0 时上式会下溢为 UINT32_MAX，越界写共享内存，必须先校验再写
-    if (UNLIKELY((size_t)offset >= GetMulticastStatusCount())) {
-        HLC_LOG_ERROR("Joined status offset out of range. offset=%u, count=%zu, fd=%d.",
-            offset, GetMulticastStatusCount(), sock->sock.fd);
+    // nodeLocation 为 0 时减一会下溢成超大 key，先校验再参与计算
+    if (UNLIKELY(g_hlcConfig->nodeLocation == 0 || g_hlcConfig->nodeLocation > MAX_NODE_NUM)) {
+        HLC_LOG_ERROR("Invalid nodeLocation=%u, fd=%d.", g_hlcConfig->nodeLocation, sock->sock.fd);
         return HLC_ERR;
     }
-    // 定时器创建成功后才提交 joinedStatus 置位，失败不残留“假 join”
-    MulticastStatus *status = g_statusTable->statusTableAddr;
-    __atomic_store_n(&status->joinedStatus[offset], 1, __ATOMIC_RELAXED);
+    uint64_t offset = ((uint64_t)ipIndex * sock->trxTable.portRangeSize * MAX_NODE_NUM) +
+        (uint64_t)portIndex * MAX_NODE_NUM + g_hlcConfig->nodeLocation - 1;
 
     int32_t notifierFd = TimerStart(&time, MulticastNotifyProc, addrIn, ParamFreeProc);
     if (notifierFd < 0) {
         HLC_LOG_ERROR("Failed to create notifier timer. ret=%d, errno=%d, fd=%d.", notifierFd, errno, sock->sock.fd);
+        return HLC_ERR;
+    }
+
+    // 定时器创建成功后才提交 joined 置位，失败不残留“假 join”
+    if (UNLIKELY(SetMulticastJoinedStatus(g_statusTable->statusTableAddr, offset, 1) != HLC_OK)) {
+        HLC_LOG_ERROR("Set joined status failed. offset=%llu, fd=%d.",
+            (unsigned long long)offset, sock->sock.fd);
+        DeleteTimerSafe((uint32_t)notifierFd);
         return HLC_ERR;
     }
 
@@ -811,6 +1010,11 @@ void *MulticastNotifyProc(void *args)
             continue;
         }
         int64_t rangeIndex = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr, targetAddr->sin_addr.s_addr);
+        if (UNLIKELY(rangeIndex < 0 || rangeIndex >= g_hlcConfig->udpMulticastIpRangeSize)) {
+            HLC_LOG_ERROR("Multicast notify ip index out of range. index=%ld, fd=%d.",
+                (long)rangeIndex, g_hlcConfig->udpMulticastIpRangeSize);
+            continue;
+        }
         RETURN_CODE retCode = MulticastNotifyNode(nodeLocation, (uint32_t)rangeIndex, portIndex);
         if (retCode != HLC_OK && retCode != HLC_RETRY) {
             HLC_LOG_ERROR("Failed to notify node: %d due to internal error.", nodeLocation);
@@ -826,22 +1030,23 @@ static RETURN_CODE MulticastNotifyNode(uint32_t nodeLocation, uint32_t mulRangeI
         return HLC_ERR;
     }
 
+    if (UNLIKELY(g_hlcConfig->nodeLocation == 0 || g_hlcConfig->nodeLocation > MAX_NODE_NUM)) {
+        HLC_LOG_ERROR("Invalid local nodeLocation=%u when notify node=%u.", g_hlcConfig->nodeLocation, nodeLocation);
+        return HLC_ERR;
+    }
     MulticastStatus *mem = (MulticastStatus *)g_multicastShms[nodeLocation - 1].addr;
     uint64_t offset = ((uint64_t)mulRangeIndex * g_hlcConfig->udpTotalPorts * MAX_NODE_NUM) +
         (uint64_t)portIndex * MAX_NODE_NUM + g_hlcConfig->nodeLocation - 1;
-    /* 与 StartMulticastNotifyTimer 同理：nodeLocation 越界或参数异常会让 offset 落到表外，
-     * 这里写的是远端节点的状态表，越界会破坏他人共享内存，必须先校验再写。 */
-    if (UNLIKELY(offset >= (uint64_t)GetMulticastStatusCount())) {
-        HLC_LOG_ERROR("Notify node joined status offset out of range. offset=%llu, count=%zu, node=%u.",
-            (unsigned long long)offset, GetMulticastStatusCount(), nodeLocation);
+    if (UNLIKELY(SetMulticastJoinedStatus(mem, offset, 1) != HLC_OK)) {
+        HLC_LOG_ERROR("Notify node joined status failed. offset=%llu, node=%u.",
+            (unsigned long long)offset, nodeLocation);
         return HLC_ERR;
     }
-    mem->joinedStatus[offset] = 1;
 
     return HLC_OK;
 }
 
-STATIC INLINE RETURN_CODE CheckJoinedStatus(const UdpSocket *sock, uint32_t nodeIndex, uint32_t offset)
+STATIC INLINE RETURN_CODE CheckJoinedStatus(const UdpSocket *sock, uint32_t nodeIndex, uint64_t offset)
 {
     UNREFERENCE_PARAM(sock);
     UNREFERENCE_PARAM(nodeIndex);
@@ -849,19 +1054,11 @@ STATIC INLINE RETURN_CODE CheckJoinedStatus(const UdpSocket *sock, uint32_t node
         /* fork 后本端状态表 remap 失败/未建立：无法判定 joined，按未加入处理，避免解引用悬挂地址 */
         return MPA_UDP_STATUS_NOT_JOINED;
     }
-    if (UNLIKELY(g_statusTable == NULL || g_statusTable->statusTableAddr == NULL)) {
-        HLC_LOG_ERROR("Multicast status table is not initialized.");
-        return HLC_ERR;
-    }
-    if (UNLIKELY(offset >= MULTICAST_STATUS_CAP)) {
-        HLC_LOG_ERROR("Check joined status offset out of range. offset:%u, cap:%u.", offset, MULTICAST_STATUS_CAP);
-        return HLC_ERR;
-    }
     MulticastStatus *status = g_statusTable->statusTableAddr;
     if (sock->multicastLoop == 0 && nodeIndex == (g_hlcConfig->nodeLocation - 1)) {
         return MPA_UDP_STATUS_NOT_JOINED;
     }
-    return status->joinedStatus[offset] == 0 ? MPA_UDP_STATUS_NOT_JOINED : HLC_OK;
+    return IsMulticastJoinedStatus(status, offset) ? HLC_OK : MPA_UDP_STATUS_NOT_JOINED;
 }
 static void *MulticastMapProc(void *args)
 {
@@ -1031,6 +1228,8 @@ void DestroyMulticastStatusTable(void)
             if (retCode != HLC_OK) {
                 HLC_LOG_ERROR("Failed to free g_multicastShms shm at index %d. ret=%d", i, retCode);
             }
+            /* 释放后必须摘除缓存，否则残留地址会被仍在运行的 notifier 定时器解引用 */
+            g_multicastShms[i].addr = NULL;
         }
     }
     
