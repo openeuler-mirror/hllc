@@ -100,7 +100,7 @@ static void DestroyUdpSocket(UdpSocket *sock)
     DestroyUdpSocketTrxTable(&sock->trxTable);
 
     // 销毁组播建链定时器
-    DestroyUdpSocketMultitConnect(sock->multitConnect);
+    DestroyUdpSocketMultitConnect(&sock->multitConnect);
 }
 
 void UdpSocketFree(UdpSocket *sock)
@@ -906,7 +906,10 @@ static RETURN_CODE ClearMulticastTrx(UdpSocket *udpSocket, UbrTrx **trxList,
             HLC_LOG_ERROR("Multicast addr or offset is out of range.");
             return HLC_ERR;
         }
-        udpSocket->multitConnect[offset].connectedStatus = UDP_MULTI_CONNECTING;
+        MultitConnect *multitConnect = GetMultitConnect(&udpSocket->multitConnect, offset, false);
+        if (multitConnect != NULL) {
+            multitConnect->connectedStatus = UDP_MULTI_CONNECTING;
+        }
     }
 
     /* 仅摘除与本次关闭 trx 同名的槽位；不做“按对端节点兜底清空”，以免误删同一对端另一

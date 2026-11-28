@@ -16,6 +16,7 @@
 #include "mpa_epoll.h"
 #include "tcp_mgr.h"
 #include "udp_mgr.h"
+#include "udp_mcast.h"
 #include "ubr_trx.h"
 #include "sock_dispatcher.h"
 #include "socket_mgr.h"
@@ -40,6 +41,10 @@ void SocketMgrResetLockAfterFork(void)
             continue;
         }
         (void)pthread_mutex_init(&sock->lock, NULL);
+        if (sock->type == SOCKET_TYPE_UDP) {
+            UdpSocket *udpSock = GET_UDP_SOCKET(sock);
+            ResetMultitConnectLockAfterFork(&udpSock->multitConnect);
+        }
         ATOMIC_STORE(sock->quit, false);
         ATOMIC_STORE(sock->cnt, 0);
         ATOMIC_STORE(sock->epInUse, 0);
