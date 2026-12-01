@@ -1191,6 +1191,8 @@ int UbrTrxRecvBlockModeInline(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
     UbrRx *ubrRx = &trx->ubrRx;
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)ubrRx->localMetaQ.addr;
     bool needUpdateEpollEofPos = ubrRx->metaReadPos == ubrRx->epEofPos;
+    // 超时截止时间循环内不变, 提前读取避免热自旋每轮重复访存(0表示无超时, 后续仅做寄存器比较)
+    uint64_t recvEndNs = ubrRx->recvEndNs;
 
     // 2.主循环：持续读取直到缓冲区满或遇到EOF
     while (notEofEncountered && remainingLen > 0) {
@@ -1205,7 +1207,7 @@ int UbrTrxRecvBlockModeInline(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
         UbrMsgFormat *currentChunk = &dataMsg[ubrRx->metaReadPos];
         uint8_t flag = currentChunk->header[UBR_MSG_FLAG_INDEX];
         if (flag == UBR_MSG_CHUNK_NONE) {
-            if (UNLIKELY(UbrRxRecvTimeoutExpired(trx) && totalCopied == 0)) {
+            if (UNLIKELY(recvEndNs != 0 && SockIsTimeoutExpired(recvEndNs) && totalCopied == 0)) {
                 return HLC_RETRY;
             }
             asm volatile("yield");
@@ -1317,7 +1319,9 @@ int UbrTrxRecvBlockModeMultiBlock(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
     UbrRx* ubrRx = &trx->ubrRx;
     UbrMultiBlockMeta *metaMsg = (UbrMultiBlockMeta *)ubrRx->localMetaQ.addr;
     bool needUpdateEpollEofPos = ubrRx->metaReadPos == ubrRx->epEofPos;
- 
+    // 超时截止时间循环内不变, 提前读取避免热自旋每轮重复访存(0表示无超时, 后续仅做寄存器比较)
+    uint64_t recvEndNs = ubrRx->recvEndNs;
+
     while (notEofEncountered && remainingLen > 0) {
         if (UNLIKELY(CheckTrxRecvPreCheck(trx) != HLC_OK)) {
             if (trx->ubrRx.trxState == UBR_STATE_SHUTDOWN) {
@@ -1329,7 +1333,7 @@ int UbrTrxRecvBlockModeMultiBlock(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
         UbrMultiBlockMeta *curMeta = &metaMsg[ubrRx->metaReadPos];
         uint8_t flag = __atomic_load_n(&curMeta->flag, __ATOMIC_ACQUIRE);
         if (flag == UBR_MSG_CHUNK_NONE) {
-            if (UNLIKELY(UbrRxRecvTimeoutExpired(trx) && totalCopied == 0)) {
+            if (UNLIKELY(recvEndNs != 0 && SockIsTimeoutExpired(recvEndNs) && totalCopied == 0)) {
                 return HLC_RETRY;
             }
             asm volatile("yield");
@@ -1360,6 +1364,8 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
     uint32_t metaReadPos = trx->ubrRx.metaReadPos;
     UbrMultiBlockMeta *metaMsg = (UbrMultiBlockMeta *)trx->ubrRx.localMetaQ.addr;
     uint8_t flag = UBR_MSG_CHUNK_NONE;
+    // 超时截止时间循环内不变, 提前读取避免热自旋每轮重复访存(0表示无超时, 后续仅做寄存器比较)
+    uint64_t recvEndNs = trx->ubrRx.recvEndNs;
 
     while (1) {
         if (UNLIKELY(CheckTrxRecvParam(trx, buf, bufLen) != HLC_OK)) {
@@ -1373,7 +1379,7 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
         if (flag != UBR_MSG_CHUNK_NONE) {
             break;
         }
-        if (UNLIKELY(UbrRxRecvTimeoutExpired(trx))) {
+        if (UNLIKELY(recvEndNs != 0 && SockIsTimeoutExpired(recvEndNs))) {
             return HLC_RETRY;
         }
         asm volatile("yield");
@@ -1667,6 +1673,8 @@ static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localMetaQ.addr;
     bool notEofEncountered = true;
     size_t localRemainBufLen = remainBufLen;
+    // 超时截止时间循环内不变, 提前读取避免热自旋每轮重复访存(0表示无超时, 后续仅做寄存器比较)
+    uint64_t recvEndNs = trx->ubrRx.recvEndNs;
     while (notEofEncountered && localRemainBufLen > 0) {
         if (!CheckReadvPreCheck(trx)) {
             return (trx->ubrRx.trxState == UBR_STATE_SHUTDOWN) ? totalRecvLen : HLC_ERR;
@@ -1674,7 +1682,7 @@ static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size
         UbrMsgFormat *currentChunk = &dataMsg[trx->ubrRx.metaReadPos];
         uint8_t flag = currentChunk->header[UBR_MSG_FLAG_INDEX];
         if (flag == UBR_MSG_CHUNK_NONE) {
-            if (UNLIKELY(UbrRxRecvTimeoutExpired(trx) && totalRecvLen == 0)) {
+            if (UNLIKELY(recvEndNs != 0 && SockIsTimeoutExpired(recvEndNs) && totalRecvLen == 0)) {
                 return HLC_RETRY;
             }
             asm volatile("yield");
@@ -1865,6 +1873,8 @@ ssize_t UbrTrxReadvBlockModeMultiBlock(UbrTrx *trx, const struct iovec *iov, int
     UbrRx *ubrRx = &trx->ubrRx;
     UbrMultiBlockMeta *metaMsg = (UbrMultiBlockMeta *)trx->ubrRx.localMetaQ.addr;
     bool needUpdateEpollEofPos = ubrRx->metaReadPos == ubrRx->epEofPos;
+    // 超时截止时间循环内不变, 提前读取避免热自旋每轮重复访存(0表示无超时, 后续仅做寄存器比较)
+    uint64_t recvEndNs = ubrRx->recvEndNs;
     int iovIndex = 0;
     size_t iovPos = 0;
     while (notEofEncountered && remainBufLen > 0) {
@@ -1878,7 +1888,7 @@ ssize_t UbrTrxReadvBlockModeMultiBlock(UbrTrx *trx, const struct iovec *iov, int
         UbrMultiBlockMeta *curMeta = &metaMsg[ubrRx->metaReadPos];
         uint8_t flag = __atomic_load_n(&curMeta->flag, __ATOMIC_ACQUIRE);
         if (flag == UBR_MSG_CHUNK_NONE) {
-            if (UNLIKELY(UbrRxRecvTimeoutExpired(trx) && totalRecvLen == 0)) {
+            if (UNLIKELY(recvEndNs != 0 && SockIsTimeoutExpired(recvEndNs) && totalRecvLen == 0)) {
                 return HLC_RETRY;
             }
             asm volatile("yield");
@@ -1910,6 +1920,8 @@ ssize_t UbrTrxReadvBlockMode(UbrTrx *trx, const struct iovec *iov, int iovcnt)
     uint32_t metaReadPos = trx->ubrRx.metaReadPos;
     UbrMultiBlockMeta *metaMsg = (UbrMultiBlockMeta *)trx->ubrRx.localMetaQ.addr;
     uint8_t flag = UBR_MSG_CHUNK_NONE;
+    // 超时截止时间循环内不变, 提前读取避免热自旋每轮重复访存(0表示无超时, 后续仅做寄存器比较)
+    uint64_t recvEndNs = trx->ubrRx.recvEndNs;
 
     while (1) {
         if (UNLIKELY(CheckTrxRecvParam(trx, iov, (uint32_t)iovcnt) != HLC_OK)) {
@@ -1923,7 +1935,7 @@ ssize_t UbrTrxReadvBlockMode(UbrTrx *trx, const struct iovec *iov, int iovcnt)
         if (flag != UBR_MSG_CHUNK_NONE) {
             break;
         }
-        if (UNLIKELY(UbrRxRecvTimeoutExpired(trx))) {
+        if (UNLIKELY(recvEndNs != 0 && SockIsTimeoutExpired(recvEndNs))) {
             return HLC_RETRY;
         }
         asm volatile("yield");

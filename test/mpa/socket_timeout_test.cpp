@@ -118,20 +118,20 @@ TEST_F(SocketTimeoutTest, SOCK_TIMEOUT_TEST_IS_EXPIRED)
     EXPECT_TRUE(SockIsTimeoutExpired(1)); // 已过期的历史时间点
 }
 
-/* 场景: commit 28673ad新增的UbrRx阻塞收包超时判定: recvEndNs为0不超时, 已过截止时间超时, 未到截止时间不超时 */
+/* 场景: UbrRx阻塞收包超时判定: recvEndNs为0不超时, 已过截止时间超时, 未到截止时间不超时 */
 TEST_F(SocketTimeoutTest, UBR_TRX_RECV_TIMEOUT_EXPIRED)
 {
     UbrTrx trx;
     (void)memset_s(&trx, sizeof(trx), 0, sizeof(trx));
-    EXPECT_FALSE(UbrRxRecvTimeoutExpired(&trx)); // recvEndNs==0, 未设置超时
+    EXPECT_FALSE(SockIsTimeoutExpired(trx.ubrRx.recvEndNs)); // recvEndNs==0, 未设置超时
 
     trx.ubrRx.recvEndNs = SteadyNowNs() + 2 * MSEC_TO_NSEC; // 2ms后到期
-    EXPECT_FALSE(UbrRxRecvTimeoutExpired(&trx));
+    EXPECT_FALSE(SockIsTimeoutExpired(trx.ubrRx.recvEndNs));
     usleep(3000); // 越过截止时间
-    EXPECT_TRUE(UbrRxRecvTimeoutExpired(&trx));
+    EXPECT_TRUE(SockIsTimeoutExpired(trx.ubrRx.recvEndNs));
 
     trx.ubrRx.recvEndNs = 1; // 已过期的历史时间点
-    EXPECT_TRUE(UbrRxRecvTimeoutExpired(&trx));
+    EXPECT_TRUE(SockIsTimeoutExpired(trx.ubrRx.recvEndNs));
 }
 
 /* 场景: MSG_DONTWAIT/SOCK_NONBLOCK 组合判定非阻塞; 其他flags(如MSG_PEEK)不算非阻塞 */
