@@ -377,6 +377,17 @@ RETURN_CODE IsUbrTrxReadable(UbrTrx *trx, uint32_t epEvent);
  */
 RETURN_CODE IsUbrTrxWriteable(UbrTrx *trx, uint32_t epEvent);
 
+/**
+ * @description: RCU 读侧临界区。数据面（poll/recv）在解引用 UbrTrx 及其 shm 前进入，
+ *               退出后该 trx 才允许被 teardown 解映射/回收。热路径仅两次无竞争原子操作。
+ */
+void UbrRcuReadLock(void);
+void UbrRcuReadUnlock(void);
+/* fork 后子进程只有 fork 线程存活，父进程遗留的读计数必须清零，否则回收会永久等待。 */
+void UbrRcuResetAfterFork(void);
+/* 摘链后把数据面仍可能读取的容器（如 UDP component->trxlist）延迟到 RCU grace 结束后再 free。 */
+void UbrRcuRetireFree(void *ptr);
+
 RETURN_CODE UbrSetTimeout(UbrTaskStep taskType, int timeout);
 
 static inline void UbrSetSleepTask(UbrTaskStep taskType)

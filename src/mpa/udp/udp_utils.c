@@ -32,6 +32,47 @@ static pthread_mutex_t g_rePortLock = PTHREAD_MUTEX_INITIALIZER;
 
 #define SOCKET_RECV_BUSY_WAIT_US 1000
 
+#define UDP_ACTIVE_INIT_BUCKETS 256u
+
+static size_t UdpActiveHash(uint32_t portIndex, uint32_t ipIndex, size_t bucketCount)
+{
+    uint64_t key = ((uint64_t)portIndex << 32) | ipIndex;
+    key ^= key >> 33;
+    key *= 0xff51afd7ed558ccdULL;
+    key ^= key >> 33;
+    key *= 0xc4ceb9fe1a85ec53ULL;
+    key ^= key >> 33;
+    return (size_t)key & (bucketCount - 1);
+}
+
+static RETURN_CODE UdpTrxActiveResize(UdpTrxTable *trxTable, size_t newBucketCount)
+{
+    size_t bucketCount = newBucketCount;
+    if (bucketCount < UDP_ACTIVE_INIT_BUCKETS) {
+        bucketCount = UDP_ACTIVE_INIT_BUCKETS;
+    }
+    UdpActiveTrxComponent **newBuckets =
+        (UdpActiveTrxComponent **)calloc(bucketCount, sizeof(UdpActiveTrxComponent *));
+    if (UNLIKELY(newBuckets == NULL)) {
+        HLC_LOG_ERROR("Allocate udp active hash buckets failed, count=%zu.", bucketCount);
+        return HLC_ERR;
+    }
+    for (size_t i = 0; i < trxTable->activeBucketCount; i++) {
+        UdpActiveTrxComponent *node = trxTable->activeBuckets[i];
+        while (node != NULL) {
+            UdpActiveTrxComponent *next = node->next;
+            size_t bucket = UdpActiveHash(node->portIndex, node->ipIndex, bucketCount);
+            node->next = newBuckets[bucket];
+            newBuckets[bucket] = node;
+            node = next;
+        }
+    }
+    FREE_PTR(trxTable->activeBuckets);
+    trxTable->activeBuckets = newBuckets;
+    trxTable->activeBucketCount = bucketCount;
+    return HLC_OK;
+}
+
 RETURN_CODE InitUdpSocketRdList(UdpTrxRdlist *rdlist)
 {
     if (rdlist == NULL) {
@@ -78,6 +119,18 @@ RETURN_CODE InitUdpSocketTrxTable(UdpTrxTable *trxTable)
     // 初始化字段
     trxTable->portRangeSize = portRangeSize;
     trxTable->ipAddrRangeSize = ipAddrRangeSize;
+    trxTable->activeBuckets = NULL;
+    trxTable->activeBucketCount = 0;
+    trxTable->activeNum = 0;
+    trxTable->activeLockInited = 0;
+    if (pthread_mutex_init(&trxTable->activeLock, NULL) != 0) {
+        HLC_LOG_ERROR("Init udp trx table active lock failed.");
+        return HLC_ERR;
+    }
+    trxTable->activeLockInited = 1;
+    if (UNLIKELY(UdpTrxActiveResize(trxTable, UDP_ACTIVE_INIT_BUCKETS) != HLC_OK)) {
+        return HLC_ERR;
+    }
     // 申请空间UdpTrxCompoent*[portRangeSize]
     trxTable->components = (UdpTrxComponent**)calloc(portRangeSize, sizeof(UdpTrxComponent*));
     if (trxTable->components == NULL) {
@@ -125,29 +178,17 @@ static void CloseUdpTrxTableList(UbrTrx **trxList, size_t size)
     }
 }
 
-static void DestroyUdpTrxComponentsInner(UdpTrxComponent **components, size_t portRangeSize, size_t ipAddrRangeSize)
+/* 关闭并释放单个 component 内挂载的 trxlist。 */
+static void DestroyActiveComponentTrxList(UdpTrxComponent *component)
 {
-    if (components == NULL) {
+    if (component == NULL) {
         return;
     }
-
-    for (size_t i = 0; i < portRangeSize; i++) {
-        if (components[i] == NULL) {
-            continue;  // 未申请的则跳过
-        }
-        for (size_t j = 0; j < ipAddrRangeSize; j++) {
-            // clear single component
-            UdpTrxComponent *component = &components[i][j];
-            size_t size = component->type == UDP_TRX_TYPE_MULTICAST ? MAX_NODE_NUM : 1;
-            UbrTrx **trxList = component->trxlist;
-            component->trxlist = NULL;
-
-            // clear single component's trxList
-            CloseUdpTrxTableList(trxList, size);
-            FREE_PTR(trxList);
-        }
-        FREE_PTR(components[i]);  // free and setnull for components[i]
-    }                             // components 在外部释放
+    size_t size = component->type == UDP_TRX_TYPE_MULTICAST ? MAX_NODE_NUM : 1;
+    UbrTrx **trxList = component->trxlist;
+    component->trxlist = NULL;
+    CloseUdpTrxTableList(trxList, size);
+    FREE_PTR(trxList);
 }
 
 void DestroyUdpSocketTrxTable(UdpTrxTable *trxTable)
@@ -157,20 +198,124 @@ void DestroyUdpSocketTrxTable(UdpTrxTable *trxTable)
     }
     // save data pointer
     size_t portRangeSize = trxTable->portRangeSize;
-    size_t ipAddrRangeSize = trxTable->ipAddrRangeSize;
     UdpTrxComponent **components = trxTable->components;
     AtomicUintFast8 *portAccessBitmap = trxTable->portAccessBitMap;
+
+    /* 只遍历实际使用的 component 关闭 trxlist，避免 portRangeSize × ipAddrRangeSize
+     * 的稠密扫描（大范围组播下会让异步清理定时器迟迟不返回，SocketMgrDeInit 卡在等待
+     * g_ubrAsyncClearNum 归零）。 */
+    if (trxTable->activeLockInited != 0 && trxTable->activeBuckets != NULL) {
+        pthread_mutex_lock(&trxTable->activeLock);
+        for (size_t i = 0; i < trxTable->activeBucketCount; i++) {
+            UdpActiveTrxComponent *node = trxTable->activeBuckets[i];
+            while (node != NULL) {
+                UdpActiveTrxComponent *next = node->next;
+                DestroyActiveComponentTrxList(node->component);
+                free(node);
+                node = next;
+            }
+            trxTable->activeBuckets[i] = NULL;
+        }
+        pthread_mutex_unlock(&trxTable->activeLock);
+    }
+
     // clear outter access point
     trxTable->portRangeSize = 0;
     trxTable->ipAddrRangeSize = 0;
     trxTable->components = NULL;
     trxTable->portAccessBitMap = NULL;
 
+    // 释放按需索引
+    FREE_PTR(trxTable->activeBuckets);
+    trxTable->activeBucketCount = 0;
+    trxTable->activeNum = 0;
+    if (trxTable->activeLockInited != 0) {
+        (void)pthread_mutex_destroy(&trxTable->activeLock);
+        trxTable->activeLockInited = 0;
+    }
+
     // 释放portAccessBitmap
     FREE_PTR(portAccessBitmap);
-    // 释放UdpTrxComponents
-    DestroyUdpTrxComponentsInner(components, portRangeSize, ipAddrRangeSize);
-    FREE_PTR(components);
+    // 直接释放各行，无需再逐 component 扫描
+    if (components != NULL) {
+        for (size_t i = 0; i < portRangeSize; i++) {
+            FREE_PTR(components[i]);
+        }
+        FREE_PTR(components);
+    }
+}
+
+/* 组件是否已无任何 trx（单播看唯一槽位，组播看全部节点槽位）。 */
+static bool IsTrxComponentEmpty(const UdpTrxComponent *component)
+{
+    if (component == NULL || component->trxlist == NULL) {
+        return true;
+    }
+    size_t size = component->type == UDP_TRX_TYPE_MULTICAST ? MAX_NODE_NUM : 1;
+    for (size_t i = 0; i < size; i++) {
+        if (component->trxlist[i] != NULL) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* 记录一个开始承载 trx 的 component（去重）。与 ConstructRdList 的遍历互斥。 */
+static RETURN_CODE UdpTrxActiveAdd(UdpTrxTable *trxTable, UdpTrxComponent *component,
+    uint32_t portIndex, uint32_t ipIndex)
+{
+    if (UNLIKELY(trxTable == NULL || component == NULL)) {
+        return HLC_ERR;
+    }
+    pthread_mutex_lock(&trxTable->activeLock);
+    size_t bucket = UdpActiveHash(portIndex, ipIndex, trxTable->activeBucketCount);
+    for (UdpActiveTrxComponent *node = trxTable->activeBuckets[bucket]; node != NULL; node = node->next) {
+        if (node->component == component) {
+            pthread_mutex_unlock(&trxTable->activeLock);
+            return HLC_OK;
+        }
+    }
+    /* 负载因子超过 3/4 时扩容并 rehash，保持平均 O(1)。 */
+    if (trxTable->activeNum + 1 > trxTable->activeBucketCount * 3 / 4) {
+        if (UNLIKELY(UdpTrxActiveResize(trxTable, trxTable->activeBucketCount * 2) != HLC_OK)) {
+            pthread_mutex_unlock(&trxTable->activeLock);
+            return HLC_ERR;
+        }
+        bucket = UdpActiveHash(portIndex, ipIndex, trxTable->activeBucketCount);
+    }
+    UdpActiveTrxComponent *newNode = (UdpActiveTrxComponent *)malloc(sizeof(UdpActiveTrxComponent));
+    if (UNLIKELY(newNode == NULL)) {
+        pthread_mutex_unlock(&trxTable->activeLock);
+        HLC_LOG_ERROR("Allocate udp active hash node failed.");
+        return HLC_ERR;
+    }
+    newNode->component = component;
+    newNode->portIndex = portIndex;
+    newNode->ipIndex = ipIndex;
+    newNode->next = trxTable->activeBuckets[bucket];
+    trxTable->activeBuckets[bucket] = newNode;
+    trxTable->activeNum++;
+    pthread_mutex_unlock(&trxTable->activeLock);
+    return HLC_OK;
+}
+
+bool UdpTrxActiveForeach(UdpTrxTable *trxTable, UdpTrxActiveVisitor visitor, void *ctx)
+{
+    if (UNLIKELY(trxTable == NULL || visitor == NULL || trxTable->activeBuckets == NULL)) {
+        return false;
+    }
+    bool stopped = false;
+    pthread_mutex_lock(&trxTable->activeLock);
+    for (size_t i = 0; i < trxTable->activeBucketCount && !stopped; i++) {
+        for (UdpActiveTrxComponent *node = trxTable->activeBuckets[i]; node != NULL; node = node->next) {
+            if (visitor(node->component, ctx)) {
+                stopped = true;
+                break;
+            }
+        }
+    }
+    pthread_mutex_unlock(&trxTable->activeLock);
+    return stopped;
 }
 
 RETURN_CODE UdpAutoBind(UdpSocket *sock)
@@ -210,7 +355,8 @@ const struct sockaddr *GetValidAddress(UdpSocket *const udpSock, const struct so
     return NULL;
 }
 
-UdpTrxComponent *GetTrxComponent(const UdpSocket *sock, const struct sockaddr *addr)
+static UdpTrxComponent *GetTrxComponentEx(const UdpSocket *sock, const struct sockaddr *addr,
+    uint32_t *portIndexOut, uint32_t *ipIndexOut)
 {
     if (UNLIKELY(sock == NULL || addr == NULL || sock->trxTable.components == NULL || g_hlcConfig == NULL)) {
         HLC_LOG_ERROR("Invalid input param, sock/addr/trxTable/config is NULL.");
@@ -253,7 +399,18 @@ UdpTrxComponent *GetTrxComponent(const UdpSocket *sock, const struct sockaddr *a
         HLC_LOG_ERROR("IP offset exceeds trx table size.");
         return NULL;
     }
+    if (portIndexOut != NULL) {
+        *portIndexOut = portOffset;
+    }
+    if (ipIndexOut != NULL) {
+        *ipIndexOut = ipOffset;
+    }
     return &sock->trxTable.components[portOffset][ipOffset];
+}
+
+UdpTrxComponent *GetTrxComponent(const UdpSocket *sock, const struct sockaddr *addr)
+{
+    return GetTrxComponentEx(sock, addr, NULL, NULL);
 }
 
 RETURN_CODE Index2Ip(uint32_t ipIndex, uint32_t portIndex, struct sockaddr *addr)
@@ -395,29 +552,33 @@ RETURN_CODE ConstructRdList(UdpSocket *sock, RdListType type)
         HLC_LOG_ERROR("Failed to calloc ubr trx array for rdlist. errno=%d, fd=%d.", errno, sock->sock.fd);
         return HLC_ERR;
     }
-    RETURN_CODE ret = HLC_ERR;
-
-    uint32_t baseIndex = 0;
-    if (sock->connectedAddrSet) { // 若socket已被connected, 则更新rdlist时单播仅尝试加入connect地址，组播不受影响
-        baseIndex = (uint32_t)g_hlcConfig->udpRemoteIpRangeSize;
-        ret = FillRemoteIpToRdlist(sock, rdlist);
-        if (ret != HLC_OK) {
-            HLC_LOG_ERROR("Failed to fill rdList. ret=%d, fd=%d.", ret, sock->sock.fd);
-        }
-    }
-
-    for (uint32_t portIndex = 0; portIndex < sock->trxTable.portRangeSize; portIndex++) {
-        for (uint32_t ipIndex = baseIndex; ipIndex < sock->trxTable.ipAddrRangeSize; ipIndex++) {
-            ret = FillRdList(ipIndex, portIndex, sock, rdlist);
+    /* 按需遍历：仅处理活跃哈希中真实承载 trx 的 component，并顺带剔除已空条目。
+     * 复杂度 O(连接数)，不再与配置的 multicast IP 范围 / 端口总数相关。 */
+    RETURN_CODE ret = HLC_OK;
+    pthread_mutex_lock(&sock->trxTable.activeLock);
+    for (size_t b = 0; b < sock->trxTable.activeBucketCount && ret != MPA_UDP_RDLIST_FULL; b++) {
+        UdpActiveTrxComponent **link = &sock->trxTable.activeBuckets[b];
+        while (*link != NULL) {
+            UdpActiveTrxComponent *entry = *link;
+            if (IsTrxComponentEmpty(entry->component)) {
+                *link = entry->next;
+                sock->trxTable.activeNum--;
+                free(entry);
+                continue;
+            }
+            ret = FillRdList(entry->ipIndex, entry->portIndex, sock, rdlist);
             if (ret == MPA_UDP_RDLIST_FULL) {
                 break;
             }
             if (ret != HLC_OK) {
+                pthread_mutex_unlock(&sock->trxTable.activeLock);
                 HLC_LOG_ERROR("Failed to fill rdList. ret=%d, fd=%d.", ret, sock->sock.fd);
                 return HLC_ERR;
             }
+            link = &entry->next;
         }
     }
+    pthread_mutex_unlock(&sock->trxTable.activeLock);
     return HLC_OK;
 }
 
@@ -431,7 +592,9 @@ RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
         return HLC_ERR;
     }
     trx->callbackArgs = &sock->sock;
-    UdpTrxComponent *component = GetTrxComponent(sock, addr);
+    uint32_t portIndex = 0;
+    uint32_t ipIndex = 0;
+    UdpTrxComponent *component = GetTrxComponentEx(sock, addr, &portIndex, &ipIndex);
     if (UNLIKELY(component == NULL)) {
         HLC_LOG_ERROR("Failed to get component. fd=%d.", sock->sock.fd);
         return HLC_ERR;
@@ -445,6 +608,11 @@ RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
     if (ret != HLC_OK) {
         HLC_LOG_ERROR("Add trx failed. shmName=%s, fd=%d", trx->localShm.name, sock->sock.fd);
         return ret;
+    }
+    /* 记录到按需索引，后续 ConstructRdList 只遍历实际使用的 component。 */
+    if (UNLIKELY(UdpTrxActiveAdd(&sock->trxTable, component, portIndex, ipIndex) != HLC_OK)) {
+        HLC_LOG_ERROR("Add trx to active index failed. shmName=%s, fd=%d", trx->localShm.name, sock->sock.fd);
+        return HLC_ERR;
     }
     DSB();
     ATOMIC_ADD(sock->trxTable.version, 1);
@@ -537,6 +705,29 @@ static void FillUdpRecvMeta(UdpRecvMeta *meta, const UdpRdListComponent *curComp
     }
 }
 
+/* 空 rdlist 处理：返回 -1 表示应直接返回，0 表示继续轮转。 */
+static int HandleEmptyUdpRdList(int flag, int sockFlag)
+{
+    if (IsSocketNonBlock(flag, sockFlag)) {
+        errno = EAGAIN;
+        return -1;
+    }
+    usleep(SOCKET_RECV_BUSY_WAIT_US);
+    return 0;
+}
+
+static int FillUdpRecvSrcMeta(ssize_t recvSize, UdpRdListComponent *curComponent,
+    struct sockaddr *srcAddr, socklen_t *addrLen, UdpRecvMeta *meta)
+{
+    if (recvSize > 0 && srcAddr != NULL && FillUdpSrcSockAddr(srcAddr, addrLen, curComponent) != 0) {
+        return -1;
+    }
+    if (recvSize > 0 && meta != NULL) {
+        FillUdpRecvMeta(meta, curComponent);
+    }
+    return 0;
+}
+
 ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov, int iovcnt,
     struct sockaddr *srcAddr, socklen_t *addrLen, UdpRecvMeta *meta, int flag, uint64_t endNs)
 {
@@ -554,13 +745,9 @@ ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov, int io
         }
 
         if (udpSocket->rdlist.size == 0) {
-            if (IsSocketNonBlock(flag, (int)udpSocket->sock.sflag)) {
-                errno = EAGAIN;
-                /* 如果非阻塞则返回负1 */
+            if (HandleEmptyUdpRdList(flag, (int)udpSocket->sock.sflag) != 0) {
                 return -1;
             }
-            /* 阻塞直到有值，退避避免忙等空转 */
-            usleep(SOCKET_RECV_BUSY_WAIT_US);
             continue;
         }
 
@@ -572,16 +759,21 @@ ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov, int io
         }
 
         ++cnt;
+        /* RCU 读临界区只覆盖对 trx/shm 的访问；进入后复查版本，确保 teardown 已摘链时
+         * 不再使用旧 rdlist 中的 trx。 */
+        UbrRcuReadLock();
+        if (UNLIKELY(udpSocket->trxTable.version != udpSocket->trxTable.lastVersion)) {
+            UbrRcuReadUnlock();
+            return MPA_UDP_OLD_RDLIST;
+        }
         recvSize = UbrTrxRecvmsg(trx, iov, iovcnt);
+        UbrRcuReadUnlock();
         if (UNLIKELY(recvSize < 0 && recvSize != HLC_RETRY)) {
             HLC_LOG_ERROR("Failed to recv from trx ret:%ld, fd=%d.", recvSize, udpSocket->sock.fd);
             return -1;
         }
-        if (recvSize > 0 && srcAddr != NULL && FillUdpSrcSockAddr(srcAddr, addrLen, curComponent) != 0) {
+        if (recvSize > 0 && FillUdpRecvSrcMeta(recvSize, curComponent, srcAddr, addrLen, meta) != 0) {
             return -1;
-        }
-        if (recvSize > 0 && meta != NULL) {
-            FillUdpRecvMeta(meta, curComponent);
         }
         if (UNLIKELY(recvSize < 0 && cnt >= udpSocket->rdlist.size &&
                      IsSocketNonBlock(flag, (int)udpSocket->sock.sflag))) {
@@ -616,13 +808,9 @@ ssize_t FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
             return -1;
         }
         if (udpSocket->rdlist.size == 0) {
-            if (IsSocketNonBlock(flag, (int)udpSocket->sock.sflag)) {
-                errno = EAGAIN;
-                /* 如果非阻塞则返回负1 */
+            if (HandleEmptyUdpRdList(flag, (int)udpSocket->sock.sflag) != 0) {
                 return -1;
             }
-            /* 阻塞直到有值，退避避免忙等空转 */
-            usleep(SOCKET_RECV_BUSY_WAIT_US);
             continue;
         }
 
@@ -630,16 +818,21 @@ ssize_t FairRecv(UdpSocket * const udpSocket, uint8_t *buf, size_t size,
         UbrTrx *trx = curComponent->trx;
 
         ++cnt;
+        /* RCU 读临界区只覆盖对 trx/shm 的访问；进入后复查版本，确保 teardown 已摘链时
+         * 不再使用旧 rdlist 中的 trx。 */
+        UbrRcuReadLock();
+        if (UNLIKELY(udpSocket->trxTable.version != udpSocket->trxTable.lastVersion)) {
+            UbrRcuReadUnlock();
+            return MPA_UDP_OLD_RDLIST;
+        }
         recvSize = UbrTrxRecv(trx, buf, (uint32_t)size);
+        UbrRcuReadUnlock();
         if (UNLIKELY(recvSize < 0 && recvSize != HLC_RETRY)) {
             HLC_LOG_ERROR("Failed to recv from trx ret:%d, fd=%d.", recvSize, udpSocket->sock.fd);
             return -1;
         }
-        if (recvSize > 0 && srcAddr != NULL && FillUdpSrcSockAddr(srcAddr, addrLen, curComponent) != 0) {
+        if (recvSize > 0 && FillUdpRecvSrcMeta(recvSize, curComponent, srcAddr, addrLen, meta) != 0) {
             return -1;
-        }
-        if (recvSize > 0 && meta != NULL) {
-            FillUdpRecvMeta(meta, curComponent);
         }
         if (UNLIKELY(recvSize <= 0 && (cnt == udpSocket->rdlist.size) &&
             IsSocketNonBlock(flag, (int)udpSocket->sock.sflag))) {
@@ -786,7 +979,9 @@ RETURN_CODE TryAccept(UbrListener *listener, UdpSocket * const udpSock,
 
     while (retry++ < maxTry) {
         if (UNLIKELY(udpSock == NULL || udpSock->sock.status >= SOCKET_STATUS_CLOSING)) {
-            HLC_LOG_ERROR("Sock is null or closing, try accept fail, fd=%d.", udpSock == NULL ? -1 : udpSock->sock.fd);
+            /* 关闭阶段的正常停止条件，限频为 WARN，避免 Ctrl-C 后每个 accept tick 都打 ERROR。 */
+            HLC_LOG_WARN_LIMIT("Sock is null or closing, try accept fail, fd=%d.",
+                udpSock == NULL ? -1 : udpSock->sock.fd);
             return HLC_ERR;
         }
         RETURN_CODE ret = UbrListenerAccept(listener, (uint32_t)udpSock->sock.fd, &ubrTrx, UDP_TRX);

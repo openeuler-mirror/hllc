@@ -96,6 +96,15 @@ typedef struct {
     UbrTrx **trxlist; // type为UDP_TRX_TYPE_NORMAL, size为1否则为8
 } UdpTrxComponent;
 
+/* 已使用（trxlist 非空）的 component 哈希节点，键为 (portIndex, ipIndex)。
+ * 采用链地址哈希，避免线性数组在连接数增长时 O(N) 去重/扩容，遍历仍为 O(连接数)。 */
+typedef struct UdpActiveTrxComponent {
+    UdpTrxComponent *component;
+    uint32_t portIndex;
+    uint32_t ipIndex;
+    struct UdpActiveTrxComponent *next;
+} UdpActiveTrxComponent;
+
 typedef struct {
     UdpTrxComponent **components;
     size_t portRangeSize;
@@ -104,6 +113,11 @@ typedef struct {
     uint64_t lastVersion; // 上次同步的版本号
     uint64_t epollLastVersion; // 上次同步epollrdlist 时的版本
     AtomicUintFast8 *portAccessBitMap; // 依据port范围确定，range/8
+    UdpActiveTrxComponent **activeBuckets; // 已使用 component 的哈希桶（按需分配）
+    size_t activeBucketCount; // 桶数量，始终为 2 的幂
+    size_t activeNum; // 已登记 component 数
+    uint8_t activeLockInited;
+    pthread_mutex_t activeLock; // 保护 activeBuckets；AddTrx 与 ConstructRdList 互斥
 } UdpTrxTable;
 
 typedef struct {

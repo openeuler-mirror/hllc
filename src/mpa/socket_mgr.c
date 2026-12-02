@@ -44,6 +44,10 @@ void SocketMgrResetLockAfterFork(void)
         if (sock->type == SOCKET_TYPE_UDP) {
             UdpSocket *udpSock = GET_UDP_SOCKET(sock);
             ResetMultitConnectLockAfterFork(&udpSock->multitConnect);
+            /* 子进程只剩 fork 线程：父进程可能恰好在 ConstructRdList/AddTrx 中持有该锁。 */
+            if (udpSock->trxTable.activeLockInited != 0) {
+                (void)pthread_mutex_init(&udpSock->trxTable.activeLock, NULL);
+            }
         }
         ATOMIC_STORE(sock->quit, false);
         ATOMIC_STORE(sock->cnt, 0);

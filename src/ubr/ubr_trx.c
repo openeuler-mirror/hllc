@@ -29,6 +29,91 @@ pthread_mutex_t g_listenerMutexListLock = PTHREAD_MUTEX_INITIALIZER;
 static ListenerMutexNode *g_listenerMutexList = NULL;
 uint32_t g_sleepTime[UBR_TASK_STEP_NUM] = {0};
 AtomicInt g_ubrAsyncClearNum = ATOMIC_VAR_INIT(0);
+
+/* RCU-style grace period：数据面只在访问某个 trx 期间持有读计数，teardown 先摘链/推进
+ * trxTable.version（不再有新读者能取到该 trx），再等待读计数归零，最后才 munmap/归还
+ * 对象池。热路径无锁，仅两次无竞争原子操作；等待成本只在断链线程上。 */
+static AtomicInt g_ubrRcuReaders = ATOMIC_VAR_INIT(0);
+static __thread int g_ubrRcuReadDepth = 0;
+
+typedef struct UbrRcuFreeNode {
+    void *ptr;
+    struct UbrRcuFreeNode *next;
+} UbrRcuFreeNode;
+
+static pthread_mutex_t g_ubrRcuFreeLock = PTHREAD_MUTEX_INITIALIZER;
+static UbrRcuFreeNode *g_ubrRcuFreeList = NULL;
+
+void UbrRcuRetireFree(void *ptr)
+{
+    if (ptr == NULL) {
+        return;
+    }
+    UbrRcuFreeNode *node = (UbrRcuFreeNode *)malloc(sizeof(UbrRcuFreeNode));
+    if (UNLIKELY(node == NULL)) {
+        /* 分配失败时不立即 free：调用方可能刚摘链，仍有读者引用；本对象泄漏优于 UAF。 */
+        HLC_LOG_ERROR("Retire RCU free node failed, ptr=%p leaked.", ptr);
+        return;
+    }
+    node->ptr = ptr;
+    LOCK_GUARD(g_ubrRcuFreeLock);
+    node->next = g_ubrRcuFreeList;
+    g_ubrRcuFreeList = node;
+}
+
+static void UbrRcuDrainRetired(void)
+{
+    pthread_mutex_lock(&g_ubrRcuFreeLock);
+    UbrRcuFreeNode *list = g_ubrRcuFreeList;
+    g_ubrRcuFreeList = NULL;
+    pthread_mutex_unlock(&g_ubrRcuFreeLock);
+    /* 清链在锁外完成，避免 free 期间持锁 */
+    while (list != NULL) {
+        UbrRcuFreeNode *next = list->next;
+        FREE_PTR(list->ptr);
+        FREE_PTR(list);
+        list = next;
+    }
+}
+
+void UbrRcuReadLock(void)
+{
+    ++g_ubrRcuReadDepth;
+    ATOMIC_ADD(g_ubrRcuReaders, 1);
+}
+
+void UbrRcuReadUnlock(void)
+{
+    ATOMIC_SUB(g_ubrRcuReaders, 1);
+    --g_ubrRcuReadDepth;
+}
+
+void UbrRcuResetAfterFork(void)
+{
+    ATOMIC_STORE(g_ubrRcuReaders, 0);
+    g_ubrRcuReadDepth = 0;
+    /* 子进程只剩 fork 线程：父进程可能恰好在 RetireFree/Drain 中持有该锁，必须重新初始化。 */
+    (void)pthread_mutex_init(&g_ubrRcuFreeLock, NULL);
+}
+
+/* 等待 teardown 开始前已进入读临界区的读者全部退出。排除本线程自身计数，避免读路径
+ * 内同步触发关闭时自死锁。 */
+static void UbrRcuSynchronize(void)
+{
+    int self = (g_ubrRcuReadDepth > 0) ? 1 : 0;
+    int readers = ATOMIC_LOAD(g_ubrRcuReaders);
+    if (readers > self) {
+        HLC_LOG_INFO("Trx reclaim waits for %d active reader(s) to drain.", readers - self);
+        while (ATOMIC_LOAD(g_ubrRcuReaders) > self) {
+            usleep(50);
+        }
+    }
+    /* 仅当本线程不在读临界区时才回收延迟容器，避免释放自己仍可能引用的数据。 */
+    if (self == 0) {
+        UbrRcuDrainRetired();
+    }
+}
+
 extern RETURN_CODE (*g_beforeSocketClose)(Socket *);
 extern RETURN_CODE (*g_afterSocketClose)(Socket *);
 extern RETURN_CODE (*g_afterUdpClose)(const char *, Socket *, int);
@@ -1861,6 +1946,10 @@ void *UbrAsynClearCallback(void *args)
         return NULL;
     }
 
+    /* RCU grace period：trx 已从 trxTable/rdlist 摘除且 version 已递增，等待在途读者退出，
+     * 再 unmapping/释放，避免数据面在共享内存已 munmap 后继续访问。 */
+    UbrRcuSynchronize();
+
     UbrForkBarrierReadLock();
     if (UNLIKELY(ShmRemoteFree(&trx->remoteShm) != HLC_OK)) {
         HLC_LOG_ERROR("Trx close, remote shm %s free failed.", trx->remoteShm.name);
@@ -2009,6 +2098,11 @@ RETURN_CODE UbrTrxClose(UbrTrx *trx)
 
     ((UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr)->flag = UBR_STATE_CLOSED;  // 告诉对端，本端不发了
     while (((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr)->flag != UBR_STATE_CLOSED) {  // 对端也不发了
+        /* HlcFini 已经在退出进程中，不能再用 disconnectTimeout 等对端握手，否则整机退不出去。 */
+        if (UNLIKELY(HlcIsShuttingDown() != 0)) {
+            HLC_LOG_INFO("Hlc is shutting down, skip waiting peer close for %s.", trx->localShm.name);
+            break;
+        }
         HLC_LOG_INFO_LIMIT("Local shm %s wait for the peer to be closed.", trx->localShm.name);
         UbrSetSleepTask(UBR_TASK_CLOSE);
         if (HasTimedOut(startTime, disconnectTimeout) != HLC_OK) {
@@ -2311,8 +2405,15 @@ void *UbrTrxCloseCallback(void *args)
     /* ClearTrxResource 会把 trx 归还对象池并可能被其它连接复用，需提前保存所属 socket fd */
     int sockFd = (int)trx->localShm.fd;
 
+    /* UDP 先摘除 socket 的 trxTable/rdlist 并推进版本号，再走释放流程，避免 poll 线程从旧 rdlist
+     * 取到该 trx 后在其 local shm 已被 munmap 的情况下访问，触发 IsUbrTrxReadable 的 SIGSEGV。 */
+    if (trxType == UDP_TRX && g_afterUdpClose != NULL) {
+        (void)g_afterUdpClose(remoteShmName, callbackArgs, sockFd);
+    }
     HandleCloseCallbackCleanup(trx, localTxEventQ);
-    NotifyAfterClose(trxType, callbackArgs, remoteShmName, sockFd);
+    if (trxType == TCP_TRX) {
+        NotifyAfterClose(trxType, callbackArgs, remoteShmName, sockFd);
+    }
     return NULL;
 }
 
@@ -2370,6 +2471,8 @@ static void UbrCleanupTrxResources(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
         typeName = "Ub event callback";
     }
     sleep(g_hlcConfig->flyingIoTimeOut);  // 等待本端可能正在使用trx的操作结束
+    /* RCU grace period：摘链+version 递增已完成，等仍在读该 trx 的读者退出后再解映射。 */
+    UbrRcuSynchronize();
 
     UbrForkBarrierReadLock();
     int rc = ShmLocalFree(&trx->remoteShm);
@@ -2384,6 +2487,8 @@ static void UbrCleanupTrxResources(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
     if (rc != HLC_OK) {
         HLC_LOG_ERROR("%s, delete remote shm failed. ret=%d, fd=%d", typeName, rc, fd);
     }
+    /* 先摘除缓存的 meta 队列地址再解除映射，避免 poll 路径用悬空地址访问已 munmap 的共享内存 */
+    trx->ubrRx.localMetaQ.addr = NULL;
     rc = ShmLocalFree(&trx->localMetaShm);
     if (rc != HLC_OK) {
         HLC_LOG_ERROR("%s, delete local shm failed. ret=%d, fd=%d", typeName, rc, fd);
@@ -2423,14 +2528,15 @@ RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
     if (trxType == TCP_TRX && g_beforeSocketClose != NULL) {
         g_beforeSocketClose(sock);
     }
+    /* UDP 先摘除 socket 的 trxTable/rdlist 并推进版本号，再释放 trx 资源；否则 poll 线程可能仍从旧
+     * rdlist 取到该 trx，在其 local shm 已被 munmap 后访问，触发 IsUbrTrxReadable 的 SIGSEGV。 */
+    if (trxType == UDP_TRX && g_afterUdpClose != NULL) {
+        g_afterUdpClose(remoteShmName, sock, fd);
+    }
     UbrCleanupTrxResources(trx, fd, type);
 
     if (trxType == TCP_TRX && g_afterSocketClose != NULL) {
         g_afterSocketClose(sock);
-    }
-
-    if (trxType == UDP_TRX && g_afterUdpClose != NULL) {
-        g_afterUdpClose(remoteShmName, sock, fd);
     }
     return HLC_OK;
 }
@@ -2519,7 +2625,7 @@ RETURN_CODE IsUbrTrxReadable(UbrTrx *trx, uint32_t epEvent)
         HLC_LOG_ERROR("The trx to be checked is NULL.");
         return HLC_ERR;
     }
-    if (UNLIKELY(trx->localMetaShm.addr == NULL)) {
+    if (UNLIKELY(trx->localMetaShm.addr == NULL || trx->ubrRx.localMetaQ.addr == NULL)) {
         HLC_LOG_ERROR("The trx localMetaShm to be checked is NULL.");
         return HLC_ERR;
     }
@@ -2636,9 +2742,11 @@ static RETURN_CODE UbrTrxFreeLocalShm(UbrTrx *trx)
     RETURN_CODE firstErr = HLC_OK;
     bool resourceAttached = false;
 
-    RETURN_CODE rc = UbrTrxFreeSingleLocalShm(&trx->localShm, &firstErr);
+    RETURN_CODE     rc = UbrTrxFreeSingleLocalShm(&trx->localShm, &firstErr);
     resourceAttached = resourceAttached || (rc == SHM_ERR_RESOURCE_ATTACHED);
 
+    /* 先摘除缓存的 meta 队列地址再解除映射，避免 poll 路径用悬空地址访问已 munmap 的共享内存 */
+    trx->ubrRx.localMetaQ.addr = NULL;
     rc = UbrTrxFreeSingleLocalShm(&trx->localMetaShm, &firstErr);
     resourceAttached = resourceAttached || (rc == SHM_ERR_RESOURCE_ATTACHED);
 
@@ -2695,7 +2803,8 @@ RETURN_CODE UbrTrxFreeShm(UbrTrx *trx)
      * 在 disconnectTimeout 内每秒重试删除本端命名 shm；本端删除成功后再释放对端 shm。 */
     RETURN_CODE rc = HLC_OK;
     uint32_t retryCnt = 0;
-    uint32_t maxRetryCnt = g_hlcConfig->disconnectTimeout;
+    /* 退出进程时不再按 disconnectTimeout 长重试，避免 HlcFini 被拖住。 */
+    uint32_t maxRetryCnt = (HlcIsShuttingDown() != 0) ? 1 : g_hlcConfig->disconnectTimeout;
     while (retryCnt < maxRetryCnt + 1) {
         rc = UbrTrxFreeLocalShm(trx);
         if (UNLIKELY(rc != HLC_OK)) {

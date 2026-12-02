@@ -10,6 +10,7 @@
 #include "log.h"
 #include "hlc_config.h"
 #include "thread_lock.h"
+#include "ubr_trx.h"
 #include "ubr_mgr.h"
 
 UbrMgr g_ubrMgr;
@@ -198,6 +199,8 @@ static void UbrForkBarrierResetAfterFork(void)
 void UbrMgrResetLockAfterFork(void)
 {
     UbrForkBarrierResetAfterFork();
+    /* 子进程只剩 fork 线程；父进程 fork 瞬间可能仍有读者持读计数，必须清零否则回收永久等待。 */
+    UbrRcuResetAfterFork();
     (void)pthread_mutex_init(&g_ubrTrxMgrMtx, NULL);
     (void)pthread_mutex_init(&g_ubrListenerMgrMtx, NULL);
     (void)pthread_mutex_init(&g_linkInfoMgrMtx, NULL);

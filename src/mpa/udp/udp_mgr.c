@@ -93,6 +93,13 @@ static void DestroyUdpSocket(UdpSocket *sock)
 {
     if (sock == NULL) { return; }
 
+    /* 兜底：若路径未经过 UdpClose（或 UdpClose 中删除失败），此处仍要停掉 unicast accept
+     * timer，否则回调会在 socket 标记 closing/被释放后继续访问，造成 ERROR 刷屏或 UAF。 */
+    if (sock->listenerTimerFd != 0) {
+        DeleteTimerSafe(sock->listenerTimerFd);
+        sock->listenerTimerFd = 0;
+    }
+
     DestroyUdpSocketRdlist(&sock->rdlist);
     DestroyUdpSocketRdlist(&sock->epollRdList);
 
@@ -320,10 +327,13 @@ ssize_t UdpSocketRecvmsg(UdpSocket *udpSock, struct msghdr *message, int flags)
             continue;
         }
         if (curVersion != udpSock->trxTable.lastVersion) {
+            UbrRcuReadLock();
             if ((ret = ConstructRdList(udpSock, RD_NORMAL)) != HLC_OK) {
+                UbrRcuReadUnlock();
                 HLC_LOG_ERROR("Failed to re-scan rd list. ret=%d, fd=%d.", ret, udpSock->sock.fd);
                 return -1;
             }
+            UbrRcuReadUnlock();
             udpSock->trxTable.lastVersion = curVersion;
         }
         /*
@@ -476,7 +486,9 @@ ssize_t UdpSocketRecvfromMeta(UdpSocket *udpSocket, uint8_t *buf, size_t size, i
         }
 
         if (curVersion != udpSocket->trxTable.lastVersion) {
+            UbrRcuReadLock();
             ret = ConstructRdList(udpSocket, RD_NORMAL);
+            UbrRcuReadUnlock();
             if (ret != HLC_OK) {
                 HLC_LOG_ERROR("Failed to re-scan rd list. ret=%d, fd=%d", ret, udpSocket->sock.fd);
                 return HLC_ERR;
@@ -619,26 +631,21 @@ static UbrTrx *FindLiveTrxInComponent(UdpTrxComponent *component)
 /* 遍历 UDP socket 的 trxTable，返回第一个“活动继承 UDP trx”（已建链、本端 shm 已映射）。UDP socket
  * 的 trxTable 布局 components[port][ip]，每列 UdpTrxComponent（NORMAL 单 trx / MULTICAST MAX_NODE_NUM）。
  * 仅在 fork 共享引用决策（UdpClose 最后持有者判定）中使用。 */
+static bool FindLiveTrxVisitor(UdpTrxComponent *component, void *ctx)
+{
+    UbrTrx **out = (UbrTrx **)ctx;
+    *out = FindLiveTrxInComponent(component);
+    return *out != NULL;
+}
+
 static UbrTrx *FindUdpSocketLiveTrx(UdpSocket *udpSocket)
 {
     if (UNLIKELY(udpSocket == NULL || udpSocket->trxTable.components == NULL)) {
         return NULL;
     }
-    size_t portRange = udpSocket->trxTable.portRangeSize;
-    size_t ipRange = udpSocket->trxTable.ipAddrRangeSize;
-    for (size_t port = 0; port < portRange; port++) {
-        UdpTrxComponent *components = udpSocket->trxTable.components[port];
-        if (components == NULL) {
-            continue;
-        }
-        for (size_t ip = 0; ip < ipRange; ip++) {
-            UbrTrx *trx = FindLiveTrxInComponent(&components[ip]);
-            if (trx != NULL) {
-                return trx;
-            }
-        }
-    }
-    return NULL;
+    UbrTrx *found = NULL;
+    (void)UdpTrxActiveForeach(&udpSocket->trxTable, FindLiveTrxVisitor, &found);
+    return found;
 }
 
 /* 遍历 UDP socket 的 trxTable，对每个“本进程为最后持有者”的 trx（UbrTrxForkCloseIsLast 决策：fork 共享
@@ -670,22 +677,19 @@ static void AckPeerCloseInComponent(UdpTrxComponent *component)
     }
 }
 
+static bool AckPeerCloseVisitor(UdpTrxComponent *component, void *ctx)
+{
+    (void)ctx;
+    AckPeerCloseInComponent(component);
+    return false;
+}
+
 static void UdpAckPeerClose(UdpSocket *udpSocket)
 {
     if (UNLIKELY(udpSocket == NULL || udpSocket->trxTable.components == NULL)) {
         return;
     }
-    size_t portRange = udpSocket->trxTable.portRangeSize;
-    size_t ipRange = udpSocket->trxTable.ipAddrRangeSize;
-    for (size_t port = 0; port < portRange; port++) {
-        UdpTrxComponent *components = udpSocket->trxTable.components[port];
-        if (components == NULL) {
-            continue;
-        }
-        for (size_t ip = 0; ip < ipRange; ip++) {
-            AckPeerCloseInComponent(&components[ip]);
-        }
-    }
+    (void)UdpTrxActiveForeach(&udpSocket->trxTable, AckPeerCloseVisitor, NULL);
 }
 
 /* 本地清理分支（非最后持有者）对同 socket 上“其余”共享 UDP trx 的兜底处理：UDP 组播 socket 的
@@ -729,22 +733,18 @@ static void CloseSharedTrxsInComponent(UdpTrxComponent *component, UbrTrx *skipT
     }
 }
 
+static bool CloseSharedTrxsVisitor(UdpTrxComponent *component, void *ctx)
+{
+    CloseSharedTrxsInComponent(component, *(UbrTrx **)ctx);
+    return false;
+}
+
 static void UdpCloseSharedTrxs(UdpSocket *udpSocket, UbrTrx *skipTrx)
 {
     if (UNLIKELY(udpSocket == NULL || udpSocket->trxTable.components == NULL)) {
         return;
     }
-    size_t portRange = udpSocket->trxTable.portRangeSize;
-    size_t ipRange = udpSocket->trxTable.ipAddrRangeSize;
-    for (size_t port = 0; port < portRange; port++) {
-        UdpTrxComponent *components = udpSocket->trxTable.components[port];
-        if (components == NULL) {
-            continue;
-        }
-        for (size_t ip = 0; ip < ipRange; ip++) {
-            CloseSharedTrxsInComponent(&components[ip], skipTrx);
-        }
-    }
+    (void)UdpTrxActiveForeach(&udpSocket->trxTable, CloseSharedTrxsVisitor, &skipTrx);
 }
 
 RETURN_CODE UdpClose(UdpSocket *udpSocket)
@@ -780,8 +780,9 @@ RETURN_CODE UdpClose(UdpSocket *udpSocket)
     // 完整 teardown：同步对每个最后持有者的连接向对端回 CLOSED（解除对端 UbrTrxClose 同步等待），
     // 再交由异步清理（UdpAsyncClearCallback）统一销毁资源；本进程若先退出，对端仍能立即解除阻塞。
     UdpAckPeerClose(udpSocket);
-    // 删除timer
+    // 删除timer（清 0 避免后续 Destroy 路径重复删除/在 CLOSING 上继续触发回调）
     DeleteTimerSafe(udpSocket->listenerTimerFd);
+    udpSocket->listenerTimerFd = 0;
     if (UdpAddClearTimer(udpSocket) != HLC_OK) {
         // 添加定时器失败（降级策略直接等待flying_io时间）
         sleep(g_hlcConfig->flyingIoTimeOut);
@@ -830,6 +831,11 @@ RETURN_CODE CloseUdpSocketListener(UdpSocket * const udpSocket)
 
 RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent)
 {
+    /* 关闭过程中不要懒创建 listener/accept timer，否则会在 CLOSING 的 socket 上反复触发
+     * AcceptNewConnection（"Sock is null or closing" 刷屏），甚至 use-after-free。 */
+    if (UNLIKELY(udpSocket->sock.status >= SOCKET_STATUS_CLOSING)) {
+        return HLC_ERR;
+    }
     if (udpSocket->listener == NULL) {
         char ipStr[SHM_MAX_NAME_BUFF_LEN];
         /* 将bind的地址转换为ip:port的字符串 */
@@ -849,11 +855,14 @@ RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent)
         }
     }
 
-    /* 先将epoll的rdlist更新到最新 */
-    uint64_t curVersion = udpSocket->trxTable.version;
+    /* 先将epoll的rdlist更新到最新。整个“校验version→重建→遍历trx”位于RCU读临界区：
+     * teardown 先摘链并递增 version，再等待本读计数归零后才 munmap/回收 trx。 */
+    UbrRcuReadLock();
+    uint64_t curVersion = ATOMIC_LOAD(udpSocket->trxTable.version);
     if (curVersion != udpSocket->trxTable.epollLastVersion) {
         RETURN_CODE ret = ConstructRdList(udpSocket, RD_EPOLL);
         if (ret != HLC_OK) {
+            UbrRcuReadUnlock();
             HLC_LOG_ERROR("Failed to construct epoll's rdlist. ret=%d.", ret);
             return HLC_ERR;
         }
@@ -862,9 +871,11 @@ RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent)
 
     for (uint32_t i = 0; i < udpSocket->epollRdList.size; i++) {
         if (IsUbrTrxReadable(udpSocket->epollRdList.components[i].trx, epEvent) == HLC_OK) {
+            UbrRcuReadUnlock();
             return HLC_OK;
         }
     }
+    UbrRcuReadUnlock();
     return MPA_MUXER_NOT_READY;
 }
 
@@ -987,8 +998,10 @@ RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket, int fd)
             return HLC_ERR;
         }
     } else {
+        /* 先摘链（version 随后递增让读者重建），容器本身延迟到 RCU grace 结束后 free：
+         * 并发 ConstructRdList 可能已读到旧 trxList 指针，不能在此立即释放。 */
         component->trxlist = NULL;
-        FREE_PTR(trxList);
+        UbrRcuRetireFree(trxList);
     }
     ATOMIC_ADD(udpSocket->trxTable.version, 1);
     return HLC_OK;
