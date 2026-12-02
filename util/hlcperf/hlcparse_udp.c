@@ -26,6 +26,8 @@
 #include "hlcparse.h"
 
 #define MAX_BYTE_NUM 255
+/* recvfrom 同步阻塞模式下的默认接收超时(秒)，超时后退出收包循环，避免永久阻塞 */
+#define DEFAULT_RECV_TIMEOUT_SEC 10
 static inline void ConstructAddr(struct sockaddr_in *addr, const char *ip, uint16_t port);
 static RETURN_CODE DoConnect(const struct sockaddr_in *bindAddr, const struct sockaddr_in *connectAddr);
 typedef enum {
@@ -1078,6 +1080,13 @@ void UdpDoRecvFrom(UdpDataExParam *p)
     if (InitUdp() != HLC_OK) {
         return;
     }
+
+    /* 同步接收模式下必须避免永久阻塞：设置默认接收超时，超时后 recvfrom 返回 EAGAIN 并退出循环 */
+    struct timeval rcvTimeout = { .tv_sec = DEFAULT_RECV_TIMEOUT_SEC, .tv_usec = 0 };
+    if (setsockopt(g_sockfd, SOL_SOCKET, SO_RCVTIMEO, &rcvTimeout, sizeof(rcvTimeout)) != 0) {
+        printf("Set recvfrom timeout failed, errno=%d.\n", errno);
+    }
+
     // 构造数据：
     uint8_t *buffer = NULL;
     if (ConstructRttcData(NULL, &buffer, p->buflen, RECV) != HLC_OK) {
@@ -1119,8 +1128,10 @@ void UdpDoRecvFrom(UdpDataExParam *p)
     FREE_PTR(buffer);
     if (!isFail) {
         g_recvFromIndex = p->times;
-        printf("Recv from fd=%d, recv cnt=%" PRIu64 ", recv bytes=%zd.\n", g_sockfd, p->times, rcvBytes);
     }
+    /* 同步模式下超时/失败也打印已收统计，避免只看到 fail 而拿不到实际接收量 */
+    printf("Recv from fd=%d, recv cnt=%" PRIu64 ", recv bytes=%zd%s.\n", g_sockfd,
+        g_recvFromIndex, rcvBytes, isFail ? " (aborted)" : "");
 }
 
 static void DoPrePing(uint32_t buflen, uint8_t *sntf, uint8_t *rcvf, struct sockaddr *serverAddr, int memberNum)
@@ -1358,8 +1369,8 @@ void *UdpExecuteDataExchange(void *args)
             UdpDoRecv(p);
             break;
         case RECVFROM:
+            /* 与 UDP_RECV 等同步分支保持同一约定：参数内存由调用者释放 */
             UdpDoRecvFrom(p);
-            FREE_PTR(p);
             break;
         case NORMAL_RTTC:
             UdpDoNormalRttc(p);
@@ -1520,14 +1531,9 @@ void ExecuteUdpRecvFrom(int argc, char *argv[])
         return;
     }
     arg->operation = RECVFROM;
-    pthread_t thread;
-    int rc = pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
-    if (rc != 0) {
-        printf("Failed to create udp data exchange thread. rc=%d, err=%s.\n", rc, strerror(rc));
-        FREE_PTR(arg);
-        return;
-    }
-    (void)pthread_detach(thread);
+    /* 保持标准 recvfrom 语义：同步阻塞等待收满 times 次后返回，结果同步打印 */
+    UdpExecuteDataExchange(arg);
+    FREE_PTR(arg);
 }
 
 void ExecuteUdpClose(int argc, char *argv[])
