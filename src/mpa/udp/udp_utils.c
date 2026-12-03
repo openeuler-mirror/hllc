@@ -539,6 +539,20 @@ RETURN_CODE FillRdList(uint32_t ipIndex, uint32_t portIndex, const UdpSocket *so
     return HLC_OK;
 }
 
+/* 摘除活跃节点时释放其 component 资源，避免 ConstructRdList 内嵌套过深。
+ * 组播的 trxlist 在槽位清空后仍指向已分配数组（IsTrxComponentEmpty 仅看槽位），
+ * 摘除后 DestroyUdpSocketTrxTable 不会再遍历它，必须在此释放；延迟到 RCU grace
+ * 后 free，避免并发发送/收包路径仍持有旧指针。 */
+static void ReleaseEmptyActiveComponent(UdpActiveTrxComponent *entry)
+{
+    UbrTrx **oldTrxList = entry->component->trxlist;
+    if (oldTrxList != NULL) {
+        entry->component->trxlist = NULL;
+        UbrRcuRetireFree(oldTrxList);
+    }
+    free(entry);
+}
+
 RETURN_CODE ConstructRdList(UdpSocket *sock, RdListType type)
 {
     HLC_LOG_INFO("UbrTrx table change, fd=%d, type=%d", sock->sock.fd, type);
@@ -563,7 +577,7 @@ RETURN_CODE ConstructRdList(UdpSocket *sock, RdListType type)
             if (IsTrxComponentEmpty(entry->component)) {
                 *link = entry->next;
                 sock->trxTable.activeNum--;
-                free(entry);
+                ReleaseEmptyActiveComponent(entry);
                 continue;
             }
             ret = FillRdList(entry->ipIndex, entry->portIndex, sock, rdlist);

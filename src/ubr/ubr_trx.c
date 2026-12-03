@@ -116,7 +116,7 @@ static void UbrRcuSynchronize(void)
 
 extern RETURN_CODE (*g_beforeSocketClose)(Socket *);
 extern RETURN_CODE (*g_afterSocketClose)(Socket *);
-extern RETURN_CODE (*g_afterUdpClose)(const char *, Socket *, int);
+extern RETURN_CODE (*g_afterUdpClose)(const char *, Socket *, int, UbrTrx *);
 
 pthread_mutex_t *GetListenerMutex(const char *listenerMutexName)
 {
@@ -2348,13 +2348,14 @@ static void HandleCloseCallbackCleanup(UbrTrx *trx, UbrEventQMsg *localTxEventQ)
 }
 
 /* 关闭完成后的 after 钩子：按 trx 类型通知 socket 层做对端回收。 */
-static void NotifyAfterClose(UbrTrxType trxType, Socket *callbackArgs, const char *remoteShmName, int sockFd)
+static void NotifyAfterClose(UbrTrxType trxType, Socket *callbackArgs, const char *remoteShmName, int sockFd,
+    UbrTrx *trx)
 {
     if (trxType == TCP_TRX && g_afterSocketClose != NULL) {
         g_afterSocketClose(callbackArgs);
     }
     if (trxType == UDP_TRX && g_afterUdpClose != NULL) {
-        g_afterUdpClose(remoteShmName, callbackArgs, sockFd);
+        g_afterUdpClose(remoteShmName, callbackArgs, sockFd, trx);
     }
 }
 
@@ -2388,7 +2389,7 @@ void *UbrTrxCloseCallback(void *args)
     if (UNLIKELY(!UbrTrxForkCloseIsLast(trx))) {
         trx->ubrTx.trxState = UBR_STATE_CLOSED;
         if (trx->type == UDP_TRX && g_afterUdpClose != NULL) {
-            (void)g_afterUdpClose(trx->remoteShm.name, trx->callbackArgs, (int)trx->localShm.fd);
+            (void)g_afterUdpClose(trx->remoteShm.name, trx->callbackArgs, (int)trx->localShm.fd, trx);
         }
         HLC_LOG_INFO("Fork-shared trx %s: peer closed, sibling holder(s) remain, local-only notify.",
             trx->localShm.name);
@@ -2408,11 +2409,11 @@ void *UbrTrxCloseCallback(void *args)
     /* UDP 先摘除 socket 的 trxTable/rdlist 并推进版本号，再走释放流程，避免 poll 线程从旧 rdlist
      * 取到该 trx 后在其 local shm 已被 munmap 的情况下访问，触发 IsUbrTrxReadable 的 SIGSEGV。 */
     if (trxType == UDP_TRX && g_afterUdpClose != NULL) {
-        (void)g_afterUdpClose(remoteShmName, callbackArgs, sockFd);
+        (void)g_afterUdpClose(remoteShmName, callbackArgs, sockFd, trx);
     }
     HandleCloseCallbackCleanup(trx, localTxEventQ);
     if (trxType == TCP_TRX) {
-        NotifyAfterClose(trxType, callbackArgs, remoteShmName, sockFd);
+        NotifyAfterClose(trxType, callbackArgs, remoteShmName, sockFd, trx);
     }
     return NULL;
 }
@@ -2518,7 +2519,7 @@ RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
     trx->ubrRx.trxState = UBR_STATE_CLOSED;  // 本端要关闭了，停止recv
     if (UNLIKELY(!UbrTrxForkCloseIsLast(trx))) {
         if (trxType == UDP_TRX && g_afterUdpClose != NULL) {
-            (void)g_afterUdpClose(remoteShmName, sock, fd);
+            (void)g_afterUdpClose(remoteShmName, sock, fd, trx);
         }
         HLC_LOG_INFO("Fork-shared trx %s: passive clear, sibling holder(s) remain, local-only.",
             trx->localShm.name);
@@ -2531,7 +2532,7 @@ RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
     /* UDP 先摘除 socket 的 trxTable/rdlist 并推进版本号，再释放 trx 资源；否则 poll 线程可能仍从旧
      * rdlist 取到该 trx，在其 local shm 已被 munmap 后访问，触发 IsUbrTrxReadable 的 SIGSEGV。 */
     if (trxType == UDP_TRX && g_afterUdpClose != NULL) {
-        g_afterUdpClose(remoteShmName, sock, fd);
+        g_afterUdpClose(remoteShmName, sock, fd, trx);
     }
     UbrCleanupTrxResources(trx, fd, type);
 

@@ -969,7 +969,67 @@ UdpSocket *GetValidUdpSocketForClose(const char *shmName, Socket *socket, int fd
     return udpSocket;
 }
 
-RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket, int fd)
+typedef struct {
+    UbrTrx *trx;
+    bool detached;
+} UdpDetachTrxCtx;
+
+static bool UdpComponentContainsTrx(const UdpTrxComponent *component, const UbrTrx *trx)
+{
+    if (component == NULL || component->trxlist == NULL) {
+        return false;
+    }
+    size_t itemSize = (component->type == UDP_TRX_TYPE_MULTICAST) ? MAX_NODE_NUM : 1;
+    for (size_t i = 0; i < itemSize; i++) {
+        if (component->trxlist[i] == trx) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool UdpDetachTrxVisitor(UdpTrxComponent *component, void *ctx)
+{
+    UdpDetachTrxCtx *detachCtx = (UdpDetachTrxCtx *)ctx;
+    if (!UdpComponentContainsTrx(component, detachCtx->trx)) {
+        return false;
+    }
+    size_t itemSize = (component->type == UDP_TRX_TYPE_MULTICAST) ? MAX_NODE_NUM : 1;
+    for (size_t i = 0; i < itemSize; i++) {
+        if (component->trxlist[i] == detachCtx->trx) {
+            component->trxlist[i] = NULL;
+        }
+    }
+    detachCtx->detached = true;
+    bool empty = true;
+    for (size_t i = 0; i < itemSize; i++) {
+        if (component->trxlist[i] != NULL) {
+            empty = false;
+            break;
+        }
+    }
+    if (empty) {
+        UbrTrx **oldList = component->trxlist;
+        component->trxlist = NULL;
+        UbrRcuRetireFree(oldList);
+    }
+    return true;
+}
+
+/* 兜底摘除：按 trx 指针在活跃 component 哈希中定位并摘链，不依赖 shm 名/地址解析。
+ * 用于 AfterUdpSocketClose 的异常路径，保证即使名字解析或地址范围校验失败，也不会在
+ * trx 仍被 trxlist/rdlist 引用的情况下继续释放其 shm。 */
+static void UdpDetachTrxByPtr(UdpSocket *udpSocket, UbrTrx *trx)
+{
+    if (udpSocket == NULL || trx == NULL) {
+        return;
+    }
+    UdpDetachTrxCtx detachCtx = {trx, false};
+    (void)UdpTrxActiveForeach(&udpSocket->trxTable, UdpDetachTrxVisitor, &detachCtx);
+    ATOMIC_ADD(udpSocket->trxTable.version, 1);
+}
+
+RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket, int fd, UbrTrx *trx)
 {
     UdpSocket *udpSocket = GetValidUdpSocketForClose(shmName, socket, fd);
     if (udpSocket == NULL) {
@@ -979,29 +1039,48 @@ RETURN_CODE AfterUdpSocketClose(const char *shmName, Socket *socket, int fd)
     struct sockaddr remoteAddr = {0};
     UDP_TRX_TYPE type = UDP_TRX_TYPE_NORMAL;
     if (ResolveUdpRemoteAddr(shmName, udpSocket, &remoteAddr, &type) != HLC_OK) {
-        return HLC_ERR;
+        /* 解析失败也必须让读者重建：按指针兜底摘链并推进 version，随后释放才是安全的。 */
+        HLC_LOG_WARN_LIMIT("Resolve udp addr failed on close, force detach by ptr. name=%s.", shmName);
+        UdpDetachTrxByPtr(udpSocket, trx);
+        return HLC_OK;
     }
 
     UdpTrxComponent *component = GetTrxComponent(udpSocket, &remoteAddr);
     if (UNLIKELY(component == NULL)) {
-        HLC_LOG_ERROR("Failed to get component, fd=%d.", udpSocket->sock.fd);
-        return HLC_ERR;
+        HLC_LOG_WARN_LIMIT("Get component failed on close, force detach by ptr. fd=%d.", udpSocket->sock.fd);
+        UdpDetachTrxByPtr(udpSocket, trx);
+        return HLC_OK;
     }
+    /* component->trxlist 的指针/槽位与 ConstructRdList、UdpTrxActiveForeach 的读者共享，
+     * 二者都必须在 activeLock 下访问；否则读者可能先看到非 NULL 再被并发置 NULL，导致
+     * component->trxlist[i] 空指针解引用。UdpDetachTrxByPtr 内部会再加锁，必须在锁外调用。 */
+    bool detached = false;
+    pthread_mutex_lock(&udpSocket->trxTable.activeLock);
     UbrTrx **trxList = component->trxlist;
     if (UNLIKELY(trxList == NULL)) {
-        HLC_LOG_WARN("Trx list of component is NULL, name=%s.", shmName);
+        pthread_mutex_unlock(&udpSocket->trxTable.activeLock);
+        /* 已无 trxlist，仍推进版本号，确保读者不会继续使用旧 rdlist 中的该 trx。 */
+        ATOMIC_ADD(udpSocket->trxTable.version, 1);
         return HLC_OK;
     }
 
     if (component->type == UDP_TRX_TYPE_MULTICAST) {
-        if (ClearMulticastTrx(udpSocket, trxList, shmName, &remoteAddr) != HLC_OK) {
-            return HLC_ERR;
-        }
-    } else {
+        detached = (ClearMulticastTrx(udpSocket, trxList, shmName, &remoteAddr) == HLC_OK) &&
+            !UdpComponentContainsTrx(component, trx);
+    } else if (LIKELY(trxList[0] == trx)) {
         /* 先摘链（version 随后递增让读者重建），容器本身延迟到 RCU grace 结束后 free：
          * 并发 ConstructRdList 可能已读到旧 trxList 指针，不能在此立即释放。 */
         component->trxlist = NULL;
         UbrRcuRetireFree(trxList);
+        detached = true;
+    }
+    pthread_mutex_unlock(&udpSocket->trxTable.activeLock);
+
+    if (UNLIKELY(!detached)) {
+        /* 未命中本 trx（组播槽位未匹配/摘除失败或非组播槽位不符）：按指针兜底摘除。 */
+        HLC_LOG_WARN_LIMIT("Detach udp trx failed, force detach by ptr. name=%s.", shmName);
+        UdpDetachTrxByPtr(udpSocket, trx);
+        return HLC_OK;
     }
     ATOMIC_ADD(udpSocket->trxTable.version, 1);
     return HLC_OK;

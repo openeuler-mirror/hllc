@@ -812,18 +812,26 @@ static void ClearMulticastJoinedStatus(const UdpSocket *sock, int64_t ipRangeInd
     }
 }
 
-static void CloseMulticastTrxlist(UdpTrxComponent *component)
+static void CloseMulticastTrxlist(UdpSocket *sock, UdpTrxComponent *component)
 {
-    if (component == NULL || component->trxlist == NULL) {
+    if (sock == NULL || component == NULL) {
         return;
     }
-
-    for (uint8_t trxIndex = 0; trxIndex < MAX_NODE_NUM; trxIndex++) {
-        if (component->trxlist[trxIndex] == NULL) {
-            continue;
+    UbrTrx *toClose[MAX_NODE_NUM] = {0};
+    /* trxlist 槽位与 ConstructRdList/UdpTrxActiveForeach 读者共享，需在 activeLock 下摘空；
+     * UbrTrxClose 可能触发关闭回调并再次加锁，故放到锁外执行，避免持锁重入。 */
+    pthread_mutex_lock(&sock->trxTable.activeLock);
+    if (component->trxlist != NULL) {
+        for (uint8_t trxIndex = 0; trxIndex < MAX_NODE_NUM; trxIndex++) {
+            toClose[trxIndex] = component->trxlist[trxIndex];
+            component->trxlist[trxIndex] = NULL;
         }
-        UbrTrxClose(component->trxlist[trxIndex]);
-        component->trxlist[trxIndex] = NULL;
+    }
+    pthread_mutex_unlock(&sock->trxTable.activeLock);
+    for (uint8_t trxIndex = 0; trxIndex < MAX_NODE_NUM; trxIndex++) {
+        if (toClose[trxIndex] != NULL) {
+            UbrTrxClose(toClose[trxIndex]);
+        }
     }
 }
 
@@ -905,7 +913,7 @@ RETURN_CODE LeaveMulticastGroup(UdpSocket * const sock, const struct ip_mreq * m
 
     // 清理状态表中本节点在 joinedStatus 中的置位，避免 leave 后残留“假 join”导致收/发路径行为错乱
     ClearMulticastJoinedStatus(sock, ipRangeIndex, portIndex);
-    CloseMulticastTrxlist(&sock->trxTable.components[portIndex][ipRangeIndex]);
+    CloseMulticastTrxlist(sock, &sock->trxTable.components[portIndex][ipRangeIndex]);
 
     return HLC_OK;
 }
