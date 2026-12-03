@@ -1078,6 +1078,11 @@ void UdpDoRecvFrom(UdpDataExParam *p)
     if (InitUdp() != HLC_OK) {
         return;
     }
+
+    /* 标准 recvfrom 语义：一直阻塞等待数据。清空可能存在的接收超时，避免被历史配置影响 */
+    struct timeval zeroTimeout = { .tv_sec = 0, .tv_usec = 0 };
+    (void)setsockopt(g_sockfd, SOL_SOCKET, SO_RCVTIMEO, &zeroTimeout, sizeof(zeroTimeout));
+
     // 构造数据：
     uint8_t *buffer = NULL;
     if (ConstructRttcData(NULL, &buffer, p->buflen, RECV) != HLC_OK) {
@@ -1358,8 +1363,8 @@ void *UdpExecuteDataExchange(void *args)
             UdpDoRecv(p);
             break;
         case RECVFROM:
+            /* 与 UDP_RECV 等同步分支保持同一约定：参数内存由调用者释放 */
             UdpDoRecvFrom(p);
-            FREE_PTR(p);
             break;
         case NORMAL_RTTC:
             UdpDoNormalRttc(p);
@@ -1520,14 +1525,9 @@ void ExecuteUdpRecvFrom(int argc, char *argv[])
         return;
     }
     arg->operation = RECVFROM;
-    pthread_t thread;
-    int rc = pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
-    if (rc != 0) {
-        printf("Failed to create udp data exchange thread. rc=%d, err=%s.\n", rc, strerror(rc));
-        FREE_PTR(arg);
-        return;
-    }
-    (void)pthread_detach(thread);
+    /* 保持标准 recvfrom 语义：同步阻塞等待收满 times 次后返回，结果同步打印 */
+    UdpExecuteDataExchange(arg);
+    FREE_PTR(arg);
 }
 
 void ExecuteUdpClose(int argc, char *argv[])
