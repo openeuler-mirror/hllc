@@ -77,7 +77,13 @@ typedef enum {
 } HlcLifeState;
  
 static atomic_int g_hlcLifeState = ATOMIC_VAR_INIT(HLC_LIFE_UNINIT);
+static atomic_bool g_hlcShuttingDown = ATOMIC_VAR_INIT(false);
 static atomic_uint g_hlcActiveCalls = ATOMIC_VAR_INIT(0);
+
+int HlcIsShuttingDown(void)
+{
+    return atomic_load_explicit(&g_hlcShuttingDown, memory_order_acquire) ? 1 : 0;
+}
 static pthread_mutex_t g_hlcLifeWaitLock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_hlcLifeWaitCond = PTHREAD_COND_INITIALIZER;
 
@@ -206,6 +212,7 @@ int HlcInit(void)
 
     g_isHlcInitFailed = false; // 初始化成功
     (void)HlcAtForkRegister();
+    atomic_store_explicit(&g_hlcShuttingDown, false, memory_order_release);
     atomic_store_explicit(&g_hlcLifeState, HLC_LIFE_RUNNING, memory_order_release);
     return HLC_OK;
 }
@@ -218,6 +225,8 @@ void HlcFini(void)
         HLC_LOG_INFO("Skip HlcFini, current life state=%d.", expected);
         return;
     }
+    /* 先置关闭标志：后续异步清理/断链看到它就不再等待对端 CLOSED。 */
+    atomic_store_explicit(&g_hlcShuttingDown, true, memory_order_release);
 
     {
         LOCK_GUARD(g_hlcLifeWaitLock);

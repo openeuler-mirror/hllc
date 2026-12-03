@@ -31,6 +31,11 @@ UdpTrxComponent* GetTrxComponent(const UdpSocket *sock, const struct sockaddr *a
 RETURN_CODE Index2Ip(uint32_t ipIndex, uint32_t portIndex, struct sockaddr *addr);
 RETURN_CODE FillRdList(uint32_t ipIndex, uint32_t portIndex, const UdpSocket *sock, UdpTrxRdlist *rdList);
 RETURN_CODE ConstructRdList(UdpSocket *sock, RdListType type);
+
+/* 遍历活跃 component 哈希（内部加锁）。visitor 返回 true 表示提前停止。
+ * 返回值：true 表示被 visitor 提前停止，false 表示遍历完成。 */
+typedef bool (*UdpTrxActiveVisitor)(UdpTrxComponent *component, void *ctx);
+bool UdpTrxActiveForeach(UdpTrxTable *trxTable, UdpTrxActiveVisitor visitor, void *ctx);
 RETURN_CODE AddTrx(UdpSocket * const sock, const struct sockaddr *addr,
     UbrTrx * const trx, UDP_MULTICAST_PARAM multicastFlag);
 RETURN_CODE UdpTrxConnect(UdpSocket * const udpSock, const char *remoteIpHex, const char *memName,

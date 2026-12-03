@@ -57,6 +57,11 @@ pid_t hlc_fork(void)
         return (pid_t)-1;
     }
 
+    if (!UbsShmReadyGuard()) {
+        HLC_LOG_ERROR("fork failed, ensure ubs shm ready failed, initLevel=%d.", (int)g_hlcInitLevel);
+        return (pid_t)-1;
+    }
+
     (void)UbsMemForkPrepare();
     // 与 trx/listener 的分配/释放、shm map/unmap、最后持有者计数决策互斥：以下扫描会解引用
     // trx->localShm.addr 并对其做原子写，若与并发 close/unmap 交叉会造成 UAF。写锁一直持有到
