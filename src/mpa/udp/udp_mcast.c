@@ -47,6 +47,9 @@ static RETURN_CODE MulticastNotifyNode(uint32_t nodeLocation, uint32_t mulRangeI
 STATIC INLINE RETURN_CODE CheckJoinedStatus(const UdpSocket *sock, uint32_t nodeIndex, uint64_t offset);
 STATIC RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sockaddr *multicastAddr,
     uint32_t nodeIndex, uint64_t offset);
+STATIC INLINE bool MulticastTrxIsLive(const UbrTrx *trx);
+STATIC INLINE UbrTrx *MulticastGetConnectedTrx(UdpSocket *sock, size_t portIndex, size_t rangeIndex,
+    uint32_t nodeIndex);
 
 /* 组播状态表大小固定，与配置的组播 IP 范围、端口数无关。 */
 size_t GetMulticastStatusTableShmSize(void)
@@ -610,6 +613,37 @@ static RETURN_CODE CheckMulticastSockStatus(const UdpSocket *sock)
     return HLC_OK;
 }
 
+/* 判定 trx 是否仍可安全发送，判据与 udp_mgr.c 的 IsTrxClosedOrClosing 保持一致：
+ * 断链后 trx 会被异步清理并归还 trx 池（localShm/队列地址置 NULL），此时 trxlist 槽位
+ * 可能尚未摘除、且 trxState 未必已置 CLOSED（对端先关时 UbrTrxClose 不改 ubrTx.trxState）。
+ * 仅凭 trxState 判定会拿到已拆解的 trx，UbrTrxSend 解引用空队列地址导致 coredump。 */
+STATIC INLINE bool MulticastTrxIsLive(const UbrTrx *trx)
+{
+    return trx->localShm.addr != NULL && ATOMIC_LOAD(trx->closeCnt) == MAX_CLOSE_COUNT &&
+        ATOMIC_LOAD(trx->closeState) == UBR_CLOSE_FIRST;
+}
+
+/* 稳态快路径：该节点 trx 已建立且处于 CONNECTED 时直接返回，避免每包都走
+ * CheckJoinedStatus 的共享内存哈希和 GetMultitConnect 的互斥锁哈希查找。
+ * 返回 NULL 表示未建链/已断链/正在重连，调用方需走 MulticastUbrConnect 慢路径。 */
+STATIC INLINE UbrTrx *MulticastGetConnectedTrx(UdpSocket *sock, size_t portIndex, size_t rangeIndex,
+    uint32_t nodeIndex)
+{
+    /* 关闭环回时本节点不应发送，与 CheckJoinedStatus 的判定保持一致，交给慢路径处理 */
+    if (sock->multicastLoop == 0 && nodeIndex == g_hlcConfig->nodeLocation - 1) {
+        return NULL;
+    }
+    UdpTrxComponent *component = &sock->trxTable.components[portIndex][rangeIndex];
+    if (UNLIKELY(component->trxlist == NULL)) {
+        return NULL;
+    }
+    UbrTrx *trx = component->trxlist[nodeIndex];
+    if (trx == NULL || trx->ubrTx.trxState != UBR_STATE_CONNECTED || !MulticastTrxIsLive(trx)) {
+        return NULL;
+    }
+    return trx;
+}
+
 ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t size, int flags,
     const struct sockaddr *destAddr, socklen_t addrLen)
 {
@@ -642,10 +676,17 @@ ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t 
         if (UNLIKELY(CheckMulticastSockStatus(sock) != HLC_OK)) {
             return HLC_ERR;
         }
-        if (MulticastUbrConnect(sock, destAddr, nodeIndex, offset + nodeIndex) != HLC_OK) {
-            continue;
+        UbrTrx *trx = MulticastGetConnectedTrx(sock, portIndex, rangeIndex, nodeIndex);
+        if (trx == NULL) {
+            if (MulticastUbrConnect(sock, destAddr, nodeIndex, offset + nodeIndex) != HLC_OK) {
+                continue;
+            }
+            trx = sock->trxTable.components[portIndex][rangeIndex].trxlist[nodeIndex];
+            /* connectedStatus 可能仍是陈旧的 CONNECTED，此处需再校验 trx 是否已被拆解 */
+            if (UNLIKELY(trx == NULL || !MulticastTrxIsLive(trx))) {
+                continue;
+            }
         }
-        UbrTrx *trx = sock->trxTable.components[portIndex][rangeIndex].trxlist[nodeIndex];
         int sendSize = UbrTrxSend(trx, buf, (uint32_t)size);
         if (sendSize == HLC_RETRY) {
             errno = EAGAIN;
@@ -688,18 +729,25 @@ ssize_t MulticastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr,
         if (UNLIKELY(CheckMulticastSockStatus(sock) != HLC_OK)) {
             return HLC_ERR;
         }
-        if (MulticastUbrConnect(sock, destAddr, nodeIndex, offset + nodeIndex) != HLC_OK) {
-            continue;
-        }
-        if (sock->trxTable.components[portIndex][rangeIndex].trxlist == NULL) {
-            size_t sendSize = 0;
-            for (int i = 0; i < iovcnt; i++) {
-                sendSize += iov[i].iov_len;
+        UbrTrx *trx = MulticastGetConnectedTrx(sock, portIndex, rangeIndex, nodeIndex);
+        if (trx == NULL) {
+            if (MulticastUbrConnect(sock, destAddr, nodeIndex, offset + nodeIndex) != HLC_OK) {
+                continue;
             }
-            HLC_LOG_ERROR("Dropped the package. fd=%d.", sock->sock.fd);
-            return (ssize_t) sendSize;
+            if (sock->trxTable.components[portIndex][rangeIndex].trxlist == NULL) {
+                size_t sendSize = 0;
+                for (int i = 0; i < iovcnt; i++) {
+                    sendSize += iov[i].iov_len;
+                }
+                HLC_LOG_ERROR("Dropped the package. fd=%d.", sock->sock.fd);
+                return (ssize_t) sendSize;
+            }
+            trx = sock->trxTable.components[portIndex][rangeIndex].trxlist[nodeIndex];
+            /* connectedStatus 可能仍是陈旧的 CONNECTED，此处需再校验 trx 是否已被拆解 */
+            if (UNLIKELY(trx == NULL || !MulticastTrxIsLive(trx))) {
+                continue;
+            }
         }
-        UbrTrx *trx = sock->trxTable.components[portIndex][rangeIndex].trxlist[nodeIndex];
         ssize_t sendSize = UbrTrxSendmsg(trx, iov, iovcnt);
         if (sendSize < 0) {
             HLC_LOG_ERROR("Failed to send. ubrId=%lu ret=%ld, fd=%d.", trx->ubrId, sendSize, sock->sock.fd);
