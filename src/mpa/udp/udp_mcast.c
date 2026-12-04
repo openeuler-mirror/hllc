@@ -50,6 +50,11 @@ STATIC RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
 STATIC INLINE bool MulticastTrxIsLive(const UbrTrx *trx);
 STATIC INLINE UbrTrx *MulticastGetConnectedTrx(UdpSocket *sock, size_t portIndex, size_t rangeIndex,
     uint32_t nodeIndex);
+STATIC INLINE UbrTrx *MulticastAcquireSendTrx(UdpSocket *sock, const struct sockaddr *destAddr,
+    size_t portIndex, size_t rangeIndex, uint32_t nodeIndex, uint64_t offset, bool *dropped);
+STATIC INLINE size_t MulticastIovTotalLen(const struct iovec *iov, int iovcnt);
+STATIC INLINE RETURN_CODE MulticastResolveDest(const UdpSocket *sock, const struct sockaddr *destAddr,
+    uint32_t *portIndex, size_t *rangeIndex, uint64_t *offset);
 
 /* 组播状态表大小固定，与配置的组播 IP 范围、端口数无关。 */
 size_t GetMulticastStatusTableShmSize(void)
@@ -644,6 +649,61 @@ STATIC INLINE UbrTrx *MulticastGetConnectedTrx(UdpSocket *sock, size_t portIndex
     return trx;
 }
 
+/* 取本节点可发送的 trx：快路径命中直接返回；未命中则慢路径建链后复检存活。
+ * 返回 NULL 表示该节点当前不可发送；*dropped 置 true 表示建链后 trxlist 仍为空，
+ * 调用方需按 best-effort 语义丢弃该包。 */
+STATIC INLINE UbrTrx *MulticastAcquireSendTrx(UdpSocket *sock, const struct sockaddr *destAddr,
+    size_t portIndex, size_t rangeIndex, uint32_t nodeIndex, uint64_t offset, bool *dropped)
+{
+    *dropped = false;
+    UbrTrx *trx = MulticastGetConnectedTrx(sock, portIndex, rangeIndex, nodeIndex);
+    if (trx != NULL) {
+        return trx;
+    }
+    if (MulticastUbrConnect(sock, destAddr, nodeIndex, offset + nodeIndex) != HLC_OK) {
+        return NULL;
+    }
+    if (UNLIKELY(sock->trxTable.components[portIndex][rangeIndex].trxlist == NULL)) {
+        *dropped = true;
+        return NULL;
+    }
+    trx = sock->trxTable.components[portIndex][rangeIndex].trxlist[nodeIndex];
+    /* connectedStatus 可能仍是陈旧的 CONNECTED，此处需再校验 trx 是否已被拆解 */
+    if (UNLIKELY(trx == NULL || !MulticastTrxIsLive(trx))) {
+        return NULL;
+    }
+    return trx;
+}
+
+STATIC INLINE size_t MulticastIovTotalLen(const struct iovec *iov, int iovcnt)
+{
+    size_t total = 0;
+    for (int i = 0; i < iovcnt; i++) {
+        total += iov[i].iov_len;
+    }
+    return total;
+}
+
+/* 解析组播目的地址，计算端口下标、地址范围下标与节点偏移基数。 */
+STATIC INLINE RETURN_CODE MulticastResolveDest(const UdpSocket *sock, const struct sockaddr *destAddr,
+    uint32_t *portIndex, size_t *rangeIndex, uint64_t *offset)
+{
+    *portIndex = GetPortOffset(ntohs(((const struct sockaddr_in *)destAddr)->sin_port));
+    int64_t ipRangeIndex = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr,
+        ((const struct sockaddr_in *)destAddr)->sin_addr.s_addr);
+    if (ipRangeIndex < 0 || ipRangeIndex >= g_hlcConfig->udpMulticastIpRangeSize) {
+        errno = EINVAL;
+        HLC_LOG_ERROR("Multicast ip need to be in range of min_remote_multicast_ip '%s' "
+            "and max_remote_multicast_ip '%s', fd=%d.",
+            g_hlcConfig->minMulticastIp.ip, g_hlcConfig->maxMulticastIp.ip, sock->sock.fd);
+        return HLC_ERR;
+    }
+    *rangeIndex = (size_t)g_hlcConfig->udpRemoteIpRangeSize + (size_t)ipRangeIndex;
+    *offset = ((uint64_t)ipRangeIndex * sock->trxTable.portRangeSize * MAX_NODE_NUM) +
+        (uint64_t)*portIndex * MAX_NODE_NUM;
+    return HLC_OK;
+}
+
 ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t size, int flags,
     const struct sockaddr *destAddr, socklen_t addrLen)
 {
@@ -657,35 +717,20 @@ ssize_t MulticastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t 
     }
     int successFlag = 0;
     int successSendSize = 0;
-    uint16_t realPort = ntohs(((const struct sockaddr_in *)destAddr)->sin_port);
-    uint32_t portIndex = GetPortOffset(realPort);
-
-    const int64_t ipRangeIndex = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr,
-        ((const struct sockaddr_in *)destAddr)->sin_addr.s_addr);
-    if (ipRangeIndex < 0 || ipRangeIndex >= g_hlcConfig->udpMulticastIpRangeSize) {
-        errno = EINVAL;
-        HLC_LOG_ERROR("Multicast ip need to be in range of min_remote_multicast_ip '%s' "
-            "and max_remote_multicast_ip '%s', fd=%d.",
-            g_hlcConfig->minMulticastIp.ip, g_hlcConfig->maxMulticastIp.ip, sock->sock.fd);
+    uint32_t portIndex = 0;
+    size_t rangeIndex = 0;
+    uint64_t offset = 0;
+    if (MulticastResolveDest(sock, destAddr, &portIndex, &rangeIndex, &offset) != HLC_OK) {
         return HLC_ERR;
     }
-    const size_t rangeIndex = (size_t)g_hlcConfig->udpRemoteIpRangeSize + (size_t)ipRangeIndex;
-    uint64_t offset = ((uint64_t)ipRangeIndex * sock->trxTable.portRangeSize * MAX_NODE_NUM) +
-        (uint64_t)portIndex * MAX_NODE_NUM;
     for (uint32_t nodeIndex = 0; nodeIndex < MAX_NODE_NUM; nodeIndex++) {
         if (UNLIKELY(CheckMulticastSockStatus(sock) != HLC_OK)) {
             return HLC_ERR;
         }
-        UbrTrx *trx = MulticastGetConnectedTrx(sock, portIndex, rangeIndex, nodeIndex);
+        bool dropped = false;
+        UbrTrx *trx = MulticastAcquireSendTrx(sock, destAddr, portIndex, rangeIndex, nodeIndex, offset, &dropped);
         if (trx == NULL) {
-            if (MulticastUbrConnect(sock, destAddr, nodeIndex, offset + nodeIndex) != HLC_OK) {
-                continue;
-            }
-            trx = sock->trxTable.components[portIndex][rangeIndex].trxlist[nodeIndex];
-            /* connectedStatus 可能仍是陈旧的 CONNECTED，此处需再校验 trx 是否已被拆解 */
-            if (UNLIKELY(trx == NULL || !MulticastTrxIsLive(trx))) {
-                continue;
-            }
+            continue;
         }
         int sendSize = UbrTrxSend(trx, buf, (uint32_t)size);
         if (sendSize == HLC_RETRY) {
@@ -710,43 +755,24 @@ ssize_t MulticastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr,
 {
     int successFlag = 0;
     ssize_t  successSendSize = 0;
-    uint16_t realPort = ntohs(((const struct sockaddr_in *)destAddr)->sin_port);
-    uint32_t portIndex = GetPortOffset(realPort);
-
-    int64_t ipRangeIndex = IPV4Offset(g_hlcConfig->minMulticastIp.addr.s_addr,
-        ((const struct sockaddr_in *)destAddr)->sin_addr.s_addr);
-    if (ipRangeIndex < 0 || ipRangeIndex >= g_hlcConfig->udpMulticastIpRangeSize) {
-        errno = EINVAL;
-        HLC_LOG_ERROR("Multicast ip need to be in range of min_remote_multicast_ip '%s' "
-            "and max_remote_multicast_ip '%s', fd=%d.",
-            g_hlcConfig->minMulticastIp.ip, g_hlcConfig->maxMulticastIp.ip, sock->sock.fd);
+    uint32_t portIndex = 0;
+    size_t rangeIndex = 0;
+    uint64_t offset = 0;
+    if (MulticastResolveDest(sock, destAddr, &portIndex, &rangeIndex, &offset) != HLC_OK) {
         return HLC_ERR;
     }
-    const size_t rangeIndex = (size_t)g_hlcConfig->udpRemoteIpRangeSize + (size_t)ipRangeIndex;
-    uint64_t offset = ((uint64_t)ipRangeIndex * sock->trxTable.portRangeSize * MAX_NODE_NUM) +
-        (uint64_t)portIndex * MAX_NODE_NUM;
     for (uint32_t nodeIndex = 0; nodeIndex < MAX_NODE_NUM; nodeIndex++) {
         if (UNLIKELY(CheckMulticastSockStatus(sock) != HLC_OK)) {
             return HLC_ERR;
         }
-        UbrTrx *trx = MulticastGetConnectedTrx(sock, portIndex, rangeIndex, nodeIndex);
+        bool dropped = false;
+        UbrTrx *trx = MulticastAcquireSendTrx(sock, destAddr, portIndex, rangeIndex, nodeIndex, offset, &dropped);
+        if (trx == NULL && dropped) {
+            HLC_LOG_ERROR("Dropped the package. fd=%d.", sock->sock.fd);
+            return (ssize_t)MulticastIovTotalLen(iov, iovcnt);
+        }
         if (trx == NULL) {
-            if (MulticastUbrConnect(sock, destAddr, nodeIndex, offset + nodeIndex) != HLC_OK) {
-                continue;
-            }
-            if (sock->trxTable.components[portIndex][rangeIndex].trxlist == NULL) {
-                size_t sendSize = 0;
-                for (int i = 0; i < iovcnt; i++) {
-                    sendSize += iov[i].iov_len;
-                }
-                HLC_LOG_ERROR("Dropped the package. fd=%d.", sock->sock.fd);
-                return (ssize_t) sendSize;
-            }
-            trx = sock->trxTable.components[portIndex][rangeIndex].trxlist[nodeIndex];
-            /* connectedStatus 可能仍是陈旧的 CONNECTED，此处需再校验 trx 是否已被拆解 */
-            if (UNLIKELY(trx == NULL || !MulticastTrxIsLive(trx))) {
-                continue;
-            }
+            continue;
         }
         ssize_t sendSize = UbrTrxSendmsg(trx, iov, iovcnt);
         if (sendSize < 0) {
