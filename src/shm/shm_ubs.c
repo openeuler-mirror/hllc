@@ -379,7 +379,7 @@ RETURN_CODE UbsShmMunmap(SHM *shm)
 
     int ret = ubsmem_shmem_unmap(shm->addr, shm->len);
     if (ret != UBSM_OK) {
-        if (ret == UBSM_ERR_NET) {
+        if (ret == UBSM_ERR_NET || ret == UBSM_ERR_UBSE) {
             HLC_LOG_ERROR("Ubs unmap shm=\"%s\" failed, ubsm net err=%d.", shm->name, ret);
             AddShmToList(g_shmList, shm);
             return SHM_ERR_UBSM_NET_ERR;
@@ -430,7 +430,7 @@ RETURN_CODE UbsShmLocalFree(SHM *shm)
     if (shm->addr != NULL) {
         ret = ubsmem_shmem_unmap(shm->addr, shm->len);
         if (ret != UBSM_OK) {
-            if (ret == UBSM_ERR_NET) {
+            if (ret == UBSM_ERR_NET || ret == UBSM_ERR_UBSE) {
                 HLC_LOG_ERROR("Ubs unmap shm=\"%s\" failed, ubsm net err=%d.", shm->name, ret);
                 AddShmToList(g_shmList, shm);
                 return SHM_ERR_UBSM_NET_ERR;
@@ -504,7 +504,7 @@ RETURN_CODE UbsShmRemoteFree(SHM *shm)
 
     int ret = ubsmem_shmem_unmap(shm->addr, shm->len);
     if (ret != UBSM_OK) {
-        if (ret == UBSM_ERR_NET) {
+        if (ret == UBSM_ERR_NET || ret == UBSM_ERR_UBSE) {
             HLC_LOG_ERROR("Ubs unmap shm=\"%s\" failed, ubsm net err=%d.", shm->name, ret);
             AddShmToList(g_shmList, shm);
             return SHM_ERR_UBSM_NET_ERR;
@@ -863,7 +863,7 @@ void *UbsShmCallback(void* args)
 
         int ret = ubsmem_shmem_unmap(shm.addr, shm.len);
         if (ret != UBSM_OK) {
-            if (ret == UBSM_ERR_NET) {
+            if (ret == UBSM_ERR_NET || ret == UBSM_ERR_UBSE) {
                 return NULL;
             }
             HLC_LOG_ERROR("Ubs unmap shm=\"%s\" length=%ld failed, ret=%d.", shm.name, shm.len, ret);
