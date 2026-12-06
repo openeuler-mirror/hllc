@@ -1009,9 +1009,6 @@ void UdpDoRecv(UdpDataExParam *p)
             LatencyEnd(g_sockfd, RECV_LATENCY, startT);
             rcvBytes += rc;
         }
-        if (i + 1 < p->times) {
-            SpinSleep(timeInterval, &t);
-        }
     }
 
     FREE_PTR(buffer);
@@ -1115,9 +1112,6 @@ void UdpDoRecvFrom(UdpDataExParam *p)
             rcvBytes += rc;
         } else {
             printf("Nothing to recv\n");
-        }
-        if (i + 1 < p->times) {
-            SpinSleep(timeInterval, &t);
         }
     }
 

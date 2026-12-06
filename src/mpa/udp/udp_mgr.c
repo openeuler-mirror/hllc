@@ -554,11 +554,18 @@ RETURN_CODE UdpSetSockOpt(UdpSocket * const udpSocket, int level, int optionName
         }
         udpSocket->sock.reuseFlag = ((*(const int *)optionValue) == 1);
     } else if (optionName == IP_MULTICAST_LOOP) {
-        if (CheckSetSockOptArg(optionName, optionValue, optionLen,
-            (socklen_t)sizeof(int)) != HLC_OK) {
+        if (UNLIKELY(optionValue == NULL || optionLen < 1)) {
+            HLC_LOG_ERROR("Failed to set setsockopt %d, option_value or option_len is invalid.", optionName);
+            errno = EINVAL;
             return HLC_ERR;
         }
-        udpSocket->multicastLoop = (*(const int *)optionValue) != 0 ? 1 : 0;
+        int loopValue;
+        if (optionLen >= (socklen_t)sizeof(int)) {
+            loopValue = *(const int *)optionValue;
+        } else {
+            loopValue = *(const unsigned char *)optionValue;
+        }
+        udpSocket->multicastLoop = (loopValue != 0) ? 1 : 0;
     }
     return HLC_OK;
 }
