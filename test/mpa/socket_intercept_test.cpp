@@ -598,9 +598,11 @@ TEST_F(SocketInterceptTest, SOCKET_INTERCEPT_epoll_pwait) {
     g_socketMgr.table[epfd] = &epSocket.sock;
 
     // waitList为空(无加速fd), 直接调用系统接口
+    // 使用有限超时(0), 避免timeout==-1时生产代码以10ms周期轮询系统接口导致用例挂死
+    int timeoutZero = 0;
     Stub stubSysEmpty;
     stubSysEmpty.set(sys_epoll_pwait, ReturnOk);
-    ret = epoll_pwait(epfd, events, maxevents, timeout, &sigmask);
+    ret = epoll_pwait(epfd, events, maxevents, timeoutZero, &sigmask);
     EXPECT_EQ(ret, 0);
     stubSysEmpty.reset(sys_epoll_pwait);
 

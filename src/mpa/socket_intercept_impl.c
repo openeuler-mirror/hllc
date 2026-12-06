@@ -1230,6 +1230,16 @@ static RETURN_CODE PrepareEpollPwait(int epfd, struct epoll_event *events,
     return HLC_OK;
 }
 
+/* 无加速fd时透传系统接口的重查周期(ms): 加速fd可能在 epoll_wait 阻塞期间被 epoll_ctl 动态加入,
+ * 而加入动作只更新用户态 waitList, 无法唤醒阻塞在内核 epoll 上的线程, 故需周期性回到HLC复查。 */
+#define EPOLL_EMPTY_WAIT_RECHECK_MS 10
+
+static bool IsEpollAccelListEmpty(EpollSocket *epSocket)
+{
+    SPIN_LOCK_GUARD(epSocket->ep.waitList->spinLock);
+    return epSocket->ep.waitList->length == 0;
+}
+
 HLC_INTERCEPT(int, epoll_pwait,
     (int epfd, struct epoll_event *events, int maxevents, int timeout, const sigset_t *sigmask))
 {
@@ -1247,10 +1257,30 @@ HLC_INTERCEPT(int, epoll_pwait,
         HLC_LOG_ERROR("Epoll wait must be quit. epfd=%d.", epfd);
         errno = EBADF;
         rc = HLC_ERR;
-    } else if (epSocket->ep.waitList->length == 0) {
-        // 无加速fd, 直接透传系统接口
+    } else if (IsEpollAccelListEmpty(epSocket) && timeout >= 0) {
+        // 无加速fd且有限超时, 直接透传系统接口; 返回后调用方会重新进入并看到新加入的加速fd
         ATOMIC_SUB(epSocket->ep.cnt, 1);
         return hlc_nic_epoll_pwait(epfd, events, maxevents, timeout, sigmask);
+    } else if (IsEpollAccelListEmpty(epSocket)) {
+        // 无加速fd且无限阻塞: 以有限周期透传系统接口并复查, 否则阻塞期间动态加入的加速fd
+        // (如 listen fd) 因无法唤醒内核 epoll 而永远得不到处理, 表现为对端建链一直超时
+        while (1) {
+            rc = hlc_nic_epoll_pwait(epfd, events, maxevents, EPOLL_EMPTY_WAIT_RECHECK_MS, sigmask);
+            if (rc != 0) { // 系统fd就绪或出错
+                ATOMIC_SUB(epSocket->ep.cnt, 1);
+                return rc;
+            }
+            if (UNLIKELY(ATOMIC_LOAD(epSocket->ep.quit))) {
+                HLC_LOG_ERROR("Epoll wait must be quit. epfd=%d.", epfd);
+                errno = EBADF;
+                ATOMIC_SUB(epSocket->ep.cnt, 1);
+                return HLC_ERR;
+            }
+            if (!IsEpollAccelListEmpty(epSocket)) {
+                break;
+            }
+        }
+        rc = EpollWait(epfd, events, maxevents, timeout, sigmask);
     } else {
         rc = EpollWait(epfd, events, maxevents, timeout, sigmask);
     }
