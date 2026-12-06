@@ -63,6 +63,12 @@ RETURN_CODE UT_UbrTrxMultiConnect(const char *listenerName, const char *localNam
     *ubrTrxPtr = (UbrTrx *)malloc(sizeof(UbrTrx));
     (void)memset(*ubrTrxPtr, 0, sizeof(UbrTrx));
     strcpy((*ubrTrxPtr)->localShm.name, "HLC_7F000001:C380_1_E1000001:C38C_2_C");
+    /* 与 AcquireUbrTrxFromMgrLocked 的真实初始化保持一致，使 MulticastTrxIsLive 判定为存活；
+     * addr 必须是可访问内存，不能用 0x1 之类的假地址，否则 ARM64 上原子访问会触发 SIGBUS。 */
+    static uint8_t utMultiTrxShm[SHM_ALLOC_SIZE];
+    (*ubrTrxPtr)->localShm.addr = utMultiTrxShm;
+    ATOMIC_STORE((*ubrTrxPtr)->closeCnt, MAX_CLOSE_COUNT);
+    ATOMIC_STORE((*ubrTrxPtr)->closeState, UBR_CLOSE_FIRST);
     return HLC_OK;
 }
 RETURN_CODE UT_CheckJoinedStatus(uint32_t nodeNum, uint32_t rangeIndex, uint32_t realPort)
@@ -113,6 +119,11 @@ RETURN_CODE UT_UbrListenerMulticastAccept(UbrListener *listener, uint32_t fd, Ub
     (void)memset(*ubrTrxPtr, 0, sizeof(UbrTrx));
     strcpy((*ubrTrxPtr)->remoteShm.name, "HLC_7F000001:C380_1_E1000001:C38C_2_S");
     strcpy((*ubrTrxPtr)->localShm.name, "HLC_7F000001:C380_1_E1000001:C38C_2_C");
+    /* 与真实 trx 初始化保持一致，使 MulticastTrxIsLive 判定为存活 */
+    static uint8_t utMultiAcceptShm[SHM_ALLOC_SIZE];
+    (*ubrTrxPtr)->localShm.addr = utMultiAcceptShm;
+    ATOMIC_STORE((*ubrTrxPtr)->closeCnt, MAX_CLOSE_COUNT);
+    ATOMIC_STORE((*ubrTrxPtr)->closeState, UBR_CLOSE_FIRST);
     return HLC_OK;
 }
 
