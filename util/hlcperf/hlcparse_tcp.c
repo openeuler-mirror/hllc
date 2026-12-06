@@ -67,6 +67,7 @@ int g_selectWakeFd = -1;  // 唤醒select线程的eventfd，fd集合变化时写
 pthread_mutex_t g_selectMutex = PTHREAD_MUTEX_INITIALIZER;  // 仅保护fd集合，select期间不持锁
 pthread_mutex_t g_acceptMutex = PTHREAD_MUTEX_INITIALIZER;  // 用于防止多线程accept并发执行
 #define DEFAULT_WARMUP_ITERS 100000
+#define RTTCS_RCV_TIMEOUT_MS 5000  // rttcs阻塞recv接收超时时间，单位ms，超时视为链路故障切换到备链路
 typedef enum {
     DO_WARMUP_ON = 0,
     DO_WARMUP_OFF,
@@ -2032,6 +2033,18 @@ static int CheckFd(int fd)
     return 0;
 }
 
+/* 设置rttcs的SO_RCVTIMEO: 对端无响应时recv按超时(EAGAIN)返回, 避免无限阻塞, 使recv超时也能触发主备切换 */
+static void SetRttcsRecvTimeout(int fd)
+{
+    struct timeval tv = {
+        .tv_sec = RTTCS_RCV_TIMEOUT_MS / MSEC_TO_SEC,
+        .tv_usec = (RTTCS_RCV_TIMEOUT_MS % MSEC_TO_SEC) * MSEC_TO_SEC,
+    };
+    if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) < 0) {
+        printf("Rttcs set recv timeout failed, fd=%d, errno=%d.\n", fd, errno);
+    }
+}
+
 static int ActiveStandbySwitchRttc(DataExParam *p, uint8_t *sntf, uint8_t *rcvf, uint32_t pos)
 {
     ssize_t rcs = 0, rcc = 0;
@@ -2047,6 +2060,7 @@ static int ActiveStandbySwitchRttc(DataExParam *p, uint8_t *sntf, uint8_t *rcvf,
         printf("standby fd is invalid, fd=%d, standbyFd=%d.\n", p->fd, standbyFd);
         return 1;
     }
+    SetRttcsRecvTimeout(standbyFd);  // 备链路同样设置SO_RCVTIMEO，避免备链路recv长时间阻塞
     uint64_t i = pos;
     for (i = pos; i < p->times; i++) {
         // 打点1
@@ -2092,8 +2106,7 @@ void DoRttcS(DataExParam *p)
         return;
     }
 
-    ssize_t rcs = 0;
-    ssize_t rcc = 0;
+    ssize_t rcs = 0, rcc = 0;
     uint64_t startT = 0;
     int isFail = 0;
     uint64_t i;
@@ -2104,6 +2117,7 @@ void DoRttcS(DataExParam *p)
         FREE_PTR(rcvf);
         return;
     }
+    SetRttcsRecvTimeout(p->fd);  // 设置SO_RCVTIMEO: 主链路recv超时(对端无响应)时也能触发切换
     for (i = 0; i < p->times; i++) {
         if (p->iops > 0) {
             TokenBucketGetToken(&tb);
