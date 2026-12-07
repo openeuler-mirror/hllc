@@ -191,12 +191,6 @@ typedef struct TagUbrTrx {
     uint32_t isLocal;
 } UbrTrx;
 
-// 判断阻塞收包是否已超时, recvEndNs为0表示未设置超时
-static inline int UbrRxRecvTimeoutExpired(const UbrTrx *trx)
-{
-    return SockIsTimeoutExpired(trx->ubrRx.recvEndNs);
-}
-
 typedef struct TagFileLock {
     int lockFd;
     char* lockPath;

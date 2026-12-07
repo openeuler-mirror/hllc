@@ -170,10 +170,21 @@ static void CloseUdpTrxTableList(UbrTrx **trxList, size_t size)
     }
 
     for (size_t i = 0; i < size; i++) {
-        if (trxList[i] == NULL) {
+        UbrTrx *trx = trxList[i];
+        if (trx == NULL) {
             continue;
         }
-        UbrTrxClose(trxList[i]);
+        /* 对端先关时被动清理会把 trx 归还池（localShm/localTxEventQ 置 NULL，closeCnt/closeState
+         * 离开初始态）。此时本端 close(fd) 再调用 UbrTrxClose 会因队列地址为 NULL 而失败；与 TCP
+         * TcpComSocketClose 一致，已关闭/关闭中的 trx 直接跳过，保证 close 幂等成功。 */
+        if (UNLIKELY(trx->localShm.addr == NULL ||
+                     ATOMIC_LOAD(trx->closeCnt) != MAX_CLOSE_COUNT ||
+                     ATOMIC_LOAD(trx->closeState) != UBR_CLOSE_FIRST)) {
+            HLC_LOG_INFO_LIMIT("Udp close, trx %s already closed or closing, skip.", trx->localShm.name);
+            trxList[i] = NULL;
+            continue;
+        }
+        UbrTrxClose(trx);
         trxList[i] = NULL;
     }
 }

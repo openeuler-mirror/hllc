@@ -43,8 +43,6 @@ typedef struct Socket {
     int domain; // AF_INET, AF_INET6
     int closeFlag;    // et模式下是否已经上报读事件, 0: 未上报, 1: 已上报; select多路复用下是否进行了日志打印
     int reuseFlag;    // 是否开启端口复用
-    struct timeval sntTimeout;
-    struct timeval rcvTimeout;
     struct sockaddr localAddr;
     socklen_t localAddrLen;
     struct sockaddr remoteAddr;
@@ -55,6 +53,9 @@ typedef struct Socket {
     pthread_mutex_t lock;
     AtomicBool quit;    // true = 要求所有持有引用的读者退出
     AtomicUint cnt;     // 生命周期引用计数: 记录在途读者数量, 关闭侧等待归零后再free, 防UAF
+    /* 收/发超时放在结构体末尾: 若插入中部会使localAddr等热字段偏移跨缓存行, 增加收发热路径访存开销 */
+    struct timeval sntTimeout;
+    struct timeval rcvTimeout;
 #ifdef __cplusplus
     // C++ 下 Socket 须保持可拷贝与可默认构造(现有代码存在整结构体拷贝/默认构造:
     // 如 TcpComSocketCreate/TcpListenSocketCreate 及 gtest 用例), 但 std::atomic 成员默认拷贝已被 delete,
@@ -63,18 +64,18 @@ typedef struct Socket {
     // 语义与 C 下位拷贝一致(创建期初值拷贝)
     Socket()
         : status(), sflag(), type(), bgErrno(), fd(), domain(), closeFlag(), reuseFlag(),
-          sntTimeout(), rcvTimeout(), localAddr(), localAddrLen(), remoteAddr(), remoteAddrLen(),
-          closeType(), refCount(), lock(), quit(false), cnt(0)
+          localAddr(), localAddrLen(), remoteAddr(), remoteAddrLen(),
+          closeType(), refCount(), lock(), quit(false), cnt(0), sntTimeout(), rcvTimeout()
     {
     }
     Socket(const Socket &other)
         : status(other.status), sflag(other.sflag), type(other.type), bgErrno(other.bgErrno), fd(other.fd),
           domain(other.domain), closeFlag(other.closeFlag), reuseFlag(other.reuseFlag),
-          sntTimeout(other.sntTimeout), rcvTimeout(other.rcvTimeout),
           localAddr(other.localAddr), localAddrLen(other.localAddrLen),
           remoteAddr(other.remoteAddr), remoteAddrLen(other.remoteAddrLen),
           closeType(other.closeType), refCount(other.refCount), lock(other.lock),
-          quit(other.quit.load()), cnt(other.cnt.load())
+          quit(other.quit.load()), cnt(other.cnt.load()),
+          sntTimeout(other.sntTimeout), rcvTimeout(other.rcvTimeout)
     {
     }
     Socket &operator=(const Socket &other)

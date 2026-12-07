@@ -1191,6 +1191,8 @@ int UbrTrxRecvBlockModeInline(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
     UbrRx *ubrRx = &trx->ubrRx;
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)ubrRx->localMetaQ.addr;
     bool needUpdateEpollEofPos = ubrRx->metaReadPos == ubrRx->epEofPos;
+    // 超时截止时间循环内不变, 提前读取避免热自旋每轮重复访存(0表示无超时, 后续仅做寄存器比较)
+    uint64_t recvEndNs = ubrRx->recvEndNs;
 
     // 2.主循环：持续读取直到缓冲区满或遇到EOF
     while (notEofEncountered && remainingLen > 0) {
@@ -1205,7 +1207,7 @@ int UbrTrxRecvBlockModeInline(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
         UbrMsgFormat *currentChunk = &dataMsg[ubrRx->metaReadPos];
         uint8_t flag = currentChunk->header[UBR_MSG_FLAG_INDEX];
         if (flag == UBR_MSG_CHUNK_NONE) {
-            if (UNLIKELY(UbrRxRecvTimeoutExpired(trx) && totalCopied == 0)) {
+            if (UNLIKELY(recvEndNs != 0 && SockIsTimeoutExpired(recvEndNs) && totalCopied == 0)) {
                 return HLC_RETRY;
             }
             asm volatile("yield");
@@ -1317,7 +1319,9 @@ int UbrTrxRecvBlockModeMultiBlock(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
     UbrRx* ubrRx = &trx->ubrRx;
     UbrMultiBlockMeta *metaMsg = (UbrMultiBlockMeta *)ubrRx->localMetaQ.addr;
     bool needUpdateEpollEofPos = ubrRx->metaReadPos == ubrRx->epEofPos;
- 
+    // 超时截止时间循环内不变, 提前读取避免热自旋每轮重复访存(0表示无超时, 后续仅做寄存器比较)
+    uint64_t recvEndNs = ubrRx->recvEndNs;
+
     while (notEofEncountered && remainingLen > 0) {
         if (UNLIKELY(CheckTrxRecvPreCheck(trx) != HLC_OK)) {
             if (trx->ubrRx.trxState == UBR_STATE_SHUTDOWN) {
@@ -1329,7 +1333,7 @@ int UbrTrxRecvBlockModeMultiBlock(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
         UbrMultiBlockMeta *curMeta = &metaMsg[ubrRx->metaReadPos];
         uint8_t flag = __atomic_load_n(&curMeta->flag, __ATOMIC_ACQUIRE);
         if (flag == UBR_MSG_CHUNK_NONE) {
-            if (UNLIKELY(UbrRxRecvTimeoutExpired(trx) && totalCopied == 0)) {
+            if (UNLIKELY(recvEndNs != 0 && SockIsTimeoutExpired(recvEndNs) && totalCopied == 0)) {
                 return HLC_RETRY;
             }
             asm volatile("yield");
@@ -1360,6 +1364,8 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
     uint32_t metaReadPos = trx->ubrRx.metaReadPos;
     UbrMultiBlockMeta *metaMsg = (UbrMultiBlockMeta *)trx->ubrRx.localMetaQ.addr;
     uint8_t flag = UBR_MSG_CHUNK_NONE;
+    // 超时截止时间循环内不变, 提前读取避免热自旋每轮重复访存(0表示无超时, 后续仅做寄存器比较)
+    uint64_t recvEndNs = trx->ubrRx.recvEndNs;
 
     while (1) {
         if (UNLIKELY(CheckTrxRecvParam(trx, buf, bufLen) != HLC_OK)) {
@@ -1373,7 +1379,7 @@ int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
         if (flag != UBR_MSG_CHUNK_NONE) {
             break;
         }
-        if (UNLIKELY(UbrRxRecvTimeoutExpired(trx))) {
+        if (UNLIKELY(recvEndNs != 0 && SockIsTimeoutExpired(recvEndNs))) {
             return HLC_RETRY;
         }
         asm volatile("yield");
@@ -1667,6 +1673,8 @@ static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size
     UbrMsgFormat *dataMsg = (UbrMsgFormat *)trx->ubrRx.localMetaQ.addr;
     bool notEofEncountered = true;
     size_t localRemainBufLen = remainBufLen;
+    // 超时截止时间循环内不变, 提前读取避免热自旋每轮重复访存(0表示无超时, 后续仅做寄存器比较)
+    uint64_t recvEndNs = trx->ubrRx.recvEndNs;
     while (notEofEncountered && localRemainBufLen > 0) {
         if (!CheckReadvPreCheck(trx)) {
             return (trx->ubrRx.trxState == UBR_STATE_SHUTDOWN) ? totalRecvLen : HLC_ERR;
@@ -1674,7 +1682,7 @@ static ssize_t StartReadv(UbrTrx *trx, const struct iovec *iov, int iovcnt, size
         UbrMsgFormat *currentChunk = &dataMsg[trx->ubrRx.metaReadPos];
         uint8_t flag = currentChunk->header[UBR_MSG_FLAG_INDEX];
         if (flag == UBR_MSG_CHUNK_NONE) {
-            if (UNLIKELY(UbrRxRecvTimeoutExpired(trx) && totalRecvLen == 0)) {
+            if (UNLIKELY(recvEndNs != 0 && SockIsTimeoutExpired(recvEndNs) && totalRecvLen == 0)) {
                 return HLC_RETRY;
             }
             asm volatile("yield");
@@ -1865,6 +1873,8 @@ ssize_t UbrTrxReadvBlockModeMultiBlock(UbrTrx *trx, const struct iovec *iov, int
     UbrRx *ubrRx = &trx->ubrRx;
     UbrMultiBlockMeta *metaMsg = (UbrMultiBlockMeta *)trx->ubrRx.localMetaQ.addr;
     bool needUpdateEpollEofPos = ubrRx->metaReadPos == ubrRx->epEofPos;
+    // 超时截止时间循环内不变, 提前读取避免热自旋每轮重复访存(0表示无超时, 后续仅做寄存器比较)
+    uint64_t recvEndNs = ubrRx->recvEndNs;
     int iovIndex = 0;
     size_t iovPos = 0;
     while (notEofEncountered && remainBufLen > 0) {
@@ -1878,7 +1888,7 @@ ssize_t UbrTrxReadvBlockModeMultiBlock(UbrTrx *trx, const struct iovec *iov, int
         UbrMultiBlockMeta *curMeta = &metaMsg[ubrRx->metaReadPos];
         uint8_t flag = __atomic_load_n(&curMeta->flag, __ATOMIC_ACQUIRE);
         if (flag == UBR_MSG_CHUNK_NONE) {
-            if (UNLIKELY(UbrRxRecvTimeoutExpired(trx) && totalRecvLen == 0)) {
+            if (UNLIKELY(recvEndNs != 0 && SockIsTimeoutExpired(recvEndNs) && totalRecvLen == 0)) {
                 return HLC_RETRY;
             }
             asm volatile("yield");
@@ -1910,6 +1920,8 @@ ssize_t UbrTrxReadvBlockMode(UbrTrx *trx, const struct iovec *iov, int iovcnt)
     uint32_t metaReadPos = trx->ubrRx.metaReadPos;
     UbrMultiBlockMeta *metaMsg = (UbrMultiBlockMeta *)trx->ubrRx.localMetaQ.addr;
     uint8_t flag = UBR_MSG_CHUNK_NONE;
+    // 超时截止时间循环内不变, 提前读取避免热自旋每轮重复访存(0表示无超时, 后续仅做寄存器比较)
+    uint64_t recvEndNs = trx->ubrRx.recvEndNs;
 
     while (1) {
         if (UNLIKELY(CheckTrxRecvParam(trx, iov, (uint32_t)iovcnt) != HLC_OK)) {
@@ -1923,7 +1935,7 @@ ssize_t UbrTrxReadvBlockMode(UbrTrx *trx, const struct iovec *iov, int iovcnt)
         if (flag != UBR_MSG_CHUNK_NONE) {
             break;
         }
-        if (UNLIKELY(UbrRxRecvTimeoutExpired(trx))) {
+        if (UNLIKELY(recvEndNs != 0 && SockIsTimeoutExpired(recvEndNs))) {
             return HLC_RETRY;
         }
         asm volatile("yield");
@@ -2049,6 +2061,15 @@ static RETURN_CODE ClearTrxResource(UbrTrx *trx, uint64_t startTime, UbrCloseTyp
     return HLC_OK;
 }
 
+/* trx 是否已进入关闭流程，或已归还 trx 池。对端先关时被动清理会把 localShm/localTxEventQ 等
+ * 地址置 NULL 并归还槽位，本端随后 close(fd) 必须幂等成功，不能按错误处理。 */
+static inline bool UbrTrxIsClosedOrClosing(const UbrTrx *trx)
+{
+    return trx->localShm.addr == NULL ||
+           ATOMIC_LOAD(trx->closeCnt) != MAX_CLOSE_COUNT ||
+           ATOMIC_LOAD(trx->closeState) != UBR_CLOSE_FIRST;
+}
+
 static RETURN_CODE UbrTrxCloseCheck(UbrTrx *trx)
 {
     if (UNLIKELY(trx == NULL)) {
@@ -2060,18 +2081,13 @@ static RETURN_CODE UbrTrxCloseCheck(UbrTrx *trx)
         return HLC_ERR;
     }
 
+    /* 四个队列 UbrTrxClose 都会解引用，必须都非空 */
     if (UNLIKELY(trx->ubrTx.localTxEventQ.addr == NULL || trx->ubrRx.remoteTxEventQ.addr == NULL ||
                  trx->ubrTx.remoteRxEventQ.addr == NULL || trx->ubrRx.localRxEventQ.addr == NULL)) {
-        HLC_LOG_ERROR("Trx close failed, localTxEventQ addr is NULL, trx local name=%s.", trx->localShm.name);
-        // 已通过 CAS 获取关闭权限，错误返回前需恢复 closeCnt，避免该 trx 永远无法再进入关闭清理流程
-        ATOMIC_STORE(trx->closeCnt, MAX_CLOSE_COUNT);
+        HLC_LOG_ERROR("Trx close failed, eventQ addr is NULL, trx local name=%s.", trx->localShm.name);
         return HLC_ERR;
     }
-    if (UNLIKELY(trx->ubrTx.remoteRxEventQ.addr == NULL || trx->ubrRx.remoteTxEventQ.addr == NULL)) {
-        HLC_LOG_ERROR("Trx close failed, remoteRxEventQ addr is NULL, trx local name=%s.", trx->localShm.name);
-        return HLC_ERR;
-    }
- 
+
     int expected = MAX_CLOSE_COUNT;
     if (!ATOMIC_COMPARE_EXCHANGE_STRONG(trx->closeCnt, expected, MAX_CLOSE_COUNT - 1)) {
         HLC_LOG_ERROR("Trx close failed, exist other close acquire, trx local name=%s.", trx->localShm.name);
@@ -2082,6 +2098,10 @@ static RETURN_CODE UbrTrxCloseCheck(UbrTrx *trx)
 
 RETURN_CODE UbrTrxClose(UbrTrx *trx)
 {
+    if (UNLIKELY(trx != NULL && UbrTrxIsClosedOrClosing(trx))) {
+        HLC_LOG_INFO_LIMIT("Trx %s already closed or closing, skip duplicate close.", trx->localShm.name);
+        return HLC_OK;
+    }
     if (UNLIKELY(UbrTrxCloseCheck(trx) != HLC_OK)) {
         return HLC_ERR;
     }
@@ -2125,6 +2145,10 @@ RETURN_CODE UbrTrxClose(UbrTrx *trx)
 
 RETURN_CODE UbrTrxCloseLocal(UbrTrx *trx)
 {
+    if (UNLIKELY(trx != NULL && UbrTrxIsClosedOrClosing(trx))) {
+        HLC_LOG_INFO_LIMIT("Trx %s already closed or closing, skip duplicate close.", trx->localShm.name);
+        return HLC_OK;
+    }
     if (UNLIKELY(UbrTrxCloseCheck(trx) != HLC_OK)) {
         return HLC_ERR;
     }
@@ -2502,6 +2526,10 @@ static void UbrCleanupTrxResources(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
 
 RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
 {
+    if (UNLIKELY(trx != NULL && UbrTrxIsClosedOrClosing(trx))) {
+        HLC_LOG_INFO_LIMIT("Trx %s already closed or closing, skip duplicate passive clear.", trx->localShm.name);
+        return HLC_OK;
+    }
     if (UNLIKELY(UbrTrxCloseCheck(trx) != HLC_OK)) {
         return HLC_ERR;
     }

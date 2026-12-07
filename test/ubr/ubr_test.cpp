@@ -1085,8 +1085,9 @@ TEST_F(UbrTest, TEST_UBR_MUL_CLOSE_CLIENT) {
     
     RETURN_CODE rc = UbrTrxClose(clientTrx);
     ASSERT_EQ(rc, HLC_OK);
+    /* close 必须幂等：对端先关/已归还池的 trx 再次 close 应返回成功，而不是错误 */
     rc = UbrTrxClose(clientTrx);
-    ASSERT_EQ(rc, HLC_ERR);
+    ASSERT_EQ(rc, HLC_OK);
     UbrListenerDestroy(listener);
 }
  
