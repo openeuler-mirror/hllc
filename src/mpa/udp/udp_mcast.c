@@ -35,6 +35,10 @@ static SHM g_multicastShms[MAX_NODE_NUM];
 static uint32_t g_nodeStatus = UINT32_MAX;
 static int g_mapTimerFd = -1;
 
+#define MULTICAST_DEAD_PROBE_CONFIRM_CNT 30
+
+static uint32_t g_deadProbeCounters[MAX_NODE_NUM];
+
 static pthread_mutex_t g_mapLock = PTHREAD_MUTEX_INITIALIZER;
 
 static RETURN_CODE ConstructNamesForConnect(const struct sockaddr *remoteAddr, const struct sockaddr *localAddr,
@@ -55,6 +59,7 @@ STATIC INLINE UbrTrx *MulticastAcquireSendTrx(UdpSocket *sock, const struct sock
 STATIC INLINE size_t MulticastIovTotalLen(const struct iovec *iov, int iovcnt);
 STATIC INLINE RETURN_CODE MulticastResolveDest(const UdpSocket *sock, const struct sockaddr *destAddr,
     uint32_t *portIndex, size_t *rangeIndex, uint64_t *offset);
+static void UdpMulticastCleanupRemoteTable(uint32_t idx);
 
 /* 组播状态表大小固定，与配置的组播 IP 范围、端口数无关。 */
 size_t GetMulticastStatusTableShmSize(void)
@@ -1142,20 +1147,54 @@ STATIC INLINE RETURN_CODE CheckJoinedStatus(const UdpSocket *sock, uint32_t node
     }
     return IsMulticastJoinedStatus(status, offset) ? HLC_OK : MPA_UDP_STATUS_NOT_JOINED;
 }
+
+static bool MulticastProbeRemoteLiveness(void)
+{
+    bool cleaned = false;
+    for (uint32_t i = 0; i < MAX_NODE_NUM; i++) {
+        if (i == g_hlcConfig->nodeLocation - 1) {
+            continue;
+        }
+        if (g_multicastShms[i].addr == NULL || g_multicastShms[i].name[0] == '\0') {
+            g_deadProbeCounters[i] = 0;
+            continue;
+        }
+        UbsShmLiveness liveness = UbsShmLivenessProbe(g_multicastShms[i].name);
+        if (liveness == UBS_SHM_DEAD) {
+            g_deadProbeCounters[i]++;
+            if (g_deadProbeCounters[i] >= MULTICAST_DEAD_PROBE_CONFIRM_CNT) {
+                HLC_LOG_WARN("Multicast remote node=%u confirmed dead after %u consecutive probes, cleanup.",
+                    i + 1, g_deadProbeCounters[i]);
+                UdpMulticastCleanupRemoteTable(i);
+                g_deadProbeCounters[i] = 0;
+                cleaned = true;
+            }
+        } else if (liveness == UBS_SHM_LIVE) {
+            if (g_deadProbeCounters[i] != 0) {
+                HLC_LOG_INFO("Multicast remote node=%u back to LIVE, reset dead probe counter from %u.",
+                    i + 1, g_deadProbeCounters[i]);
+            }
+            g_deadProbeCounters[i] = 0;
+        }
+    }
+    return cleaned;
+}
+
 static void *MulticastMapProc(void *args)
 {
     UNREFERENCE_PARAM(args);
     if (UNLIKELY(g_statusTable == NULL || g_statusTable->statusTableAddr == NULL)) {
-        /* fork 后本端状态表 remap 失败/未建立：暂不广播，等状态表重建/重映射后再继续 */
-        return NULL;
-    }
-    if (UNLIKELY(g_statusTable == NULL || g_statusTable->statusTableAddr == NULL)) {
-        HLC_LOG_ERROR("Multicast status table is not initialized.");
+        MulticastProbeRemoteLiveness();
         return NULL;
     }
     MulticastStatus *status = (MulticastStatus *)g_statusTable->statusTableAddr;
     uint32_t curNodeStatus = __atomic_load_n(&status->nodeStatus, __ATOMIC_ACQUIRE);
-    if (g_nodeStatus == curNodeStatus) { // 启用HLC_UDP的节点未发生变化
+
+    if (MulticastProbeRemoteLiveness()) {
+        curNodeStatus = __atomic_load_n(&status->nodeStatus, __ATOMIC_ACQUIRE);
+    }
+
+    if (g_nodeStatus == curNodeStatus) {
         return NULL;
     }
 
@@ -1333,6 +1372,32 @@ void DestroyMulticastStatusTable(void)
     RETURN_CODE retCode = ShmLocalFree(&shm);
     if (retCode != HLC_OK) {
         HLC_LOG_ERROR("Failed to free local shm. ret=%d", retCode);
+    }
+}
+
+static void UdpMulticastCleanupRemoteTable(uint32_t idx)
+{
+    if (UNLIKELY(idx >= MAX_NODE_NUM)) {
+        HLC_LOG_ERROR("UdpMulticastCleanupRemoteTable invalid idx=%u.", idx);
+        return;
+    }
+    if (UNLIKELY(idx == g_hlcConfig->nodeLocation - 1)) {
+        HLC_LOG_ERROR("UdpMulticastCleanupRemoteTable refuse to cleanup local node idx=%u.", idx);
+        return;
+    }
+    if (UNLIKELY(g_multicastShms[idx].addr == NULL || g_multicastShms[idx].name[0] == '\0')) {
+        return;
+    }
+    HLC_LOG_WARN("Multicast remote table cleanup, node=%u, shm=\"%s\", unmapping and clearing local nodeStatus bit.",
+        idx + 1, g_multicastShms[idx].name);
+    SHM shm = g_multicastShms[idx];
+    (void)ShmRemoteFree(&shm);
+    g_multicastShms[idx].addr = NULL;
+    g_multicastShms[idx].name[0] = '\0';
+    if (g_statusTable != NULL && g_statusTable->statusTableAddr != NULL) {
+        /* 清本端表该节点 bit，使下轮 MulticastMapProc 的 curNodeStatus != g_nodeStatus，打破 early-return */
+        (void)__atomic_fetch_and(&g_statusTable->statusTableAddr->nodeStatus,
+            ~(1U << idx), __ATOMIC_RELEASE);
     }
 }
 
