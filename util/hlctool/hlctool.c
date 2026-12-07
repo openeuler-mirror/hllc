@@ -338,8 +338,8 @@ static RETURN_CODE HlcPongPollLoop(SHM *localShm, SHM *remoteShm, int32_t *currS
                 continue;
             }
         } else {
-            // 对端未更新序列号时休眠等待，避免忙等空转占用 CPU
-            (void)usleep(SLEEP_INTERVAL);
+            // 对端未更新序列号时仅做 CPU 让步，避免休眠引入额外时延
+            asm volatile("yield");
         }
     }
     return HLC_OK;
