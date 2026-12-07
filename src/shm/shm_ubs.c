@@ -28,12 +28,22 @@
 #include "udp_mcast.h"
 #include "shm_ubs.h"
 
+#include <ubs_engine.h>
+#include <ubs_engine_mem.h>
+#include <ubs_error.h>
+
 #define UBSE_CLIENT_SONAME  "libubse-client.so.1"
 #define UBSE_CLIENT_FALLBACK "/usr/lib64/libubse-client.so.1"
+#ifndef UT
+#define UBSE_DEFAULT_UDS_PATH "/var/run/ubse/ubse.sock"
+#endif
 #define SHM_RIGHT_MODE 0660  // 仅属主可读写，同组只读，收紧权限避免全局可写（CWE-276/732）
 #define HLC_REGION_NAME_PREFIX "HlcONE2ALLRegion"
 
 static RETURN_CODE UbsShmInterfacesLoad(void);
+#ifndef UT
+static RETURN_CODE UbsShmInterfacesLoadUbse(void);
+#endif
 static RETURN_CODE EnsureUbsShmReady(void);
 
 /*
@@ -62,6 +72,11 @@ static pthread_mutex_t g_ubsShmReadyLock = PTHREAD_MUTEX_INITIALIZER;
 // 定义ubs相关接口, 同时解耦ubs相关so
 #define HLC_MK_UBSM(ret, fn, args) ret (*fn) args = NULL
 #include "declare_shm_ubs.h.tmpl"
+
+static int32_t (*g_ubs_mem_shm_get)(const char *name, ubs_mem_shm_desc_t **shm_desc) = NULL;
+static int32_t (*g_ubs_engine_client_initialize)(const char *uds_path) = NULL;
+static bool g_ubsEngineInitialized = false;
+static pthread_mutex_t g_ubsEngineInitLock = PTHREAD_MUTEX_INITIALIZER;
 #endif
 
 RETURN_CODE UbsShmInterfacesLoad(void)
@@ -109,13 +124,54 @@ RETURN_CODE UbsShmInterfacesLoad(void)
             return HLC_ERR;                                                          \
         }                                                                            \
     } while (0)
-#include "declare_shm_ubs.h.tmpl"
+    #include "declare_shm_ubs.h.tmpl"
 
     (void)dlclose(dlhandler);
     dlhandler = NULL;
+
+    RETURN_CODE ubseLoadRet = UbsShmInterfacesLoadUbse();
+    if (ubseLoadRet != HLC_OK) {
+        HLC_LOG_WARN("UbsShmInterfacesLoadUbse failed, liveness probe disabled.");
+    }
 #endif
     return HLC_OK;
 }
+
+#ifndef UT
+static RETURN_CODE UbsShmInterfacesLoadUbse(void)
+{
+    const char *ubseClientLocations[] = {
+        "/usr/lib64/libubse-client.so.1",
+        UBSE_CLIENT_FALLBACK,
+    };
+    void *ubseHandler = NULL;
+    const char *ubseLoadErr = NULL;
+    for (size_t i = 0; i < sizeof(ubseClientLocations) / sizeof(ubseClientLocations[0]); i++) {
+        ubseHandler = dlopen(ubseClientLocations[i], RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE | RTLD_DEEPBIND);
+        if (ubseHandler != NULL) {
+            HLC_LOG_INFO("Dlopen libubse-client.so.1 in \"%s\" success.", ubseClientLocations[i]);
+            break;
+        }
+        ubseLoadErr = dlerror();
+    }
+    if (ubseHandler == NULL) {
+        HLC_LOG_WARN("Dlopen libubse-client.so.1 failed in all candidate paths, last error:%s. "
+                     "Liveness probe disabled.", ubseLoadErr ? ubseLoadErr : "unknown");
+        return HLC_ERR;
+    }
+    g_ubs_mem_shm_get = (int32_t (*)(const char *, ubs_mem_shm_desc_t **))
+        dlsym(ubseHandler, "ubs_mem_shm_get");
+    g_ubs_engine_client_initialize = (int32_t (*)(const char *))
+        dlsym(ubseHandler, "ubs_engine_client_initialize");
+    if (g_ubs_mem_shm_get == NULL) {
+        HLC_LOG_WARN("ubs_mem_shm_get not available in libubse-client, liveness probe disabled. "
+                     "errno=%s", dlerror());
+    }
+    (void)dlclose(ubseHandler);
+    ubseHandler = NULL;
+    return HLC_OK;
+}
+#endif
 
 static RETURN_CODE CompareUbsShmRegionAttr(const ubsmem_region_attributes_t *oldAttr,
     const ubsmem_region_attributes_t *newAttr)
@@ -489,6 +545,72 @@ RETURN_CODE UbsShmLocalMmap(SHM *shm, int prot)
 
     HLC_LOG_INFO("Ubs mmap remote shm=\"%s\" length=%ld success.", shm->name, shm->len);
     return HLC_OK;
+}
+
+#ifndef UT
+static bool EnsureUbsEngineClientReady(void)
+{
+    if (g_ubsEngineInitialized) {
+        return true;
+    }
+    LOCK_GUARD(g_ubsEngineInitLock);
+    if (g_ubsEngineInitialized) {
+        return true;
+    }
+    if (UNLIKELY(g_ubs_engine_client_initialize == NULL)) {
+        HLC_LOG_WARN("ubs_engine_client_initialize not loaded, liveness probe disabled.");
+        return false;
+    }
+    const char *udsPath = getenv("UBSE_UDS_PATH");
+    if (udsPath == NULL || udsPath[0] == '\0') {
+        udsPath = UBSE_DEFAULT_UDS_PATH;
+    }
+    int32_t ret = g_ubs_engine_client_initialize(udsPath);
+    if (ret != UBS_SUCCESS) {
+        HLC_LOG_WARN("ubs_engine_client_initialize(%s) failed, ret=%d. Liveness probe disabled.",
+            udsPath, ret);
+        return false;
+    }
+    g_ubsEngineInitialized = true;
+    HLC_LOG_INFO("ubs_engine client initialized, uds_path=%s.", udsPath);
+    return true;
+}
+#endif
+
+UbsShmLiveness UbsShmLivenessProbe(const char *shmName)
+{
+#ifdef UT
+    (void)shmName;
+    return UBS_SHM_UNKNOWN;
+#else
+    if (UNLIKELY(shmName == NULL || g_ubs_mem_shm_get == NULL)) {
+        return UBS_SHM_UNKNOWN;
+    }
+    if (!UbsShmReadyGuard()) {
+        return UBS_SHM_UNKNOWN;
+    }
+    if (!EnsureUbsEngineClientReady()) {
+        return UBS_SHM_UNKNOWN;
+    }
+    ubs_mem_shm_desc_t *desc = NULL;
+    int32_t ret = g_ubs_mem_shm_get(shmName, &desc);
+    if (ret != UBS_SUCCESS || desc == NULL) {
+        if (desc != NULL) {
+            free(desc);
+        }
+        return UBS_SHM_UNKNOWN;
+    }
+    UbsShmLiveness result;
+    if (desc->mem_stage == UBSE_EXIST || desc->mem_size != 0) {
+        result = UBS_SHM_LIVE;
+    } else if (desc->mem_stage == UBSE_NOT_EXIST && desc->mem_size == 0) {
+        result = UBS_SHM_DEAD;
+    } else {
+        result = UBS_SHM_UNKNOWN;
+    }
+    free(desc);
+    return result;
+#endif
 }
 
 RETURN_CODE UbsShmRemoteFree(SHM *shm)

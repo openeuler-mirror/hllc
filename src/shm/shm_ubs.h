@@ -19,6 +19,13 @@ typedef enum TagUbsLogLevel {
     UBSM_LOG_CLOSED_LEVEL = 4
 } UbsLogLevel;
 
+// shm 存活状态（基于 ubs_mem_shm_get 的 mem_stage 字段判定）
+typedef enum {
+    UBS_SHM_LIVE = 0,        // mem_stage==3(EXIST) 或 mem_size!=0
+    UBS_SHM_DEAD = 1,        // mem_stage==0(NOT_EXIST) 且 mem_size==0
+    UBS_SHM_UNKNOWN = 2      // 查询失败 / 接口不可用，调用方不应据此做清理
+} UbsShmLiveness;
+
 RETURN_CODE UbsShmLocalMalloc(SHM *shm);
 RETURN_CODE UbsShmMunmap(SHM *shm);
 RETURN_CODE UbsShmFree(SHM *shm);
@@ -29,6 +36,7 @@ RETURN_CODE UbsShmInit(void);
 RETURN_CODE UbsShmFini(void);
 bool UbsShmReadyGuard(void);
 RETURN_CODE UbsShmLocalMmap(SHM *shm, int prot);
+UbsShmLiveness UbsShmLivenessProbe(const char *shmName);
 void UbsMemLoggerPrint(int level, const char *msg);
 RETURN_CODE UbsMemForkPrepare(void);
 RETURN_CODE UbsMemForkParent(void);
