@@ -2061,6 +2061,15 @@ static RETURN_CODE ClearTrxResource(UbrTrx *trx, uint64_t startTime, UbrCloseTyp
     return HLC_OK;
 }
 
+/* trx 是否已进入关闭流程，或已归还 trx 池。对端先关时被动清理会把 localShm/localTxEventQ 等
+ * 地址置 NULL 并归还槽位，本端随后 close(fd) 必须幂等成功，不能按错误处理。 */
+static inline bool UbrTrxIsClosedOrClosing(const UbrTrx *trx)
+{
+    return trx->localShm.addr == NULL ||
+           ATOMIC_LOAD(trx->closeCnt) != MAX_CLOSE_COUNT ||
+           ATOMIC_LOAD(trx->closeState) != UBR_CLOSE_FIRST;
+}
+
 static RETURN_CODE UbrTrxCloseCheck(UbrTrx *trx)
 {
     if (UNLIKELY(trx == NULL)) {
@@ -2072,18 +2081,13 @@ static RETURN_CODE UbrTrxCloseCheck(UbrTrx *trx)
         return HLC_ERR;
     }
 
+    /* 四个队列 UbrTrxClose 都会解引用，必须都非空 */
     if (UNLIKELY(trx->ubrTx.localTxEventQ.addr == NULL || trx->ubrRx.remoteTxEventQ.addr == NULL ||
                  trx->ubrTx.remoteRxEventQ.addr == NULL || trx->ubrRx.localRxEventQ.addr == NULL)) {
-        HLC_LOG_ERROR("Trx close failed, localTxEventQ addr is NULL, trx local name=%s.", trx->localShm.name);
-        // 已通过 CAS 获取关闭权限，错误返回前需恢复 closeCnt，避免该 trx 永远无法再进入关闭清理流程
-        ATOMIC_STORE(trx->closeCnt, MAX_CLOSE_COUNT);
+        HLC_LOG_ERROR("Trx close failed, eventQ addr is NULL, trx local name=%s.", trx->localShm.name);
         return HLC_ERR;
     }
-    if (UNLIKELY(trx->ubrTx.remoteRxEventQ.addr == NULL || trx->ubrRx.remoteTxEventQ.addr == NULL)) {
-        HLC_LOG_ERROR("Trx close failed, remoteRxEventQ addr is NULL, trx local name=%s.", trx->localShm.name);
-        return HLC_ERR;
-    }
- 
+
     int expected = MAX_CLOSE_COUNT;
     if (!ATOMIC_COMPARE_EXCHANGE_STRONG(trx->closeCnt, expected, MAX_CLOSE_COUNT - 1)) {
         HLC_LOG_ERROR("Trx close failed, exist other close acquire, trx local name=%s.", trx->localShm.name);
@@ -2094,6 +2098,10 @@ static RETURN_CODE UbrTrxCloseCheck(UbrTrx *trx)
 
 RETURN_CODE UbrTrxClose(UbrTrx *trx)
 {
+    if (UNLIKELY(trx != NULL && UbrTrxIsClosedOrClosing(trx))) {
+        HLC_LOG_INFO_LIMIT("Trx %s already closed or closing, skip duplicate close.", trx->localShm.name);
+        return HLC_OK;
+    }
     if (UNLIKELY(UbrTrxCloseCheck(trx) != HLC_OK)) {
         return HLC_ERR;
     }
@@ -2137,6 +2145,10 @@ RETURN_CODE UbrTrxClose(UbrTrx *trx)
 
 RETURN_CODE UbrTrxCloseLocal(UbrTrx *trx)
 {
+    if (UNLIKELY(trx != NULL && UbrTrxIsClosedOrClosing(trx))) {
+        HLC_LOG_INFO_LIMIT("Trx %s already closed or closing, skip duplicate close.", trx->localShm.name);
+        return HLC_OK;
+    }
     if (UNLIKELY(UbrTrxCloseCheck(trx) != HLC_OK)) {
         return HLC_ERR;
     }
@@ -2514,6 +2526,10 @@ static void UbrCleanupTrxResources(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
 
 RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
 {
+    if (UNLIKELY(trx != NULL && UbrTrxIsClosedOrClosing(trx))) {
+        HLC_LOG_INFO_LIMIT("Trx %s already closed or closing, skip duplicate passive clear.", trx->localShm.name);
+        return HLC_OK;
+    }
     if (UNLIKELY(UbrTrxCloseCheck(trx) != HLC_OK)) {
         return HLC_ERR;
     }
