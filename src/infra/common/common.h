@@ -8,6 +8,9 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <time.h>
+#include <string.h>
+#include <errno.h>
+#include <stdio.h>
 #include "securec.h"
 
 #define LIKELY(x) __builtin_expect(!!(x), 1)
@@ -196,6 +199,25 @@ static inline size_t Aligned64Offset(uint8_t *addr)
 {
     return ((ALIGN_BYTES - (((size_t)(addr)) & CHECKED_ALIGN_BITS)) & CHECKED_ALIGN_BITS);
 }
+
+#define HLC_STRERROR_BUF_SIZE 256
+static inline const char *HlcStrError(int errnum, char *buf, size_t bufLen)
+{
+    if (buf == NULL || bufLen == 0) {
+        return "unknown error";
+    }
+    buf[0] = '\0';
+#ifdef _GNU_SOURCE
+    return strerror_r(errnum, buf, bufLen);
+#else
+    if (strerror_r(errnum, buf, bufLen) != 0) {
+        (void)snprintf_s(buf, bufLen, bufLen - 1, "Unknown error %d", errnum);
+    }
+    return buf;
+#endif
+}
+
+#define HLC_STRERROR(errnum) HlcStrError((errnum), (char[HLC_STRERROR_BUF_SIZE]){0}, HLC_STRERROR_BUF_SIZE)
 
 #ifdef __cplusplus
 extern "C"{

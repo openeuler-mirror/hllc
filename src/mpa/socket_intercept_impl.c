@@ -577,7 +577,7 @@ HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
     sock->refCount = 1;
     int rc = pthread_mutex_init(&sock->lock, NULL);
     if (UNLIKELY(rc != 0)) {
-        HLC_LOG_ERROR("Init socket mutex failed, fd=%d, errno=%d %s.", fd, errno, strerror(errno));
+        HLC_LOG_ERROR("Init socket mutex failed, fd=%d, errno=%d %s.", fd, errno, HLC_STRERROR(errno));
         hlc_nic_close(fd);
         if (sock->type == SOCKET_TYPE_UDP) {
             UdpSocketFree(GET_UDP_SOCKET(sock));

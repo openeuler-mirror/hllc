@@ -523,7 +523,7 @@ void TcpCommFdProcess(char *input)
     (void)pthread_mutex_lock(&g_commMutexs[arg->fd]);
     rc = pthread_create(&tid, NULL, ExecuteDoRecv, arg);
     if (rc != 0) {
-        printf("Failed to create recv thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        printf("Failed to create recv thread. rc=%d, err=%s.\n", rc, HLC_STRERROR(rc));
         (void)pthread_mutex_unlock(&g_commMutexs[arg->fd]);
         FREE_PTR(arg);
         return;
@@ -912,7 +912,7 @@ static void StartTcpSelectThread(void)
     pthread_t selectTid;
     int rc = pthread_create(&selectTid, NULL, DoTcpSelect, NULL);
     if (rc != 0) {
-        printf("Failed to create tcp select thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        printf("Failed to create tcp select thread. rc=%d, err=%s.\n", rc, HLC_STRERROR(rc));
         (void)close(g_selectWakeFd);
         g_selectWakeFd = -1;
         return;
@@ -982,7 +982,7 @@ void ExecuteSetMode(int argc, char *argv[])
             }
             ret = pthread_create(&epollTid, NULL, DoTcpEpoll, NULL);
             if (ret != 0) {
-                printf("Create epoll1 thread failed. ret=%d, err=%s.\n", ret, strerror(ret));
+                printf("Create epoll1 thread failed. ret=%d, err=%s.\n", ret, HLC_STRERROR(ret));
                 (void)close(g_epfd);
                 g_epfd = -1;
                 return;
@@ -997,7 +997,7 @@ void ExecuteSetMode(int argc, char *argv[])
             }
             ret = pthread_create(&epollTid, NULL, DoTcpEpollPwait, NULL);
             if (ret != 0) {
-                printf("Create epoll pwait thread failed. ret=%d, err=%s.\n", ret, strerror(ret));
+                printf("Create epoll pwait thread failed. ret=%d, err=%s.\n", ret, HLC_STRERROR(ret));
                 (void)close(g_epfd);
                 g_epfd = -1;
                 return;
@@ -1796,7 +1796,7 @@ static int RttcVCreateThread(pthread_t *recvThread)
         rc = pthread_attr_setaffinity_np(&attr, sizeof(cpu_set_t), &cpuset);
         if (rc != 0) {
             printf("Rttcv set thread affinity failed, cpuCore=%d, rc=%d, reason=%s, fallback unpinned.\n",
-                targetCore, rc, strerror(rc));
+                targetCore, rc, HLC_STRERROR(rc));
             (void)pthread_attr_destroy(&attr);
             if (pthread_attr_init(&attr) != 0) {
                 printf("Rttcv attr reinit failed.\n");
@@ -1806,7 +1806,7 @@ static int RttcVCreateThread(pthread_t *recvThread)
     }
     rc = pthread_create(recvThread, &attr, RttcVRecvMsg, NULL);
     if (rc != 0) {
-        printf("Rttcv create thread failed. rc=%d, reason=%s.\n", rc, strerror(rc));
+        printf("Rttcv create thread failed. rc=%d, reason=%s.\n", rc, HLC_STRERROR(rc));
         pthread_attr_destroy(&attr);
         return HLC_ERR;
     }
@@ -2288,7 +2288,7 @@ void ExecuteWrite(int argc, char *argv[])
     pthread_t tid;
     int rc = pthread_create(&tid, NULL, ExecuteDataExchange, arg);
     if (rc != 0) {
-        printf("Failed to create write thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        printf("Failed to create write thread. rc=%d, err=%s.\n", rc, HLC_STRERROR(rc));
         FREE_PTR(arg);
         return;
     }
@@ -2336,7 +2336,7 @@ void ExecuteRead(int argc, char *argv[])
     pthread_t tid;
     int rc = pthread_create(&tid, NULL, ExecuteDataExchange, arg);
     if (rc != 0) {
-        printf("Failed to create read thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        printf("Failed to create read thread. rc=%d, err=%s.\n", rc, HLC_STRERROR(rc));
         FREE_PTR(arg);
         return;
     }

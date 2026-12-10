@@ -588,7 +588,7 @@ static void StartUdpSelectThread(void)
     pthread_t selectTid;
     int rc = pthread_create(&selectTid, NULL, DoUdpSelect, NULL);
     if (rc != 0) {
-        printf("Failed to create udp select thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        printf("Failed to create udp select thread. rc=%d, err=%s.\n", rc, HLC_STRERROR(rc));
         return;
     }
     (void)pthread_detach(selectTid);
@@ -654,7 +654,7 @@ void ExecuteUdpSetMode(int argc, char *argv[])
             }
             rc = pthread_create(&tid, NULL, DoUdpEpoll, NULL);
             if (rc != 0) {
-                printf("Failed to create udp epoll thread. rc=%d, err=%s.\n", rc, strerror(rc));
+                printf("Failed to create udp epoll thread. rc=%d, err=%s.\n", rc, HLC_STRERROR(rc));
                 (void)close(g_epfd);
                 g_epfd = -1;
                 return;
@@ -669,7 +669,7 @@ void ExecuteUdpSetMode(int argc, char *argv[])
             }
             rc = pthread_create(&tid, NULL, DoUdpEpoll, NULL);
             if (rc != 0) {
-                printf("Failed to create udp epoll1 thread. rc=%d, err=%s.\n", rc, strerror(rc));
+                printf("Failed to create udp epoll1 thread. rc=%d, err=%s.\n", rc, HLC_STRERROR(rc));
                 (void)close(g_epfd);
                 g_epfd = -1;
                 return;
@@ -684,7 +684,7 @@ void ExecuteUdpSetMode(int argc, char *argv[])
             }
             rc = pthread_create(&tid, NULL, DoUdpEpollPwait, NULL);
             if (rc != 0) {
-                printf("Failed to create udp epoll pwait thread. rc=%d, err=%s.\n", rc, strerror(rc));
+                printf("Failed to create udp epoll pwait thread. rc=%d, err=%s.\n", rc, HLC_STRERROR(rc));
                 (void)close(g_epfd);
                 g_epfd = -1;
                 return;
@@ -1399,7 +1399,7 @@ void ExecuteUdpSend(int argc, char *argv[])
     pthread_t thread;
     int rc = pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
     if (rc != 0) {
-        printf("Failed to create udp data exchange thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        printf("Failed to create udp data exchange thread. rc=%d, err=%s.\n", rc, HLC_STRERROR(rc));
         FREE_PTR(arg);
         return;
     }
@@ -1423,7 +1423,7 @@ void ExecuteUdpWrite(int argc, char *argv[])
     pthread_t thread;
     int rc = pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
     if (rc != 0) {
-        printf("Failed to create udp data exchange thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        printf("Failed to create udp data exchange thread. rc=%d, err=%s.\n", rc, HLC_STRERROR(rc));
         FREE_PTR(arg);
         return;
     }
@@ -1447,7 +1447,7 @@ void ExecuteUdpSendTo(int argc, char *argv[])
     pthread_t thread;
     int rc = pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
     if (rc != 0) {
-        printf("Failed to create udp data exchange thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        printf("Failed to create udp data exchange thread. rc=%d, err=%s.\n", rc, HLC_STRERROR(rc));
         FREE_PTR(arg);
         return;
     }
@@ -1517,7 +1517,7 @@ void ExecuteUdpRecvFrom(int argc, char *argv[])
     pthread_t thread;
     int rc = pthread_create(&thread, NULL, UdpExecuteDataExchange, arg);
     if (rc != 0) {
-        printf("Failed to create udp data exchange thread. rc=%d, err=%s.\n", rc, strerror(rc));
+        printf("Failed to create udp data exchange thread. rc=%d, err=%s.\n", rc, HLC_STRERROR(rc));
         FREE_PTR(arg);
         return;
     }

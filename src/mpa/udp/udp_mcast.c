@@ -494,12 +494,12 @@ static void UdpSocketConnectTimer(UdpSocket * const sock, const struct sockaddr 
     if (addr == NULL) {
         errno = ENOMEM;
         HLC_LOG_ERROR("Failed to allocate sockaddr for connect.(fd=%d, errno=%d %s)",
-            sock->sock.fd, errno, strerror(errno));
+            sock->sock.fd, errno, HLC_STRERROR(errno));
         return;
     }
 
     if (memcpy_s(addr, sizeof(struct sockaddr), multicastAddr, sizeof(struct sockaddr)) != EOK) {
-        HLC_LOG_ERROR("Memcpy addr fail.(fd=%d, errno=%d %s)", errno, strerror(errno));
+        HLC_LOG_ERROR("Memcpy addr fail.(fd=%d, errno=%d %s)", errno, HLC_STRERROR(errno));
         FREE_PTR(addr);
         return;
     }
@@ -508,7 +508,7 @@ static void UdpSocketConnectTimer(UdpSocket * const sock, const struct sockaddr 
     if (connect == NULL) {
         errno = ENOMEM;
         HLC_LOG_ERROR("Failed to allocate memory for connect.(fd=%d, errno=%d %s)",
-            sock->sock.fd, errno, strerror(errno));
+            sock->sock.fd, errno, HLC_STRERROR(errno));
         FREE_PTR(addr);
         return;
     }
@@ -525,7 +525,7 @@ static void UdpSocketConnectTimer(UdpSocket * const sock, const struct sockaddr 
     };
     int32_t timerFd = TimerStart(&time, MulticastConnect, (void*)connect, MulticastConnectFree);
     if (timerFd < 0) {
-        HLC_LOG_ERROR("Failed to create connect timer.(fd=%d, errno=%d %s).", sock->sock.fd, errno, strerror(errno));
+        HLC_LOG_ERROR("Failed to create connect timer.(fd=%d, errno=%d %s).", sock->sock.fd, errno, HLC_STRERROR(errno));
         multitConnect->connectedStatus = UDP_MULTI_NOT_CONNECTED;
         FREE_PTR(connect->multicastAddr);
         FREE_PTR(connect);
@@ -1028,7 +1028,7 @@ static RETURN_CODE StartMulticastAcceptTimer(UdpSocket *sock, uint32_t ipIndex)
     if (accept == NULL) {
         errno = ENOMEM;
         HLC_LOG_ERROR("Failed to allocate memory for accept.(fd=%d, errno=%d %s)",
-            sock->sock.fd, errno, strerror(errno));
+            sock->sock.fd, errno, HLC_STRERROR(errno));
         return HLC_ERR;
     }
 

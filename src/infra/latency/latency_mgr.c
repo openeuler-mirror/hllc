@@ -4,6 +4,7 @@
 * Created: 2025/07/18
 */
 
+#include "common.h"
 #include <errno.h>
 #include <pthread.h>
 #include "securec.h"
@@ -104,7 +105,7 @@ int LatencyInit(void)
     for (uint32_t fd = 0; fd < maxFd; fd++) {
         int rc = pthread_mutex_init(&g_latencyStats[fd].fdLock, NULL);
         if (UNLIKELY(rc != 0)) {
-            HLC_LOG_ERROR("Failed to init fd stats lock. fd=%u, rc=%d, err=%s.", fd, rc, strerror(rc));
+            HLC_LOG_ERROR("Failed to init fd stats lock. fd=%u, rc=%d, err=%s.", fd, rc, HLC_STRERROR(rc));
             /* 回滚：销毁已初始化的锁，释放数组，恢复未初始化状态 */
             for (uint32_t i = 0; i < fd; i++) {
                 (void)pthread_mutex_destroy(&g_latencyStats[i].fdLock);
