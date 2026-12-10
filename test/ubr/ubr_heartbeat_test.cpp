@@ -90,6 +90,31 @@ TEST_F(UbrHBTest, TEST_UBR_HEARTBEAT) {
     UbrTrxHBCallback(clientTrx);
 }
 
+TEST_F(UbrHBTest, TEST_UBR_HEARTBEAT_BLIND_WRITE) {
+    UbrTrx trx = {};
+    UbrDataStatusQMsg localStatus = {};
+    UbrDataStatusQMsg remoteStatus = {};
+    uint8_t dummy = 0;
+
+    trx.localShm.addr = &dummy;
+    trx.ubrRx.localRxEventQ.addr = &dummy;
+    trx.ubrTx.localTxEventQ.addr = &dummy;
+    trx.ubrTx.localDataStatusQ.addr = (uint8_t *)&localStatus;
+    trx.ubrRx.remoteDataStatusQ.addr = (uint8_t *)&remoteStatus;
+    trx.ubrTx.trxState = UBR_STATE_CONNECTED;
+    trx.ubrRx.trxState = UBR_STATE_CONNECTED;
+
+    trx.ubrTx.hbSeq = 41;
+    localStatus.heartBeat = 5;  /* 与 hbLastSeen 不同，提前返回，不触发清理 */
+    trx.ubrTx.hbLastSeen = 0;
+
+    UbrTrxHBCallback(&trx);
+
+    /* 盲写：仅用本进程私有序号写远端，不再读远端 heartBeat */
+    EXPECT_EQ(trx.ubrTx.hbSeq, 42);
+    EXPECT_EQ(remoteStatus.heartBeat, 42);
+}
+
 RETURN_CODE ReturnError();
 TEST_F(UbrHBTest, TEST_UBR_HEARTBEAT_PARAMS_CHECK) {
     UbrAddHBTimer(nullptr);

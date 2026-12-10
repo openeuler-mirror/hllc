@@ -142,8 +142,9 @@ typedef struct TagUbrTx {
     UbrMsgFormat localMsgSpace;
     uint32_t epLastCap;  // epoll ET模式下指向上一次可写的capacity大小
     uint32_t hbRetryCnt;
+    uint8_t hbSeq;       // 心跳发送序号：进程私有的单调递增计数，仅用于盲写对端 heartBeat（只写不读远端），fork 后父子各自递增
     uint8_t hbLastSeen;  // 心跳序号感知：记录上次读到的对端心跳序号，序号变化即视为对端存活。进程私有（fork 后父子各自保留），
-                         // 配合对端原子递增的 heartBeat 序号，使完整 fork（父子共享同一连接）下多进程可并行维持心跳而不再争抢读-清标志
+                         // 对端以盲写序号感知存活，使完整 fork（父子共享同一连接）下多进程可并行维持心跳而不再争抢读-清标志
     volatile EventQState trxState;  // 异常断链场景下不能访问共享内存（会触发新的故障），使用私有内存作为状态标志
 } UbrTx;
 
