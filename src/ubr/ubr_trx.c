@@ -2589,12 +2589,13 @@ void *UbrTrxHBCallback(void *args)
         return NULL;
     }
 
-    /* 告知对端本端存活：heartBeat 由“0/1 标志”改为“递增序号”，写端普通读-加-写递增（非原子）。弃用
-     * __atomic_add_fetch：AArch64 上经 ldaxr/stxr 对 OBMM 设备内存做 RMW 会无限重试旋转、心跳线程卡死
-     * （实测）。判活只按“值变化”，父子多进程并发写即便相互覆盖丢失某一加，序号仍“有变化”，不误判失活。
-     * 完整 fork 下（父子共享同一连接）多进程可并发写同一字段；对端一律以“序号变化”感知存活，本端各进程
-     * 以各自私有的 hbLastSeen 只读比较、不再读-清，避免多进程争抢单一消费标志导致误判失活断链。 */
-    remoteDataStatus->heartBeat = remoteDataStatus->heartBeat + 1;
+    /* 告知对端本端存活：heartBeat 为递增序号。写端仅维护进程私有的 hbSeq 并盲写对端（只写不读远端），
+     * 避免对 OBMM 设备内存做远端读/读-加-写；也避免 __atomic_add_fetch 在 AArch64 上经 ldaxr/stxr 对设备
+     * 内存 RMW 无限重试旋转导致心跳线程卡死（实测）。判活只按“值变化”：完整 fork 下父子共享同一连接可并发
+     * 写同一字段，各进程的 hbSeq 单调递增、即便相互覆盖也总有变化，对端不会误判失活。对端以各自私有的
+     * hbLastSeen 只读比较、不再读-清，避免多进程争抢单一消费标志导致误判失活断链。 */
+    trx->ubrTx.hbSeq++;
+    remoteDataStatus->heartBeat = trx->ubrTx.hbSeq;
     int fd = (int)trx->localShm.fd;
     char *hbFilePath = GetTimerFdCtxStatFilePath(trx->hbTimerFd);
     uint8_t localHbSeq = localDataStatus->heartBeat;

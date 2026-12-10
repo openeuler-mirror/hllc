@@ -662,7 +662,7 @@ static UbrTrx *FindUdpSocketLiveTrx(UdpSocket *udpSocket)
  * teardown 后交由异步清理回调（UdpAsyncClearCallback，延后 flyingIoTimeOut）统一销毁，若本进程先退出则
  * 回调不再执行、对端将收不到 CLOSED 而整周期阻塞（disconnectTimeout=30s）。故在 teardown 前置同步回包；
  * 非最后持有者的共享 trx 不回包且仅递减共享计数（本进程的持有），避免对仍在其它进程使用的连接造成假关闭。
- * 对已回包（已 CLOSED）或对端事件队列无效的 trx 跳过。 */
+ * 对端事件队列无效的 trx 跳过；flag 一律盲写 CLOSED（重复置位幂等），不再远端读规避设备内存归属开销。 */
 static void AckPeerCloseInComponent(UdpTrxComponent *component)
 {
     if (component->trxlist == NULL) {
@@ -676,10 +676,7 @@ static void AckPeerCloseInComponent(UdpTrxComponent *component)
             continue;
         }
         UbrEventQMsg *eventQMsg = (UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr;
-        if (eventQMsg->flag == UBR_STATE_CLOSED) {
-            continue;
-        }
-        eventQMsg->flag = UBR_STATE_CLOSED;
+        eventQMsg->flag = UBR_STATE_CLOSED;   /* 盲写，避免远端读；重复置 CLOSED 幂等 */
         HLC_LOG_INFO("Udp trx %s: last holder, ack UBR_STATE_CLOSED to peer.", trx->localShm.name);
     }
 }
@@ -715,10 +712,7 @@ static void AckLastHolderClosed(UbrTrx *trx)
         return;
     }
     UbrEventQMsg *eventQMsg = (UbrEventQMsg *)trx->ubrTx.remoteRxEventQ.addr;
-    if (eventQMsg->flag == UBR_STATE_CLOSED) {
-        return;
-    }
-    eventQMsg->flag = UBR_STATE_CLOSED;
+    eventQMsg->flag = UBR_STATE_CLOSED;   /* 盲写，避免远端读；重复置 CLOSED 幂等 */
     HLC_LOG_INFO("Udp trx %s: last holder, ack UBR_STATE_CLOSED to peer.", trx->localShm.name);
 }
 
