@@ -70,7 +70,6 @@ STATIC RETURN_CODE IsFdReadable(int fd)
             }
             udpSocket = GET_UDP_SOCKET(socket);
             return UdpSocketInEventReady(udpSocket, 0);
-            break;
         default:
             break;
     }

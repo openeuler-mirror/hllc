@@ -325,6 +325,12 @@ static RETURN_CODE GetMsgTotalLen(const struct msghdr *message, size_t *totalLen
 
     size_t total = 0;
     for (size_t i = 0; i < message->msg_iovlen; i++) {
+        if (UNLIKELY(message->msg_iov[i].iov_len > 0 && message->msg_iov[i].iov_base == NULL)) {
+            HLC_LOG_ERROR("The iov base is NULL while iov len is %zu, index=%zu.",
+                message->msg_iov[i].iov_len, i);
+            errno = EFAULT;
+            return HLC_ERR;
+        }
         if (UNLIKELY(message->msg_iov[i].iov_len > SIZE_MAX - total)) {
             HLC_LOG_ERROR("The iov total length overflows, iovlen:%lu.", (unsigned long)message->msg_iovlen);
             errno = EMSGSIZE;
@@ -1507,6 +1513,13 @@ HLC_INTERCEPT(ssize_t, writev, (int fd, const struct iovec *iov, int iovcnt))
         errno = EINVAL;
         return HLC_ERR;
     }
+    for (int i = 0; i < iovcnt; i++) {
+        if (UNLIKELY(iov[i].iov_len > 0 && iov[i].iov_base == NULL)) {
+            HLC_LOG_ERROR("Tcp writev failed, iov base is NULL, index=%d, fd=%d.", i, fd);
+            errno = EFAULT;
+            return HLC_ERR;
+        }
+    }
 
     Socket *sock = g_socketMgr.table[fd];
     if (UNLIKELY(sock->type < SOCKET_TYPE_TCP_SERVER)) {
@@ -1538,6 +1551,13 @@ HLC_INTERCEPT(ssize_t, readv, (int fd, const struct iovec *iov, int iovcnt))
             iovcnt, MAX_SUPPORTED_IOVEC_LEN, fd);
         errno = EINVAL;
         return HLC_ERR;
+    }
+    for (int i = 0; i < iovcnt; i++) {
+        if (UNLIKELY(iov[i].iov_len > 0 && iov[i].iov_base == NULL)) {
+            HLC_LOG_ERROR("Tcp readv failed, iov base is NULL, index=%d, fd=%d.", i, fd);
+            errno = EFAULT;
+            return HLC_ERR;
+        }
     }
 
     Socket *sock = g_socketMgr.table[fd];
@@ -1790,6 +1810,13 @@ HLC_INTERCEPT(int, sendmmsg, (int socket, struct mmsghdr *msgvec, unsigned int v
         return HLC_ERR;
     }
 
+    if (UNLIKELY(vlen > MAX_SUPPORTED_IOVEC_LEN)) {
+        HLC_LOG_ERROR("Sendmmsg failed, vlen=%u exceeds limit=%d, socket fd=%d.",
+            vlen, MAX_SUPPORTED_IOVEC_LEN, socket);
+        errno = EINVAL;
+        return HLC_ERR;
+    }
+
     Socket *sock = g_socketMgr.table[socket];
     if (UNLIKELY(sock->type < SOCKET_TYPE_TCP_SERVER)) {
         HLC_LOG_ERROR("Sendmmsg failed, socket fd=%d, socket type=%d which is invalid.", socket, sock->type);
@@ -1824,6 +1851,13 @@ HLC_INTERCEPT(int, recvmmsg,
     if (UNLIKELY(msgvec == NULL)) {
         HLC_LOG_ERROR("Recvmmsg failed, input msgvec is NULL, socket fd=%d", socket);
         errno = EFAULT;
+        return HLC_ERR;
+    }
+
+    if (UNLIKELY(vlen > MAX_SUPPORTED_IOVEC_LEN)) {
+        HLC_LOG_ERROR("Recvmmsg failed, vlen=%u exceeds limit=%d, socket fd=%d.",
+            vlen, MAX_SUPPORTED_IOVEC_LEN, socket);
+        errno = EINVAL;
         return HLC_ERR;
     }
 

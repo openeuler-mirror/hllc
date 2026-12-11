@@ -181,7 +181,7 @@ STATIC int PollProcessOutEvent(Socket *socket, struct pollfd *pfd, int *rdCnt)
 
 STATIC void PollEventProcess(struct pollfd *fds, nfds_t nfds, int *rdCnt, const sigset_t *sigmask)
 {
-    for (uint32_t i = 0; i < nfds; i++) {
+    for (nfds_t i = 0; i < nfds; i++) {
         int fd = fds[i].fd;
         if (UNLIKELY(fd < 0 || fd >= (int)g_socketMgr.capacity)) {
             HLC_LOG_ERROR("Invalid fd in poll fds, fd=%d.", fd);
@@ -252,9 +252,13 @@ STATIC int PollNonBlocking(struct pollfd *fds, nfds_t nfds, uint64_t timeout, co
 
 int Poll(struct pollfd *fds, nfds_t nfds, const struct timespec *ptimeout, const sigset_t *sigmask)
 {
-    uint32_t idx = 0;
+    nfds_t idx = 0;
     for (; idx < nfds; idx++) {
-        if (g_socketMgr.table[fds[idx].fd] != NULL) {
+        int fd = fds[idx].fd;
+        if (UNLIKELY(fd < 0 || fd >= (int)g_socketMgr.capacity)) {
+            continue;
+        }
+        if (g_socketMgr.table[fd] != NULL) {
             break;
         }
     }

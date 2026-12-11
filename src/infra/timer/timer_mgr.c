@@ -163,10 +163,19 @@ void PrintHeartbeatInfo(const char *fileName, const char *fmt, ...)
     }
 
     struct stat st;
-    if (stat(HLC_STATISTICS_PATH, &st) != 0 || !S_ISDIR(st.st_mode)) {
-        if (mkdir(HLC_STATISTICS_PATH, HLC_STATISTICS_MODE) == -1 && errno != EEXIST) {
-            HLC_LOG_ERROR("Failed to create directory path=%s, errno= %d", HLC_STATISTICS_PATH, errno);
-            return;
+    /* 使用 lstat 判断，避免目录被替换为符号链接后跟随到任意路径 */
+    if (lstat(HLC_STATISTICS_PATH, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        if (mkdir(HLC_STATISTICS_PATH, HLC_STATISTICS_MODE) == -1) {
+            if (errno != EEXIST) {
+                HLC_LOG_ERROR("Failed to create directory path=%s, errno= %d", HLC_STATISTICS_PATH, errno);
+                return;
+            }
+            /* EEXIST 后复核：必须是真实目录，软链接/普通文件一律拒绝 */
+            if (lstat(HLC_STATISTICS_PATH, &st) != 0 || S_ISLNK(st.st_mode) || !S_ISDIR(st.st_mode)) {
+                HLC_LOG_ERROR("Statistics path is not a real directory. path=%s, errno= %d",
+                    HLC_STATISTICS_PATH, errno);
+                return;
+            }
         }
     }
 
