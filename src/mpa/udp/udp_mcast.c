@@ -69,6 +69,7 @@ STATIC INLINE size_t MulticastIovTotalLen(const struct iovec *iov, int iovcnt);
 STATIC INLINE RETURN_CODE MulticastResolveDest(const UdpSocket *sock, const struct sockaddr *destAddr,
     uint32_t *portIndex, size_t *rangeIndex, uint64_t *offset);
 static void UdpMulticastCleanupRemoteTable(uint32_t idx);
+STATIC void *MulticastConnectImpl(void *args);
 
 /* 组播状态表 joinedStatus 的合法下标上界（不含）。与 GetMulticastStatusTableShmSize 使用同一公式，
  * 供写入路径校验 offset，避免 nodeLocation 越界时写到表外或串到相邻槽位。 */
