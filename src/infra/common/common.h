@@ -13,6 +13,13 @@
 #define LIKELY(x) __builtin_expect(!!(x), 1)
 #define UNLIKELY(x) __builtin_expect(!!(x), 0)
 
+/* ASan runtime 与 RTLD_DEEPBIND 不兼容，asan 构建下去掉该标志 */
+#ifdef USE_ASAN
+#define HLC_DLOPEN_DEEPBIND 0
+#else
+#define HLC_DLOPEN_DEEPBIND RTLD_DEEPBIND
+#endif
+
 #ifndef UNREFERENCE_PARAM
 #define UNREFERENCE_PARAM(x) ((void)(x))
 #endif

@@ -558,6 +558,12 @@ static RETURN_CODE OpenLockFile(const char *lockFilePath, int *lockFd, mode_t mo
         /* 不再 unlink：锁文件可能被其他合法进程以更高权限持有，删除会破坏其互斥语义；
          * 也防止攻击者制造权限错误诱导本端删除有效锁文件。按“占用”等待并重试，超时兜底 */
         HLC_LOG_INFO_LIMIT("Lock file permission restricted, treat as occupied and retry. Path: %s", lockFilePath);
+        /* 退出流程中不能再按 connectTimeout（秒级）等待，否则 HlcFini 等不到回调返回就销毁模块。 */
+        if (UNLIKELY(HlcIsShuttingDown() != 0)) {
+            HLC_LOG_INFO("Hlc is shutting down, skip waiting lock file. Path: %s", lockFilePath);
+            *lockFd = -1;
+            return HLC_ERR;
+        }
         if (HasTimedOut(startTime, g_hlcConfig->connectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("Acquire Lock failed (permission) task time out. Path: %s", lockFilePath);
             *lockFd = -1;
@@ -583,6 +589,11 @@ static RETURN_CODE AcquireFlockWithTimeout(int lockFd, const char *lockFilePath,
             return HLC_ERR;
         }
         HLC_LOG_INFO_LIMIT("Resource locked by another process. Try again later.");
+        /* 退出流程中不能再按 connectTimeout（秒级）等待，否则 HlcFini 等不到回调返回就销毁模块。 */
+        if (UNLIKELY(HlcIsShuttingDown() != 0)) {
+            HLC_LOG_INFO("Hlc is shutting down, skip waiting file lock. Path: %s", lockFilePath);
+            return HLC_ERR;
+        }
         if (HasTimedOut(startTime, g_hlcConfig->connectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("Aquire Lock failed, task time out.");
             return HLC_ERR_TIMEOUT;
@@ -761,7 +772,29 @@ STATIC RETURN_CODE UbrTrxWriteListenerQ(UbrTrx *trx, SHM *listenerQShm, SHM *loc
     CopyByte(trx, (int8_t *)writePosListenQ, (int8_t *)&writePosMsg);
     
     uint64_t startTime = GetCurNanoSeconds();
-    while (((UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr)->flag != UBR_STATE_CONNECTED) {
+    for (;;) {
+        /* 先判退出：HlcFini 只等有限时间就要销毁 UbrMgr/ShmMgr，不能用 connectTimeout（秒级）
+         * 继续等对端 accept。必须在解引用队列之前判断，避免退出期 trx 槽已被回收后先读后判。 */
+        if (UNLIKELY(HlcIsShuttingDown() != 0)) {
+            HLC_LOG_INFO("Hlc is shutting down, skip waiting peer accept for %s.", localTrxShm->name);
+            if (memset_s(writePosListenQ, sizeof(UbrListenerData), 0, sizeof(UbrListenerData)) != EOK) {
+                HLC_LOG_ERROR("Connect trx %s memset_s failed.", localName);
+            }
+            return HLC_ERR;
+        }
+        /* 每轮重新读取队址：trx 可能被并发清理归还池（Release 会把该地址置 NULL），
+         * 缓存旧值会解引用已失效地址。 */
+        UbrEventQMsg *localTxEventQ = (UbrEventQMsg *)trx->ubrTx.localTxEventQ.addr;
+        if (UNLIKELY(localTxEventQ == NULL)) {
+            HLC_LOG_ERROR("Trx %s localTxEventQ addr is NULL, abort waiting peer accept.", localTrxShm->name);
+            if (memset_s(writePosListenQ, sizeof(UbrListenerData), 0, sizeof(UbrListenerData)) != EOK) {
+                HLC_LOG_ERROR("Connect trx %s memset_s failed.", localName);
+            }
+            return HLC_ERR;
+        }
+        if (localTxEventQ->flag == UBR_STATE_CONNECTED) {
+            break;
+        }
         if (HasTimedOut(startTime, connectTimeout) != HLC_OK) {
             HLC_LOG_ERROR("%s wait for the peer to accept timeout.", localTrxShm->name);
             if (memset_s(writePosListenQ, sizeof(UbrListenerData), 0, sizeof(UbrListenerData)) != EOK) {
@@ -877,6 +910,12 @@ RETURN_CODE UbrTrxConnect(const char *listenerName, const char *localName, const
     RETURN_CODE rc = CheckTrxConnectParam(listenerName, localName);
     if (UNLIKELY(rc != HLC_OK)) {
         return rc;
+    }
+    /* 退出流程中不再新建连接：UbrMgr/ShmMgr 随后就会被销毁，此时申请 trx/shm 会与清理并发，
+     * 造成回调持有已归还/已释放的 trx。 */
+    if (UNLIKELY(HlcIsShuttingDown() != 0)) {
+        HLC_LOG_INFO("Hlc is shutting down, skip connect for %s.", localName);
+        return HLC_ERR;
     }
 
     SHM listenerQShm = {NULL, SHM_ALLOC_SIZE, 0, {0}, fd};    // 获取listenerQ共享内存name

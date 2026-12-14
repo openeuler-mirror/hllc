@@ -37,7 +37,7 @@ RETURN_CODE InitYuscall(void)
         return HLC_OK;
     }
 
-    void* dlhandle = dlopen(g_hlcConfig->yusLibPath, RTLD_NOW | RTLD_GLOBAL | RTLD_DEEPBIND | RTLD_NODELETE);
+    void* dlhandle = dlopen(g_hlcConfig->yusLibPath, RTLD_NOW | RTLD_GLOBAL | HLC_DLOPEN_DEEPBIND | RTLD_NODELETE);
     if (dlhandle == 0) {
         HLC_LOG_WARN("dlopen libinstanta.so failed");
         return HLC_OK;
