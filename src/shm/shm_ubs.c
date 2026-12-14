@@ -26,7 +26,7 @@
 #include "ubr_trx.h"
 #include "ubr_mgr.h"
 #include "udp_mcast.h"
-#include "hlc.h"
+#include "hlc_runtime.h"
 #include "shm_ubs.h"
 
 #include <ubs_engine.h>
@@ -925,11 +925,8 @@ static RETURN_CODE EnsureUbsShmReady(void)
     /* ubs_mem 通过 dlopen 延迟加载，其自身注册的 atexit（ubsmem_finalize）晚于 HlcInit 时
      * 注册的 HlcFini。atexit 后进先出，ubsmem_finalize 会先于 HlcFini 执行，在 HLC 定时器
      * 回调仍轮询 shm（如组播后台建链等对端 accept）时就提前卸载共享内存，导致回调解引用
-     * 已失效地址崩溃。此处加载完成后再登记一次 HlcFini，使其排在 ubsm 之前执行；HlcFini
-     * 内部用状态 CAS 保证只会真正执行一次，后一次登记调用会直接跳过。 */
-    if (atexit(HlcFini) != 0) {
-        HLC_LOG_WARN("Register HlcFini after ubsm load failed.");
-    }
+     * 已失效地址崩溃。此处加载完成后再登记一次 HlcFini，使其排在 ubsm 之前执行。 */
+    (void)HlcAtexitRegister();
     HLC_LOG_INFO("Ubs shm lazy init success.");
     return HLC_OK;
 }

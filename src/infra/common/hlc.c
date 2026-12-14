@@ -49,7 +49,7 @@ typedef struct {
     const char *stepName; // 当前处理的流程名称
 } HlcFunc;
 
-static RETURN_CODE HlcAtexitRegister(void)
+RETURN_CODE HlcAtexitRegister(void)
 {
     int ret = atexit(HlcFini);
     if (ret != 0) {
