@@ -254,7 +254,7 @@ int HlcPing(const char *ip)
     }
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) {
-        printf("Failed to create socket. errno=%d, err=%s.\n", errno, strerror(errno));
+        printf("Failed to create socket. errno=%d, err=%s.\n", errno, HLC_STRERROR(errno));
         FREE_PTR(statistic);
         return HLC_ERR;
     }
@@ -294,7 +294,7 @@ static RETURN_CODE HlcPongSetup(const char *ip, int *fd, SHM *localShm, SHM *rem
 {
     *fd = socket(AF_INET, SOCK_STREAM, 0);
     if (*fd < 0) {
-        printf("Failed to create socket. errno=%d, err=%s.\n", errno, strerror(errno));
+        printf("Failed to create socket. errno=%d, err=%s.\n", errno, HLC_STRERROR(errno));
         return HLC_ERR;
     }
     RETURN_CODE res = CreateLocalShm(localShm, *fd, ip, PONG_SHM_NAME);

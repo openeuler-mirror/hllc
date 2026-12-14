@@ -60,7 +60,7 @@ static char* FormatIPv4Address(const struct sockaddr *addr)
 
     if (!inet_ntop(AF_INET, &addrIn->sin_addr, ipStr, INET_ADDRSTRLEN)) {
         HLC_LOG_ERROR("inet_ntop failed for binary address: [0x%08X] (errno=%d %s)",
-            addrIn->sin_addr.s_addr, errno, strerror(errno));
+            addrIn->sin_addr.s_addr, errno, HLC_STRERROR(errno));
         return NULL;
     }
 
@@ -132,7 +132,7 @@ RETURN_CODE TcpListenSocketCreate(TcpSocket *tcpSock)
     if (tcpListenSock == NULL) {
         errno = ENOMEM;
         HLC_LOG_ERROR("Failed to allocate memory for TcpListenSocket (fd=%d, errno=%d %s)",
-            tcpSock->sock.fd, errno, strerror(errno));
+            tcpSock->sock.fd, errno, HLC_STRERROR(errno));
         (void)UbrListenerDestroy(listener);
         return HLC_ERR;
     }
@@ -157,7 +157,7 @@ RETURN_CODE TcpComSocketCreate(TcpSocket *tcpSock, int fd, UbrTrx *ubrTrx, SOCKE
     if (tcpComSock == NULL) {
         errno = ENOMEM;
         HLC_LOG_ERROR("Failed to allocate memory for TcpComSocket (fd=%d, errno=%d %s)",
-            fd, errno, strerror(errno));
+            fd, errno, HLC_STRERROR(errno));
         return HLC_ERR;
     }
     ATOMIC_INIT(tcpComSock->closingCnt, 0);
@@ -171,7 +171,7 @@ RETURN_CODE TcpComSocketCreate(TcpSocket *tcpSock, int fd, UbrTrx *ubrTrx, SOCKE
     tcpComSock->sock.sock.refCount = 1;
     int ret = pthread_mutex_init(&tcpComSock->sock.sock.lock, NULL);
     if (ret != 0) {
-        HLC_LOG_ERROR("Failed to init sock mutex (fd=%d, err=%d %s)", fd, ret, strerror(ret));
+        HLC_LOG_ERROR("Failed to init sock mutex (fd=%d, err=%d %s)", fd, ret, HLC_STRERROR(ret));
         FREE_PTR(tcpComSock);
         return HLC_ERR;
     }
@@ -196,7 +196,7 @@ static int AllocateSocketFd(void)
     int fd = hlc_nic_socket(domain, type, protocol);
     if (fd < 0) {
         HLC_LOG_ERROR("socket() failed [domain=AF_INET type=SOCK_STREAM protocol=IPPROTO_TCP] "
-            "(errno=%d %s)", errno, strerror(errno));
+            "(errno=%d %s)", errno, HLC_STRERROR(errno));
         return -1;
     }
     if ((unsigned int)fd >= g_socketMgr.capacity) {
@@ -303,7 +303,7 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
     int fd = AllocateSocketFd();
     if (fd == -1) {
         HLC_LOG_ERROR("Failed to allocate new socket (parent_fd=%d, errno=%d %s)",
-            tcpSock->sock.fd, errno, strerror(errno));
+            tcpSock->sock.fd, errno, HLC_STRERROR(errno));
         return -1;
     }
 
@@ -331,13 +331,13 @@ int TcpListenSocketAccept(TcpListenSocket *tcpListenSock, struct sockaddr *addr,
         if (status != HLC_OK || ubrTrxPtr == NULL) {
             errno = (status == HLC_ERR_TIMEOUT) ? ETIMEDOUT : ECONNABORTED;
             HLC_LOG_ERROR("Accept failed with status=%d (system_errno=%d %s), parent_fd=%d, new_fd=%d.",
-                status, errno, strerror(errno), tcpSock->sock.fd, fd);
+                status, errno, HLC_STRERROR(errno), tcpSock->sock.fd, fd);
             hlc_nic_close(fd);
             return -1;
         }
         if (TcpComSocketCreate(tcpSock, fd, ubrTrxPtr, SOCKET_TYPE_TCP_SERVER) != HLC_OK) {
             HLC_LOG_ERROR("Accept failed to create new socket (fd=%d, errno=%d %s)",
-                fd, errno, strerror(errno));
+                fd, errno, HLC_STRERROR(errno));
             hlc_nic_close(fd);
             return -1;
         }
@@ -403,7 +403,7 @@ static ConnectThreadArg* PrepareConnectThreadArg(TcpSocket *tcpSock, const struc
     if (params == NULL) {
         tcpSock->sock.bgErrno = EAGAIN;
         HLC_LOG_ERROR("Failed to allocate memory for ConnectThreadArg (fd=%d), errno=%d, errmsg=%s",
-            tcpSock->sock.fd, errno, strerror(errno));
+            tcpSock->sock.fd, errno, HLC_STRERROR(errno));
         return NULL;
     }
     if (UNLIKELY(memcpy_s(&params->addr, sizeof(params->addr), addr, addrLen) != 0)) {
@@ -458,15 +458,15 @@ static void *ConnectThreadFunc(void* arg)
         tcpSock->sock.bgErrno = ETIMEDOUT;
         tcpSock->sock.status = SOCKET_STATUS_CLOSED; // 失败后转终止态，避免阻塞send/recv在CONNECTING上无限等待
         HLC_LOG_ERROR("UbrTrx Connect timeout (fd=%d, status=%d, errno=%d %s)",
-            tcpSock->sock.fd, status, ETIMEDOUT, strerror(ETIMEDOUT));
+            tcpSock->sock.fd, status, ETIMEDOUT, HLC_STRERROR(ETIMEDOUT));
     } else if (status == UBR_ERR_ADDR_IN_USE) {
         HLC_LOG_ERROR("UbrTrx Connect failed (fd=%d, status=%d, errno=%d %s)",
-            tcpSock->sock.fd, status, EADDRINUSE, strerror(EADDRINUSE));
+            tcpSock->sock.fd, status, EADDRINUSE, HLC_STRERROR(EADDRINUSE));
         tcpSock->sock.bgErrno = EADDRINUSE;
         tcpSock->sock.status = SOCKET_STATUS_CLOSED; // 失败后转终止态，避免阻塞send/recv在CONNECTING上无限等待
     } else if (status != HLC_OK || trx == NULL) {
         HLC_LOG_ERROR("UbrTrx Connect failed (fd=%d, status=%d, errno=%d %s)",
-            tcpSock->sock.fd, status, ECONNREFUSED, strerror(ECONNREFUSED));
+            tcpSock->sock.fd, status, ECONNREFUSED, HLC_STRERROR(ECONNREFUSED));
         tcpSock->sock.bgErrno = ECONNREFUSED;
         tcpSock->sock.status = SOCKET_STATUS_CLOSED; // 失败后转终止态，避免阻塞send/recv在CONNECTING上无限等待
     } else {
@@ -489,7 +489,7 @@ static RETURN_CODE TcpSocketPthreadCreate(TcpSocket *tcpSockIn, const struct soc
     int fd = tcpSockIn->sock.fd;
     if (TcpComSocketCreate(tcpSockIn, tcpSockIn->sock.fd, NULL, SOCKET_TYPE_TCP_CLIENT) != HLC_OK) {
             HLC_LOG_ERROR("Failed to create TcpComSocket (fd=%d, errno=%d %s)",
-                tcpSockIn->sock.fd, errno, strerror(errno));
+                tcpSockIn->sock.fd, errno, HLC_STRERROR(errno));
             tcpSockIn->sock.status = SOCKET_STATUS_CONNECTING;
             errno = EFAULT;
             return HLC_ERR;
@@ -521,7 +521,7 @@ static RETURN_CODE TcpSocketPthreadCreate(TcpSocket *tcpSockIn, const struct soc
     int pthreadRet = pthread_create(&tid, &attr, ConnectThreadFunc, params);
     if (pthreadRet != 0) {
         HLC_LOG_ERROR("Thread creation failed (fd=%d, err=%d %s)",
-            tcpSock->sock.fd, pthreadRet, strerror(pthreadRet));
+            tcpSock->sock.fd, pthreadRet, HLC_STRERROR(pthreadRet));
         pthread_attr_destroy(&attr);
         FREE_PTR(params);
         tcpSock->sock.bgErrno = EAGAIN;
@@ -559,7 +559,7 @@ static RETURN_CODE HandleConnectStatus(TcpSocket *tcpSock)
         HLC_LOG_WARN("Socket not bound, auto-binding (fd=%d)", tcpSock->sock.fd);
         if (TcpSocketAutoBind(tcpSock) != HLC_OK) {
             HLC_LOG_ERROR("Failed to bind socket before connect (fd=%d, errno=%d %s)",
-                tcpSock->sock.fd, errno, strerror(errno));
+                tcpSock->sock.fd, errno, HLC_STRERROR(errno));
             return HLC_ERR;
         }
     }
@@ -596,13 +596,13 @@ RETURN_CODE TcpSocketConnect(TcpSocket *tcpSock, const struct sockaddr *addr, so
         if (status != HLC_OK || trx == NULL) {
             errno = ECONNREFUSED;
             HLC_LOG_ERROR("Connect failed with status=%d (system_errno=%d %s), fd=%d.",
-                status, errno, strerror(errno), tcpSock->sock.fd);
+                status, errno, HLC_STRERROR(errno), tcpSock->sock.fd);
             return HLC_ERR;
         }
         tcpSock->sock.status = SOCKET_STATUS_CONNECTED;
         if (TcpComSocketCreate(tcpSock, tcpSock->sock.fd, trx, SOCKET_TYPE_TCP_CLIENT) != HLC_OK) {
             HLC_LOG_ERROR("Failed to create TcpComSocket (fd=%d, errno=%d %s)",
-                tcpSock->sock.fd, errno, strerror(errno));
+                tcpSock->sock.fd, errno, HLC_STRERROR(errno));
             tcpSock->sock.status = SOCKET_STATUS_CONNECTING;
             // UbrTrxConnect 已成功分配 trx，失败时需关闭并释放，避免 trx 资源泄漏
             (void)UbrTrxClose(trx);

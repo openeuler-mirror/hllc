@@ -2,6 +2,7 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
  */
 
+#include "common.h"
 #include <sys/epoll.h>
 #include <stdio.h>
 #include <pthread.h>
@@ -49,7 +50,7 @@ int EpollCreate(int epfd)
     epSocket->sock.refCount = 1;
     int rc = pthread_mutex_init(&epSocket->sock.lock, NULL);
     if (UNLIKELY(rc != 0)) {
-        HLC_LOG_ERROR("Failed to init epoll socket lock. epoll fd=%d, rc=%d, err=%s.", epfd, rc, strerror(rc));
+        HLC_LOG_ERROR("Failed to init epoll socket lock. epoll fd=%d, rc=%d, err=%s.", epfd, rc, HLC_STRERROR(rc));
         EpollListDestroy(epSocket->ep.waitList);
         epSocket->ep.waitList = NULL;
         EpollListDestroy(epSocket->ep.rdllist);
