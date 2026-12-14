@@ -1,9 +1,19 @@
 /*
-* Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
-* Desc: LD_PRELOAD fork() 拦截器。在真正的 fork() 前后驱动 ubs-mem 的 fork 生命周期接口
-*       （ubsmem_fork_prepare / ubsmem_fork_parent / ubsmem_fork_child），
-*       避免子进程继承损坏的 OBMM 资源。自包含实现，不依赖 declare_syscall.h.tmpl。
-*/
+ * Copyright (c) 2025-2026 Huawei Technologies Co., Ltd.
+ *
+ * HLC is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *          http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
+ * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * Desc: LD_PRELOAD fork() 拦截器。在真正的 fork() 前后驱动 ubs-mem 的 fork 生命周期接口
+ *       （ubsmem_fork_prepare / ubsmem_fork_parent / ubsmem_fork_child），
+ *       避免子进程继承损坏的 OBMM 资源。自包含实现，不依赖 declare_syscall.h.tmpl。
+ */
 #include <unistd.h>
 #include <errno.h>
 #include <dlfcn.h>
