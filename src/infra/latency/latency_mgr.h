@@ -16,8 +16,6 @@
 extern "C"{
 #endif
 #define NANO_SEC_TO_SEC 1000000000
-#define CPU_MHZ 2600
-#define MHZ_PER_GHZ 1000
 #define HZ_PER_GHZ 1000000000
 
 #define P50 0.5
@@ -41,15 +39,11 @@ RETURN_CODE EnlargeFdStats(uint32_t fd, LatencyTaskType type, uint32_t size);
 RETURN_CODE DestroyFdStats(int32_t fd);
 static inline uint64_t GetCurrentTimeValue(void)
 {
-#ifndef PMU_ENABLE
+    /* 使用虚拟计数器 CNTVCT_EL0 计时: 频率由硬件 CNTFRQ_EL0 给出, 与 CPU 主频无关,
+     * 无需额外内核模块赋予 EL0 访问权限。 */
     uint64_t clock;
     asm volatile ("mrs %0, CNTVCT_EL0" : "=r" (clock));
     return (clock * HZ_PER_GHZ / g_cntFrq);
-#else
-    uint64_t clock;
-    asm volatile ("mrs %0, PMCCNTR_EL0" : "=r" (clock));
-    return ((clock * MHZ_PER_GHZ) / CPU_MHZ);
-#endif
 }
 
 static inline uint64_t LatencyStart(void)

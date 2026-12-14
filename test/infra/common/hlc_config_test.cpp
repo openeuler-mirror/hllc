@@ -140,7 +140,7 @@ TEST_F(HlcConfigTest, TEST_SHM_TYPE_VALIDATE) {
     FREE_PTR(g_hlcConfig->tcpPortBitmap);
     FREE_PTR(g_hlcConfig->udpPortBitmap);
     EXPECT_EQ(HlcConfigParse(&json), HLC_OK);
-    EXPECT_EQ(g_hlcConfig->shmType, 0);
+    EXPECT_EQ(g_hlcConfig->shmType, (uint32_t)SHM_TYPE_IPC);
     HlcConfigFini();
     cJSON_Delete(json);
     HlcConfigInit();
@@ -1261,13 +1261,13 @@ TEST_F(HlcConfigTest, TEST_VALIDATOR_ERROR_BRANCHES) {
     cJSON_ReplaceItemInObject(mpa, "hlc_tcp_port", cJSON_Parse("[[1,50000]]"));
     EXPECT_EQ(HlcConfigParse(&json), HLC_ERR);
 
-    /* shm_type 非法：校验器只告警并回退为 SHM_TYPE_UB，不使整体解析失败 */
+    /* shm_type 非法：校验器只告警并回退为 SHM_TYPE_IPC，不使整体解析失败 */
     cJSON *shm = cJSON_GetObjectItem(json, "shm");
     ASSERT_NE(shm, (void *)NULL);
     cJSON_ReplaceItemInObject(mpa, "hlc_tcp_port", cJSON_Parse("[[50000,51023]]"));
     cJSON_ReplaceItemInObject(shm, "shm_type", cJSON_CreateNumber(99));
     EXPECT_EQ(HlcConfigParse(&json), HLC_OK);
-    EXPECT_EQ(g_hlcConfig->shmType, (uint32_t)SHM_TYPE_UB);
+    EXPECT_EQ(g_hlcConfig->shmType, (uint32_t)SHM_TYPE_IPC);
 
     cJSON_Delete(json);
 }

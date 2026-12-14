@@ -15,7 +15,6 @@
 #include "hlc.h"
 #include "hlc_config.h"
 #include "latency_mgr.h"
-#include "rack_mem_shm.h"
 #include "ubs_mem.h"
 #include "shm_ubs.h"
 #include "shm_mgr.h"

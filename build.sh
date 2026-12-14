@@ -6,22 +6,16 @@ set -e
 
 ut=no
 type=release
-pmu=disable
 sim=yes
 rpm=norpm
 deb=nodeb
-rack_type=old
 fuzz=no
 for arg in "$@"
 do
-    if [ "${arg}" = "pmu" ] || [ "${arg}" = "PMU" ] ; then
-        pmu="enable"
-    elif [ "${arg}" = "rpm" ] || [ "${arg}" = "RPM" ] ; then
+    if [ "${arg}" = "rpm" ] || [ "${arg}" = "RPM" ] ; then
         rpm="rpm"
     elif [ "${arg}" = "deb" ] || [ "${arg}" = "DEB" ] ; then
         deb="deb"
-    elif [ "${arg}" = "newrack" ] || [ "${arg}" = "NEWRACK" ] ; then
-        rack_type="new"
     elif [ "${arg}" = "ls64" ] || [ "${arg}" = "LS64" ] ; then
         sim="no"
     elif [ "${arg}" = "physical" ] || [ "${arg}" = "PHYSICAL" ] ; then
@@ -36,13 +30,6 @@ do
 done
 
 opt=""
-if [ "${pmu}" = "enable" ] ; then
-    opt="${opt} -DPMU_ENABLE=1"
-fi
-if [ "${rack_type}" = "new" ] ; then
-    opt="${opt} -DNEW_RACK_SHM=1"
-fi
-
 if [ "${rpm}" = "rpm" ]; then
     opt="${opt} -DHLC_SKIP_RPATH=1"
 fi
@@ -104,15 +91,6 @@ make_env() {
         make_gtest
         make_fuzz
     fi
-}
-
-do_pmu_build() {
-    cd ${root_dir}/driver
-    make
-    mkdir -p ${root_dir}/output/driver
-    cp -f *.ko ${root_dir}/output/driver
-    make clean
-    cd ${root_dir}
 }
 
 do_build_debug() {
@@ -254,7 +232,6 @@ do_build_asan() {
 }
 
 do_build() {
-    do_pmu_build
     cd build
     if [ "${type}" = "all" ] || [ "${type}" = "ALL" ] ; then
         echo "Building Debug Physical Version"
@@ -325,7 +302,6 @@ do_build() {
 }
 
 do_ut() {
-    do_pmu_build
     cd build
     if [ "${type}" = "asan" ] || [ "${type}" = "ASAN" ] ; then
         export ASAN_OPTIONS="halt_on_error=0:detect_leaks=1:log_path=./asan_error_log:detect_odr_violation=0"
@@ -352,7 +328,6 @@ do_ut() {
 }
 
 do_fuzz() {
-    do_pmu_build
     cd build
     cmake .. ${opt} -DCMAKE_BUILD_TYPE=Debug -DUT=1 -DUSE_FUZZ=True
     make_env "fuzz"

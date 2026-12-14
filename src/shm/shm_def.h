@@ -22,7 +22,18 @@
 #define SHM_MAX_NAME_LEN (SHM_MAX_NAME_BUFF_LEN - 1) // byte, string length
 #define SHM_ALLOC_UNIT_SIZE (4 * 1024 * 1024) // 4MB
 
-typedef enum { SHM_TYPE_UB, SHM_TYPE_IPC, SHM_TYPE_UBS, SHM_TYPE_UNSUPPORT } SHM_TYPE;
+/*
+ * 注意：枚举值必须显式指定，禁止重排/删除编号。
+ * shm_type 是落盘的整型配置，数值语义一旦变化会导致存量配置静默串到其他后端。
+ * SHM_TYPE_UB(0)：RackMem 后端已废弃（代码已移除），仅保留数值占位；
+ * 配置为 0 时由 ShmMgrInit 显式报错拒绝。
+ */
+typedef enum {
+    SHM_TYPE_UB = 0, // DEPRECATED: RackMem 后端已废弃，保留编号以兼容存量配置，配置为 0 将启动失败
+    SHM_TYPE_IPC = 1,
+    SHM_TYPE_UBS = 2,
+    SHM_TYPE_UNSUPPORT = 3
+} SHM_TYPE;
 
 typedef struct {
     uint8_t *addr; // shm地址

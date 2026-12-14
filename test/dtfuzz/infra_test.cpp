@@ -197,8 +197,8 @@ TEST_F(DtfuzzAllInterceptTest, ALL_INFRA_LATENCY_DTFUZZ) {
     DT_FUZZ_END()
 }
 
-TEST_F(DtfuzzAllInterceptTest, ALL_INFRA_SHM_UB_DTFUZZ) {
-    char corpusPath[] = "./corpus/all_infra_shm_ub";
+TEST_F(DtfuzzAllInterceptTest, ALL_INFRA_SHM_DEPRECATED_UB_DTFUZZ) {
+    char corpusPath[] = "./corpus/all_infra_shm_deprecated_ub";
     DT_FUZZ_START(0, FUZZ_TIMES, corpusPath, 0)
     {
         SHM shm;
@@ -208,16 +208,15 @@ TEST_F(DtfuzzAllInterceptTest, ALL_INFRA_SHM_UB_DTFUZZ) {
         uint8_t fake[64] = {0};
         shm.addr = FuzzBool(2, "hasAddr") ? fake : NULL;
         int prot = FuzzInt(3, PROT_READ | PROT_WRITE, 0, 0xFF, "prot");
-        (void)UbShmLocalMalloc(&shm);
-        (void)UbShmRemoteMalloc(&shm);
-        (void)UbShmLocalMmap(&shm, prot);
-        (void)UbShmMunmap(&shm);
-        (void)UbShmFree(&shm);
-        (void)UbShmLocalFree(&shm);
-        (void)UbShmRemoteFree(&shm);
-        /* 分发表层：覆盖 UB/IPC/UBS/非法类型四条分支 */
+        /* RackMem(UB) 后端已废弃：分发表层应统一返回错误，不得走其他后端的实现 */
         SetShmType(SHM_TYPE_UB);
+        (void)ShmLocalMalloc(&shm);
         (void)ShmLocalMmap(&shm, prot);
+        (void)ShmMunmap(&shm);
+        (void)ShmFree(&shm);
+        (void)ShmLocalFree(&shm);
+        (void)ShmRemoteFree(&shm);
+        /* 分发表层：覆盖 IPC/UBS/非法类型三条健在分支 */
         SetShmType(SHM_TYPE_IPC);
         (void)ShmLocalMmap(&shm, prot);
         SetShmType(SHM_TYPE_UBS);
@@ -228,7 +227,7 @@ TEST_F(DtfuzzAllInterceptTest, ALL_INFRA_SHM_UB_DTFUZZ) {
     }
     DT_FUZZ_END()
 
-    /* 分发表层六类操作 × 四种 shm 类型 */
+    /* 分发表层六类操作 × 四种 shm 类型（含已废弃的 UB：应返回 SHM_ERR 而非崩溃） */
     for (int t = 0; t <= (int)SHM_TYPE_UNSUPPORT; t++) {
         SHM s;
         (void)memset(&s, 0, sizeof(s));

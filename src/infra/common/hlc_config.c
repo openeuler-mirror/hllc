@@ -98,9 +98,13 @@ static RETURN_CODE ValidateShmType(const char *key, const void *value, const int
     UNREFERENCE_PARAM(minValue);
     UNREFERENCE_PARAM(maxValue);
     const int shmType = *(const int*)value;
-    if (shmType != SHM_TYPE_UB && shmType != SHM_TYPE_IPC && shmType != SHM_TYPE_UBS) {
-        HLC_LOG_WARN("HLC config item %s validate error, default 0", key);
-        g_hlcConfig->shmType = SHM_TYPE_UB;
+    // RackMem(UB) 后端已废弃: 配置为 0 时告警, 由 ShmMgrInit 显式报错拒绝启动
+    if (shmType == SHM_TYPE_UB) {
+        HLC_LOG_WARN("HLC config item %s=%d: RackMem/UB backend is deprecated and removed, "
+            "please use 1 (IPC) or 2 (UBS).", key, shmType);
+    } else if (shmType != SHM_TYPE_IPC && shmType != SHM_TYPE_UBS) {
+        HLC_LOG_WARN("HLC config item %s validate error, default %d", key, SHM_TYPE_IPC);
+        g_hlcConfig->shmType = SHM_TYPE_IPC;
     }
     return HLC_OK;
 }
@@ -1126,6 +1130,11 @@ static RETURN_CODE HlcConfigInitMalloc(void)
         HlcConfigFini();
         return HLC_ERR;
     }
+    /*
+     * shm_type 缺省值不能沿用 memset 的 0：0 是已废弃的 RackMem/UB，会被 ShmMgrInit 拒绝启动。
+     * 未配置 shm_type 时默认走 IPC，保证存量部署升级后仍可启动。
+     */
+    g_hlcConfig->shmType = SHM_TYPE_IPC;
     return HLC_OK;
 }
 
@@ -1180,7 +1189,7 @@ RETURN_CODE HlcConfigInit(void)
 
 #ifdef UT
     // UT uses shm_type=1 (IPC) and shm_wr_delay_comp_switch=1 for testing
-    g_hlcConfig->shmType = 1;
+    g_hlcConfig->shmType = SHM_TYPE_IPC;
     g_hlcConfig->shmWrDelayComp = 1;
 #endif
 

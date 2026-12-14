@@ -44,7 +44,6 @@
 #include "timer_mgr.h"
 #include "shm_mgr.h"
 #include "shm_ubs.h"
-#include "shm_ub.h"
 #include "ub_event_cb.h"
 #include "ip_utils.h"
 #include "sock_unix.h"
