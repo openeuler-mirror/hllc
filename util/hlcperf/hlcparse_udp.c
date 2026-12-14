@@ -900,11 +900,9 @@ void UdpDoWrite(UdpDataExParam *p)
     PrintfConnectDelay(g_sockfd, UBR_CONNECT_LATENCY);
     FREE_PTR(buffer);
     if (!isFail) {
-        if (p->times > 0 && p->buflen > 0) {
-            double loss = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
-            printf("Write by fd=%d, loss rate = %.2f, sent bytes=%zd, write cnt=%" PRIu64 ".\n",
-                g_sockfd, loss, sntBytes, p->times);
-        }
+        double loss = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
+        printf("Write by fd=%d, loss rate = %.2f, sent bytes=%zd, write cnt=%" PRIu64 ".\n",
+            g_sockfd, loss, sntBytes, p->times);
     }
 }
 
@@ -958,11 +956,9 @@ void UdpDoSendTo(UdpDataExParam *p)
     PrintfConnectDelay(g_sockfd, UBR_CONNECT_LATENCY);
     FREE_PTR(buffer);
     if (!isFail) {
-        if (p->times > 0 && p->buflen > 0) {
-            double lossRate = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
-            printf("Send by fd=%d, loss rate = %.2f, sent bytes=%zd, send cnt=%" PRIu64 ".\n", g_sockfd,
-                lossRate, sntBytes, p->times);
-        }
+        double lossRate = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
+        printf("Send by fd=%d, loss rate = %.2f, sent bytes=%zd, send cnt=%" PRIu64 ".\n", g_sockfd,
+            lossRate, sntBytes, p->times);
     }
 }
 static inline void ConstructAddr(struct sockaddr_in *addr, const char *ip, uint16_t port)
