@@ -31,6 +31,7 @@
 #include "mpa_epoll.h"
 #include "sock_dispatcher.h"
 #include <dlfcn.h>
+#include <stdarg.h>
 /* hlc_varg.h 未加 extern "C"，其实现为 C 链接；此处按 C 链接引入以匹配符号 */
 extern "C" {
 #include "hlc_varg.h"

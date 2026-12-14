@@ -4,7 +4,6 @@
 #ifndef HLC_VARG_H
 #define HLC_VARG_H
 
-#include <stdarg.h>
 #include <stdbool.h>
 
 /* fcntl/fcntl64 第三参数类型。 */
