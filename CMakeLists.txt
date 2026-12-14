@@ -23,7 +23,6 @@ set(COMMON_LIBS
 if (UT)
     set(COMMON_LIBS
         ${COMMON_LIBS}
-        memfabric_client
         ubsm_sdk
     )
 endif()
@@ -42,10 +41,6 @@ if(LATENCY_DISABLE)
     add_definitions(-DLATENCY_DISABLE)
 endif()
 
-if(NEW_RACK_SHM)
-    add_definitions(-DNEW_RACK_SHM)
-endif()
-
 if(UT)
     add_definitions(
         -DUT
@@ -58,6 +53,6 @@ add_subdirectory(src)
 add_subdirectory(util)
 
 if(UT)
-    add_subdirectory(${PROJECT_SOURCE_PATH}/third_party/rack_mem) # 编译libmemfabric_client.so与libubsm_sdk.so
+    add_subdirectory(${PROJECT_SOURCE_PATH}/third_party/rack_mem) # 编译libubsm_sdk.so
     add_subdirectory(test)
 endif()

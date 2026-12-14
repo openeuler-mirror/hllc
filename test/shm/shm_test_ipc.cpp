@@ -37,7 +37,7 @@ public:
     static void TearDownTestCase()
     {
         HlcFini();
-        SetShmType(SHM_TYPE_UB);
+        SetShmType(SHM_TYPE_IPC);
     }
 };
 
@@ -87,7 +87,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_UNSUPPORT) {
     EXPECT_EQ(ShmLocalFree(&shm), SHM_ERR);
     EXPECT_EQ(ShmRemoteMalloc(&shm), SHM_ERR);
     EXPECT_EQ(ShmRemoteFree(&shm), SHM_ERR);
-    SetShmType(SHM_TYPE_UB);
+    SetShmType(SHM_TYPE_IPC);
 }
 
 TEST_F(ShmTestIpc, SHM_TEST_IPC_LOCAL_MALLOC) {
@@ -120,7 +120,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_LOCAL_MALLOC) {
 
     // 清理共享内存
     shm_unlink(shm.name);
-    SetShmType(SHM_TYPE_UB);
+    SetShmType(SHM_TYPE_IPC);
 }
 
 
@@ -148,7 +148,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_LOCAL_FREE) {
     EXPECT_EQ(ShmLocalFree(&shm), HLC_OK); // unmap成功, unlink成功
 
     shm_unlink(shm.name);
-    SetShmType(SHM_TYPE_UB);
+    SetShmType(SHM_TYPE_IPC);
 }
 
 TEST_F(ShmTestIpc, SHM_TEST_IPC_LOCAL_FREE_BY_SHM_UNLINK_FAIL) {
@@ -169,7 +169,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_LOCAL_FREE_BY_SHM_UNLINK_FAIL) {
     stub.reset(shm_unlink);
 
     shm_unlink(shm.name);
-    SetShmType(SHM_TYPE_UB);
+    SetShmType(SHM_TYPE_IPC);
 }
 
 TEST_F(ShmTestIpc, SHM_TEST_IPC_MMAP) {
@@ -199,7 +199,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_MMAP) {
     stub.reset(mmap);
 
     shm_unlink(shm.name);
-    SetShmType(SHM_TYPE_UB);
+    SetShmType(SHM_TYPE_IPC);
 }
 
 TEST_F(ShmTestIpc, SHM_TEST_IPC_REMOTE_MALLOC) {
@@ -230,7 +230,7 @@ TEST_F(ShmTestIpc, SHM_TEST_IPC_REMOTE_MALLOC) {
     EXPECT_EQ(ShmRemoteMalloc(&shmr), HLC_OK);
 
     shm_unlink(shm.name);
-    SetShmType(SHM_TYPE_UB);
+    SetShmType(SHM_TYPE_IPC);
 }
 
 TEST_F(ShmTestIpc, SHM_TEST_IPC_REMOTE_FREE) {

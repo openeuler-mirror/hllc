@@ -10,7 +10,6 @@ pmu=disable
 sim=yes
 rpm=norpm
 deb=nodeb
-rack_type=old
 fuzz=no
 for arg in "$@"
 do
@@ -20,8 +19,6 @@ do
         rpm="rpm"
     elif [ "${arg}" = "deb" ] || [ "${arg}" = "DEB" ] ; then
         deb="deb"
-    elif [ "${arg}" = "newrack" ] || [ "${arg}" = "NEWRACK" ] ; then
-        rack_type="new"
     elif [ "${arg}" = "ls64" ] || [ "${arg}" = "LS64" ] ; then
         sim="no"
     elif [ "${arg}" = "physical" ] || [ "${arg}" = "PHYSICAL" ] ; then
@@ -38,9 +35,6 @@ done
 opt=""
 if [ "${pmu}" = "enable" ] ; then
     opt="${opt} -DPMU_ENABLE=1"
-fi
-if [ "${rack_type}" = "new" ] ; then
-    opt="${opt} -DNEW_RACK_SHM=1"
 fi
 
 if [ "${rpm}" = "rpm" ]; then

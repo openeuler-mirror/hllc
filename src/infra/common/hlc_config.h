@@ -150,7 +150,7 @@ typedef struct TagHlcConfig {
     uint32_t disconnectTimeout;
     uint32_t ubrMaxManagedNum;
     uint32_t ubrMaxListenerNum;
-    uint32_t shmType; // shm类型 0: ub, 1:ipc, 其他是unsupport
+    uint32_t shmType; // shm类型 0: ub(已废弃,不可配置), 1:ipc, 2:ubs
     uint32_t shmWrDelayComp; // 是否开启写接力，默认开启
     uint32_t hbTimerIntervalSec;
     uint32_t hbRetryCnt;

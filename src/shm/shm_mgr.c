@@ -11,7 +11,6 @@
 #include "log.h"
 #include "hlc_config.h"
 #include "latency_mgr.h"
-#include "shm_ub.h"
 #include "shm_ipc.h"
 #include "shm_ubs.h"
 #include "shm_mgr.h"
@@ -78,6 +77,13 @@ RETURN_CODE ShmMgrInit(void)
         return HLC_ERR;
     }
 
+    // RackMem(UB) 后端已废弃: 代码已移除, 此处显式拒绝, 避免启动后在各业务接口上延迟失败
+    if (UNLIKELY(g_hlcConfig->shmType == (uint32_t)SHM_TYPE_UB)) {
+        HLC_LOG_ERROR("Shm type 0 (RackMem/UB) is deprecated and has been removed, "
+            "please configure shm_type=1 (IPC) or 2 (UBS).");
+        return HLC_ERR;
+    }
+
     g_shmType = (SHM_TYPE)g_hlcConfig->shmType;
     // 从配置模块加载配置
     // 初始化配置
@@ -86,13 +92,6 @@ RETURN_CODE ShmMgrInit(void)
             HLC_LOG_ERROR("Init beiming ubs shm failed.");
             return HLC_ERR;
         }
-#ifndef UT
-    } else if (g_shmType == SHM_TYPE_UB) {
-        if (UbShmInterfacesLoad() != HLC_OK) {
-            HLC_LOG_ERROR("Init RackMem failed.");
-            return HLC_ERR;
-        }
-#endif
     }
 
     HLC_LOG_INFO("Init shm mgr success, shm type=%u.", g_shmType);
@@ -127,9 +126,6 @@ RETURN_CODE ShmLocalMalloc(SHM *shm)
 
     RETURN_CODE rc = HLC_OK;
     switch (g_shmType) {
-        case SHM_TYPE_UB:
-            rc = UbShmLocalMalloc(shm);
-            break;
         case SHM_TYPE_IPC:
             rc = IpcShmLocalMalloc(shm);
             break;
@@ -172,9 +168,6 @@ RETURN_CODE ShmLocalFree(SHM *shm)
 
     RETURN_CODE rc = HLC_OK;
     switch (g_shmType) {
-        case SHM_TYPE_UB:
-            rc = UbShmLocalFree(shm);
-            break;
         case SHM_TYPE_IPC:
             rc = IpcShmLocalFree(shm);
             break;
@@ -201,9 +194,6 @@ RETURN_CODE ShmRemoteMalloc(SHM *shm)
 
     RETURN_CODE rc = HLC_OK;
     switch (g_shmType) {
-        case SHM_TYPE_UB:
-            rc = UbShmRemoteMalloc(shm);
-            break;
         case SHM_TYPE_IPC:
             rc = IpcShmRemoteMalloc(shm);
             break;
@@ -230,9 +220,6 @@ RETURN_CODE ShmRemoteFree(SHM *shm)
 
     RETURN_CODE rc = HLC_OK;
     switch (g_shmType) {
-        case SHM_TYPE_UB:
-            rc = UbShmRemoteFree(shm);
-            break;
         case SHM_TYPE_IPC:
             rc = IpcShmRemoteFree(shm);
             break;
@@ -259,9 +246,6 @@ RETURN_CODE ShmLocalMmap(SHM *shm, int prot)
 
     RETURN_CODE rc = HLC_OK;
     switch (g_shmType) {
-        case SHM_TYPE_UB:
-            rc = UbShmLocalMmap(shm, prot);
-            break;
         case SHM_TYPE_IPC:
             rc = IpcShmLocalMmap(shm, prot);
             break;
@@ -287,9 +271,6 @@ RETURN_CODE ShmMunmap(SHM *shm)
  
     RETURN_CODE rc = HLC_OK;
     switch (g_shmType) {
-        case SHM_TYPE_UB:
-            rc = UbShmMunmap(shm);
-            break;
         case SHM_TYPE_IPC:
             rc = IpcShmMunmap(shm);
             break;
@@ -316,9 +297,6 @@ RETURN_CODE ShmFree(SHM *shm)
  
     RETURN_CODE rc = HLC_OK;
     switch (g_shmType) {
-        case SHM_TYPE_UB:
-            rc = UbShmFree(shm);
-            break;
         case SHM_TYPE_IPC:
             rc = IpcShmFree(shm);
             break;
