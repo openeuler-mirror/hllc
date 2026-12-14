@@ -2369,10 +2369,14 @@ static RETURN_CODE UbrTrxCallbackCheck(UbrTrx *trx)
     return HLC_OK;
 }
 
-static void CopyTrxRemoteShmName(const UbrTrx *trx, char *remoteShmName)
+static void CopyTrxRemoteShmName(const UbrTrx *trx, char *remoteShmName, size_t remoteShmNameLen)
 {
-    if (strncpy_s(remoteShmName, SHM_MAX_NAME_BUFF_LEN,
-        trx->remoteShm.name, SHM_MAX_NAME_BUFF_LEN - 1) != 0) {
+    if (UNLIKELY(remoteShmName == NULL || remoteShmNameLen == 0)) {
+        HLC_LOG_ERROR("Trx close callback copy remote shm name failed, invalid buffer.");
+        return;
+    }
+    if (strncpy_s(remoteShmName, remoteShmNameLen,
+        trx->remoteShm.name, remoteShmNameLen - 1) != 0) {
         HLC_LOG_ERROR("Trx close callback copy remote shm name failed, name=%s.", trx->localShm.name);
         remoteShmName[0] = '\0';
     }
@@ -2465,7 +2469,7 @@ void *UbrTrxCloseCallback(void *args)
     UbrTrxType trxType = trx->type;
     Socket *callbackArgs = (Socket *)trx->callbackArgs;
     char remoteShmName[SHM_MAX_NAME_BUFF_LEN];
-    CopyTrxRemoteShmName(trx, remoteShmName);
+    CopyTrxRemoteShmName(trx, remoteShmName, sizeof(remoteShmName));
     /* ClearTrxResource 会把 trx 归还对象池并可能被其它连接复用，需提前保存所属 socket fd */
     int sockFd = (int)trx->localShm.fd;
 
