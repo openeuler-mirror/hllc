@@ -845,11 +845,9 @@ void UdpDoSend(UdpDataExParam *p)
     PrintfConnectDelay(g_sockfd, UBR_CONNECT_LATENCY);
     FREE_PTR(buffer);
     if (!isFail) {
-        if (p->times > 0 && p->buflen > 0) {
-            double loss = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
-            printf("Send by fd=%d, loss rate = %.2f, sent bytes=%" PRIu64 ", send cnt=%" PRIu64 ".\n",
+        double loss = 1.0 - ((double)sntBytes / ((double)p->times * p->buflen));
+	        printf("Send by fd=%d, loss rate = %.2f, sent bytes=%" PRIu64 ", send cnt=%" PRIu64 ".\n",
                     g_sockfd, loss, sntBytes, p->times);
-        }
     }
 }
 

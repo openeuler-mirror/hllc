@@ -808,8 +808,7 @@ ssize_t FairRecvmsg(UdpSocket * const udpSocket, const struct iovec *iov, int io
         }
     }
 
-    udpSocket->rdlist.statIdx = (udpSocket->rdlist.size == 0) ? 0 :
-        (udpSocket->rdlist.statIdx + 1) % udpSocket->rdlist.size;
+    udpSocket->rdlist.statIdx = (udpSocket->rdlist.statIdx + 1) % udpSocket->rdlist.size;
     return recvSize;
 }
 

@@ -43,9 +43,6 @@ static inline uint64_t GetCurrentTimeValue(void)
      * 无需额外内核模块赋予 EL0 访问权限。 */
     uint64_t clock;
     asm volatile ("mrs %0, CNTVCT_EL0" : "=r" (clock));
-    if (UNLIKELY(g_cntFrq == 0)) {
-        return 0;
-    }
     return (clock * HZ_PER_GHZ / g_cntFrq);
 }
 
