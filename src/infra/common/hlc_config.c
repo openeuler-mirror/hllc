@@ -18,6 +18,8 @@
 
 HlcConfig* g_hlcConfig = NULL;
 
+#define MAX_MULTICAST_IP_RANGE_SIZE 255
+
 static RETURN_CODE CheckNumaNum(const char *key, const void *value, const int minValue, const int maxValue)
 {
     UNREFERENCE_PARAM(minValue);
@@ -480,6 +482,14 @@ static RETURN_CODE HlcConfigRelatedCheck(void)
         g_hlcConfig->maxMulticastIp.ip);
     if (g_hlcConfig->udpRemoteIpRangeSize < 0 || g_hlcConfig->udpMulticastIpRangeSize < 0) {
         HLC_LOG_ERROR("Udp remote ip range size or multicast ip range size is less then 0.");
+        return HLC_ERR;
+    }
+    // 3.1 multicast ip range must not exceed 255 addresses
+    if (g_hlcConfig->udpMulticastIpRangeSize > MAX_MULTICAST_IP_RANGE_SIZE) {
+        HLC_LOG_ERROR("Config multicast ip range size %zd exceeds max %d, min_remote_multicast_ip='%s', "
+            "max_remote_multicast_ip='%s'.",
+            g_hlcConfig->udpMulticastIpRangeSize, MAX_MULTICAST_IP_RANGE_SIZE,
+            g_hlcConfig->minMulticastIp.ip, g_hlcConfig->maxMulticastIp.ip);
         return HLC_ERR;
     }
 
