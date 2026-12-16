@@ -409,3 +409,78 @@ TEST_F(PollTest, TEST_PPoll) {
     EXPECT_EQ(ret, 0);
     stub.reset(Poll);
 }
+
+/* 直接覆盖 poll 事件分发/出事件处理的类型与 revents 分支（UT 下 STATIC 展开为外部符号）。 */
+extern "C" {
+int PollOutEventProcess(Socket *socket);
+int PollInEventProcess(Socket *socket);
+int PollProcessOutEvent(Socket *socket, struct pollfd *pfd, int *rdCnt);
+int PollProcessInEvent(Socket *socket, struct pollfd *pfd, int *rdCnt);
+}
+
+TEST_F(PollTest, POLL_OUT_EVENT_PROCESS_TYPES) {
+    Socket socket;
+    (void)memset(&socket, 0, sizeof(socket));
+
+    socket.type = SOCKET_TYPE_UDP;
+    socket.status = SOCKET_STATUS_CLOSED;
+    EXPECT_EQ(PollOutEventProcess(&socket), HLC_ERR);
+
+    socket.status = SOCKET_STATUS_CREATED;
+    EXPECT_EQ(PollOutEventProcess(&socket), HLC_OK);
+
+    socket.type = SOCKET_TYPE_TCP;
+    EXPECT_EQ(PollOutEventProcess(&socket), HLC_RETRY);
+
+    socket.type = (SOCKET_TYPE)0xFFFF;
+    EXPECT_EQ(PollOutEventProcess(&socket), HLC_ERR);
+}
+
+TEST_F(PollTest, POLL_PROCESS_OUT_EVENT_BRANCHES) {
+    Socket socket;
+    (void)memset(&socket, 0, sizeof(socket));
+    struct pollfd pfd;
+    (void)memset(&pfd, 0, sizeof(pfd));
+    int rdCnt = 0;
+
+    pfd.events = POLLIN;
+    EXPECT_EQ(PollProcessOutEvent(&socket, &pfd, &rdCnt), HLC_OK);
+    EXPECT_EQ(rdCnt, 0);
+
+    socket.type = SOCKET_TYPE_UDP;
+    socket.status = SOCKET_STATUS_CREATED;
+    pfd.events = POLLOUT;
+    pfd.revents = 0;
+    EXPECT_EQ(PollProcessOutEvent(&socket, &pfd, &rdCnt), HLC_OK);
+    EXPECT_EQ(rdCnt, 1);
+    EXPECT_NE(pfd.revents & POLLOUT, 0);
+
+    socket.type = SOCKET_TYPE_TCP;
+    pfd.events = POLLOUT;
+    pfd.revents = POLLOUT;
+    EXPECT_EQ(PollProcessOutEvent(&socket, &pfd, &rdCnt), HLC_OK);
+    EXPECT_EQ(pfd.revents & POLLOUT, 0);
+
+    socket.type = (SOCKET_TYPE)0xFFFF;
+    pfd.events = POLLOUT;
+    EXPECT_EQ(PollProcessOutEvent(&socket, &pfd, &rdCnt), HLC_ERR);
+}
+
+TEST_F(PollTest, POLL_IN_EVENT_PROCESS_TYPES) {
+    Socket socket;
+    (void)memset(&socket, 0, sizeof(socket));
+    struct pollfd pfd;
+    (void)memset(&pfd, 0, sizeof(pfd));
+    int rdCnt = 0;
+
+    pfd.events = POLLOUT;
+    EXPECT_EQ(PollProcessInEvent(&socket, &pfd, &rdCnt), HLC_OK);
+    EXPECT_EQ(rdCnt, 0);
+
+    socket.type = (SOCKET_TYPE)0xFFFF;
+    pfd.events = POLLIN;
+    EXPECT_EQ(PollProcessInEvent(&socket, &pfd, &rdCnt), HLC_ERR);
+
+    socket.type = SOCKET_TYPE_TCP;
+    EXPECT_EQ(PollInEventProcess(&socket), HLC_RETRY);
+}
