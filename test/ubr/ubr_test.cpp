@@ -1952,3 +1952,522 @@ TEST_F(UbrTest, CheckListenerAcceptParam_ShmNull_Branch_Cover)
     rc = CheckListenerAcceptParam(&listener, &curlistenerData);
     ASSERT_EQ(rc, HLC_RETRY);
 }
+
+static int HlcShuttingDownStub(void)
+{
+    return 1;
+}
+
+static int HlcNotShuttingDownStub(void)
+{
+    return 0;
+}
+
+/**
+ * 场景: 退出流程中发起建链
+ * 预期: UbrTrxConnect 在参数校验后直接拒绝，返回 HLC_ERR 且不申请 trx
+ */
+TEST_F(UbrTest, TEST_UBR_TRX_CONNECT_REJECT_WHEN_SHUTTING_DOWN)
+{
+    Stub stub;
+    stub.set(HlcIsShuttingDown, HlcShuttingDownStub);
+    UbrTrx *trx = nullptr;
+    EXPECT_EQ(UbrTrxConnect("ut_listener", "HLC_ut_local", 0, &trx, UBR_TRX, 0), HLC_ERR);
+    EXPECT_EQ(trx, nullptr);
+    stub.reset(HlcIsShuttingDown);
+}
+
+/**
+ * 场景: 退出流程中等待对端 accept
+ * 预期: 先判退出，返回 HLC_ERR 并清零 listenerQ 中本节点写入项
+ */
+TEST_F(UbrTest, TEST_UBR_TRX_WRITE_LISTENER_Q_SHUTTING_DOWN)
+{
+    UbrTrx trx;
+    (void)memset(&trx, 0, sizeof(trx));
+    UbrListenerData qData[ALL_NODE_NUM];
+    (void)memset(qData, 0xFF, sizeof(qData));
+    SHM listenerQShm;
+    (void)memset(&listenerQShm, 0, sizeof(listenerQShm));
+    listenerQShm.addr = (uint8_t *)qData;
+    SHM localTrxShm;
+    (void)memset(&localTrxShm, 0, sizeof(localTrxShm));
+    (void)strncpy_s(localTrxShm.name, SHM_MAX_NAME_BUFF_LEN, "HLC_ut_local",
+        SHM_MAX_NAME_BUFF_LEN - 1);
+
+    Stub stub;
+    stub.set(HlcIsShuttingDown, HlcShuttingDownStub);
+    EXPECT_EQ(UbrTrxWriteListenerQ(&trx, &listenerQShm, &localTrxShm, 30, "ut_local"), HLC_ERR);
+    stub.reset(HlcIsShuttingDown);
+
+    const UbrListenerData *written = &qData[g_hlcConfig->nodeLocation];
+    for (size_t i = 0; i < sizeof(UbrListenerData); ++i) {
+        EXPECT_EQ(((const uint8_t *)written)[i], 0);
+    }
+}
+
+/**
+ * 场景: 等待 accept 期间 trx 槽被并发清理，localTxEventQ 地址已置空
+ * 预期: 每轮重读队址，判空后返回 HLC_ERR 并清零 listenerQ 中本节点写入项
+ */
+TEST_F(UbrTest, TEST_UBR_TRX_WRITE_LISTENER_Q_NULL_EVENTQ)
+{
+    UbrTrx trx;
+    (void)memset(&trx, 0, sizeof(trx));
+    trx.ubrTx.localTxEventQ.addr = nullptr;
+    UbrListenerData qData[ALL_NODE_NUM];
+    (void)memset(qData, 0xFF, sizeof(qData));
+    SHM listenerQShm;
+    (void)memset(&listenerQShm, 0, sizeof(listenerQShm));
+    listenerQShm.addr = (uint8_t *)qData;
+    SHM localTrxShm;
+    (void)memset(&localTrxShm, 0, sizeof(localTrxShm));
+    (void)strncpy_s(localTrxShm.name, SHM_MAX_NAME_BUFF_LEN, "HLC_ut_local",
+        SHM_MAX_NAME_BUFF_LEN - 1);
+
+    Stub stub;
+    stub.set(HlcIsShuttingDown, HlcNotShuttingDownStub);
+    EXPECT_EQ(UbrTrxWriteListenerQ(&trx, &listenerQShm, &localTrxShm, 30, "ut_local"), HLC_ERR);
+    stub.reset(HlcIsShuttingDown);
+
+    const UbrListenerData *written = &qData[g_hlcConfig->nodeLocation];
+    for (size_t i = 0; i < sizeof(UbrListenerData); ++i) {
+        EXPECT_EQ(((const uint8_t *)written)[i], 0);
+    }
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * close / 资源清理路径补充：覆盖 UbrTrxClose/UbrTrxCloseLocal/UbrPassiveClearTrx/
+ * UbrTrxCloseCallback/UbrTrxShutdown/UbrAddCloseTimer 的空参数与退出/半关闭分支。
+ * 资源释放接口统一打桩，避免真实 shm/mgr 副作用。
+ * ---------------------------------------------------------------------------------------------- */
+extern "C" {
+extern RETURN_CODE (*g_afterUdpClose)(const char *, Socket *, int, UbrTrx *);
+}
+
+static int g_utAfterUdpCloseCnt = 0;
+
+static RETURN_CODE UtShmFreeOk(SHM *shm)
+{
+    (void)shm;
+    return HLC_OK;
+}
+
+static RETURN_CODE UtUbrTrxFreeShmOk(UbrTrx *trx)
+{
+    (void)trx;
+    return HLC_OK;
+}
+
+static RETURN_CODE UtReleaseTrxOk(UbrTrx *trx)
+{
+    (void)trx;
+    return HLC_OK;
+}
+
+static void UtReleaseLinkNoop(UbrTrx *trx)
+{
+    (void)trx;
+}
+
+static RETURN_CODE UtAfterUdpCloseCb(const char *name, Socket *sock, int fd, UbrTrx *trx)
+{
+    (void)name;
+    (void)sock;
+    (void)fd;
+    (void)trx;
+    ++g_utAfterUdpCloseCnt;
+    return HLC_OK;
+}
+
+static int UtTimerStartFail(const struct itimerspec *time, void *(*cb)(void *), void *args,
+    void (*freeCb)(void *))
+{
+    (void)time;
+    (void)cb;
+    (void)args;
+    (void)freeCb;
+    return -1;
+}
+
+static void UtInitTrxQueues(UbrTrx *trx, UbrEventQMsg *ltx, UbrEventQMsg *lrx,
+    UbrEventQMsg *rtx, UbrEventQMsg *rrx, uint8_t *shm)
+{
+    (void)memset(trx, 0, sizeof(*trx));
+    (void)memset(ltx, 0, sizeof(*ltx));
+    (void)memset(lrx, 0, sizeof(*lrx));
+    (void)memset(rtx, 0, sizeof(*rtx));
+    (void)memset(rrx, 0, sizeof(*rrx));
+    trx->ubrTx.localTxEventQ.addr = (uint8_t *)ltx;
+    trx->ubrTx.localTxEventQ.len = UBR_EVENTQ_LEN;
+    trx->ubrRx.localRxEventQ.addr = (uint8_t *)lrx;
+    trx->ubrRx.localRxEventQ.len = UBR_EVENTQ_LEN;
+    trx->ubrRx.remoteTxEventQ.addr = (uint8_t *)rtx;
+    trx->ubrRx.remoteTxEventQ.len = UBR_EVENTQ_LEN;
+    trx->ubrTx.remoteRxEventQ.addr = (uint8_t *)rrx;
+    trx->ubrTx.remoteRxEventQ.len = UBR_EVENTQ_LEN;
+    trx->localShm.addr = shm;
+    (void)strncpy_s(trx->localShm.name, SHM_MAX_NAME_BUFF_LEN, "HLC_ut_trx", SHM_MAX_NAME_BUFF_LEN - 1);
+    (void)strncpy_s(trx->remoteShm.name, SHM_MAX_NAME_BUFF_LEN, "HLC_ut_remote", SHM_MAX_NAME_BUFF_LEN - 1);
+    ATOMIC_STORE(trx->closeCnt, MAX_CLOSE_COUNT);
+    ATOMIC_STORE(trx->closeState, UBR_CLOSE_FIRST);
+    ATOMIC_STORE(trx->clearScheduled, 0);
+    ATOMIC_STORE(trx->forkCloseState, UBR_FORK_CLOSE_UNDECIDED);
+}
+
+static void UtStubCloseResources(Stub *stub)
+{
+    stub->set(ShmLocalFree, UtShmFreeOk);
+    stub->set(ShmRemoteFree, UtShmFreeOk);
+    stub->set(UbrTrxFreeShm, UtUbrTrxFreeShmOk);
+    stub->set(ReleaseUbrTrxFromMgr, UtReleaseTrxOk);
+    stub->set(ReleaseLinkInfoFromMgr, UtReleaseLinkNoop);
+}
+
+static void UtResetCloseResources(Stub *stub)
+{
+    stub->reset(ShmLocalFree);
+    stub->reset(ShmRemoteFree);
+    stub->reset(UbrTrxFreeShm);
+    stub->reset(ReleaseUbrTrxFromMgr);
+    stub->reset(ReleaseLinkInfoFromMgr);
+}
+
+TEST_F(UbrTest, TEST_UBR_SHUTDOWN_BRANCHES)
+{
+    EXPECT_EQ(UbrTrxShutdown(NULL, SHUT_WR), HLC_ERR);
+
+    UbrTrx trx;
+    (void)memset(&trx, 0, sizeof(trx));
+    EXPECT_EQ(UbrTrxShutdown(&trx, SHUT_WR), HLC_ERR);
+
+    UbrEventQMsg ltx, lrx, rtx, rrx;
+    alignas(8) uint8_t shm[128] = {0};
+    UtInitTrxQueues(&trx, &ltx, &lrx, &rtx, &rrx, shm);
+    EXPECT_EQ(UbrTrxShutdown(&trx, SHUT_WR), HLC_OK);
+    EXPECT_EQ(trx.ubrTx.trxState, UBR_STATE_SHUTDOWN);
+    EXPECT_EQ(rrx.flag, UBR_STATE_SHUTDOWN);
+
+    EXPECT_EQ(UbrTrxShutdown(&trx, SHUT_RD), HLC_OK);
+    EXPECT_EQ(trx.ubrRx.trxState, UBR_STATE_SHUTDOWN);
+    EXPECT_EQ(lrx.flag, UBR_STATE_SHUTDOWN);
+
+    EXPECT_EQ(UbrTrxShutdown(&trx, SHUT_RDWR), HLC_OK);
+}
+
+TEST_F(UbrTest, TEST_UBR_ADD_CLOSE_TIMER_FAIL_BRANCHES)
+{
+    EXPECT_EQ(UbrAddCloseTimer(NULL), HLC_ERR);
+
+    UbrTrx trx;
+    (void)memset(&trx, 0, sizeof(trx));
+    HlcConfig *saved = g_hlcConfig;
+    g_hlcConfig = NULL;
+    EXPECT_EQ(UbrAddCloseTimer(&trx), HLC_ERR);
+    g_hlcConfig = saved;
+
+    Stub stub;
+    stub.set(TimerStart, UtTimerStartFail);
+    EXPECT_EQ(UbrAddCloseTimer(&trx), HLC_ERR);
+    stub.reset(TimerStart);
+}
+
+TEST_F(UbrTest, TEST_UBR_CLOSE_CALLBACK_CHECK_BRANCHES)
+{
+    EXPECT_EQ(UbrTrxCloseCallback(NULL), (void *)NULL);
+
+    UbrTrx trx;
+    (void)memset(&trx, 0, sizeof(trx));
+    EXPECT_EQ(UbrTrxCloseCallback(&trx), (void *)NULL); // localShm 为空
+
+    UbrEventQMsg ltx, lrx, rtx, rrx;
+    alignas(8) uint8_t shm[128] = {0};
+    UtInitTrxQueues(&trx, &ltx, &lrx, &rtx, &rrx, shm);
+    trx.ubrRx.localRxEventQ.addr = NULL;
+    EXPECT_EQ(UbrTrxCloseCallback(&trx), (void *)NULL);
+
+    UtInitTrxQueues(&trx, &ltx, &lrx, &rtx, &rrx, shm);
+    trx.ubrTx.localTxEventQ.addr = NULL;
+    EXPECT_EQ(UbrTrxCloseCallback(&trx), (void *)NULL);
+
+    UtInitTrxQueues(&trx, &ltx, &lrx, &rtx, &rrx, shm);
+    HlcConfig *saved = g_hlcConfig;
+    g_hlcConfig = NULL;
+    EXPECT_EQ(UbrTrxCloseCallback(&trx), (void *)NULL);
+    g_hlcConfig = saved;
+}
+
+TEST_F(UbrTest, TEST_UBR_CLOSE_CALLBACK_HALF_AND_CLOSED)
+{
+    UbrTrx trx;
+    UbrEventQMsg ltx, lrx, rtx, rrx;
+    alignas(8) uint8_t shm[128] = {0};
+    UtInitTrxQueues(&trx, &ltx, &lrx, &rtx, &rrx, shm);
+
+    /* 对端 SHUT_WR：仅把接收方向置 SHUTDOWN，不触发断链 */
+    trx.ubrRx.trxState = UBR_STATE_CONNECTED;
+    lrx.flag = UBR_STATE_SHUTDOWN;
+    ltx.flag = UBR_STATE_CONNECTED;
+    EXPECT_EQ(UbrTrxCloseCallback(&trx), (void *)NULL);
+    EXPECT_EQ(trx.ubrRx.trxState, UBR_STATE_SHUTDOWN);
+    EXPECT_EQ(trx.ubrTx.trxState, UBR_STATE_NONE);
+
+    /* 双向 CLOSED 直接返回 */
+    UtInitTrxQueues(&trx, &ltx, &lrx, &rtx, &rrx, shm);
+    trx.ubrRx.trxState = UBR_STATE_CONNECTED;
+    lrx.flag = UBR_STATE_CLOSED;
+    ltx.flag = UBR_STATE_CLOSED;
+    EXPECT_EQ(UbrTrxCloseCallback(&trx), (void *)NULL);
+    EXPECT_EQ(trx.ubrRx.trxState, UBR_STATE_CONNECTED);
+}
+
+TEST_F(UbrTest, TEST_UBR_CLOSE_CALLBACK_FORK_NOT_LAST)
+{
+    UbrTrx trx;
+    UbrEventQMsg ltx, lrx, rtx, rrx;
+    alignas(8) uint8_t shm[128] = {0};
+    UtInitTrxQueues(&trx, &ltx, &lrx, &rtx, &rrx, shm);
+    trx.type = UDP_TRX;
+    lrx.flag = UBR_STATE_CLOSED;
+    ltx.flag = UBR_STATE_CONNECTED;
+    AtomicInt *forkCnt = (AtomicInt *)(shm + UBR_TRX_FORK_REF_OFFSET);
+    ATOMIC_STORE((*forkCnt), 2);
+
+    RETURN_CODE (*orig)(const char *, Socket *, int, UbrTrx *) = g_afterUdpClose;
+    g_afterUdpClose = UtAfterUdpCloseCb;
+    g_utAfterUdpCloseCnt = 0;
+    EXPECT_EQ(UbrTrxCloseCallback(&trx), (void *)NULL);
+    g_afterUdpClose = orig;
+
+    EXPECT_EQ(ATOMIC_LOAD((*forkCnt)), 1);
+    EXPECT_EQ(g_utAfterUdpCloseCnt, 1);
+    EXPECT_EQ(trx.ubrRx.trxState, UBR_STATE_CLOSED);
+    EXPECT_EQ(trx.ubrTx.trxState, UBR_STATE_CLOSED);
+}
+
+TEST_F(UbrTest, TEST_UBR_CLOSE_CALLBACK_FULL_CLEANUP)
+{
+    UbrTrx trx;
+    UbrEventQMsg ltx, lrx, rtx, rrx;
+    alignas(8) uint8_t shm[128] = {0};
+    UtInitTrxQueues(&trx, &ltx, &lrx, &rtx, &rrx, shm);
+    trx.type = UBR_TRX;
+    lrx.flag = UBR_STATE_CLOSED;
+    ltx.flag = UBR_STATE_CONNECTED;
+    ATOMIC_STORE(g_ubrAsyncClearNum, 0);
+
+    Stub stub;
+    UtStubCloseResources(&stub);
+    EXPECT_EQ(UbrTrxCloseCallback(&trx), (void *)NULL);
+    UtResetCloseResources(&stub);
+
+    EXPECT_EQ(ATOMIC_LOAD(trx.closeCnt), MAX_CLOSE_COUNT - 1);
+    EXPECT_EQ(ATOMIC_LOAD(trx.clearScheduled), 1);
+    EXPECT_EQ(ltx.flag, UBR_STATE_CLOSED);
+    EXPECT_EQ(rrx.flag, UBR_STATE_CLOSED);
+    EXPECT_EQ(trx.ubrTx.trxState, UBR_STATE_CLOSED);
+    EXPECT_EQ(trx.ubrRx.trxState, UBR_STATE_CLOSED);
+    EXPECT_EQ(ATOMIC_LOAD(g_ubrAsyncClearNum), 0);
+}
+
+TEST_F(UbrTest, TEST_UBR_CLOSE_LOCAL_BRANCHES)
+{
+    EXPECT_EQ(UbrTrxCloseLocal(NULL), HLC_ERR);
+
+    UbrTrx trx;
+    (void)memset(&trx, 0, sizeof(trx));
+    EXPECT_EQ(UbrTrxCloseLocal(&trx), HLC_OK); // 已归还/未映射
+
+    UbrEventQMsg ltx, lrx, rtx, rrx;
+    alignas(8) uint8_t shm[128] = {0};
+    UtInitTrxQueues(&trx, &ltx, &lrx, &rtx, &rrx, shm);
+    ATOMIC_STORE(trx.closeCnt, MAX_CLOSE_COUNT - 1);
+    EXPECT_EQ(UbrTrxCloseLocal(&trx), HLC_OK); // 已在关闭中
+
+    UtInitTrxQueues(&trx, &ltx, &lrx, &rtx, &rrx, shm);
+    ATOMIC_STORE(trx.clearScheduled, 1);
+    Stub stub;
+    UtStubCloseResources(&stub);
+    EXPECT_EQ(UbrTrxCloseLocal(&trx), HLC_OK); // 清理已排定，不重复排
+    UtResetCloseResources(&stub);
+    EXPECT_EQ(ATOMIC_LOAD(trx.closeCnt), MAX_CLOSE_COUNT - 1);
+}
+
+TEST_F(UbrTest, TEST_UBR_CLOSE_LOCAL_SUCCESS)
+{
+    UbrTrx trx;
+    UbrEventQMsg ltx, lrx, rtx, rrx;
+    alignas(8) uint8_t shm[128] = {0};
+    UtInitTrxQueues(&trx, &ltx, &lrx, &rtx, &rrx, shm);
+    ATOMIC_STORE(g_ubrAsyncClearNum, 0);
+
+    Stub stub;
+    UtStubCloseResources(&stub);
+    EXPECT_EQ(UbrTrxCloseLocal(&trx), HLC_OK);
+    UtResetCloseResources(&stub);
+
+    EXPECT_EQ(ATOMIC_LOAD(trx.closeCnt), MAX_CLOSE_COUNT - 1);
+    EXPECT_EQ(ATOMIC_LOAD(trx.clearScheduled), 1);
+    EXPECT_EQ(ATOMIC_LOAD(g_ubrAsyncClearNum), 0);
+}
+
+TEST_F(UbrTest, TEST_UBR_CLOSE_REJECT_WHEN_SHUTTING_DOWN)
+{
+    UbrTrx trx;
+    UbrEventQMsg ltx, lrx, rtx, rrx;
+    alignas(8) uint8_t shm[128] = {0};
+    UtInitTrxQueues(&trx, &ltx, &lrx, &rtx, &rrx, shm);
+    lrx.flag = UBR_STATE_CONNECTED;
+
+    Stub stub;
+    stub.set(HlcIsShuttingDown, HlcShuttingDownStub);
+    UtStubCloseResources(&stub);
+    EXPECT_EQ(UbrTrxClose(&trx), HLC_OK); // 退出中跳过等待，直接清理
+    UtResetCloseResources(&stub);
+    stub.reset(HlcIsShuttingDown);
+}
+
+TEST_F(UbrTest, TEST_UBR_PASSIVE_CLEAR_BRANCHES)
+{
+    EXPECT_EQ(UbrPassiveClearTrx(NULL, 0, UBR_UB_EVENT), HLC_ERR);
+
+    UbrTrx trx;
+    (void)memset(&trx, 0, sizeof(trx));
+    EXPECT_EQ(UbrPassiveClearTrx(&trx, 0, UBR_HEARTBEAT), HLC_OK);
+
+    UbrEventQMsg ltx, lrx, rtx, rrx;
+    alignas(8) uint8_t shm[128] = {0};
+    UtInitTrxQueues(&trx, &ltx, &lrx, &rtx, &rrx, shm);
+    trx.ubrTx.localTxEventQ.addr = NULL;
+    EXPECT_EQ(UbrPassiveClearTrx(&trx, 0, UBR_UB_EVENT), HLC_ERR);
+
+    /* 最后持有者完整清理路径 */
+    UtInitTrxQueues(&trx, &ltx, &lrx, &rtx, &rrx, shm);
+    trx.type = UBR_TRX;
+    uint32_t savedTimeout = g_hlcConfig->flyingIoTimeOut;
+    g_hlcConfig->flyingIoTimeOut = 0;
+    Stub stub;
+    UtStubCloseResources(&stub);
+    EXPECT_EQ(UbrPassiveClearTrx(&trx, 0, UBR_UB_EVENT), HLC_OK);
+    UtResetCloseResources(&stub);
+    g_hlcConfig->flyingIoTimeOut = savedTimeout;
+}
+
+TEST_F(UbrTest, TEST_UBR_ASYN_CLEAR_CALLBACK_NULL)
+{
+    EXPECT_EQ(UbrAsynClearCallback(NULL), (void *)NULL);
+}
+
+TEST_F(UbrTest, TEST_UBR_CHECK_SHM_NAME_FORMAT_BRANCHES)
+{
+    EXPECT_EQ(CheckShmNameFormat(NULL), HLC_ERR);
+    EXPECT_EQ(CheckShmNameFormat(""), HLC_ERR);
+
+    char longName[SHM_MAX_NAME_BUFF_LEN + 8];
+    (void)memset(longName, 'A', sizeof(longName) - 1);
+    longName[sizeof(longName) - 1] = '\0';
+    EXPECT_EQ(CheckShmNameFormat(longName), HLC_ERR);
+
+    EXPECT_EQ(CheckShmNameFormat("ABC_ab_cd"), HLC_ERR);       // 前缀非法
+    EXPECT_EQ(CheckShmNameFormat("HLC_a..b_cd"), HLC_ERR);     // 含 ".."
+    EXPECT_EQ(CheckShmNameFormat("HLC_ab$cd_ef"), HLC_ERR);    // 非法字符
+    EXPECT_EQ(CheckShmNameFormat("HLC_abcdef"), HLC_ERR);      // 分隔符过少
+    EXPECT_EQ(CheckShmNameFormat("HLC_a_b_c_d_e_f_g_h_i_j_k"), HLC_ERR); // 分隔符过多
+    EXPECT_EQ(CheckShmNameFormat("HLC_ab_cd"), HLC_OK);
+}
+
+TEST_F(UbrTest, TEST_UBR_ADD_ASYN_TIMER_AND_HB_FAIL_BRANCHES)
+{
+    EXPECT_EQ(UbrAddAsynClearTimer(NULL), HLC_ERR);
+    EXPECT_EQ(UbrAddHBTimer(NULL), HLC_ERR);
+
+    UbrTrx trx;
+    (void)memset(&trx, 0, sizeof(trx));
+    HlcConfig *saved = g_hlcConfig;
+    g_hlcConfig = NULL;
+    EXPECT_EQ(UbrAddAsynClearTimer(&trx), HLC_ERR);
+    EXPECT_EQ(UbrAddHBTimer(&trx), HLC_ERR);
+    g_hlcConfig = saved;
+
+    Stub stub;
+    stub.set(TimerStart, UtTimerStartFail);
+    EXPECT_EQ(UbrAddHBTimer(&trx), HLC_ERR);
+    stub.reset(TimerStart);
+}
+
+TEST_F(UbrTest, TEST_UBR_RECV_WRITEV_PARAM_BRANCHES)
+{
+    UbrTrx trx;
+    (void)memset(&trx, 0, sizeof(trx));
+    uint8_t buf[8] = {0};
+    struct iovec iov;
+    iov.iov_base = buf;
+    iov.iov_len = sizeof(buf);
+
+    EXPECT_EQ(UbrTrxRecv(NULL, buf, sizeof(buf)), HLC_ERR);
+    EXPECT_EQ(UbrTrxRecv(&trx, buf, sizeof(buf)), HLC_ERR);  // localRxEventQ 为空
+    EXPECT_EQ(UbrTrxWritev(&trx, &iov, 1), HLC_ERR);
+    EXPECT_EQ(UbrTrxReadv(&trx, &iov, 1), HLC_ERR);
+
+    UbrEventQMsg ltx, lrx, rtx, rrx;
+    alignas(8) uint8_t shm[128] = {0};
+    UtInitTrxQueues(&trx, &ltx, &lrx, &rtx, &rrx, shm);
+    trx.ubrRx.trxState = UBR_STATE_CONNECTED;
+    EXPECT_EQ(UbrTrxRecv(&trx, NULL, sizeof(buf)), HLC_ERR);  // buf 为空
+    EXPECT_EQ(UbrTrxRecv(&trx, buf, 0), HLC_ERR);            // len 为 0
+}
+
+TEST_F(UbrTest, TEST_UBR_SET_TIMEOUT_BRANCHES)
+{
+    EXPECT_EQ(UbrSetTimeout((UbrTaskStep)-1, 1), HLC_ERR);
+    EXPECT_EQ(UbrSetTimeout(UBR_TASK_CLOSE, -1), HLC_ERR);
+    EXPECT_EQ(UbrSetTimeout(UBR_TASK_CLOSE, 1), HLC_OK);
+}
+
+TEST_F(UbrTest, TEST_UBR_CLOSE_CONFIG_NULL_BRANCHES)
+{
+    UbrTrx trx;
+    UbrEventQMsg ltx, lrx, rtx, rrx;
+    alignas(8) uint8_t shm[128] = {0};
+    UtInitTrxQueues(&trx, &ltx, &lrx, &rtx, &rrx, shm);
+
+    HlcConfig *saved = g_hlcConfig;
+    g_hlcConfig = NULL;
+    EXPECT_EQ(UbrTrxClose(&trx), HLC_ERR);
+    EXPECT_EQ(UbrTrxCloseLocal(&trx), HLC_ERR);
+    g_hlcConfig = saved;
+}
+
+TEST_F(UbrTest, TEST_UBR_WRITEV_READV_INVALID_IOV)
+{
+    UbrTrx trx;
+    (void)memset(&trx, 0, sizeof(trx));
+    trx.ubrTx.trxState = UBR_STATE_CONNECTED;
+    trx.ubrRx.trxState = UBR_STATE_CONNECTED;
+
+    uint8_t buf[8] = {0};
+    struct iovec iov;
+    iov.iov_base = buf;
+    iov.iov_len = 1;
+
+    EXPECT_EQ(UbrTrxWritev(&trx, nullptr, 1), HLC_ERR);
+    EXPECT_EQ(UbrTrxWritev(&trx, &iov, 0), HLC_ERR);
+    EXPECT_EQ(UbrTrxWritev(&trx, &iov, MAX_SUPPORTED_IOVEC_LEN + 1), HLC_ERR);
+
+    struct iovec ov[2];
+    ov[0].iov_base = buf;
+    ov[0].iov_len = SIZE_MAX;
+    ov[1].iov_base = buf;
+    ov[1].iov_len = 2;
+    EXPECT_EQ(UbrTrxWritev(&trx, ov, 2), HLC_ERR);
+
+    ov[0].iov_len = (size_t)UINT32_MAX;
+    ov[1].iov_len = 1;
+    EXPECT_EQ(UbrTrxWritev(&trx, ov, 2), HLC_ERR);
+
+    EXPECT_EQ(UbrTrxReadv(&trx, nullptr, 1), HLC_ERR);
+    EXPECT_EQ(UbrTrxReadv(&trx, &iov, 0), HLC_ERR);
+    EXPECT_EQ(UbrTrxReadv(&trx, &iov, MAX_SUPPORTED_IOVEC_LEN + 1), HLC_ERR);
+    EXPECT_EQ(UbrTrxSendmsg(&trx, nullptr, 1), HLC_ERR);
+    EXPECT_EQ(UbrTrxRecvmsg(&trx, nullptr, 1), HLC_ERR);
+}

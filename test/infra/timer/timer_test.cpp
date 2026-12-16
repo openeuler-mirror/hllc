@@ -333,3 +333,9 @@ TEST_F(TimerTest, TEST_PRINT_HEARTBEAT_INFO_MKDIR_REAL_FAIL_ABORT) {
 
     EXPECT_EQ(g_fopenMockCnt, 0);
 }
+TEST_F(TimerTest, TEST_TIMER_INVALID_FD_BRANCHES) {
+    const uint32_t badFd = g_hlcConfig->maxSystemFd + 1;
+    EXPECT_NO_FATAL_FAILURE(DeleteTimerSafe(badFd));
+    EXPECT_NO_FATAL_FAILURE(DeleteTimer(badFd));
+    EXPECT_NO_FATAL_FAILURE(CloseTimerFd(badFd));
+}

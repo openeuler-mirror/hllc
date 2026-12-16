@@ -13,6 +13,7 @@
 #include <sys/socket.h>
 #include <arpa/inet.h>
 #include <semaphore.h>
+#include <stdint.h>
 #include <string>
 #include <pthread.h>
 #include "gtest/gtest.h"
@@ -37,6 +38,11 @@
 #include "port_mgr.h"
 #include "ubr_trx.h"
 #include "ubr_mgr.h"
+#include <time.h>
+#include "hlc_config.h"
+#include "hlc_runtime.h"
+#include "shm_def.h"
+#include "timer_mgr.h"
 
 #define BUF_LEN 16
 #define NODE_IN_MULTICAST_GROUP 2
@@ -1445,4 +1451,658 @@ TEST_F(UdpTest, UDP_CLOSE_TIMERFD_INVALID) {
 
     RETURN_CODE ret = UdpClose(sock);
     close(fd);
+}
+
+/* ==================== udp_mcast.c 补充用例 ==================== */
+
+/* TimerStart / DeleteTimerSafe 的确定性桩：避免真实定时器在栈上 socket 生命周期结束后异步触发。 */
+static int g_utTimerMode = 0;      /* 0: 成功返回假 fd；1: 全部失败；2: 首次成功后续失败 */
+static int g_utTimerCallCount = 0;
+
+static int32_t UT_TimerStartCounted(const struct itimerspec *time, void *(*cb)(void *), void *args,
+    void (*freeFn)(void *))
+{
+    UNREFERENCE_PARAM(time);
+    UNREFERENCE_PARAM(cb);
+    UNREFERENCE_PARAM(args);
+    UNREFERENCE_PARAM(freeFn);
+    g_utTimerCallCount++;
+    if (g_utTimerMode == 1) {
+        return -1;
+    }
+    if (g_utTimerMode == 2 && g_utTimerCallCount >= 2) {
+        return -1;
+    }
+    return 3;
+}
+
+static void UT_DeleteTimerSafeNoop(uint32_t fd)
+{
+    UNREFERENCE_PARAM(fd);
+}
+
+static int g_utListenerRetryCount = 0;
+
+static RETURN_CODE UT_UbrListenerDestroyRetryOnce(UbrListener *listener)
+{
+    if (g_utListenerRetryCount++ == 0) {
+        return (RETURN_CODE)SHM_ERR_RESOURCE_ATTACHED;
+    }
+    return UT_UbrListenerDestroy(listener);
+}
+
+TEST_F(UdpTest, UDP_MCAST_STATUS_TABLE_SHM_SIZE) {
+    ASSERT_NE(g_hlcConfig, nullptr);
+    size_t statusCount = (size_t)g_hlcConfig->udpTotalPorts * (size_t)MAX_NODE_NUM *
+        (size_t)g_hlcConfig->udpMulticastIpRangeSize;
+    size_t expected = 0;
+    if (statusCount <= (size_t)MULTICAST_STATUS_CAP) {
+        size_t required = sizeof(MulticastStatus) + statusCount * sizeof(uint8_t);
+        expected = ((required + SHM_ALLOC_UNIT_SIZE - 1) / SHM_ALLOC_UNIT_SIZE) * SHM_ALLOC_UNIT_SIZE;
+    }
+
+    EXPECT_EQ(GetMulticastStatusTableShmSize(), expected);
+}
+
+TEST_F(UdpTest, UDP_MCAST_SHM_TYPE) {
+    /* 单播：第二个 ':' 前下划线数不超过 2 */
+    EXPECT_EQ(ShmType("HLC_7F000001:C350_S"), UDP_TRX_TYPE_NORMAL);
+    EXPECT_EQ(ShmType("HLC_7F000001:C350_7F000002:C350_S"), UDP_TRX_TYPE_NORMAL);
+    /* 组播：第二个 ':' 前下划线数大于 2 */
+    EXPECT_EQ(ShmType("HLC_7F000001:C350_0_E1000001:C350_1_S"), UDP_TRX_TYPE_MULTICAST);
+    EXPECT_EQ(ShmType("HLC_7F000001:C350_0_E1000001:C350_1_2_3_S"), UDP_TRX_TYPE_MULTICAST);
+}
+
+TEST_F(UdpTest, UDP_MCAST_GET_ADDR_OFFSET) {
+    ASSERT_NE(g_hlcConfig, nullptr);
+    ASSERT_NE(g_hlcConfig->udpPortMapping, nullptr);
+
+    UdpSocket tmp;
+    (void)memset(&tmp, 0, sizeof(tmp));
+    struct sockaddr_in addr;
+    char ip[] = "225.0.0.5";
+    ASSERT_EQ(ConstructSockAddr(&addr, ip, 50050), 0);
+
+    /* portRangeSize=0 -> 端口下标越界 */
+    tmp.trxTable.portRangeSize = 0;
+    EXPECT_EQ(GetMulticastAddrOffset(&tmp, &addr, 3), UINT64_MAX);
+
+    tmp.trxTable.portRangeSize = (size_t)g_hlcConfig->udpTotalPorts;
+    struct sockaddr_in badIp;
+    char badIpStr[] = "0.0.0.0";
+    ASSERT_EQ(ConstructSockAddr(&badIp, badIpStr, 50050), 0);
+    EXPECT_EQ(GetMulticastAddrOffset(&tmp, &badIp, 0), UINT64_MAX);
+
+    uint64_t offset = GetMulticastAddrOffset(&tmp, &addr, 3);
+    int64_t ipRangeIndex = (int64_t)ntohl(addr.sin_addr.s_addr) - (int64_t)ntohl(g_hlcConfig->minMulticastIp.addr.s_addr);
+    uint32_t portIndex = g_hlcConfig->udpPortMapping[50050];
+    uint64_t expected = (uint64_t)ipRangeIndex * tmp.trxTable.portRangeSize * MAX_NODE_NUM +
+        (uint64_t)portIndex * MAX_NODE_NUM + 3;
+    EXPECT_NE(offset, UINT64_MAX);
+    EXPECT_EQ(offset, expected);
+}
+
+TEST_F(UdpTest, UDP_MCAST_MULTIT_CONNECT_TABLE) {
+    MultitConnect *table = nullptr;
+    EXPECT_EQ(InitUdpSocketConnectStatusTable(nullptr), HLC_ERR);
+    EXPECT_EQ(InitUdpSocketConnectStatusTable(&table), HLC_OK);
+    ASSERT_NE(table, nullptr);
+
+    size_t count = (size_t)g_hlcConfig->udpMulticastIpRangeSize * (size_t)g_hlcConfig->udpTotalPorts *
+        (size_t)MAX_NODE_NUM;
+    EXPECT_NE(GetMultitConnect(&table, 0, false), nullptr);
+    EXPECT_NE(GetMultitConnect(&table, (uint64_t)count - 1, true), nullptr);
+    /* 查找未命中分支：越界 */
+    EXPECT_EQ(GetMultitConnect(&table, (uint64_t)count, false), nullptr);
+    EXPECT_EQ(GetMultitConnect(&table, UINT64_MAX, false), nullptr);
+    /* 空表分支 */
+    MultitConnect *nullTable = nullptr;
+    EXPECT_EQ(GetMultitConnect(&nullTable, 0, false), nullptr);
+    EXPECT_EQ(GetMultitConnect(nullptr, 0, false), nullptr);
+
+    DestroyUdpSocketMultitConnect(nullptr);
+    DestroyUdpSocketMultitConnect(&nullTable);
+    EXPECT_EQ(nullTable, nullptr);
+
+    Stub stub;
+    stub.set(DeleteTimerSafe, UT_DeleteTimerSafeNoop);
+    table[0].timerFd = 7;
+    DestroyUdpSocketMultitConnect(&table);
+    EXPECT_EQ(table, nullptr);
+}
+
+TEST_F(UdpTest, UDP_MCAST_ADD_TRX) {
+    ASSERT_NE(g_hlcConfig, nullptr);
+    uint32_t savedNode = g_hlcConfig->nodeLocation;
+    g_hlcConfig->nodeLocation = 2;
+
+    /* 名称无法解析出节点号 */
+    UdpTrxComponent comp;
+    (void)memset(&comp, 0, sizeof(comp));
+    UbrTrx trx = {0};
+    (void)strcpy_s(trx.localShm.name, SHM_MAX_NAME_BUFF_LEN, "BADNAME");
+    EXPECT_EQ(AddTrxMulticast(&comp, &trx, MP_NOT_JOINED), HLC_ERR);
+    ASSERT_NE(comp.trxlist, nullptr);
+    FREE_PTR(comp.trxlist);
+
+    /* trxlist 分配失败 */
+    UdpTrxComponent compAlloc;
+    (void)memset(&compAlloc, 0, sizeof(compAlloc));
+    Stub stub;
+    stub.set(calloc, ReturnNull);
+    EXPECT_EQ(AddTrxMulticast(&compAlloc, &trx, MP_NOT_JOINED), HLC_ERR);
+    stub.reset(calloc);
+    EXPECT_EQ(compAlloc.trxlist, nullptr);
+
+    /* MP_NOT_JOINED：第 5 段为节点号，node=2 */
+    UdpTrxComponent compValid;
+    (void)memset(&compValid, 0, sizeof(compValid));
+    UbrTrx trxC = {0};
+    (void)strcpy_s(trxC.localShm.name, SHM_MAX_NAME_BUFF_LEN, "HLC_7F000001:C380_1_E1000001:C38C_2_C");
+    EXPECT_EQ(AddTrxMulticast(&compValid, &trxC, MP_NOT_JOINED), HLC_OK);
+    ASSERT_NE(compValid.trxlist, nullptr);
+    EXPECT_EQ(compValid.type, UDP_TRX_TYPE_MULTICAST);
+    EXPECT_EQ(compValid.isMulticastJoined, 0);
+    EXPECT_EQ(compValid.trxlist[1], &trxC);
+    EXPECT_EQ(trxC.isLocal, 1);
+    FREE_PTR(compValid.trxlist);
+
+    /* MP_JOINED：第 3 段为节点号，node=3 */
+    UdpTrxComponent compJoined;
+    (void)memset(&compJoined, 0, sizeof(compJoined));
+    UbrTrx trxJ = {0};
+    (void)strcpy_s(trxJ.localShm.name, SHM_MAX_NAME_BUFF_LEN, "HLC_7F000001:C380_3_E1000001:C38C_2_C");
+    EXPECT_EQ(AddTrxMulticast(&compJoined, &trxJ, MP_JOINED), HLC_OK);
+    ASSERT_NE(compJoined.trxlist, nullptr);
+    EXPECT_EQ(compJoined.isMulticastJoined, 1);
+    EXPECT_EQ(compJoined.trxlist[2], &trxJ);
+    EXPECT_EQ(trxJ.isLocal, 0);
+    FREE_PTR(compJoined.trxlist);
+
+    g_hlcConfig->nodeLocation = savedNode;
+}
+
+TEST_F(UdpTest, UDP_MCAST_ADD_TRX_NODE_CONFLICT) {
+    ASSERT_NE(g_hlcConfig, nullptr);
+    UdpTrxComponent comp;
+    (void)memset(&comp, 0, sizeof(comp));
+    comp.trxlist = (UbrTrx **)calloc(MAX_NODE_NUM, sizeof(UbrTrx *));
+    ASSERT_NE(comp.trxlist, nullptr);
+
+    UbrTrx existing = {0};
+    comp.trxlist[1] = &existing;
+
+    UbrTrx trx = {0};
+    (void)strcpy_s(trx.localShm.name, SHM_MAX_NAME_BUFF_LEN, "HLC_7F000001:C380_1_E1000001:C38C_2_C");
+    /* 槽位冲突且 node<=4：落到 node-1+4 扩展槽 */
+    EXPECT_EQ(AddTrxMulticast(&comp, &trx, MP_NOT_JOINED), HLC_OK);
+    EXPECT_EQ(comp.trxlist[1], &existing);
+    EXPECT_EQ(comp.trxlist[5], &trx);
+
+    /* 扩展槽也被占用 -> 冲突失败 */
+    UbrTrx other = {0};
+    comp.trxlist[5] = &other;
+    EXPECT_EQ(AddTrxMulticast(&comp, &trx, MP_NOT_JOINED), HLC_ERR);
+
+    /* node>4 冲突：不再尝试扩展槽，直接忽略返回 OK */
+    UbrTrx trx5 = {0};
+    comp.trxlist[4] = &existing;
+    (void)strcpy_s(trx5.localShm.name, SHM_MAX_NAME_BUFF_LEN, "HLC_7F000001:C380_1_E1000001:C38C_5_C");
+    EXPECT_EQ(AddTrxMulticast(&comp, &trx5, MP_NOT_JOINED), HLC_OK);
+    EXPECT_EQ(comp.trxlist[4], &existing);
+
+    FREE_PTR(comp.trxlist);
+}
+
+TEST_F(UdpTest, UDP_MCAST_MEM_NAME_PARSE) {
+    uint32_t connectNode = 0;
+    uint32_t acceptNode = 0;
+    EXPECT_EQ(GetNodeFromMemName("HLC_7F000001:C380_1_E1000001:C38C_2_C", &connectNode, &acceptNode), HLC_OK);
+    EXPECT_EQ(connectNode, 0u);
+    EXPECT_EQ(acceptNode, 1u);
+
+    EXPECT_EQ(GetNodeFromMemName("INVALID", &connectNode, &acceptNode), HLC_ERR);
+    EXPECT_EQ(GetNodeFromMemName("HLC_7F000001:C380_9_E1000001:C38C_2_C", &connectNode, &acceptNode), HLC_ERR);
+    EXPECT_EQ(GetNodeFromMemName(nullptr, &connectNode, &acceptNode), HLC_ERR);
+
+    struct sockaddr_in addr = {0};
+    EXPECT_EQ(GetMulticastIpFromMemName("HLC_7F000001:C380_1_E1000001:C38C_2_C", (struct sockaddr *)&addr),
+        HLC_OK);
+    EXPECT_EQ(addr.sin_addr.s_addr, inet_addr("225.0.0.1"));
+    EXPECT_EQ(addr.sin_port, htons(50060));
+    /* 缺少端口分隔符 -> hex 转换失败 */
+    EXPECT_EQ(GetMulticastIpFromMemName("INVALID", (struct sockaddr *)&addr), HLC_ERR);
+    EXPECT_EQ(GetMulticastIpFromMemName("HLC_7F000001:C380_1_E1000001_2_C", (struct sockaddr *)&addr), HLC_ERR);
+}
+
+TEST_F(UdpTest, UDP_MCAST_JOIN_LEAVE_ARG_CHECK) {
+    ASSERT_NE(g_hlcConfig, nullptr);
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_GT(fd, 0);
+    UdpSocket *sock = (UdpSocket *)g_socketMgr.table[fd];
+    ASSERT_NE(sock, nullptr);
+
+    struct ip_mreq invalidMreq = {0};
+    invalidMreq.imr_multiaddr.s_addr = inet_addr("10.0.0.1");
+    EXPECT_EQ(JoinMulticastGroup(sock, nullptr), HLC_ERR);
+    EXPECT_EQ(JoinMulticastGroup(sock, &invalidMreq), HLC_ERR);
+    EXPECT_EQ(LeaveMulticastGroup(sock, nullptr), HLC_ERR);
+    EXPECT_EQ(LeaveMulticastGroup(sock, &invalidMreq), HLC_ERR);
+
+    struct ip_mreq validMreq = {0};
+    validMreq.imr_multiaddr.s_addr = inet_addr("225.0.0.1");
+    /* 未 bind 的 socket 不允许 join */
+    EXPECT_EQ(JoinMulticastGroup(sock, &validMreq), HLC_ERR);
+    /* 未 join 就 leave -> ENOENT */
+    errno = 0;
+    EXPECT_EQ(LeaveMulticastGroup(sock, &validMreq), HLC_ERR);
+    EXPECT_EQ(errno, ENOENT);
+
+    close(fd);
+}
+
+TEST_F(UdpTest, UDP_MCAST_START_TIMERS_ROLLBACK) {
+    ASSERT_NE(g_hlcConfig, nullptr);
+    ASSERT_EQ(CreateMulticastStatusTable(), HLC_OK);
+
+    struct sockaddr_in addrIn;
+    char ip[] = "225.0.0.1";
+    ASSERT_EQ(ConstructSockAddr(&addrIn, ip, 50050), 0);
+
+    UdpSocket sock;
+    (void)memset(&sock, 0, sizeof(sock));
+    sock.multicastListener = (MultiListener *)calloc(1, sizeof(MultiListener));
+    ASSERT_NE(sock.multicastListener, nullptr);
+
+    Stub stub;
+    stub.set(UbrListenerDestroy, UT_UbrListenerDestroy);
+    stub.set(DeleteTimerSafe, UT_DeleteTimerSafeNoop);
+    stub.set(TimerStart, UT_TimerStartCounted);
+
+    /* accept 定时器创建失败：回滚释放 listener */
+    sock.multicastListener[0].listener = UT_UbrListenerCreate("ut_mcast_1", 1);
+    ASSERT_NE(sock.multicastListener[0].listener, nullptr);
+    g_utTimerMode = 1;
+    g_utTimerCallCount = 0;
+    EXPECT_EQ(StartMulticastTimers(&sock, 0, &addrIn), HLC_ERR);
+    EXPECT_EQ(sock.multicastListener[0].listener, nullptr);
+
+    /* accept 成功、notify 失败：回滚删除定时器并释放 listener */
+    sock.multicastListener[0].listener = UT_UbrListenerCreate("ut_mcast_2", 1);
+    ASSERT_NE(sock.multicastListener[0].listener, nullptr);
+    g_utTimerMode = 2;
+    g_utTimerCallCount = 0;
+    EXPECT_EQ(StartMulticastTimers(&sock, 0, &addrIn), HLC_ERR);
+    EXPECT_EQ(sock.multicastListener[0].listener, nullptr);
+
+    /* 两个定时器均创建成功 */
+    sock.multicastListener[0].listener = UT_UbrListenerCreate("ut_mcast_3", 1);
+    ASSERT_NE(sock.multicastListener[0].listener, nullptr);
+    g_utTimerMode = 0;
+    g_utTimerCallCount = 0;
+    EXPECT_EQ(StartMulticastTimers(&sock, 0, &addrIn), HLC_OK);
+    EXPECT_EQ(sock.multicastListener[0].timerFd, 3u);
+    EXPECT_EQ(sock.multicastListener[0].notifierFd, 3u);
+
+    /* 清理（假 fd 不删除真实定时器） */
+    UT_UbrListenerDestroy(sock.multicastListener[0].listener);
+    sock.multicastListener[0].listener = nullptr;
+    FREE_PTR(sock.multicastListener);
+}
+
+TEST_F(UdpTest, UDP_MCAST_LISTENER_DESTROY) {
+    Stub stub;
+    stub.set(DeleteTimerSafe, UT_DeleteTimerSafeNoop);
+    stub.set(UbrListenerDestroy, UT_UbrListenerDestroy);
+
+    EXPECT_EQ(UdpMultiListenerDestroy(nullptr), HLC_OK);
+    MultiListener empty = {0};
+    EXPECT_EQ(UdpMultiListenerDestroy(&empty), HLC_OK);
+
+    MultiListener ml = {0};
+    ml.listener = UT_UbrListenerCreate("ut_ml", 1);
+    ASSERT_NE(ml.listener, nullptr);
+    ml.reuseIndex = 1;
+    EXPECT_EQ(UdpMultiListenerDestroy(&ml), HLC_OK);
+    EXPECT_EQ(ml.listener, nullptr);
+
+    /* 资源仍被占用的重试分支 */
+    stub.reset(UbrListenerDestroy);
+    stub.set(UbrListenerDestroy, UT_UbrListenerDestroyRetryOnce);
+    g_utListenerRetryCount = 0;
+    MultiListener ml2 = {0};
+    ml2.listener = UT_UbrListenerCreate("ut_ml2", 1);
+    ASSERT_NE(ml2.listener, nullptr);
+    EXPECT_EQ(UdpMultiListenerDestroy(&ml2), HLC_OK);
+    EXPECT_EQ(ml2.listener, nullptr);
+    EXPECT_EQ(g_utListenerRetryCount, 2);
+}
+
+TEST_F(UdpTest, UDP_MCAST_CLOSE_MULTI_LISTENER) {
+    Stub stub;
+    stub.set(DeleteTimerSafe, UT_DeleteTimerSafeNoop);
+    stub.set(UbrListenerDestroy, UT_UbrListenerDestroy);
+
+    UdpSocket sock;
+    (void)memset(&sock, 0, sizeof(sock));
+    EXPECT_EQ(CloseUdpMultiListener(&sock), HLC_OK);
+
+    sock.multicastListener = (MultiListener *)calloc((uint32_t)g_hlcConfig->udpMulticastIpRangeSize,
+        sizeof(MultiListener));
+    ASSERT_NE(sock.multicastListener, nullptr);
+    MultiListener *listenerArr = sock.multicastListener;
+    listenerArr[0].listener = UT_UbrListenerCreate("ut_close_ml", 1);
+    ASSERT_NE(listenerArr[0].listener, nullptr);
+
+    EXPECT_EQ(CloseUdpMultiListener(&sock), HLC_OK);
+    EXPECT_EQ(sock.multicastListener, nullptr);
+    FREE_PTR(listenerArr);
+}
+
+TEST_F(UdpTest, UDP_MCAST_COLLECT_INHERITED_SHM) {
+    ASSERT_NE(g_hlcConfig, nullptr);
+    g_hlcConfig->nodeLocation = 1;
+    ASSERT_EQ(CreateMulticastStatusTable(), HLC_OK);
+
+    EXPECT_EQ(UdpCollectMulticastInheritedShm(nullptr), 0u);
+
+    SHM *collected = nullptr;
+    uint32_t base = UdpCollectMulticastInheritedShm(&collected);
+    EXPECT_GE(base, 1u);
+    ASSERT_NE(collected, nullptr);
+    bool hasStatusTable = false;
+    for (uint32_t i = 0; i < base; i++) {
+        if (strstr(collected[i].name, MULTICAST_STATUS_TABLE_NAME) != nullptr) {
+            hasStatusTable = true;
+        }
+    }
+    EXPECT_TRUE(hasStatusTable);
+    free(collected);
+    collected = nullptr;
+
+    /* 非法/无法识别的条目不改变收集结果 */
+    SHM bad[3] = {};
+    (void)strcpy_s(bad[0].name, SHM_MAX_NAME_BUFF_LEN, "NOSUCH_TABLE_2");
+    bad[0].addr = (uint8_t *)&bad[0];
+    bad[0].len = sizeof(SHM);
+    (void)strcpy_s(bad[1].name, SHM_MAX_NAME_BUFF_LEN, "HLC_MULTICAST_STATUS_TABLE_9");
+    bad[1].addr = (uint8_t *)&bad[1];
+    bad[1].len = sizeof(SHM);
+    (void)strcpy_s(bad[2].name, SHM_MAX_NAME_BUFF_LEN, "HLC_MULTICAST_STATUS_TABLE_x");
+    bad[2].addr = (uint8_t *)&bad[2];
+    bad[2].len = sizeof(SHM);
+    UdpReinitMulticastInheritedShm(bad, 3);
+    UdpReinitMulticastInheritedShm(nullptr, 1);
+    UdpReinitMulticastInheritedShm(bad, 0);
+
+    SHM *afterBad = nullptr;
+    EXPECT_EQ(UdpCollectMulticastInheritedShm(&afterBad), base);
+    free(afterBad);
+    afterBad = nullptr;
+
+    /* 通知回调：未映射节点走 RETRY，已映射节点写 joinedStatus 后释放 reader */
+    struct sockaddr_in target;
+    char ip[] = "225.0.0.1";
+    ASSERT_EQ(ConstructSockAddr(&target, ip, 50050), 0);
+    EXPECT_EQ(MulticastNotifyProc(&target), nullptr);
+}
+
+TEST_F(UdpTest, UDP_MCAST_SEND_INVALID_ARG) {
+    uint8_t buf[BUF_LEN] = {0};
+    struct iovec iov[1];
+    iov[0].iov_base = buf;
+    iov[0].iov_len = BUF_LEN;
+
+    /* NULL socket */
+    errno = 0;
+    EXPECT_EQ(MulticastSendto(nullptr, buf, BUF_LEN, 0, nullptr, 0), HLC_ERR);
+    EXPECT_EQ(errno, EBADF);
+
+    /* 目的地址不在组播范围内 */
+    UdpSocket tmp;
+    (void)memset(&tmp, 0, sizeof(tmp));
+    tmp.sock.fd = -1;
+    struct sockaddr_in badAddr;
+    char badIp[] = "10.0.0.1";
+    ASSERT_EQ(ConstructSockAddr(&badAddr, badIp, 50050), 0);
+    errno = 0;
+    EXPECT_EQ(MulticastSendto(&tmp, buf, BUF_LEN, 0, (const struct sockaddr *)&badAddr, sizeof(badAddr)), HLC_ERR);
+    EXPECT_EQ(errno, EINVAL);
+    errno = 0;
+    EXPECT_EQ(MulticastSendmsg(&tmp, (const struct sockaddr *)&badAddr, iov, 1), HLC_ERR);
+    EXPECT_EQ(errno, EINVAL);
+}
+
+TEST_F(UdpTest, UDP_MCAST_CONNECT_GUARD_BRANCHES) {
+    /* 关闭态 socket：直接返回，不进入建链 */
+    UdpConnect closingConnect = {0};
+    UdpSocket closingSock;
+    (void)memset(&closingSock, 0, sizeof(closingSock));
+    closingSock.sock.status = SOCKET_STATUS_CLOSING;
+    closingConnect.sock = &closingSock;
+    EXPECT_EQ(MulticastConnect(&closingConnect), nullptr);
+
+    /* multitConnect 为空：查表未命中返回 */
+    UdpConnect noTableConnect = {0};
+    UdpSocket noTableSock;
+    (void)memset(&noTableSock, 0, sizeof(noTableSock));
+    noTableSock.sock.status = SOCKET_STATUS_CREATED;
+    noTableSock.multitConnect = nullptr;
+    noTableConnect.sock = &noTableSock;
+    noTableConnect.offset = 0;
+    EXPECT_EQ(MulticastConnect(&noTableConnect), nullptr);
+
+    /* 已连接态：跳过重复建链 */
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_GT(fd, 0);
+    UdpSocket *sock = (UdpSocket *)g_socketMgr.table[fd];
+    ASSERT_NE(sock, nullptr);
+    ASSERT_NE(sock->multitConnect, nullptr);
+    sock->multitConnect[0].connectedStatus = UDP_MULTI_CONNECTED;
+    UdpConnect connected = {0};
+    connected.sock = sock;
+    connected.offset = 0;
+    EXPECT_EQ(MulticastConnect(&connected), nullptr);
+    sock->multitConnect[0].connectedStatus = UDP_MULTI_NOT_CONNECTED;
+    close(fd);
+}
+
+static RETURN_CODE HlcRuntimeEnterFailStub(void)
+{
+    return HLC_ERR;
+}
+
+/**
+ * 场景: 组播建链时生命周期层拒绝进入（进程退出中）
+ * 预期: MulticastConnect 直接返回 NULL，不再执行建链实现
+ */
+TEST_F(UdpTest, UDP_MCAST_CONNECT_REJECT_WHEN_RUNTIME_EXITING) {
+    Stub stub;
+    stub.set(HlcRuntimeEnter, HlcRuntimeEnterFailStub);
+    EXPECT_EQ(MulticastConnect(nullptr), nullptr);
+    stub.reset(HlcRuntimeEnter);
+}
+
+extern "C" {
+void *MulticastConnectImpl(void *args);
+RETURN_CODE MulticastUbrConnect(UdpSocket *const sock, const struct sockaddr *multicastAddr,
+    uint32_t nodeIndex, uint64_t offset);
+}
+
+TEST_F(UdpTest, UDP_MCAST_CONNECT_IMPL_INVALID_ARGS) {
+    EXPECT_EQ(MulticastConnectImpl(nullptr), nullptr);
+    EXPECT_EQ(MulticastUbrConnect(nullptr, nullptr, 0, 0), HLC_ERR);
+
+    UdpSocket closingSock;
+    (void)memset(&closingSock, 0, sizeof(closingSock));
+    closingSock.sock.status = SOCKET_STATUS_CLOSING;
+    EXPECT_EQ(MulticastUbrConnect(&closingSock, nullptr, 0, 0), HLC_ERR);
+}
+
+TEST_F(UdpTest, UDP_MCAST_NOTIFY_OUT_OF_RANGE_IP) {
+    ASSERT_NE(g_hlcConfig, nullptr);
+    ASSERT_EQ(CreateMulticastStatusTable(), HLC_OK);
+
+    struct sockaddr_in target;
+    char ip[] = "10.0.0.1";
+    ASSERT_EQ(ConstructSockAddr(&target, ip, 50050), 0);
+    EXPECT_EQ(MulticastNotifyProc(&target), nullptr);
+}
+
+TEST_F(UdpTest, UDP_UTILS_MEM_NAME_FORMAT) {
+    EXPECT_EQ(CheckMemNameFormat(nullptr, UDP_TRX_TYPE_NORMAL), HLC_ERR);
+    EXPECT_EQ(CheckMemNameFormat("", UDP_TRX_TYPE_NORMAL), HLC_ERR);
+
+    char longName[SHM_MAX_NAME_LEN + 8];
+    (void)memset(longName, 'A', sizeof(longName) - 1);
+    longName[sizeof(longName) - 1] = '\0';
+    EXPECT_EQ(CheckMemNameFormat(longName, UDP_TRX_TYPE_NORMAL), HLC_ERR);
+
+    EXPECT_EQ(CheckMemNameFormat("HLC_ab$", UDP_TRX_TYPE_NORMAL), HLC_ERR);
+    EXPECT_EQ(CheckMemNameFormat("HLC_ab_cd", UDP_TRX_TYPE_NORMAL), HLC_OK);
+    EXPECT_EQ(CheckMemNameFormat("HLC_ab_cd", UDP_TRX_TYPE_MULTICAST), HLC_ERR);
+    EXPECT_EQ(CheckMemNameFormat("HLC_ab_cd_ef", UDP_TRX_TYPE_MULTICAST), HLC_OK);
+}
+
+TEST_F(UdpTest, UDP_UTILS_REMOTE_ADDR_FROM_MEM_NAME) {
+    struct sockaddr_in local;
+    struct sockaddr_in out;
+    (void)memset(&local, 0, sizeof(local));
+    (void)memset(&out, 0, sizeof(out));
+
+    EXPECT_EQ(GetRemoteAddrFromMemName(nullptr, (const struct sockaddr *)&local,
+        (struct sockaddr *)&out, UDP_TRX_TYPE_NORMAL), HLC_ERR);
+    EXPECT_EQ(GetRemoteAddrFromMemName("HLC_ab", nullptr,
+        (struct sockaddr *)&out, UDP_TRX_TYPE_NORMAL), HLC_ERR);
+    EXPECT_EQ(GetRemoteAddrFromMemName("HLC_ab", (const struct sockaddr *)&local,
+        nullptr, UDP_TRX_TYPE_NORMAL), HLC_ERR);
+
+    EXPECT_EQ(GetRemoteAddrFromMemName("abc", (const struct sockaddr *)&local,
+        (struct sockaddr *)&out, UDP_TRX_TYPE_NORMAL), HLC_ERR);
+    EXPECT_EQ(GetRemoteAddrFromMemName("abc_def", (const struct sockaddr *)&local,
+        (struct sockaddr *)&out, UDP_TRX_TYPE_NORMAL), HLC_ERR);
+    EXPECT_EQ(GetRemoteAddrFromMemName("abc_def_ghi", (const struct sockaddr *)&local,
+        (struct sockaddr *)&out, UDP_TRX_TYPE_MULTICAST), HLC_ERR);
+}
+
+TEST_F(UdpTest, UDP_UTILS_REUSE_PORTS_INIT) {
+    DestroyReusePorts();
+    EXPECT_EQ(InitReusePorts(4096), HLC_OK);
+    EXPECT_EQ(InitReusePorts(4096), HLC_OK);
+    DestroyReusePorts();
+}
+extern "C" {
+RETURN_CODE CheckJoinedStatus(const UdpSocket *sock, uint32_t nodeIndex, uint64_t offset);
+bool MulticastTrxIsLive(const UbrTrx *trx);
+}
+
+TEST_F(UdpTest, UDP_MCAST_STATUS_TABLE_CAP_AND_INLINE_BRANCHES) {
+    uint32_t savedPorts = g_hlcConfig->udpTotalPorts;
+    uint32_t savedRange = g_hlcConfig->udpMulticastIpRangeSize;
+    g_hlcConfig->udpTotalPorts = UINT32_MAX;
+    g_hlcConfig->udpMulticastIpRangeSize = UINT32_MAX;
+    EXPECT_EQ(GetMulticastStatusTableShmSize(), 0u);
+    g_hlcConfig->udpTotalPorts = savedPorts;
+    g_hlcConfig->udpMulticastIpRangeSize = savedRange;
+
+    /* 关闭环回时本节点不发送，CheckJoinedStatus 直接返回未加入 */
+    UdpSocket sock;
+    (void)memset(&sock, 0, sizeof(sock));
+    sock.multicastLoop = 0;
+    EXPECT_EQ(CheckJoinedStatus(&sock, g_hlcConfig->nodeLocation - 1, 0), MPA_UDP_STATUS_NOT_JOINED);
+
+    UbrTrx trx;
+    (void)memset(&trx, 0, sizeof(trx));
+    EXPECT_FALSE(MulticastTrxIsLive(&trx));
+    uint8_t shm[64] = {0};
+    trx.localShm.addr = shm;
+    ATOMIC_STORE(trx.closeCnt, MAX_CLOSE_COUNT);
+    ATOMIC_STORE(trx.closeState, UBR_CLOSE_FIRST);
+    EXPECT_TRUE(MulticastTrxIsLive(&trx));
+}
+
+extern "C" {
+RETURN_CODE UdpTrxConnect(UdpSocket *sock, const char *remoteName, const char *memName,
+    UbrTrx **ubrTrx, uint32_t shmNameFlag);
+}
+
+static RETURN_CODE UtUdpTrxConnectFail(UdpSocket *sock, const char *remoteName, const char *memName,
+    UbrTrx **ubrTrx, uint32_t shmNameFlag)
+{
+    (void)sock;
+    (void)remoteName;
+    (void)memName;
+    (void)ubrTrx;
+    (void)shmNameFlag;
+    return HLC_ERR;
+}
+
+TEST_F(UdpTest, UDP_MCAST_NOTIFY_INVALID_LOCAL_NODE) {
+    ASSERT_NE(g_hlcConfig, nullptr);
+    ASSERT_EQ(CreateMulticastStatusTable(), HLC_OK);
+
+    uint32_t saved = g_hlcConfig->nodeLocation;
+    g_hlcConfig->nodeLocation = 0;
+    struct sockaddr_in target;
+    char ip[] = "225.0.0.1";
+    ASSERT_EQ(ConstructSockAddr(&target, ip, 50050), 0);
+    EXPECT_EQ(MulticastNotifyProc(&target), nullptr);
+    g_hlcConfig->nodeLocation = saved;
+}
+
+TEST_F(UdpTest, UDP_MCAST_CONNECT_IMPL_TRX_CONNECT_FAIL) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_GT(fd, 0);
+    UdpSocket *sock = (UdpSocket *)g_socketMgr.table[fd];
+    ASSERT_NE(sock, nullptr);
+    sock->multitConnect[0].connectedStatus = UDP_MULTI_NOT_CONNECTED;
+
+    struct sockaddr_in maddr;
+    char ip[] = "225.0.0.1";
+    ASSERT_EQ(ConstructSockAddr(&maddr, ip, 50050), 0);
+    UdpConnect connect;
+    (void)memset(&connect, 0, sizeof(connect));
+    connect.sock = sock;
+    connect.multicastAddr = (struct sockaddr *)&maddr;
+    connect.offset = 0;
+
+    Stub stub;
+    stub.set(UdpTrxConnect, UtUdpTrxConnectFail);
+    EXPECT_EQ(MulticastConnect(&connect), nullptr);
+    stub.reset(UdpTrxConnect);
+    close(fd);
+}
+
+TEST_F(UdpTest, UDP_SET_SOCK_OPT_BRANCHES) {
+    EXPECT_EQ(UdpSetSockOpt(nullptr, 0, SO_REUSEADDR, nullptr, 0), HLC_ERR);
+
+    UdpSocket sock;
+    (void)memset(&sock, 0, sizeof(sock));
+    sock.sock.fd = -1;
+    int one = 1;
+    int zero = 0;
+    unsigned char byteVal = 1;
+
+    EXPECT_EQ(UdpSetSockOpt(&sock, 0, SO_REUSEADDR, &one, sizeof(one)), HLC_OK);
+    EXPECT_TRUE(sock.sock.reuseFlag);
+    EXPECT_EQ(UdpSetSockOpt(&sock, 0, SO_REUSEADDR, nullptr, 0), HLC_ERR);
+
+    EXPECT_EQ(UdpSetSockOpt(&sock, 0, IP_MULTICAST_LOOP, &zero, sizeof(zero)), HLC_OK);
+    EXPECT_EQ(sock.multicastLoop, 0);
+    EXPECT_EQ(UdpSetSockOpt(&sock, 0, IP_MULTICAST_LOOP, &byteVal, 1), HLC_OK);
+    EXPECT_EQ(sock.multicastLoop, 1);
+    EXPECT_EQ(UdpSetSockOpt(&sock, 0, IP_MULTICAST_LOOP, nullptr, 1), HLC_ERR);
+
+    struct ip_mreq badMreq;
+    (void)memset(&badMreq, 0, sizeof(badMreq));
+    badMreq.imr_multiaddr.s_addr = inet_addr("10.0.0.1");
+    EXPECT_EQ(UdpSetSockOpt(&sock, 0, IP_ADD_MEMBERSHIP, &badMreq, sizeof(badMreq)), HLC_ERR);
+    EXPECT_EQ(UdpSetSockOpt(&sock, 0, IP_DROP_MEMBERSHIP, &badMreq, sizeof(badMreq)), HLC_ERR);
+    EXPECT_EQ(UdpSetSockOpt(&sock, 0, IP_ADD_MEMBERSHIP, nullptr, 0), HLC_ERR);
+
+    struct ip_mreq validMreq;
+    (void)memset(&validMreq, 0, sizeof(validMreq));
+    validMreq.imr_multiaddr.s_addr = inet_addr("225.0.0.1");
+    EXPECT_EQ(UdpSetSockOpt(&sock, 0, IP_ADD_MEMBERSHIP, &validMreq, sizeof(validMreq)), HLC_ERR);
+    EXPECT_EQ(UdpSetSockOpt(&sock, 0, IP_DROP_MEMBERSHIP, &validMreq, sizeof(validMreq)), HLC_ERR);
 }
