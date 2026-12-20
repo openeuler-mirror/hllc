@@ -17,6 +17,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <errno.h>
+#include <time.h>
 #include <sys/epoll.h>
 #include <sys/resource.h>
 #include "common.h"
@@ -139,8 +140,30 @@ void SocketMgrDeInit(void)
         (void)MpaCloseFd((int)i);
     }
 
-    while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {    // 等待所有异步断链任务退出
+    struct timespec waitStart;
+    (void)clock_gettime(CLOCK_MONOTONIC, &waitStart);
+    const int64_t waitLimitNs =
+        (int64_t)(g_hlcConfig->flyingIoTimeOut + 5) * SEC_TO_NSEC;
+    uint32_t waitLoops = 0;
+    while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {
+        struct timespec now;
+        (void)clock_gettime(CLOCK_MONOTONIC, &now);
+        int64_t elapsedNs = (int64_t)(now.tv_sec - waitStart.tv_sec) * SEC_TO_NSEC +
+            (int64_t)(now.tv_nsec - waitStart.tv_nsec);
+        if (elapsedNs < 0) {
+            elapsedNs = 0;
+        }
+        if (elapsedNs >= waitLimitNs) {
+            HLC_LOG_ERROR("SocketMgrDeInit wait async clear timeout, remaining=%u, elapsed=%lldns.",
+                (uint32_t)ATOMIC_LOAD(g_ubrAsyncClearNum), (long long)elapsedNs);
+            break;
+        }
         usleep(WAIT_UNLOCK_TIME_US);
+        ++waitLoops;
+        if (waitLoops % 5000U == 0) {
+            HLC_LOG_WARN("SocketMgrDeInit waiting async clear, remaining=%u.",
+                (uint32_t)ATOMIC_LOAD(g_ubrAsyncClearNum));
+        }
     }
 
     // 尝试销毁组播表
@@ -225,6 +248,20 @@ static int MpaReleaseFd(int fd, bool closeKernelFd)
         /* 仍有其它 dup 引用：只摘除本 fd 的表项，Socket 对象由最后一个引用释放。
          * 但内核描述符是每个 fd 独立的，必须在这里关闭，否则每次 dup+close 都泄漏一个 fd。
          * 仅当调用方要求保留内核 fd（dup2/dup3 覆盖场景）时跳过。 */
+        /* fd 统计即将销毁，需等待仍在使用的异步建链线程退出 */
+        if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
+            TcpComSocket *tcpComSock = GET_TCP_COM_SOCKET(sock);
+            uint64_t start = GetCurNanoSeconds();
+            while (ATOMIC_LOAD(tcpComSock->connThreadCnt) > 0) {
+                if (GetCurNanoSeconds() - start >
+                    (uint64_t)(g_hlcConfig->connectTimeout + g_hlcConfig->flyingIoTimeOut) * SEC_TO_NSEC) {
+                    HLC_LOG_ERROR("Wait connect thread timeout, connThreadCnt=%d, fd=%d.",
+                        ATOMIC_LOAD(tcpComSock->connThreadCnt), fd);
+                    break;
+                }
+                usleep(WAIT_UNLOCK_TIME_US);
+            }
+        }
         g_socketMgr.table[fd] = NULL;
         pthread_mutex_unlock(&g_socketMgr.lock);
         if (closeKernelFd) {

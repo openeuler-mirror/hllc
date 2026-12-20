@@ -266,6 +266,11 @@ static RETURN_CODE AcquireUbrTrxFromMgrLocked(UbrTrx **trx)
             (*trx)->ubrId = g_ubrTrxNum;
             (*trx)->closeState = UBR_CLOSE_FIRST;
             (*trx)->closeCnt = MAX_CLOSE_COUNT;
+            (*trx)->timerFd = -1;
+            (*trx)->hbTimerFd = -1;
+            (*trx)->clearTimerFd = -1;
+            (*trx)->refCnt = 1;   // 管理器持有的生命周期引用
+            (*trx)->destroying = 0;
             ++g_ubrMgr.trxNum;
             ++g_ubrTrxNum;
             return HLC_OK;

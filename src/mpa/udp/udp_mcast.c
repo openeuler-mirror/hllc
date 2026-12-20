@@ -219,14 +219,25 @@ RETURN_CODE UdpMultiListenerDestroy(MultiListener *multicastListener)
         return ret;
     }
 
-    DeleteTimerSafe(multicastListener->notifierFd);
-    DeleteTimerSafe(multicastListener->timerFd);
+    if (multicastListener->notifierFd != 0) {
+        DeleteTimerSafe(multicastListener->notifierFd);
+        multicastListener->notifierFd = 0;
+    }
+    if (multicastListener->timerFd != 0) {
+        DeleteTimerSafe(multicastListener->timerFd);
+        multicastListener->timerFd = 0;
+    }
     /* 尝试删除socket中的listener */
+    uint64_t destroyStartTime = GetCurNanoSeconds();
     ret = UbrListenerDestroy(multicastListener->listener);
     while (ret == SHM_ERR_RESOURCE_ATTACHED) {
+        if (GetCurNanoSeconds() - destroyStartTime >= LISTENER_DESTROY_MAX_RETRY_INTERVAL_NS) {
+            HLC_LOG_ERROR("Destroy multicast listener timeout, resources are still attached. Give up waiting.");
+            break;
+        }
         HLC_LOG_WARN_LIMIT("Attempt to destroy listener. Some resources are still attached.");
-        ret = UbrListenerDestroy(multicastListener->listener);
         usleep(LISTENER_DESTROY_RETRY_INTERVAL);
+        ret = UbrListenerDestroy(multicastListener->listener);
     }
 
     if (ret != HLC_OK) {
@@ -295,6 +306,7 @@ void DestroyUdpSocketMultitConnect(MultitConnect **table)
     for (size_t idx = 0; idx < size; idx++) {
         if (multitConnect[idx].timerFd != 0) {
             DeleteTimerSafe(multitConnect[idx].timerFd);
+            multitConnect[idx].timerFd = 0;
         }
     }
     FREE_PTR(multitConnect);
@@ -356,7 +368,13 @@ STATIC RETURN_CODE MulticastUbrConnect(UdpSocket * const sock, const struct sock
             "fd=%d, errno=%d", nodeIndex + 1, sock == NULL ? -1 : sock->sock.fd, errno);
         return HLC_ERR;
     }
-    if (CheckJoinedStatus(sock, nodeIndex, offset) != HLC_OK) { return HLC_ERR; }
+    RETURN_CODE joinedRet = CheckJoinedStatus(sock, nodeIndex, offset);
+    if (joinedRet != HLC_OK) {
+        HLC_LOG_WARN_LIMIT("Multicast connect skipped, node=%u, offset=%llu, joinedRet=%d, localNode=%u, "
+            "multicastLoop=%u, fd=%d.", nodeIndex + 1, (unsigned long long)offset, joinedRet,
+            g_hlcConfig->nodeLocation, sock->multicastLoop, sock->sock.fd);
+        return HLC_ERR;
+    }
 
     MultitConnect *multitConnect = GetMultitConnect(&sock->multitConnect, offset, true);
     if (UNLIKELY(multitConnect == NULL)) {
@@ -784,6 +802,7 @@ RETURN_CODE StartMulticastTimers(UdpSocket *sock, uint32_t ipRangeIndex, struct 
 
     if (StartMulticastNotifyTimer(sock, ipRangeIndex, addrIn) != HLC_OK) {
         DeleteTimerSafe(sock->multicastListener[ipRangeIndex].timerFd);
+        sock->multicastListener[ipRangeIndex].timerFd = 0;
         UbrListenerDestroy(sock->multicastListener[ipRangeIndex].listener);
         sock->multicastListener[ipRangeIndex].listener = NULL;
         return HLC_ERR;
@@ -1020,6 +1039,8 @@ static RETURN_CODE StartMulticastNotifyTimer(UdpSocket *sock, uint32_t ipIndex, 
     }
     MulticastStatus *status = g_statusTable->statusTableAddr;
     __atomic_store_n(&status->joinedStatus[offset], 1, __ATOMIC_RELAXED);
+    HLC_LOG_INFO("Multicast local joined status set, localNode=%u, ipIndex=%u, offset=%llu.",
+        g_hlcConfig->nodeLocation, ipIndex, (unsigned long long)offset);
 
     sock->multicastListener[ipIndex].notifierFd = (uint32_t)notifierFd;
     return HLC_OK;
@@ -1300,7 +1321,10 @@ RETURN_CODE CreateMulticastStatusTable(void)
 void DestroyMulticastStatusTable(void)
 {
     DestroyReusePorts();
-    DeleteTimerSafe((uint32_t)g_mapTimerFd);
+    if (g_mapTimerFd > 0) {
+        DeleteTimerSafe((uint32_t)g_mapTimerFd);
+        g_mapTimerFd = -1;
+    }
 
     for (int i = 0; i < MAX_NODE_NUM; i++) {
         if (g_multicastShms[i].addr != NULL) {

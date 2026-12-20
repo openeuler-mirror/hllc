@@ -23,6 +23,7 @@
 #include "stub.h"
 #include "gtest/gtest.h"
 #include "hlc.h"
+#include "ubr_wait_util.h"
 #include "socket_mgr.h"
 #include "shm_mgr.h"
 #include "udp_mgr.h"
@@ -35,6 +36,7 @@ extern char g_clientName[SHM_MAX_NAME_BUFF_LEN];
 extern char g_serverName[SHM_MAX_NAME_BUFF_LEN];
 
 class EpollTest : public ::testing::Test{
+    void TearDown() override { WaitUbrAsyncClear(); }
 public:
     EpollTest() {}
  
@@ -43,6 +45,7 @@ public:
     static void SetUpTestCase()
     {
         HlcInit();
+        WaitUbrAsyncClear();
         InitFdStats(0);
         SetShmType(SHM_TYPE_IPC);
         pid_t pid = getpid();
@@ -945,6 +948,7 @@ TEST_F(EpollTest, TEST_HLC_EPOLLOUT) {
     std::thread clientTh1(HlcClientEpollout, 1, std::ref(triggerCnt));
     clientTh1.join();
     serverTh1.join();
+    WaitUbrAsyncClear();
     close(serverFd);
     ASSERT_EQ(triggerCnt, 1);
 
@@ -954,6 +958,7 @@ TEST_F(EpollTest, TEST_HLC_EPOLLOUT) {
     std::thread clientTh2(HlcClientEpollout, 0, std::ref(triggerCnt));
     clientTh2.join();
     serverTh2.join();
+    WaitUbrAsyncClear();
     close(listenFd);
     close(serverFd);
     ASSERT_EQ(triggerCnt, 10);

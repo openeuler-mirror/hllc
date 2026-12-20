@@ -23,6 +23,7 @@
 #include "stub.h"
 #include "gtest/gtest.h"
 #include "hlc.h"
+#include "ubr_wait_util.h"
 #include "socket_mgr.h"
 #include "shm_mgr.h"
 #include "udp_mgr.h"
@@ -37,6 +38,7 @@ extern char g_clientName[SHM_MAX_NAME_BUFF_LEN];
 extern char g_serverName[SHM_MAX_NAME_BUFF_LEN];
 
 class PollTest : public ::testing::Test{
+    void TearDown() override { WaitUbrAsyncClear(); }
 public:
     PollTest() {}
  
@@ -359,7 +361,13 @@ TEST_F(PollTest, TEST_TcpCommPollOutProcess_Connected) {
     TcpComSocket tcs{};
     tcs.sock.sock.status = SOCKET_STATUS_CONNECTED;
     tcs.sock.sock.closeType = UBR_NOT_CLOSE;
+
+    // 分支0：trx 尚未发布（NULL）时不应报告可写
     tcs.trx = nullptr;
+    EXPECT_EQ(TcpCommPollOutProcess(&tcs.sock.sock), MPA_MUXER_NOT_READY);
+
+    // trx 已发布后按 IsUbrTrxWriteable 返回值分流
+    tcs.trx = (UbrTrx *)&tcs;
 
     // 分支1：trx 可写返回 HLC_OK
     stub.set(IsUbrTrxWriteable, ReturnOk);

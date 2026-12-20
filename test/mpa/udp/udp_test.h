@@ -15,10 +15,12 @@
 #define UDP_TEST_H_
 #include "latency.h"
 #include "hlc.h"
+#include "ubr_wait_util.h"
 
 class UdpTest : public ::testing::Test{
 public:
     UdpTest() {}
+    void TearDown() override { WaitUbrAsyncClear(); }
     virtual ~UdpTest() {}
     static void SetUpTestCase()
     {
