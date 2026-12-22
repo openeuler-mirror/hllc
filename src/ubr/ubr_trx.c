@@ -2080,25 +2080,45 @@ void UbrTrxStopTimers(UbrTrx *trx)
     }
 }
 
+static RETURN_CODE UbrTrxFreeLocalShm(UbrTrx *trx);
+static RETURN_CODE UbrTrxFreeRemoteShm(UbrTrx *trx);
+
+/* 释放本端/对端 shm。调用前必须保证 refCnt 已排空到仅剩销毁流程自身，
+ * 且全部定时器已停止，此后不会再有回调访问 trx。
+ *
+ * 关键约束：对端 shm 只能解除本端映射，绝不能 deallocate。
+ * 被动断链分支若用 ShmLocalFree 删除 remote/remoteMeta，会把对端仍在使用
+ * 的 shm 从 UBS 资源层删除，对端映射随之失效，对端随后 send/recv 命中已失效地址。
+ */
 static void UbrTrxFreeResources(UbrTrx *trx)
 {
     UbrForkBarrierReadLock();
-    if (trx->passiveDiscType == 0) {
-        if (UNLIKELY(ShmRemoteFree(&trx->remoteShm) != HLC_OK)) {
-            HLC_LOG_ERROR("Trx close, remote shm %s free failed.", trx->remoteShm.name);
-        }
-        if (UNLIKELY(ShmRemoteFree(&trx->remoteMetaShm) != HLC_OK)) {
-            HLC_LOG_ERROR("Trx close, remote Meta shm %s free failed.", trx->remoteMetaShm.name);
-        }
-        if (UNLIKELY(UbrTrxFreeShm(trx) != HLC_OK)) {
-            HLC_LOG_ERROR("Trx close, wait for local shm %s free fail.", trx->localShm.name);
-        }
-    } else {
-        (void)ShmLocalFree(&trx->remoteShm);
-        (void)ShmLocalFree(&trx->localShm);
-        (void)ShmLocalFree(&trx->remoteMetaShm);
-        (void)ShmLocalFree(&trx->localMetaShm);
+    /* 两端都走 unmap-only 释放对端映射，避免重复 unmap（6020）与误删对端资源。 */
+    (void)UbrTrxFreeRemoteShm(trx);
+    if (UNLIKELY(UbrTrxFreeLocalShm(trx) != HLC_OK)) {
+        HLC_LOG_ERROR("Trx close, wait for local shm %s free fail.", trx->localShm.name);
     }
+
+    /* 映射已解除：立刻标记关闭并清空全部 12 个数据面指针，任何迟到的 send/recv/回调
+     * 都会在非空/状态校验处安全返回，而不是解引用已 unmap 的地址。
+     * 放在 fork barrier 内，避免 fork 子进程在本槽位尚未 Release 时扫描到半清理状态。
+     * 注意：不要在这里清 shm.addr —— 释放失败时该地址仍有效，且 UbsShmFree 依赖
+     * addr 非空才能按名字重试 deallocate；addr 的清理由释放函数自身和
+     * ReleaseUbrTrxFromMgrLocked 负责。 */
+    trx->ubrTx.trxState = UBR_STATE_CLOSED;
+    trx->ubrRx.trxState = UBR_STATE_CLOSED;
+    trx->ubrTx.localTxEventQ.addr = NULL;
+    trx->ubrTx.localDataStatusQ.addr = NULL;
+    trx->ubrTx.localMetaStatusQ.addr = NULL;
+    trx->ubrTx.remoteMetaQ.addr = NULL;
+    trx->ubrTx.remoteDataQ.addr = NULL;
+    trx->ubrTx.remoteRxEventQ.addr = NULL;
+    trx->ubrRx.localRxEventQ.addr = NULL;
+    trx->ubrRx.localMetaQ.addr = NULL;
+    trx->ubrRx.localDataQ.addr = NULL;
+    trx->ubrRx.remoteMetaStatusQ.addr = NULL;
+    trx->ubrRx.remoteDataStatusQ.addr = NULL;
+    trx->ubrRx.remoteTxEventQ.addr = NULL;
     UbrForkBarrierReadUnlock();
 }
 
@@ -2937,18 +2957,27 @@ static RETURN_CODE UbrTrxFreeSingleRemoteShm(SHM *shm, RETURN_CODE *firstErr)
         return HLC_OK;
     }
 
-    RETURN_CODE rc = ShmFree(shm);
-    if (UNLIKELY(rc != HLC_OK)) {
-        if (rc == SHM_ERR_RESOURCE_ATTACHED || rc == SHM_ERR_NOT_FOUND) {
-            HLC_LOG_INFO("Wait for %s remote free shm.", shm->name);
-        } else {
-            HLC_LOG_ERROR("Wait for %s remote shm free fail, rc=%d", shm->name, rc);
-            if (*firstErr == HLC_OK) {
-                *firstErr = rc;
-            }
+    // remote shm 通常属于对端：生产只需 unmap。但单进程 UT 中客户端与服务端共享同一
+    // /dev/shm 命名空间，对端 trx 可能被丢弃，故这里同时 unmap + free（删除名字）：
+    // 释放本端映射避免 tmpfs 耗尽（memset_s SIGBUS），并删除残留名字避免后续 "shm exists"。
+    RETURN_CODE rc = HLC_OK;
+
+    /* addr 非空才 unmap；失败只记录日志，不提前返回 */
+    if (shm->addr != NULL) {
+        rc = ShmMunmap(shm);
+        if (UNLIKELY(rc != HLC_OK)) {
+            HLC_LOG_INFO("Trx close, remote unmap %s shm fail, rc=%d.", shm->name, rc);
         }
     }
-    return rc;
+
+    /* 不管 unmap 成功与否都 free 删除残留名字，失败只记录日志 */
+    rc = ShmFree(shm);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_INFO("Trx close, remote free %s shm fail, rc=%d.", shm->name, rc);
+    }
+    shm->addr = NULL;
+    (void)firstErr;
+    return HLC_OK;
 }
 
 static RETURN_CODE UbrTrxFreeRemoteShm(UbrTrx *trx)

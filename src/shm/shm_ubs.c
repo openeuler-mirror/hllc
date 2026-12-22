@@ -993,25 +993,24 @@ void *UbsShmCallback(void* args)
     LOCK_GUARD(shmList->shmLock);
     while (shmList->head != NULL) {
         SHM shm = shmList->head->shm;
-        if (shm.addr == NULL) {
-            HLC_LOG_ERROR("Ubs input shm param is invalid, addr is NULL.");
-            return NULL;
-        }
-
-        int ret = ubsmem_shmem_unmap(shm.addr, shm.len);
-        if (ret != UBSM_OK) {
-            if (ret == UBSM_ERR_NET || ret == UBSM_ERR_UBSE) {
+        if (shm.addr != NULL) {
+            int unmapRet = ubsmem_shmem_unmap(shm.addr, shm.len);
+            if (unmapRet != UBSM_OK) {
+                HLC_LOG_ERROR("Ubs unmap shm=\"%s\" length=%ld failed, ret=%d, retry later.",
+                    shm.name, shm.len, unmapRet);
                 return NULL;
             }
-            HLC_LOG_ERROR("Ubs unmap shm=\"%s\" length=%ld failed, ret=%d.", shm.name, shm.len, ret);
-            return NULL;
+            HLC_LOG_INFO("Ubs unmap shm=\"%s\" length=%ld success.", shm.name, shm.len);
         }
-        HLC_LOG_INFO("Ubs unmap shm=\"%s\" length=%ld success.", shm.name, shm.len);
 
-        ret = ubsmem_shmem_deallocate(shm.name);
-        if (ret != UBSM_OK) {
+        int ret = ubsmem_shmem_deallocate(shm.name);
+        if (ret == UBSM_ERR_NOT_FOUND) {
             DeleteShmToList(shmList);
-            HLC_LOG_ERROR("Ubs delete shm=\"%s\" failed, ret=%d.", shm.name, ret);
+            continue;
+        }
+        if (ret != UBSM_OK) {
+            // 对端仍在使用时保留在队列中，等下一轮定时器重试，不能丢弃
+            HLC_LOG_ERROR("Ubs delete shm=\"%s\" failed, ret=%d, retry later.", shm.name, ret);
             return NULL;
         }
         DeleteShmToList(shmList);

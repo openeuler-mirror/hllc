@@ -227,6 +227,38 @@ static RETURN_CODE MpaReleaseStreamFd(Socket *sock, int fd, bool closeKernelFd)
  *          各自都要 close，否则泄漏）；
  * - false：仅拆除 HLC 侧的接管状态，保留内核 fd（dup2/dup3 覆盖 newfd 时，内核已自行关闭
  *          旧的 newfd，此时绝不能再 close 一次，否则会把刚复制出的新描述符关掉）。 */
+/* 仍有其它 dup 引用：只摘除本 fd 的表项，Socket 对象由最后一个引用释放。
+ * 但内核描述符是每个 fd 独立的，必须在这里关闭（除非调用方要求保留，如 dup2/dup3 覆盖）。
+ * 返回前需等待仍在使用该 fd 的异步建链线程退出，因为 fd 统计即将销毁。 */
+static int MpaReleaseDupRef(int fd, Socket *sock, bool closeKernelFd)
+{
+    /* 先在锁内使本 fd 表项失效，再释放表锁，然后在无全局锁的情况下等待在途建链线程：
+     * 连接线程不查表，等待无需持锁；并发 close 同一 fd 会读到 NULL 直接返回，不会重复释放。 */
+    TcpComSocket *tcpComSock = NULL;
+    if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
+        tcpComSock = GET_TCP_COM_SOCKET(sock);
+    }
+    g_socketMgr.table[fd] = NULL;
+    pthread_mutex_unlock(&g_socketMgr.lock);
+    if (tcpComSock != NULL) {
+        uint64_t start = GetCurNanoSeconds();
+        while (ATOMIC_LOAD(tcpComSock->connThreadCnt) > 0) {
+            if (GetCurNanoSeconds() - start >
+                (uint64_t)(g_hlcConfig->connectTimeout + g_hlcConfig->flyingIoTimeOut) * SEC_TO_NSEC) {
+                HLC_LOG_ERROR("Wait connect thread timeout, connThreadCnt=%d, fd=%d.",
+                    ATOMIC_LOAD(tcpComSock->connThreadCnt), fd);
+                break;
+            }
+            usleep(WAIT_UNLOCK_TIME_US);
+        }
+    }
+    if (closeKernelFd) {
+        (void)hlc_nic_close(fd);
+    }
+    DestroyFdStats(fd);
+    return HLC_OK;
+}
+
 static int MpaReleaseFd(int fd, bool closeKernelFd)
 {
     RETURN_CODE ret = HLC_OK;
@@ -245,30 +277,7 @@ static int MpaReleaseFd(int fd, bool closeKernelFd)
     HLC_LOG_INFO("hlc_close, fd=%d, sock_type=%d, sock_refCount=%d", fd, sock->type, sock->refCount);
     sock->refCount--;
     if (sock->refCount > 0) {
-        /* 仍有其它 dup 引用：只摘除本 fd 的表项，Socket 对象由最后一个引用释放。
-         * 但内核描述符是每个 fd 独立的，必须在这里关闭，否则每次 dup+close 都泄漏一个 fd。
-         * 仅当调用方要求保留内核 fd（dup2/dup3 覆盖场景）时跳过。 */
-        /* fd 统计即将销毁，需等待仍在使用的异步建链线程退出 */
-        if (sock->type == SOCKET_TYPE_TCP_CLIENT || sock->type == SOCKET_TYPE_TCP_SERVER) {
-            TcpComSocket *tcpComSock = GET_TCP_COM_SOCKET(sock);
-            uint64_t start = GetCurNanoSeconds();
-            while (ATOMIC_LOAD(tcpComSock->connThreadCnt) > 0) {
-                if (GetCurNanoSeconds() - start >
-                    (uint64_t)(g_hlcConfig->connectTimeout + g_hlcConfig->flyingIoTimeOut) * SEC_TO_NSEC) {
-                    HLC_LOG_ERROR("Wait connect thread timeout, connThreadCnt=%d, fd=%d.",
-                        ATOMIC_LOAD(tcpComSock->connThreadCnt), fd);
-                    break;
-                }
-                usleep(WAIT_UNLOCK_TIME_US);
-            }
-        }
-        g_socketMgr.table[fd] = NULL;
-        pthread_mutex_unlock(&g_socketMgr.lock);
-        if (closeKernelFd) {
-            (void)hlc_nic_close(fd);
-        }
-        DestroyFdStats(fd);
-        return ret;
+        return MpaReleaseDupRef(fd, sock, closeKernelFd);
     }
 
     if (sock->type == SOCKET_TYPE_EPOLL) {

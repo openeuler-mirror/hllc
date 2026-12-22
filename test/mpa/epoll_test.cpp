@@ -463,6 +463,7 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_TCP) {
     clientTh1.join();
     serverTh1.join();
     usleep(1000);
+    WaitUbrAsyncClear();
     printf("======== hlcepoll non-block mode end ========\n");
 
     std::thread serverTh2(HlcServer, listenFd, 50, 0, 1, SYS_IO_NUM);   // timeout模式
@@ -470,12 +471,14 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_TCP) {
     clientTh2.join();
     serverTh2.join();
     usleep(1000);
+    WaitUbrAsyncClear();
     printf("======== hlcepoll timeout mode end ========\n");
 
     std::thread serverTh3(HlcServer, listenFd, -1, 0, 1, SYS_IO_NUM);   // 阻塞模式
     std::thread clientTh3(HlcClient, SYS_IO_NUM);
     clientTh3.join();
     serverTh3.join();
+    WaitUbrAsyncClear();
     printf("======== hlcepoll block mode end ========\n");
     EXPECT_EQ(close(listenFd), HLC_OK);
 }
@@ -548,6 +551,7 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_ET) {
     std::thread clientTh1(HlcClient, SYS_IO_NUM);
     clientTh1.join();
     serverTh1.join();
+    WaitUbrAsyncClear();
     printf("======== hlcepoll et mode end ========\n");
     EXPECT_EQ(close(listenFd), HLC_OK);
 }
@@ -572,6 +576,7 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_MODE) {
     clientTh1.join();
     serverTh1.join();
     usleep(1000);
+    WaitUbrAsyncClear();
     printf("======== hlcepoll lt mode end ========\n");
 
     std::thread serverTh2(HlcServer, listenFd, 0, 1, 0, 3);
@@ -579,6 +584,7 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_MODE) {
     clientTh2.join();
     serverTh2.join();
     usleep(1000);
+    WaitUbrAsyncClear();
     printf("======== hlcepoll et mode end ========\n");
     EXPECT_EQ(close(listenFd), HLC_OK);
 }
@@ -817,6 +823,7 @@ TEST_F(EpollTest, TEST_SYS_EPOLL_UDP) {
     clientTh1.join();
     serverTh1.join();
     usleep(1000);
+    WaitUbrAsyncClear();
     printf("======== hlcepoll non-block mode end ========\n");
 
     std::thread serverTh2(HlcServerUdp, serverFd, 50, 0, SYS_IO_NUM);   // timeout模式
@@ -824,6 +831,7 @@ TEST_F(EpollTest, TEST_SYS_EPOLL_UDP) {
     clientTh2.join();
     serverTh2.join();
     usleep(1000);
+    WaitUbrAsyncClear();
     printf("======== hlcepoll timeout mode end ========\n");
 
     std::thread serverTh3(HlcServerUdp, serverFd, -1, 0, SYS_IO_NUM);   // 阻塞模式
@@ -831,6 +839,7 @@ TEST_F(EpollTest, TEST_SYS_EPOLL_UDP) {
     clientTh3.join();
     serverTh3.join();
     usleep(1000);
+    WaitUbrAsyncClear();
     printf("======== hlcepoll block mode end ========\n");
     close(cfd);
     close(serverFd);
@@ -880,6 +889,7 @@ TEST_F(EpollTest, TEST_HLC_EPOLL_UDP) {
     clientTh1.join();
     serverTh1.join();
     usleep(1000);
+    WaitUbrAsyncClear();
     printf("======== hlcepoll non-block mode end ========\n");
     close(serverFd);
     close(cfd);

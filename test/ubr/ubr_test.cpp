@@ -52,6 +52,7 @@ public:
 
     static void SetUpTestCase() {
         HlcInit();
+        WaitUbrAsyncClear();
         InitFdStats(0);
         SetShmType(SHM_TYPE_IPC);
         pid_t pid = getpid();
@@ -335,6 +336,10 @@ void Server(UbrTrx *trx, UbrListener *listener)
         printf("Listener accept failed.\n");
     }
 
+    /* accept 失败时也要释放 listener，否则残留的 <pid>_LISTENER_LISTENER 会让
+     * 同 suite 后续用例的 UbrListenerCreate 因 "shm exists" 全部失败。 */
+    int ret = UbrListenerDestroy(listener);
+    printf("UbrListenerDestroy: %d\n", ret);
     ASSERT_EQ(rc, HLC_OK);
     char recvBuf[1024];
     int recvLen = 0;
@@ -348,8 +353,6 @@ void Server(UbrTrx *trx, UbrListener *listener)
     printf("Server recv: %s\n", recvBuf);
     int sendLen = UbrTrxSend(trx, recvBuf, strlen(recvBuf) + 1);
     EXPECT_EQ(sendLen, recvLen);
-    int ret = UbrListenerDestroy(listener);
-    printf("UbrListenerDestroy: %d\n", ret);
     UbrTrxClose(trx);
     sleep(1);
     printf("Server End.\n");
