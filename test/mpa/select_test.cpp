@@ -20,6 +20,7 @@
 #include "gtest/gtest.h"
 #include "stub.h"
 #include "hlc.h"
+#include "ubr_wait_util.h"
 #include "hlc_runtime.h"
 #include "latency_mgr.h"
 #include "shm_mgr.h"
@@ -37,6 +38,7 @@ extern char g_clientName[SHM_MAX_NAME_BUFF_LEN];
 extern char g_serverName[SHM_MAX_NAME_BUFF_LEN];
 
 class SelectTest : public ::testing::Test{
+    void TearDown() override { WaitUbrAsyncClear(); }
 public:
     SelectTest() {}
 
@@ -45,6 +47,7 @@ public:
     static void SetUpTestCase()
     {
         HlcInit();
+        WaitUbrAsyncClear();
         InitFdStats(0);
         SetShmType(SHM_TYPE_IPC);
         pid_t pid = getpid();
@@ -376,6 +379,12 @@ void HlcSelectClient()
         ASSERT_EQ(sendLen, BUFFER_SIZE);
         usleep(1);
     }
+
+    /* 两端可能同时断链：先到达清理点的一方按设计返回 HLC_REENTRY（UbrTrxClose 折叠为 HLC_ERR），
+     * 由另一方完成资源清理，属正常结果，不能仅以 HLC_OK 判定失败。 */
+    RETURN_CODE closeRc = UbrTrxClose(trx);
+    EXPECT_TRUE(closeRc == HLC_OK || closeRc == HLC_ERR || closeRc == HLC_REENTRY) << "close rc=" << closeRc;
+    close(cfd);
 }
 
 TEST_F(SelectTest, TEST_HLC_SELECT) {
@@ -397,14 +406,14 @@ TEST_F(SelectTest, TEST_HLC_SELECT) {
     std::thread clientTh1(HlcSelectClient);
     clientTh1.join();
     serverTh1.join();
-    usleep(1000);
+    WaitUbrAsyncClear();
     printf("======== select non-block mode end ========\n");
 
     std::thread serverTh2(HlcSelectServer, listenFd, 50);   // timeout模式
     std::thread clientTh2(HlcSelectClient);
     clientTh2.join();
     serverTh2.join();
-    usleep(1000);
+    WaitUbrAsyncClear();
     printf("======== select timeout mode end ========\n");
 
     std::thread serverTh3(HlcSelectServer, listenFd, -1);   // 阻塞模式
@@ -540,18 +549,21 @@ TEST_F(SelectTest, TEST_SYS_SELECT_UDP)
     std::thread clientTh1(UdpSelectClient, cfd, serverPort);
     clientTh1.join();
     serverTh1.join();
+    WaitUbrAsyncClear();
     printf("======== UDP select non-block mode end ========\n");
 
     std::thread serverTh2(UdpSelectServer, serverFd, 50);   // timeout模式
     std::thread clientTh2(UdpSelectClient, cfd, serverPort);
     clientTh2.join();
     serverTh2.join();
+    WaitUbrAsyncClear();
     printf("======== UDP select timeout mode end ========\n");
 
     std::thread serverTh3(UdpSelectServer, serverFd, -1);   // 阻塞模式
     std::thread clientTh3(UdpSelectClient, cfd, serverPort);
     clientTh3.join();
     serverTh3.join();
+    WaitUbrAsyncClear();
     printf("======== UDP select block mode end ========\n");
 
     close(serverFd);
@@ -600,27 +612,28 @@ TEST_F(SelectTest, TEST_HLC_SELECT_UDP)
     std::thread clientTh1(UdpSelectClient, cfd, serverPort);
     clientTh1.join();
     serverTh1.join();
+    WaitUbrAsyncClear();
     printf("======== UDP select non-block mode end ========\n");
 
     std::thread serverTh2(UdpSelectServer, serverFd, 50);   // timeout模式
     std::thread clientTh2(UdpSelectClient, cfd, serverPort);
     clientTh2.join();
     serverTh2.join();
+    WaitUbrAsyncClear();
     printf("======== UDP select timeout mode end ========\n");
 
     std::thread serverTh3(UdpSelectServer, serverFd, -1);   // 阻塞模式
     std::thread clientTh3(UdpSelectClient, cfd, serverPort);
     clientTh3.join();
     serverTh3.join();
+    WaitUbrAsyncClear();
     printf("======== UDP select block mode end ========\n");
 
     close(serverFd);
     close(cfd);
     sleep(1);
 
-    while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {
-        usleep(1000);
-    }
+    WaitUbrAsyncClear(15000);
 }
 
 RETURN_CODE ReturnOk();

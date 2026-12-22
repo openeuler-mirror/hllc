@@ -198,6 +198,14 @@ typedef struct TagUbrTrx {
      * 关闭回调与 UbrTrxClose 可能先后都走到 ClearTrxResource，重复排清理会对已释放的
      * trx 槽再执行一次 unmap/Release（UAF / double free）。 */
     AtomicInt clearScheduled;
+    /* 生命周期引用计数：>0 表示仍有回调/销毁流程可能访问本 trx，此期间禁止 munmap 本端 shm
+     * 以及把槽位回收到管理器。初始为 1（管理器持有），仅在“已停止全部定时器且排空在途回调”
+     * 后清零，清零前绝不释放资源。 */
+    AtomicInt refCnt;
+    /* 1=已进入销毁：拒绝新的回调引用，避免回调在 unmap 之后才开始访问。 */
+    AtomicInt destroying;
+    /* 被动断链类型（PASSIVE_DISC_TYPE），供异步销毁线程选择 remote shm 的释放方式。 */
+    int passiveDiscType;
     uint32_t isLocal;
 } UbrTrx;
 
@@ -324,6 +332,15 @@ RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type);
 RETURN_CODE UbrAddAsynClearTimer(UbrTrx *trx);
 
 void *UbrAsynClearCallback(void *args);
+
+/* 生命周期引用计数接口：回调在访问 trx 前 TryRefGet，结束时 RefPut；
+ * 销毁流程必须确保 refCnt 清零后才能 munmap/回收槽位。 */
+void UbrTrxRefGet(UbrTrx *trx);
+bool UbrTrxTryRefGet(UbrTrx *trx);
+void UbrTrxRefPut(UbrTrx *trx);
+
+/* 停止本 trx 的全部定时器（安全版本，会等待在途回调返回），并把 fd 置 -1。 */
+void UbrTrxStopTimers(UbrTrx *trx);
 
 /**
  * @description: 将buf数据写入到tx的remoteDataQ中

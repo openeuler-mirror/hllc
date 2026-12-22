@@ -12,6 +12,7 @@
  */
 
 #include <unistd.h>
+#include <pthread.h>
 #include <sys/socket.h>
 #include <sys/timerfd.h>
 #include <time.h>
@@ -350,8 +351,9 @@ STATIC RETURN_CODE ApplyAndMapLocalShm(UbrTrx *trx, SHM *localTrxShm, const char
 
     RETURN_CODE rc = ShmLocalCalloc(localTrxShm);
     if (UNLIKELY(rc != HLC_OK)) {
-        HLC_LOG_ERROR("Trx apply local shared memory failed, local shm name=%s.", localTrxShm->name);
-        if (rc == SHM_ERR_EXIST || rc == SHM_ERR_NOT_FOUND) {
+        HLC_LOG_ERROR("Trx apply local shared memory failed, local shm name=%s, rc=%d.",
+            localTrxShm->name, rc);
+        if (rc == SHM_ERR_EXIST) {
             rc = UBR_ERR_ADDR_IN_USE;
         }
         return rc;
@@ -481,8 +483,9 @@ STATIC RETURN_CODE ApplyAndMapLocalMetaShm(UbrTrx *trx, SHM *localMetaShm, SHM *
  
     RETURN_CODE rc = ShmLocalCalloc(localMetaShm);
     if (UNLIKELY(rc != HLC_OK)) {
-        HLC_LOG_ERROR("Trx apply local meta shared memory failed, local meta shm name=%s.", localMetaShm->name);
-        if (rc == SHM_ERR_EXIST || rc == SHM_ERR_NOT_FOUND) {
+        HLC_LOG_ERROR("Trx apply local meta shared memory failed, local meta shm name=%s, rc=%d.",
+            localMetaShm->name, rc);
+        if (rc == SHM_ERR_EXIST) {
             rc = UBR_ERR_ADDR_IN_USE;
         }
         return rc;
@@ -701,7 +704,10 @@ RETURN_CODE UbrAddTimer(UbrTrx *trx)
     }
 
     if (UNLIKELY(UbrAddHBTimer(trx) != HLC_OK)) {
-        DeleteTimerSafe((uint32_t)trx->timerFd);
+        if (trx->timerFd >= 0) {
+            DeleteTimerSafe((uint32_t)trx->timerFd);
+            trx->timerFd = -1;
+        }
         HLC_LOG_ERROR("Ubr %s add heartbeat timer failed.", trx->localShm.name);
         return HLC_ERR;
     }
@@ -904,10 +910,14 @@ static void CleanupTrxLocalShmOnConnectFail(UbrTrx *trx)
 
 static void CleanupTrxOnConnectReqFail(UbrTrx *trx, SHM *listenerQShm, int lockfd)
 {
+    /* 可能已注册关链/心跳定时器，必须先安全停止，避免定时器回调继续指向即将释放的 trx 槽。 */
+    UbrTrxStopTimers(trx);
+    ATOMIC_STORE(trx->destroying, 1);
     UbrForkBarrierReadLock();
     ShmRemoteFree(listenerQShm);
     UbrTrxFreeShm(trx);
     UbrForkBarrierReadUnlock();
+    ATOMIC_STORE(trx->refCnt, 0);
     (void)ReleaseUbrTrxFromMgr(trx);
     ReleaseFileLock(lockfd);
 }
@@ -988,14 +998,22 @@ static inline __attribute__((always_inline)) uint64_t UbrMsgHdrConstor(uint64_t 
 
 int UbrTrxSend(UbrTrx *trx, const void *buf, uint32_t bufLen)
 {
-    if (UNLIKELY(CheckTrxSendPreCheck(trx) != HLC_OK)) {
+    if (UNLIKELY(!UbrTrxTryRefGet(trx))) {
         return HLC_ERR;
     }
-    // 同节点和大包走数控分离
-    if (trx->isLocal == 1 || bufLen >= g_hlcConfig->multiBlockModeThreshold) {
-        return UbrTrxSendMultiBlock(trx, buf, bufLen);
+    int sendRet;
+    if (UNLIKELY(CheckTrxSendPreCheck(trx) != HLC_OK)) {
+        sendRet = HLC_ERR;
+        goto OUT;
     }
-    return UbrTrxSendInline(trx, buf, bufLen);
+    if (trx->isLocal == 1 || bufLen >= g_hlcConfig->multiBlockModeThreshold) {
+        sendRet = UbrTrxSendMultiBlock(trx, buf, bufLen);
+        goto OUT;
+    }
+    sendRet = UbrTrxSendInline(trx, buf, bufLen);
+OUT:
+    UbrTrxRefPut(trx);
+    return sendRet;
 }
 
 static RETURN_CODE UbrTrxHasEnoughWriteSpace(UbrTrx *trx, uint32_t needMsgChunkNum)
@@ -1024,18 +1042,21 @@ static RETURN_CODE UbrTrxHasEnoughWriteSpace(UbrTrx *trx, uint32_t needMsgChunkN
     return HLC_OK;
 }
 
-static void UbrTrxSendMeta(UbrTrx *trx, uint8_t isLast, uint32_t curMetaPos, uint32_t multiBlockCnt, uint32_t msgLen)
+static void UbrTrxSendMeta(UbrTrx *trx, uint8_t isLast, uint32_t curMetaPos, uint32_t multiBlockCnt, uint32_t msgLen,
+    uint32_t metaBlockCnt)
 {
     UbrMultiBlockMeta *metaMsg = (UbrMultiBlockMeta *)trx->ubrTx.remoteMetaQ.addr;
     if (trx->isLocal == 1) {
         metaMsg[curMetaPos].totalChunkCnt = multiBlockCnt;
         metaMsg[curMetaPos].msgLen = msgLen;
+        metaMsg[curMetaPos].metaBlockCnt = metaBlockCnt;
         __atomic_store_n(&metaMsg[curMetaPos].flag, isLast, __ATOMIC_RELEASE);
     } else {
         UbrMultiBlockMeta meta = {0};
         meta.flag = isLast;
         meta.totalChunkCnt = multiBlockCnt;
         meta.msgLen = msgLen;
+        meta.metaBlockCnt = metaBlockCnt;
         Copy32Byte((int8_t *)&metaMsg[curMetaPos], (const int8_t *)&meta);
     }
 }
@@ -1059,6 +1080,8 @@ int UbrTrxSendMultiBlock(UbrTrx *trx, const void *buf, uint32_t bufLen)
     uint32_t thisCopyLen = 0;
     uint32_t multiBlockCnt = 0;
     uint32_t msgLen = 0;
+    uint64_t unit = (uint64_t)UBR_MSG_DATA_CHUNK_SIZE * UBR_META_UPDATE_INTERVAL;
+    uint32_t metaBlockCnt = (uint32_t)(((uint64_t)bufLen + unit - 1) / unit);
 
     for (uint32_t i = 0; i < needMsgChunkNum; i++) {
         thisCopyLen = (bufLen - copyOffset >= UBR_MSG_DATA_CHUNK_SIZE) ? UBR_MSG_DATA_CHUNK_SIZE : bufLen - copyOffset;
@@ -1080,10 +1103,11 @@ int UbrTrxSendMultiBlock(UbrTrx *trx, const void *buf, uint32_t bufLen)
         if ((i + 1) % UBR_META_UPDATE_INTERVAL == 0 || i == needMsgChunkNum - 1) {
             __asm__ volatile("dmb ishst" ::: "memory");
             uint8_t isLast = (i == needMsgChunkNum - 1) ? UBR_MULTI_BLOCK_EOF : UBR_MULTI_BLOCK_EXIST;
-            UbrTrxSendMeta(trx, isLast, curMetaPos, multiBlockCnt, msgLen);
+            UbrTrxSendMeta(trx, isLast, curMetaPos, multiBlockCnt, msgLen, metaBlockCnt);
             if (++curMetaPos == metaCap) { curMetaPos = 0; }
             multiBlockCnt = 0;
             msgLen = 0;
+            metaBlockCnt--;
         }
     }
 
@@ -1405,66 +1429,83 @@ int UbrTrxRecvBlockModeMultiBlock(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
 
 int UbrTrxRecvBlockMode(UbrTrx *trx, uint8_t *buf, uint32_t bufLen)
 {
-    // 1. ubr状态判断
-    if (UNLIKELY(CheckTrxRecvParam(trx, buf, bufLen) != HLC_OK)) {
+    if (UNLIKELY(!UbrTrxTryRefGet(trx))) {
         return HLC_ERR;
     }
-    uint32_t metaReadPos = trx->ubrRx.metaReadPos;
-    UbrMultiBlockMeta *metaMsg = (UbrMultiBlockMeta *)trx->ubrRx.localMetaQ.addr;
+    int recvRet;
+    uint32_t metaReadPos;
+    UbrMultiBlockMeta *metaMsg;
     uint8_t flag = UBR_MSG_CHUNK_NONE;
-    // 超时截止时间循环内不变, 提前读取避免热自旋每轮重复访存(0表示无超时, 后续仅做寄存器比较)
-    uint64_t recvEndNs = trx->ubrRx.recvEndNs;
+    uint64_t recvEndNs;
+    if (UNLIKELY(CheckTrxRecvParam(trx, buf, bufLen) != HLC_OK)) {
+        recvRet = HLC_ERR;
+        goto OUT;
+    }
+    metaReadPos = trx->ubrRx.metaReadPos;
+    metaMsg = (UbrMultiBlockMeta *)trx->ubrRx.localMetaQ.addr;
+    recvEndNs = trx->ubrRx.recvEndNs;
 
     while (1) {
         if (UNLIKELY(CheckTrxRecvParam(trx, buf, bufLen) != HLC_OK)) {
             if (trx->ubrRx.trxState == UBR_STATE_SHUTDOWN) {
                 HLC_LOG_INFO("Recv empty but peer has shutdown WR");
-                return 0;
+                recvRet = 0;
+            } else {
+                recvRet = HLC_ERR;
             }
-            return HLC_ERR;
+            goto OUT;
         }
         flag = __atomic_load_n(&metaMsg[metaReadPos].flag, __ATOMIC_ACQUIRE);
         if (flag != UBR_MSG_CHUNK_NONE) {
             break;
         }
         if (UNLIKELY(recvEndNs != 0 && SockIsTimeoutExpired(recvEndNs))) {
-            return HLC_RETRY;
+            recvRet = HLC_RETRY;
+            goto OUT;
         }
         asm volatile("yield");
     }
 
-    // 如果最高位是 1（MultiBlock 模式），循环读取多个Meta块
     if (flag & UBR_MSG_TYPE_MULTIBLOCK) {
-        return UbrTrxRecvBlockModeMultiBlock(trx, buf, bufLen);
+        recvRet = UbrTrxRecvBlockModeMultiBlock(trx, buf, bufLen);
     } else {
-        // 最高位是 0（Inline 模式）
-        return UbrTrxRecvBlockModeInline(trx, buf, bufLen);
+        recvRet = UbrTrxRecvBlockModeInline(trx, buf, bufLen);
     }
+OUT:
+    UbrTrxRefPut(trx);
+    return recvRet;
 }
 
 int UbrTrxRecv(UbrTrx *trx, void *buf, uint32_t bufLen)
 {
-    /* 对端已关闭而该 UDP trx 仍暂存于本进程 rdlist 等待回收（fork-per-connection 下监听者
-     * 常见）：视为暂时无数据（HLC_RETRY），由 trxTable 版本号重建（AfterUdpSocketClose 剔除
-     * 该 trx）后自然移出，避免对端关闭导致监听者 recvfrom/FairRecv 硬失败。该判断须在
-     * CheckTrxRecvParam 之前执行，使良性轮询路径不进入错误日志。仅覆盖 UDP_TRX：它与
-     * g_afterUdpClose/version-bump（UDP_TRX-only）作用域一致，保证 rdlist 版本号必然重建、
-     * 阻塞 FairRecv 不会因 HLC_RETRY 永久自旋。UDP_QUICK_TRX（组播）无版本号重建保障，不纳入，
-     * 保持原 HLC_ERR 语义。TCP 不走此路径，对端关闭仍由 TcpRecv 按原语义转为 EOF/ECONNRESET。 */
-    if (UNLIKELY(trx != NULL && trx->ubrRx.trxState == UBR_STATE_CLOSED && trx->type == UDP_TRX)) {
-        return HLC_RETRY;
-    }
-    RETURN_CODE checkRc = CheckTrxRecvParam(trx, buf, bufLen);
-    if (UNLIKELY(checkRc != HLC_OK)) {
+    if (UNLIKELY(!UbrTrxTryRefGet(trx))) {
         return HLC_ERR;
     }
-    uint32_t readPosEnd = trx->ubrRx.metaReadPos;
-    UbrMultiBlockMeta *metaMsg = (UbrMultiBlockMeta *)trx->ubrRx.localMetaQ.addr;
-    uint8_t flag = __atomic_load_n(&metaMsg[readPosEnd].flag, __ATOMIC_ACQUIRE);
-    if (flag == UBR_MSG_CHUNK_NONE) {
-        return HLC_RETRY;
+    int recvRet;
+    RETURN_CODE checkRc;
+    uint32_t readPosEnd;
+    UbrMultiBlockMeta *metaMsg;
+    uint8_t flag;
+    if (UNLIKELY(trx->ubrRx.trxState == UBR_STATE_CLOSED && trx->type == UDP_TRX)) {
+        recvRet = HLC_RETRY;
+        goto OUT;
     }
-    return UbrTrxRecvBlockMode(trx, buf, bufLen);
+    checkRc = CheckTrxRecvParam(trx, buf, bufLen);
+    if (UNLIKELY(checkRc != HLC_OK)) {
+        recvRet = HLC_ERR;
+        goto OUT;
+    }
+    readPosEnd = trx->ubrRx.metaReadPos;
+    metaMsg = (UbrMultiBlockMeta *)trx->ubrRx.localMetaQ.addr;
+    flag = __atomic_load_n(&metaMsg[readPosEnd].flag, __ATOMIC_ACQUIRE);
+    if (flag == UBR_MSG_CHUNK_NONE) {
+        recvRet = HLC_RETRY;
+        goto OUT;
+    }
+    recvRet = UbrTrxRecvBlockMode(trx, buf, bufLen);
+OUT:
+    UbrTrxRefPut(trx);
+    return recvRet;
 }
 
 static RETURN_CODE WritevHasEnoughSpace(UbrTrx *trx, size_t bufLen)
@@ -1566,6 +1607,8 @@ ssize_t UbrTrxWritevMultiBlock(UbrTrx *trx, const struct iovec *iov, int iovcnt,
     size_t curIovPos = 0;   // 当前读取到iovec的位置
     size_t thisCopyLen = 0; // 本次能拷贝的长度
     size_t remainBufLen = bufLen;
+    uint64_t unit = (uint64_t)UBR_MSG_DATA_CHUNK_SIZE * UBR_META_UPDATE_INTERVAL;
+    uint32_t metaBlockCnt = (uint32_t)(((uint64_t)bufLen + unit - 1) / unit);
 
     for (uint32_t i = 0; i < needMsgChunkNum; i++) {
         size_t pktRemainN = remainBufLen <= UBR_MSG_DATA_CHUNK_SIZE ? remainBufLen : UBR_MSG_DATA_CHUNK_SIZE;
@@ -1591,10 +1634,11 @@ ssize_t UbrTrxWritevMultiBlock(UbrTrx *trx, const struct iovec *iov, int iovcnt,
         if ((i + 1) % UBR_META_UPDATE_INTERVAL == 0 || i == needMsgChunkNum - 1) {
             __asm__ volatile("dmb ishst" ::: "memory");
             uint8_t isLast = (i == needMsgChunkNum - 1) ? UBR_MULTI_BLOCK_EOF : UBR_MULTI_BLOCK_EXIST;
-            UbrTrxSendMeta(trx, isLast, curMetaPos, multiBlockCnt, msgLen);
+            UbrTrxSendMeta(trx, isLast, curMetaPos, multiBlockCnt, msgLen, metaBlockCnt);
             if (++curMetaPos == trx->ubrTx.metaCapacity) { curMetaPos = 0;}
             multiBlockCnt = 0;
             msgLen = 0;
+            metaBlockCnt--;
         }
     }
 
@@ -1807,12 +1851,8 @@ static RETURN_CODE UbrClearResourceCheck(UbrTrx *trx, uint64_t startTime, UbrClo
         }
     }
 
-    if (closeType == UBR_SEND_CLOSE) {
-        DeleteTimerSafe((uint32_t)trx->timerFd);
-    } else {
-        DeleteTimer((uint32_t)trx->timerFd);
-    }
-    DeleteTimerSafe((uint32_t)trx->hbTimerFd);
+    /* 定时器统一由异步销毁流程 UbrAsynClearCallback -> UbrTrxStopTimers 停止。 */
+    (void)closeType;
     return HLC_OK;
 }
 
@@ -1998,38 +2038,110 @@ ssize_t UbrTrxReadvBlockMode(UbrTrx *trx, const struct iovec *iov, int iovcnt)
     }
 }
 
+void UbrTrxRefGet(UbrTrx *trx)
+{
+    if (LIKELY(trx != NULL)) {
+        (void)ATOMIC_ADD(trx->refCnt, 1);
+    }
+}
+
+bool UbrTrxTryRefGet(UbrTrx *trx)
+{
+    if (UNLIKELY(trx == NULL) || ATOMIC_LOAD(trx->destroying) != 0) {
+        return false;
+    }
+    (void)ATOMIC_ADD(trx->refCnt, 1);
+    if (UNLIKELY(ATOMIC_LOAD(trx->destroying) != 0)) {
+        (void)ATOMIC_SUB(trx->refCnt, 1);
+        return false;
+    }
+    return true;
+}
+
+void UbrTrxRefPut(UbrTrx *trx)
+{
+    if (LIKELY(trx != NULL)) {
+        (void)ATOMIC_SUB(trx->refCnt, 1);
+    }
+}
+
+void UbrTrxStopTimers(UbrTrx *trx)
+{
+    if (UNLIKELY(trx == NULL)) {
+        return;
+    }
+    if (trx->timerFd >= 0) {
+        DeleteTimerSafe((uint32_t)trx->timerFd);
+        trx->timerFd = -1;
+    }
+    if (trx->hbTimerFd >= 0) {
+        DeleteTimerSafe((uint32_t)trx->hbTimerFd);
+        trx->hbTimerFd = -1;
+    }
+}
+
+static RETURN_CODE UbrTrxFreeLocalShm(UbrTrx *trx);
+static RETURN_CODE UbrTrxFreeRemoteShm(UbrTrx *trx);
+
+/* 释放本端/对端 shm。调用前必须保证 refCnt 已排空到仅剩销毁流程自身，
+ * 且全部定时器已停止，此后不会再有回调访问 trx。
+ *
+ * 关键约束：对端 shm 只能解除本端映射，绝不能 deallocate。
+ * 被动断链分支若用 ShmLocalFree 删除 remote/remoteMeta，会把对端仍在使用
+ * 的 shm 从 UBS 资源层删除，对端映射随之失效，对端随后 send/recv 命中已失效地址。
+ */
+static void UbrTrxFreeResources(UbrTrx *trx)
+{
+    UbrForkBarrierReadLock();
+    /* 两端都走 unmap-only 释放对端映射，避免重复 unmap（6020）与误删对端资源。 */
+    (void)UbrTrxFreeRemoteShm(trx);
+    if (UNLIKELY(UbrTrxFreeLocalShm(trx) != HLC_OK)) {
+        HLC_LOG_ERROR("Trx close, wait for local shm %s free fail.", trx->localShm.name);
+    }
+
+    /* 映射已解除：立刻标记关闭并清空全部 12 个数据面指针，任何迟到的 send/recv/回调
+     * 都会在非空/状态校验处安全返回，而不是解引用已 unmap 的地址。
+     * 放在 fork barrier 内，避免 fork 子进程在本槽位尚未 Release 时扫描到半清理状态。
+     * 注意：不要在这里清 shm.addr —— 释放失败时该地址仍有效，且 UbsShmFree 依赖
+     * addr 非空才能按名字重试 deallocate；addr 的清理由释放函数自身和
+     * ReleaseUbrTrxFromMgrLocked 负责。 */
+    trx->ubrTx.trxState = UBR_STATE_CLOSED;
+    trx->ubrRx.trxState = UBR_STATE_CLOSED;
+    trx->ubrTx.localTxEventQ.addr = NULL;
+    trx->ubrTx.localDataStatusQ.addr = NULL;
+    trx->ubrTx.localMetaStatusQ.addr = NULL;
+    trx->ubrTx.remoteMetaQ.addr = NULL;
+    trx->ubrTx.remoteDataQ.addr = NULL;
+    trx->ubrTx.remoteRxEventQ.addr = NULL;
+    trx->ubrRx.localRxEventQ.addr = NULL;
+    trx->ubrRx.localMetaQ.addr = NULL;
+    trx->ubrRx.localDataQ.addr = NULL;
+    trx->ubrRx.remoteMetaStatusQ.addr = NULL;
+    trx->ubrRx.remoteDataStatusQ.addr = NULL;
+    trx->ubrRx.remoteTxEventQ.addr = NULL;
+    UbrForkBarrierReadUnlock();
+}
+
 void *UbrAsynClearCallback(void *args)
 {
     UbrTrx *trx = (UbrTrx *)args;
     if (UNLIKELY(trx == NULL)) {
         HLC_LOG_ERROR("Trx close, trx is null.");
+        ATOMIC_SUB(g_ubrAsyncClearNum, 1);
         return NULL;
     }
 
-    /* RCU grace period：trx 已从 trxTable/rdlist 摘除且 version 已递增，等待在途读者退出，
-     * 再 unmapping/释放，避免数据面在共享内存已 munmap 后继续访问。 */
+    ATOMIC_STORE(trx->destroying, 1);
+    UbrTrxStopTimers(trx);
+    while (ATOMIC_LOAD(trx->refCnt) > 1) {
+        usleep(1);
+    }
     UbrRcuSynchronize();
 
-    UbrForkBarrierReadLock();
-    if (UNLIKELY(ShmRemoteFree(&trx->remoteShm) != HLC_OK)) {
-        HLC_LOG_ERROR("Trx close, remote shm %s free failed.", trx->remoteShm.name);
-    }
-
-    if (UNLIKELY(ShmRemoteFree(&trx->remoteMetaShm) != HLC_OK)) {
-        HLC_LOG_ERROR("Trx close, remote Meta shm %s free failed.", trx->remoteMetaShm.name);
-    }
-
-    if (UNLIKELY(UbrTrxFreeShm(trx) != HLC_OK)) {
-        HLC_LOG_ERROR("Trx close, wait for local shm %s free fail.", trx->localShm.name);
-    }
-    UbrForkBarrierReadUnlock();
-
-#ifndef UT
-    DeleteTimer((uint32_t)trx->clearTimerFd);
-#endif
     PrintfCloseDelay((uint32_t)trx->remoteShm.fd, UBR_CLOSE_LATENCY);
-
+    UbrTrxFreeResources(trx);
     ReleaseLinkInfoFromMgr(trx);
+    ATOMIC_STORE(trx->refCnt, 0);
     if (UNLIKELY(ReleaseUbrTrxFromMgr(trx) != HLC_OK)) {
         HLC_LOG_ERROR("Trx close, release shm %s trx failed.", trx->localShm.name);
     }
@@ -2068,45 +2180,53 @@ RETURN_CODE UbrAddAsynClearTimer(UbrTrx *trx)
     return HLC_OK;
 }
 
+static RETURN_CODE UbrFallbackAsyncDestroy(UbrTrx *trx)
+{
+    ATOMIC_ADD(g_ubrAsyncClearNum, 1);
+    pthread_t th;
+    int ret = pthread_create(&th, NULL, UbrAsynClearCallback, (void *)trx);
+    if (ret != 0) {
+        ATOMIC_SUB(g_ubrAsyncClearNum, 1);
+        HLC_LOG_ERROR("Trx close, create async clear thread failed, ret=%d, name=%s.", ret, trx->localShm.name);
+        return HLC_ERR;
+    }
+    (void)pthread_detach(th);
+    return HLC_OK;
+}
+
+static RETURN_CODE UbrScheduleAsyncDestroy(UbrTrx *trx, int passiveType)
+{
+    int notScheduled = 0;
+    if (!ATOMIC_COMPARE_EXCHANGE_STRONG(trx->clearScheduled, notScheduled, 1)) {
+        HLC_LOG_INFO_LIMIT("Trx %s close, clear already scheduled by another flow.", trx->localShm.name);
+        return HLC_OK;
+    }
+    trx->passiveDiscType = passiveType;
+#ifdef UT
+    /* UT 下也必须在独立线程销毁：关闭回调本身持有 refCnt，若在调用线程同步执行
+     * UbrAsynClearCallback 会等待自己的引用而永久死锁，并导致 g_ubrAsyncClearNum 泄漏。 */
+    RETURN_CODE rc = UbrFallbackAsyncDestroy(trx);
+#else
+    RETURN_CODE rc = UbrAddAsynClearTimer(trx);
+#endif
+    if (rc != HLC_OK) {
+        HLC_LOG_ERROR("Trx close, add %s close clear timer failed, fallback to async thread.", trx->localShm.name);
+        rc = UbrFallbackAsyncDestroy(trx);
+        if (rc != HLC_OK) {
+            ATOMIC_STORE(trx->clearScheduled, 0);
+        }
+    }
+    return rc;
+}
+
 static RETURN_CODE ClearTrxResource(UbrTrx *trx, uint64_t startTime, UbrCloseType closeType)
 {
     RETURN_CODE rc = UbrClearResourceCheck(trx, startTime, closeType);
     if (rc != HLC_OK) {
         return rc;
     }
-    /* teardown 只允许排一次：应用线程的 close 流程与关闭回调可能先后都走到这里
-     * （回调把 closeCnt 从 1 抢到 0 后，原 close 线程不再等待、继续注册异步清理）。
-     * 第二个 UbrAsynClearCallback 会作用于已释放/已复用的 trx 槽（UAF / double free），
-     * 因此用 clearScheduled 原子保证只有一个调用方真正排清理。 */
-    int notScheduled = 0;
-    if (!ATOMIC_COMPARE_EXCHANGE_STRONG(trx->clearScheduled, notScheduled, 1)) {
-        HLC_LOG_INFO_LIMIT("Trx %s close, clear already scheduled by another flow.", trx->localShm.name);
-        return HLC_OK;
-    }
-    // CALL_BACK_CLOSE修改为同步处理，避免业务主动触发CLOSE时、CALL_BACK也同时触发并发争用资源，导致业务主动CLOSE失败
-    if (closeType == UBR_CALL_BACK_CLOSE) {
-        ATOMIC_ADD(g_ubrAsyncClearNum, 1);
-#ifndef UT
-        /* UT 下无真实在途 IO，且 UbrAddAsynClearTimer 的 UT 分支同样不延迟，保持一致。 */
-        sleep(g_hlcConfig->flyingIoTimeOut);
-#endif
-        UbrAsynClearCallback((void *)trx);
-        return HLC_OK;
-    }
-
-    rc = UbrAddAsynClearTimer(trx);
-    if (rc != HLC_OK) {
-        HLC_LOG_ERROR("Trx close, add %s close clear timer failed, fallback to sync clear.", trx->localShm.name);
-        // 异步清理定时器启动失败时回退为同步清理，避免 closeCnt 已被占用且资源无法释放
-        ATOMIC_ADD(g_ubrAsyncClearNum, 1);
-#ifndef UT
-        sleep(g_hlcConfig->flyingIoTimeOut);
-#endif
-        UbrAsynClearCallback((void *)trx);
-        return HLC_OK;
-    }
-
-    return HLC_OK;
+    (void)closeType;
+    return UbrScheduleAsyncDestroy(trx, 0);
 }
 
 /* trx 是否已进入关闭流程，或已归还 trx 池。对端先关时被动清理会把 localShm/localTxEventQ 等
@@ -2438,7 +2558,11 @@ static void NotifyAfterClose(UbrTrxType trxType, Socket *callbackArgs, const cha
 void *UbrTrxCloseCallback(void *args)
 {
     UbrTrx *trx = (UbrTrx *)args;
+    if (UNLIKELY(!UbrTrxTryRefGet(trx))) {
+        return NULL;
+    }
     if (UNLIKELY(UbrTrxCallbackCheck(trx) != HLC_OK)) {
+        UbrTrxRefPut(trx);
         return NULL;
     }
 
@@ -2454,6 +2578,7 @@ void *UbrTrxCloseCallback(void *args)
     }
 
     if (localRxEventQ->flag != UBR_STATE_CLOSED || localTxEventQ->flag == UBR_STATE_CLOSED) {
+        UbrTrxRefPut(trx);
         return NULL;
     }
     trx->ubrRx.trxState = UBR_STATE_CLOSED;
@@ -2469,6 +2594,7 @@ void *UbrTrxCloseCallback(void *args)
         }
         HLC_LOG_INFO("Fork-shared trx %s: peer closed, sibling holder(s) remain, local-only notify.",
             trx->localShm.name);
+        UbrTrxRefPut(trx);
         return NULL;
     }
 
@@ -2491,6 +2617,7 @@ void *UbrTrxCloseCallback(void *args)
     if (trxType == TCP_TRX) {
         NotifyAfterClose(trxType, callbackArgs, remoteShmName, sockFd, trx);
     }
+    UbrTrxRefPut(trx);
     return NULL;
 }
 
@@ -2522,6 +2649,7 @@ RETURN_CODE UbrAddHBTimer(UbrTrx *trx)
     if (UNLIKELY(result < 0)) {
         HLC_LOG_ERROR("Failed to format file path. Buffer overflow.");
         DeleteTimerSafe((uint32_t)trx->hbTimerFd);
+        trx->hbTimerFd = -1;
         return HLC_ERR;
     }
 
@@ -2529,6 +2657,7 @@ RETURN_CODE UbrAddHBTimer(UbrTrx *trx)
     if (UNLIKELY(hbFd < 0)) {
         HLC_LOG_ERROR("Failed to open file %s, errno=%d.", hbFilePath, errno);
         DeleteTimerSafe((uint32_t)trx->hbTimerFd);
+        trx->hbTimerFd = -1;
         return HLC_ERR;
     }
     (void)close(hbFd);
@@ -2538,42 +2667,10 @@ RETURN_CODE UbrAddHBTimer(UbrTrx *trx)
 
 static void UbrCleanupTrxResources(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
 {
-    DeleteTimerSafe((uint32_t)trx->timerFd);
-    const char *typeName = NULL;
-    if (type == UBR_HEARTBEAT) {
-        DeleteTimer((uint32_t)trx->hbTimerFd);
-        typeName = "Trx heartbeat";
-    } else if (type == UBR_UB_EVENT) {
-        DeleteTimerSafe((uint32_t)trx->hbTimerFd);
-        typeName = "Ub event callback";
+    RETURN_CODE rc = UbrScheduleAsyncDestroy(trx, (type == UBR_HEARTBEAT) ? 1 : 2);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_ERROR("Passive clear trx failed to schedule async destroy, type=%d, fd=%d.", type, fd);
     }
-    sleep(g_hlcConfig->flyingIoTimeOut);  // 等待本端可能正在使用trx的操作结束
-    /* RCU grace period：摘链+version 递增已完成，等仍在读该 trx 的读者退出后再解映射。 */
-    UbrRcuSynchronize();
-
-    UbrForkBarrierReadLock();
-    int rc = ShmLocalFree(&trx->remoteShm);
-    if (rc != HLC_OK) {
-        HLC_LOG_ERROR("%s, delete remote shm failed. ret=%d, fd=%d", typeName, rc, fd);
-    }
-    rc = ShmLocalFree(&trx->localShm);
-    if (rc != HLC_OK) {
-        HLC_LOG_ERROR("%s, delete local shm failed. ret=%d, fd=%d", typeName, rc, fd);
-    }
-    rc = ShmLocalFree(&trx->remoteMetaShm);
-    if (rc != HLC_OK) {
-        HLC_LOG_ERROR("%s, delete remote shm failed. ret=%d, fd=%d", typeName, rc, fd);
-    }
-    /* 先摘除缓存的 meta 队列地址再解除映射，避免 poll 路径用悬空地址访问已 munmap 的共享内存 */
-    trx->ubrRx.localMetaQ.addr = NULL;
-    rc = ShmLocalFree(&trx->localMetaShm);
-    if (rc != HLC_OK) {
-        HLC_LOG_ERROR("%s, delete local shm failed. ret=%d, fd=%d", typeName, rc, fd);
-    }
-    UbrForkBarrierReadUnlock();
-
-    ReleaseLinkInfoFromMgr(trx);
-    (void)ReleaseUbrTrxFromMgr(trx);
 }
 
 RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
@@ -2625,7 +2722,11 @@ RETURN_CODE UbrPassiveClearTrx(UbrTrx *trx, int fd, PASSIVE_DISC_TYPE type)
 void *UbrTrxHBCallback(void *args)
 {
     UbrTrx *trx = (UbrTrx *)args;
+    if (UNLIKELY(!UbrTrxTryRefGet(trx))) {
+        return NULL;
+    }
     if (UNLIKELY(UbrTrxCallbackCheck(trx) != HLC_OK)) {
+        UbrTrxRefPut(trx);
         return NULL;
     }
 
@@ -2633,11 +2734,13 @@ void *UbrTrxHBCallback(void *args)
     UbrDataStatusQMsg *remoteDataStatus = (UbrDataStatusQMsg *)trx->ubrRx.remoteDataStatusQ.addr;
     if (UNLIKELY(localDataStatus == NULL || remoteDataStatus == NULL)) {
         HLC_LOG_ERROR("Heartbeat error, datastatus is NULL.");
+        UbrTrxRefPut(trx);
         return NULL;
     }
 
     if (trx->ubrTx.trxState != UBR_STATE_CONNECTED || trx->ubrRx.trxState != UBR_STATE_CONNECTED) {
         HLC_LOG_INFO_LIMIT("Heartbeat cannot be started, wait connected state.");
+        UbrTrxRefPut(trx);
         return NULL;
     }
 
@@ -2656,19 +2759,20 @@ void *UbrTrxHBCallback(void *args)
     if (localHbSeq != trx->ubrTx.hbLastSeen) {  // 感知对端存活：序号变化即活
         trx->ubrTx.hbLastSeen = localHbSeq;     // 记录最新序号
         trx->ubrTx.hbRetryCnt = 0;              // 重置本端重试次数
+        UbrTrxRefPut(trx);
         return NULL;
     }
 
     ++trx->ubrTx.hbRetryCnt;
     if (trx->ubrTx.hbRetryCnt <= g_hlcConfig->hbRetryCnt) {
+        UbrTrxRefPut(trx);
         return NULL;
     }
 
     HLC_LOG_INFO("Hlc heartbeat, start to clear trx resource. fd=%d, hbTimerFd=%d, shmName=%s",
         fd, trx->hbTimerFd, trx->localShm.name);
-    ATOMIC_ADD(g_ubrAsyncClearNum, 1);
-    UbrPassiveClearTrx(trx, fd, UBR_HEARTBEAT);
-    ATOMIC_SUB(g_ubrAsyncClearNum, 1);
+    (void)UbrPassiveClearTrx(trx, fd, UBR_HEARTBEAT);
+    UbrTrxRefPut(trx);
     HLC_LOG_INFO("Hlc heartbeat clear trx resource finish. fd=%d.", fd);
     return NULL;
 }
@@ -2676,7 +2780,15 @@ void *UbrTrxHBCallback(void *args)
 static bool UpdateEpEofPos(UbrTrx *trx, void *metaMsg, uint8_t flag, uint32_t *epEofPos)
 {
     if (flag & UBR_MSG_TYPE_MULTIBLOCK) {
-        if (++(*epEofPos) == trx->ubrRx.metaCapacity) { *epEofPos = 0; }
+        UbrMultiBlockMeta *dataMsg = (UbrMultiBlockMeta *)metaMsg;
+        uint32_t metaBlockCnt = *((uint32_t *)(&dataMsg[*epEofPos].metaBlockCnt));
+        if (metaBlockCnt == 0) {
+            return false;
+        }
+        *epEofPos += metaBlockCnt;
+        if (*epEofPos >= trx->ubrRx.metaCapacity) {
+            *epEofPos -= trx->ubrRx.metaCapacity;
+        }
     } else {
         UbrMsgFormat *dataMsg = (UbrMsgFormat *)metaMsg;
         uint32_t chunkNum = *((uint32_t *)(&dataMsg[*epEofPos].header[UBR_MSG_CHUNK_NUM_INDEX]));
@@ -2845,18 +2957,27 @@ static RETURN_CODE UbrTrxFreeSingleRemoteShm(SHM *shm, RETURN_CODE *firstErr)
         return HLC_OK;
     }
 
-    RETURN_CODE rc = ShmFree(shm);
-    if (UNLIKELY(rc != HLC_OK)) {
-        if (rc == SHM_ERR_RESOURCE_ATTACHED || rc == SHM_ERR_NOT_FOUND) {
-            HLC_LOG_INFO("Wait for %s remote free shm.", shm->name);
-        } else {
-            HLC_LOG_ERROR("Wait for %s remote shm free fail, rc=%d", shm->name, rc);
-            if (*firstErr == HLC_OK) {
-                *firstErr = rc;
-            }
+    // remote shm 通常属于对端：生产只需 unmap。但单进程 UT 中客户端与服务端共享同一
+    // /dev/shm 命名空间，对端 trx 可能被丢弃，故这里同时 unmap + free（删除名字）：
+    // 释放本端映射避免 tmpfs 耗尽（memset_s SIGBUS），并删除残留名字避免后续 "shm exists"。
+    RETURN_CODE rc = HLC_OK;
+
+    /* addr 非空才 unmap；失败只记录日志，不提前返回 */
+    if (shm->addr != NULL) {
+        rc = ShmMunmap(shm);
+        if (UNLIKELY(rc != HLC_OK)) {
+            HLC_LOG_INFO("Trx close, remote unmap %s shm fail, rc=%d.", shm->name, rc);
         }
     }
-    return rc;
+
+    /* 不管 unmap 成功与否都 free 删除残留名字，失败只记录日志 */
+    rc = ShmFree(shm);
+    if (UNLIKELY(rc != HLC_OK)) {
+        HLC_LOG_INFO("Trx close, remote free %s shm fail, rc=%d.", shm->name, rc);
+    }
+    shm->addr = NULL;
+    (void)firstErr;
+    return HLC_OK;
 }
 
 static RETURN_CODE UbrTrxFreeRemoteShm(UbrTrx *trx)

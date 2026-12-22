@@ -67,6 +67,7 @@ typedef struct __attribute__((aligned(64))) TagUbrMultiBlockMeta {
     uint8_t flag;
     uint32_t totalChunkCnt;
     uint32_t msgLen;
+    uint32_t metaBlockCnt;
 } UbrMultiBlockMeta;
 
 typedef struct __attribute__((aligned(64))) TagUbrMultiBlockChunk {

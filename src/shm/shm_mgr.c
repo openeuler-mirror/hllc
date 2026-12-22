@@ -66,7 +66,9 @@ static bool CheckInputShmParam(SHM *shm)
 
 static inline void ShmLatencyEnd(SHM *shm, LatencyTaskType type, uint64_t start)
 {
-    if (UNLIKELY(g_latencyStats == NULL || shm == NULL || g_latencyStats[shm->fd].tasks == NULL ||
+    if (UNLIKELY(g_latencyStats == NULL || shm == NULL || g_hlcConfig == NULL ||
+        shm->fd >= g_hlcConfig->maxSystemFd || (uint32_t)type >= LATENCY_TASK_TYPE_NUM ||
+        g_latencyStats[shm->fd].tasks == NULL ||
         g_latencyStats[shm->fd].tasks[type].slots == NULL)) {
         return; // no log here, no lat stat here
     }

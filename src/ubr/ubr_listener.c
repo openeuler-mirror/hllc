@@ -427,9 +427,12 @@ RETURN_CODE UbrListenerAccept(UbrListener *listener, uint32_t fd, UbrTrx **ubrTr
     rc = UbrServerTrxInit(trx, &localTrxShm, &remoteTrxShm, &localMetaShm, &remoteMetaShm, &listenerData);
     if (UNLIKELY(rc != HLC_OK)) {
         HLC_LOG_ERROR("Server trx init failed.");
+        UbrTrxStopTimers(trx);
+        ATOMIC_STORE(trx->destroying, 1);
         ShmRemoteFree(&remoteTrxShm);
         ShmRemoteFree(&remoteMetaShm);
         UbrTrxFreeShm(trx);
+        ATOMIC_STORE(trx->refCnt, 0);
         (void)ReleaseUbrTrxFromMgr(trx);
         return rc;
     }

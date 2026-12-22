@@ -23,11 +23,13 @@
 #include "ip_utils.h"
 #include "ubr_listener.h"
 #include "timer_mgr.h"
+#include "validation_utils.h"
 #include "ubr_listener.h"
 #include "udp_utils.h"
 #include "udp_ucast.h"
 
 STATIC INLINE RETURN_CODE FindTrx(const UdpSocket *udpSock, const struct sockaddr *addr, UbrTrx **trxPtr);
+STATIC RETURN_CODE FindTrxWait(const UdpSocket *udpSock, const struct sockaddr *addr, UbrTrx **trxPtr);
 STATIC uint32_t UnicastConstructShmName(const struct sockaddr_in *localAddr, const struct sockaddr_in *remoteAddr,
     const char *remoteIpHex, const char *localIp, char *memName);
 STATIC RETURN_CODE RequestNewConnection(UdpSocket * const udpSock, const struct sockaddr *addr, UbrTrx **sockTrx);
@@ -46,11 +48,41 @@ STATIC INLINE RETURN_CODE FindTrx(const UdpSocket *udpSock, const struct sockadd
         return HLC_ERR;
     }
     if (component->trxlist == NULL) {
-        HLC_LOG_WARN("Failed to find the trx");
+        return MPA_UDP_NO_TRX;
+    }
+    if (IsMulticastAddr(addr)) {
+        for (uint32_t i = 0; i < MAX_NODE_NUM; i++) {
+            UbrTrx *trx = __atomic_load_n(&component->trxlist[i], __ATOMIC_ACQUIRE);
+            if (trx != NULL) {
+                *trxPtr = trx;
+                return HLC_OK;
+            }
+        }
+        return MPA_UDP_NO_TRX;
+    }
+    if (component->trxlist[0] == NULL) {
         return MPA_UDP_NO_TRX;
     }
     *trxPtr = component->trxlist[0];
     return HLC_OK;
+}
+
+STATIC RETURN_CODE FindTrxWait(const UdpSocket *udpSock, const struct sockaddr *addr, UbrTrx **trxPtr)
+{
+    RETURN_CODE ret = FindTrx(udpSock, addr, trxPtr);
+    if (!IsMulticastAddr(addr)) {
+        return ret;
+    }
+
+    uint32_t timeout = (g_hlcConfig == NULL) ? 0U : g_hlcConfig->connectTimeout;
+    uint64_t startTime = GetCurNanoSeconds();
+    while (ret == MPA_UDP_NO_TRX) {
+        if (timeout == 0 || HasTimedOut(startTime, timeout) != HLC_OK) {
+            break;
+        }
+        ret = FindTrx(udpSock, addr, trxPtr);
+    }
+    return ret;
 }
 
 RETURN_CODE AddTrxNormal(UdpTrxComponent *component, UbrTrx *trx, const struct sockaddr *addr)
@@ -232,7 +264,7 @@ ssize_t UnicastSendmsg(UdpSocket *sock, const struct sockaddr *destAddr,
     const struct iovec *iov, int iovcnt, ssize_t totalSize)
 {
     UbrTrx *sockTrx = NULL;
-    RETURN_CODE ret = FindTrx(sock, destAddr, &sockTrx);
+    RETURN_CODE ret = FindTrxWait(sock, destAddr, &sockTrx);
     if (UNLIKELY(ret == MPA_UDP_NO_TRX)) {
         HLC_LOG_WARN("Failed to find exist trx. Request a connection now.");
         ret = RequestNewConnection(sock, destAddr, &sockTrx);
@@ -284,7 +316,7 @@ ssize_t UnicastSendto(UdpSocket *const sock, const uint8_t *buf, const size_t si
         return -1;
     }
 
-    RETURN_CODE ret = FindTrx(sock, destAddr, &sockTrx);
+    RETURN_CODE ret = FindTrxWait(sock, destAddr, &sockTrx);
     if (UNLIKELY(ret == MPA_UDP_NO_TRX)) {
         HLC_LOG_WARN("Failed to find exist trx. Request a connection now.");
         ret = RequestNewConnection(sock, destAddr, &sockTrx);

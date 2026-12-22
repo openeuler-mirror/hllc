@@ -79,6 +79,10 @@ STATIC int TcpCommPollOutProcess(Socket *socket)
         return HLC_ERR;
     }
     TcpComSocket *tcpComm = GET_TCP_COM_SOCKET(socket);
+    if (UNLIKELY(tcpComm->trx == NULL)) {
+        /* 建链线程刚置 CONNECTED、trx 尚未发布完成：本轮不报告可写，下一轮再判定。 */
+        return MPA_MUXER_NOT_READY;
+    }
     return IsUbrTrxWriteable(tcpComm->trx, 0);
 }
 
