@@ -987,6 +987,43 @@ RETURN_CODE TcpSocketCreate(Socket **out, int fd, int domain, int sflag)
     return HLC_OK;
 }
 
+static ssize_t TcpSendErrResult(TcpComSocket *sock, int fd, int isNonBlock)
+{
+    if (sock->trx->ubrTx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
+        HLC_LOG_WARN("%s, connection reset by peer, fd=%d.",
+            isNonBlock ? "Non-blocking send msg is failed" : "Send msg failed", fd);
+        errno = ECONNRESET;
+        return HLC_ERR;
+    }
+    HLC_LOG_ERROR("%s, broken pipe, fd=%d.",
+        isNonBlock ? "Non-blocking send msg is failed" : "Send msg failed", fd);
+    errno = EPIPE;
+    return HLC_ERR;
+}
+
+static ssize_t TcpSendBlock(TcpComSocket *sock, const void *buf, size_t buflen, Socket *innerSock, int savedErrno)
+{
+    int rc = 0;
+    uint64_t sendEndNs = SockTimeoutEndNs(&innerSock->sntTimeout);
+    while ((rc = UbrTrxSend(sock->trx, buf, (uint32_t)buflen)) == HLC_RETRY) {
+        if (sock->trx->ubrTx.trxState == UBR_STATE_SHUTDOWN) {
+            HLC_LOG_INFO("Send failed due to local SHUT_WR, return EPIPE, fd=%d.", innerSock->fd);
+            errno = EPIPE;
+            return HLC_ERR;
+        }
+        if (UNLIKELY(SockIsTimeoutExpired(sendEndNs))) {
+            HLC_LOG_ERROR("Send timed out, fd=%d.", innerSock->fd);
+            errno = EAGAIN;
+            return HLC_ERR;
+        }
+    }
+    if (UNLIKELY(rc == HLC_ERR)) {
+        return TcpSendErrResult(sock, innerSock->fd, 0);
+    }
+    errno = savedErrno;
+    return rc;
+}
+
 static ssize_t TcpSendImpl(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
 {
     if (sock->trx == NULL) {
@@ -1013,18 +1050,10 @@ static ssize_t TcpSendImpl(TcpComSocket *sock, const void *buf, size_t buflen, i
     }
 
     // Non-block mode
-    int rc = 0;
     if (isNonBlock) {
-        rc = UbrTrxSend(sock->trx, buf, (uint32_t)buflen);
+        int rc = UbrTrxSend(sock->trx, buf, (uint32_t)buflen);
         if (UNLIKELY(rc == HLC_ERR)) {
-            if (sock->trx->ubrTx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
-                HLC_LOG_WARN("Non-blocking send msg is failed, connection reset by peer, fd=%d.", innerSock->fd);
-                errno = ECONNRESET;
-                return HLC_ERR;
-            }
-            HLC_LOG_ERROR("Non-blocking send msg is failed, broken pipe, fd=%d.", innerSock->fd);
-            errno = EPIPE;
-            return HLC_ERR;
+            return TcpSendErrResult(sock, innerSock->fd, 1);
         } else if (UNLIKELY(rc == HLC_RETRY)) {
             errno = EAGAIN;
             return HLC_ERR;
@@ -1033,32 +1062,7 @@ static ssize_t TcpSendImpl(TcpComSocket *sock, const void *buf, size_t buflen, i
     }
 
     // Block mode
-    uint64_t sendEndNs = SockTimeoutEndNs(&innerSock->sntTimeout);
-    while ((rc = UbrTrxSend(sock->trx, buf, (uint32_t)buflen)) == HLC_RETRY) {
-        if (sock->trx->ubrTx.trxState == UBR_STATE_SHUTDOWN) {
-            HLC_LOG_INFO("Send failed due to local SHUT_WR, return EPIPE, fd=%d.", innerSock->fd);
-            errno = EPIPE;
-            return HLC_ERR;
-        }
-        if (UNLIKELY(SockIsTimeoutExpired(sendEndNs))) {
-            HLC_LOG_ERROR("Send timed out, fd=%d.", innerSock->fd);
-            errno = EAGAIN;
-            return HLC_ERR;
-        }
-    }
-    if (UNLIKELY(rc == HLC_ERR)) {
-        if (sock->trx->ubrTx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
-            HLC_LOG_WARN("Send msg failed, connection reset by peer, fd=%d.", innerSock->fd);
-            errno = ECONNRESET;
-            return HLC_ERR;
-        }
-        HLC_LOG_ERROR("Send msg failed, broken pipe, fd=%d.", innerSock->fd);
-        errno = EPIPE;
-        return HLC_ERR;
-    }
-
-    errno = lastErrno;
-    return rc;
+    return TcpSendBlock(sock, buf, buflen, innerSock, lastErrno);
 }
 
 ssize_t TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
