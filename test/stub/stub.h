@@ -10,181 +10,165 @@
  * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
  * See the Mulan PSL v2 for more details.
  */
-#ifndef __STUB_H__
-#define __STUB_H__
-#include <unistd.h>
+#ifndef HLC_UT_INLINE_HOOK_STUB_H_
+#define HLC_UT_INLINE_HOOK_STUB_H_
+
 #include <sys/mman.h>
-// c
+#include <unistd.h>
+
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
-// c++
 #include <map>
 
 #ifndef UNREFERENCE_PARAM
 #define UNREFERENCE_PARAM(x) ((void)(x))
 #endif
 
-#define ADDR(CLASS_NAME, MEMBER_NAME) (&CLASS_NAME::MEMBER_NAME)
+namespace hlc_ut {
+namespace hook {
 
-/**********************************************************
-                  replace function
-**********************************************************/
-#define CACHEFLUSH(addr, size) __builtin___clear_cache(addr, addr + size)
+static_assert(sizeof(std::uintptr_t) == 8, "inline hook stub requires 64-bit pointers");
 
-#define CODESIZE 16U
-#define CODESIZE_MIN 16U
-#define CODESIZE_MAX CODESIZE
-// ldr x9, +8
-// br x9
-// addr
-#define REPLACE_FAR(t, fn, fn_stub)              \
-    ((uint32_t *)fn)[0] = 0x58000040 | 9;        \
-    ((uint32_t *)fn)[1] = 0xd61f0120 | (9 << 5); \
-    *(long long *)(fn + 8) = (long long)fn_stub; \
-    CACHEFLUSH((char *)fn, CODESIZE);
-#define REPLACE_NEAR(t, fn, fn_stub) REPLACE_FAR(t, fn, fn_stub)
+// AArch64 absolute branch sequence:
+//   ldr x9, #8
+//   br  x9
+//   .quad target
+constexpr std::size_t kBranchBytes = 16;
+constexpr long kDefaultPageSize = 4096;
 
-struct func_stub {
-    char *fn;
-    unsigned char code_buf[CODESIZE];
-    bool far_jmp;
+struct SavedEntry {
+    std::uintptr_t address;
+    std::array<std::uint8_t, kBranchBytes> originalCode;
 };
 
 class Stub {
 public:
-    Stub()
-    {
-        m_pagesize = sysconf(_SC_PAGE_SIZE);
-        if (m_pagesize < 0) {
-            m_pagesize = 4096;
-        }
-    }
+    Stub() : m_pageSize(ResolvePageSize()) {}
+
     ~Stub()
     {
-        std::map<char *, func_stub *>::iterator iter;
-        struct func_stub *pstub;
-        for (iter = m_result.begin(); iter != m_result.end(); iter++) {
-            pstub = iter->second;
-            if (0 == mprotect(pageof(pstub->fn), m_pagesize * 2, PROT_READ | PROT_WRITE | PROT_EXEC)) {
-                if (pstub->far_jmp) {
-                    std::memcpy(pstub->fn, pstub->code_buf, CODESIZE_MAX);
-                } else {
-                    std::memcpy(pstub->fn, pstub->code_buf, CODESIZE_MIN);
-                }
-
-                CACHEFLUSH(pstub->fn, CODESIZE);
-
-                mprotect(pageof(pstub->fn), m_pagesize * 2, PROT_READ | PROT_EXEC);
-            }
-
-            iter->second = NULL;
-            delete pstub;
-        }
-
-        return;
+        RestoreAll();
     }
+
     template <typename T, typename S>
-    void set(T addr, S addr_stub)
+    void set(T target, S replacement)
     {
-        char *fn;
-        char *fn_stub;
-        fn = addrof(addr);
-        fn_stub = addrof(addr_stub);
-        struct func_stub *pstub;
-        pstub = new func_stub;
-        // start
-        reset(fn);
-        pstub->fn = fn;
+        const std::uintptr_t entry = ToAddress(target);
+        const std::uintptr_t stub = ToAddress(replacement);
 
-        if (distanceof(fn, fn_stub)) {
-            pstub->far_jmp = true;
-            std::memcpy(pstub->code_buf, fn, CODESIZE_MAX);
-        } else {
-            pstub->far_jmp = false;
-            std::memcpy(pstub->code_buf, fn, CODESIZE_MIN);
+        // Re-hooking the same entry must first restore its original bytes.
+        reset(target);
+
+        SavedEntry *saved = new SavedEntry;
+        saved->address = entry;
+        std::memcpy(saved->originalCode.data(), reinterpret_cast<const void *>(entry), kBranchBytes);
+
+        if (!ProtectPages(entry, true)) {
+            delete saved;
+            throw "stub set memory protect to w+r+x faild";
         }
 
-        if (-1 == mprotect(pageof(pstub->fn), m_pagesize * 2, PROT_READ | PROT_WRITE | PROT_EXEC)) {
-            throw("stub set memory protect to w+r+x faild");
+        WriteAbsoluteBranch(reinterpret_cast<void *>(entry), reinterpret_cast<void *>(stub));
+        FlushInstructionCache(reinterpret_cast<void *>(entry), kBranchBytes);
+
+        if (!ProtectPages(entry, false)) {
+            throw "stub set memory protect to r+x failed";
         }
 
-        if (pstub->far_jmp) {
-            REPLACE_FAR(this, fn, fn_stub);
-        } else {
-            REPLACE_NEAR(this, fn, fn_stub);
-        }
-
-        if (-1 == mprotect(pageof(pstub->fn), m_pagesize * 2, PROT_READ | PROT_EXEC)) {
-            throw("stub set memory protect to r+x failed");
-        }
-        m_result.insert(std::pair<char *, func_stub *>(fn, pstub));
-        return;
+        m_saved[entry] = saved;
     }
 
     template <typename T>
-    void reset(T addr)
+    void reset(T target)
     {
-        char *fn;
-        fn = addrof(addr);
-
-        std::map<char *, func_stub *>::iterator iter = m_result.find(fn);
-
-        if (iter == m_result.end()) {
+        const std::uintptr_t entry = ToAddress(target);
+        auto item = m_saved.find(entry);
+        if (item == m_saved.end()) {
             return;
         }
-        struct func_stub *pstub;
-        pstub = iter->second;
 
-        if (-1 == mprotect(pageof(pstub->fn), m_pagesize * 2, PROT_READ | PROT_WRITE | PROT_EXEC)) {
-            throw("stub reset memory protect to w+r+x faild");
+        SavedEntry *saved = item->second;
+        if (!ProtectPages(entry, true)) {
+            throw "stub reset memory protect to w+r+x faild";
         }
 
-        if (pstub->far_jmp) {
-            std::memcpy(pstub->fn, pstub->code_buf, CODESIZE_MAX);
-        } else {
-            std::memcpy(pstub->fn, pstub->code_buf, CODESIZE_MIN);
+        std::memcpy(reinterpret_cast<void *>(entry), saved->originalCode.data(), kBranchBytes);
+        FlushInstructionCache(reinterpret_cast<void *>(entry), kBranchBytes);
+
+        if (!ProtectPages(entry, false)) {
+            throw "stub reset memory protect to r+x failed";
         }
 
-        CACHEFLUSH(pstub->fn, CODESIZE);
-
-        if (-1 == mprotect(pageof(pstub->fn), m_pagesize * 2, PROT_READ | PROT_EXEC)) {
-            throw("stub reset memory protect to r+x failed");
-        }
-        m_result.erase(iter);
-        delete pstub;
-
-        return;
+        m_saved.erase(item);
+        delete saved;
     }
 
 private:
-    char *pageof(char *addr)
+    static long ResolvePageSize()
     {
-        return (char *)((unsigned long)addr & ~(m_pagesize - 1));
+        const long size = sysconf(_SC_PAGE_SIZE);
+        return size > 0 ? size : kDefaultPageSize;
+    }
+
+    static void FlushInstructionCache(void *address, std::size_t length)
+    {
+        char *begin = static_cast<char *>(address);
+        __builtin___clear_cache(begin, begin + length);
+    }
+
+    static void WriteAbsoluteBranch(void *from, void *to)
+    {
+        std::uint32_t *insn = static_cast<std::uint32_t *>(from);
+        insn[0] = 0x58000040U | 9U;            // ldr x9, #8
+        insn[1] = 0xd61f0120U | (9U << 5);     // br x9
+
+        const std::uintptr_t destination = reinterpret_cast<std::uintptr_t>(to);
+        std::memcpy(static_cast<char *>(from) + 8, &destination, sizeof(destination));
+    }
+
+    bool ProtectPages(std::uintptr_t address, bool writable) const
+    {
+        const std::uintptr_t pageMask = static_cast<std::uintptr_t>(m_pageSize) - 1U;
+        void *base = reinterpret_cast<void *>(address & ~pageMask);
+        const std::size_t span = static_cast<std::size_t>(m_pageSize) * 2U;
+        const int prot = writable ? (PROT_READ | PROT_WRITE | PROT_EXEC) : (PROT_READ | PROT_EXEC);
+        return mprotect(base, span, prot) == 0;
+    }
+
+    void RestoreAll()
+    {
+        for (auto &item : m_saved) {
+            SavedEntry *saved = item.second;
+            if (ProtectPages(saved->address, true)) {
+                std::memcpy(reinterpret_cast<void *>(saved->address), saved->originalCode.data(), kBranchBytes);
+                FlushInstructionCache(reinterpret_cast<void *>(saved->address), kBranchBytes);
+                (void)ProtectPages(saved->address, false);
+            }
+            delete saved;
+        }
+        m_saved.clear();
     }
 
     template <typename T>
-    char *addrof(T addr)
+    static std::uintptr_t ToAddress(T value)
     {
         union {
-            T _s;
-            char *_d;
-        } ut;
-        ut._s = addr;
-        return ut._d;
+            T typed;
+            std::uintptr_t bits;
+        } conv;
+        conv.typed = value;
+        return conv.bits;
     }
 
-    bool distanceof(char *addr, char *addr_stub)
-    {
-        std::ptrdiff_t diff = addr_stub >= addr ? addr_stub - addr : addr - addr_stub;
-        if ((sizeof(addr) > 4) && (((diff >> 31) - 1) > 0)) {
-            return true;
-        }
-        return false;
-    }
-
-private:
-    long long m_pagesize;
-    std::map<char *, func_stub *> m_result;
+    long m_pageSize;
+    std::map<std::uintptr_t, SavedEntry *> m_saved;
 };
+
+} // namespace hook
+} // namespace hlc_ut
+
+using hlc_ut::hook::Stub;
 
 #endif
