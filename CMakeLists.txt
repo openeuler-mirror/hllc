@@ -10,7 +10,7 @@
 # See the Mulan PSL v2 for more details.
 
 cmake_minimum_required(VERSION 3.16)
-project(HydraLightCore)
+project(hllc)
 
 # 指定 C 标准
 set(CMAKE_C_STANDARD 11)
@@ -26,7 +26,6 @@ if (HLC_SKIP_RPATH)
 endif()
 
 set(COMMON_LIBS
-    -lsecurec
     -lpthread # pthead
     -lrt # ipc shm
     -lnuma
@@ -56,6 +55,15 @@ if(UT)
 endif()
 add_definitions(-D_GNU_SOURCE)
 
+set(HLC_LIBBOUNDSCHECK_DIR ${PROJECT_SOURCE_PATH}/third_party/libboundscheck)
+if(NOT EXISTS ${HLC_LIBBOUNDSCHECK_DIR}/lib/libboundscheck.a)
+    message(FATAL_ERROR "libboundscheck.a not found, please run build.sh to download and build dependencies.")
+endif()
+add_library(securec STATIC IMPORTED GLOBAL)
+set_target_properties(securec PROPERTIES
+    IMPORTED_LOCATION ${HLC_LIBBOUNDSCHECK_DIR}/lib/libboundscheck.a
+    INTERFACE_INCLUDE_DIRECTORIES ${HLC_LIBBOUNDSCHECK_DIR}/include
+)
 add_subdirectory(src)
 add_subdirectory(util)
 

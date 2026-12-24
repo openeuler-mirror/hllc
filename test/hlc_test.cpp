@@ -16,6 +16,7 @@
 #include <sys/stat.h>
 #include <stdarg.h>
 #include <ctime>
+#include <iomanip>
 #include <sstream>
 #include "gtest/gtest.h"
 #include "common.h"
@@ -103,4 +104,3 @@ int main(int argc, char *argv[])
     HlcTestLogFini();
     return ret;
 }
-

@@ -61,15 +61,14 @@ HLC 运行依赖一系列 UB 相关组件与驱动，版本要求如[**表 1** U
 
 | 依赖 | 用途 | 获取方式 |
 | --- | --- | --- |
-| `securec` | 安全函数库，HLC 全仓使用 `memcpy_s` 等接口 | `third_party/securec`，执行 `build.sh` 时自动编译 |
-| `cJSON` | 解析 `hlc_config.json` | `third_party/cJSON`，静态编译进 `libhlc.so` |
-| `googletest` | 单元测试 | `third_party/googletest`，仅在 `build.sh ut` 时需要 |
-| `secodefuzz` | 模糊测试框架 | `third_party/secodefuzz`，仅在 `build.sh fuzz` 时需要 |
+| `cJSON` | 解析 `hlc_config.json` | 缺失时由 `build.sh` 自动下载 1.7.19 到 `third_party/cJSON` |
+| `googletest` | 单元测试 | 缺失时由 `build.sh ut` 自动下载 1.17.0 到 `third_party/googletest` |
+| `libboundscheck` | 内存与字符串接口 | 由 `build.sh` 自动下载 v1.1.16 并构建为静态库 `third_party/libboundscheck/lib/libboundscheck.a` |
 | `numa` | NUMA 绑核检查 | 系统包 `numactl-devel` |
 | `readline` | `hlcperf` 的交互式命令行 | 系统包 `readline-devel`（运行时需要 `readline` 库） |
 | `rpm-build` | 生成 rpm 安装包 | 系统包 `rpm-build` |
 
-`build.sh` 直接使用 `third_party/{securec,cJSON,googletest,secodefuzz}` 下的源码，构建前请确认这些目录已完整检出（如通过依赖仓或制品仓补齐），否则编译会在 `make_securec` / `make_gtest` 阶段失败。
+执行构建时，`build.sh` 会自动下载缺失的 cJSON（1.7.19）和 googletest（1.17.0）源码到 `third_party/` 对应目录，并拉取 libboundscheck v1.1.16 源码构建静态库；cJSON 和 googletest 下载会校验 SHA-256，校验失败会终止构建。
 
 安装系统依赖：
 
@@ -103,13 +102,12 @@ cd HLC-BK
 | `rpm` | 追加 `-DHLC_SKIP_RPATH=1`，编译完成后调用 `package/rpm/hlc_pack.sh` 生成 rpm | 关 |
 | `deb` | 编译完成后调用 `package/deb/hlc_pack_deb.sh` 生成 deb | 关 |
 | `ut` | 编译并执行单元测试（GTest），生成覆盖率报告 | 关 |
-| `fuzz` | 编译并执行模糊测试（需 `third_party/secodefuzz`） | 关 |
 
 `build.sh` 每次执行都会先删除 `build/` 目录再重新配置，因此不同编译类型之间不会相互影响。物理机与仿真版本的区别：物理机版本输出到 `output/ub-physical/<type>`，仿真版本输出到 `output/ub-sim/<type>`。
 
 ### 编译步骤
 
-1. 编译发行版本。首次编译会自动构建 `third_party/securec`。
+1. 编译发行版本。
 
 ```bash
 ./build.sh
@@ -193,7 +191,6 @@ rpm -ivh BoostKit-HLCperf-1.1.RC1.aarch64.rpm
 | 路径 | 内容 | 权限 |
 | --- | --- | --- |
 | `/opt/hlc/lib/libhlc.so` | HLC 主库 | 550 |
-| `/opt/hlc/lib/libsecurec.so` | 安全函数库 | 550 |
 | `/opt/hlc/bin/hlc` | LD_PRELOAD 启动脚本 | 550 |
 | `/opt/hlc/bin/hlcperf` | 压测工具（随 `BoostKit-HLCperf` 安装） | 550 |
 | `/opt/hlc/conf` | 配置目录 | 750 |

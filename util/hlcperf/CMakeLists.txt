@@ -18,6 +18,7 @@ file(GLOB_RECURSE src
 file(GLOB_RECURSE HEADERS
     ${PROJECT_SOURCE_PATH}/include/*.h
     ${PROJECT_SOURCE_PATH}/*.h
+    ${PROJECT_SOURCE_PATH}/third_party/libboundscheck/include/*.h
 )
 
 # 提取头文件所在的目录
@@ -37,13 +38,12 @@ add_executable(hlcperf ${src})
 
 target_link_directories(hlcperf PRIVATE
     ${PROJECT_SOURCE_PATH}/build/my_pkg_root/lib
-    ${PROJECT_SOURCE_PATH}/third_party/securec/lib
 )
 
 target_link_libraries(hlcperf PRIVATE 
     hlc
     readline
-    libsecurec.so
+    securec
 )
 
 target_compile_options(hlcperf PRIVATE

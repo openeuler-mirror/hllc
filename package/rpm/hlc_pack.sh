@@ -65,7 +65,6 @@ initialize()
 
     #so文件
     cp -rf $hlc_dir/build/my_pkg_root/lib/libhlc.so $rpm_build_tmp/hlc_rpm/lib/
-    cp -rf $hlc_dir/third_party/securec/lib/libsecurec.so $rpm_build_tmp/hlc_rpm/lib/
 
     #bin文件
     cp -rf $hlc_dir/build/my_pkg_root/bin/hlctool $rpm_build_tmp/hlc_rpm/bin/

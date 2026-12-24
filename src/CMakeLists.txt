@@ -24,7 +24,7 @@ file(GLOB_RECURSE HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/*.tmpl
     ${PROJECT_SOURCE_PATH}/include/*.h
     ${RACK_MEM_INCLUDE_PATH}/*.h
-    ${PROJECT_SOURCE_PATH}/third_party/securec/include/securec.h
+    ${PROJECT_SOURCE_PATH}/third_party/libboundscheck/include/*.h
     ${PROJECT_SOURCE_PATH}/third_party/cJSON/cJSON.h
 )
 
@@ -44,13 +44,10 @@ include_directories(${HEADER_DIRS})
 # 添加共享库
 add_library(hlc SHARED ${src} ${third_party})
 
-target_link_directories(hlc PRIVATE
-    ${PROJECT_SOURCE_PATH}/third_party/securec/lib
-)
-
 target_link_libraries(hlc PRIVATE
     ${COMMON_LIBS}
     -ldl
+    securec
 )
 
 option(ENABLE_WARNING "Enable warning" ON)
