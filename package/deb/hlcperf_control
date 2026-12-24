@@ -1,0 +1,5 @@
+Package: hlcperf
+Version: 1.2.0-1
+Architecture: arm64
+Maintainer: hlcperf Software
+Description: hlcperf interface functions hlcperf deb, include hlcperf file.

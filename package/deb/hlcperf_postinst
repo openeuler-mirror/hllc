@@ -1,0 +1,13 @@
+#!/bin/bash
+set -e
+
+INSTALL_DIR=/opt/hlc
+echo "========================================"
+
+chmod 750 $INSTALL_DIR
+chmod 550 $INSTALL_DIR/bin
+chmod 550 $INSTALL_DIR/bin/hlcperf
+
+echo "install success..."
+echo "========================================"
+echo "install path: $INSTALL_DIR"

@@ -1,0 +1,43 @@
+/*
+ * Copyright (c) 2025-2026 Huawei Technologies Co., Ltd.
+ *
+ * HLC is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *          http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
+ * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+#ifndef HLC_INIT_ITEM
+#error Do not include this file unless you know what you are doing.
+#endif
+// 初始化syscall
+HLC_INIT_ITEM(HLC_INIT_SYSCALL, InitSyscall, NULL, "LoadSysApi"),
+
+HLC_INIT_ITEM(HLC_INIT_LOG, HlcLogInit, HlcLogFini, "HlcLog"),
+
+HLC_INIT_ITEM(HLC_INIT_CONFIG, HlcConfigInit, HlcConfigFini, "HlcConfig"),
+
+HLC_INIT_ITEM(HLC_INIT_LOG_LEVEL, HlcLogLevelInit, NULL, "HlcLogLevel"),
+
+// dlopen ubsm后，为解决hcom析构函数先于hlcfini执行导致ubsm注销资源失败的问题，将hlcfini提前注册
+// 此处HLC_INIT_ATEXIT顺序很重要，修改需评估
+HLC_INIT_ITEM(HLC_INIT_ATEXIT, HlcAtexitRegister, NULL, "Atexit"),
+
+HLC_INIT_ITEM(HLC_INIT_LATENCY, LatencyInit, LatencyDestroy, "Latency"),
+
+HLC_INIT_ITEM(HLC_INIT_TIMER, TimerInit, TimerModuleDestroy, "Timer"),
+// 适配beiming ubs系列接口, 添加ShmMgrFini
+HLC_INIT_ITEM(HLC_INIT_SHM_MGR, ShmMgrInit, ShmMgrFini, "ShmMgr"),
+
+HLC_INIT_ITEM(HLC_INIT_UBR_MGR, UbrMgrInit, UbrMgrFini, "UbrMgr"),
+
+HLC_INIT_ITEM(HLC_INIT_STAT, HlcStatInit, HlcStatDeInit, "HlcStat"),
+
+HLC_INIT_ITEM(HLC_INIT_SOCK_DISPATCHER, InitSockDispatcher, NULL, "SockDispatcher"),
+
+HLC_INIT_ITEM(HLC_INIT_SOCKET_MGR, SocketMgrInit, SocketMgrDeInit, "Socket"),
+
+HLC_INIT_ITEM(HLC_INIT_DUMP, DumpInitStep, DumpStop, "Dump"),

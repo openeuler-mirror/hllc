@@ -1,3 +1,3 @@
-# hllc
+# HLC
 
-Hyper Low-Latency Communication.
+证券低时延通信库

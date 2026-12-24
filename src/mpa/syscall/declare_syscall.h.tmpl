@@ -1,0 +1,69 @@
+/*
+ * Copyright (c) 2025-2026 Huawei Technologies Co., Ltd.
+ *
+ * HLC is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *          http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
+ * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * Desc: 通用加载文件，本文件无header防护，仅内部使用！！！
+ */
+#ifndef HLC_MK_DECL
+#error Do not include this file unless you know what you are doing.
+#endif
+
+#ifndef HLC_MK_DECL_OPTIONAL
+#define HLC_MK_DECL_OPTIONAL HLC_MK_DECL
+#endif
+
+HLC_MK_DECL(int, socket, (int domain, int type, int protocol));
+HLC_MK_DECL(int, bind, (int fd, const struct sockaddr *addr, socklen_t len));
+HLC_MK_DECL(int, connect,(int fd, const struct sockaddr *addr, socklen_t len));
+HLC_MK_DECL(int, listen, (int fd, int n));
+HLC_MK_DECL(int, accept, (int fd, struct sockaddr *__restrict addr, socklen_t *__restrict addrLen));
+HLC_MK_DECL(ssize_t, send, (int fd, const void *buf, size_t n, int flags));
+HLC_MK_DECL(ssize_t, recv, (int fd, void *buf, size_t n, int flags));
+HLC_MK_DECL(int, close, (int fd));
+HLC_MK_DECL(ssize_t, sendto,
+    (int fd, const void *buf, size_t n, int flags, const struct sockaddr *addr, socklen_t addrLen));
+HLC_MK_DECL(ssize_t, recvfrom,
+    (int fd, void *buf, size_t n, int flags, struct sockaddr *__restrict addr, socklen_t *addrLen));
+HLC_MK_DECL(int, epoll_create, (int size));
+HLC_MK_DECL(int, epoll_ctl, (int epfd, int op, int fd, struct epoll_event *event));
+HLC_MK_DECL(int, epoll_wait, (int epfd, struct epoll_event *events, int maxevents, int timeout));
+HLC_MK_DECL(int, poll, (struct pollfd *fds, nfds_t nfds, int timeout));
+HLC_MK_DECL(int, ppoll, (struct pollfd *fds, nfds_t nfds, const struct timespec *timeout, const sigset_t *sigmask));
+HLC_MK_DECL(int, select, (int maxfd, fd_set *rdset, fd_set *wrset, fd_set *exset, struct timeval *timeout));
+HLC_MK_DECL(int, setsockopt, (int socket, int level, int option_name,
+    const void *option_value, socklen_t option_len));
+HLC_MK_DECL(int, shutdown, (int fd, int how));
+HLC_MK_DECL(int, getsockopt, (int fd, int level, int optname, void *optval, socklen_t* optlen));
+HLC_MK_DECL(ssize_t, readv, (int fd, const struct iovec *iov, int iovcnt));
+HLC_MK_DECL(ssize_t, writev, (int fd, const struct iovec *iov, int iovcnt));
+HLC_MK_DECL(int, fcntl, (int fd, int cmd, ...));
+HLC_MK_DECL(int, fcntl64, (int fd, int cmd, ...));
+HLC_MK_DECL(int, getsockname, (int fd, struct sockaddr *__restrict addr, socklen_t *__restrict addrLen));
+HLC_MK_DECL(ssize_t, sendmsg, (int socket, const struct msghdr *message, int flags));
+HLC_MK_DECL(ssize_t, recvmsg, (int socket, struct msghdr *message, int flags));
+HLC_MK_DECL(int, sendmmsg, (int socket, struct mmsghdr *msgvec, unsigned int vlen, int flags));
+HLC_MK_DECL(int, recvmmsg, (int socket, struct mmsghdr *msgvec, unsigned int vlen, int flags, struct timespec *timeout));
+HLC_MK_DECL(int, ioctl, (int fd, unsigned long int op, ...));
+
+HLC_MK_DECL(ssize_t, read, (int fd, void *buf, size_t count));
+HLC_MK_DECL(ssize_t, write, (int fd, const void *buf, size_t count));
+
+HLC_MK_DECL(int, epoll_create1, (int flags));
+HLC_MK_DECL(int, epoll_pwait, (int epfd, struct epoll_event*events, int maxevents, int timeout, const sigset_t *sigmask));
+
+HLC_MK_DECL(int, getpeername, (int fd, struct sockaddr *addr, socklen_t *__restrict addrLen));
+
+HLC_MK_DECL(int, dup, (int oldfd));
+HLC_MK_DECL(int, dup2, (int oldfd, int newfd));
+HLC_MK_DECL(int, dup3, (int oldfd, int newfd, int flags));
+
+#undef HLC_MK_DECL
+#undef HLC_MK_DECL_OPTIONAL

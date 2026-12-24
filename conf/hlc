@@ -1,0 +1,261 @@
+#!/bin/env bash
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd.
+#
+# HLC is licensed under Mulan PSL v2.
+# You can use this software according to the terms and conditions of the Mulan PSL v2.
+# You may obtain a copy of Mulan PSL v2 at:
+#          http://license.coscl.org.cn/MulanPSL2
+# THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
+# EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+# MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+# See the Mulan PSL v2 for more details.
+
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+SCRIPT_PATH="${SCRIPT_DIR}/$(basename "${BASH_SOURCE[0]}")"
+# log_module
+readonly HLC_LOG_LEVEL_DEBUG=0
+readonly HLC_LOG_LEVEL_INFO=1
+readonly HLC_LOG_LEVEL_WARN=2
+readonly HLC_LOG_LEVEL_ERROR=3
+HLC_LOG_LEVEL=$HLC_LOG_LEVEL_INFO
+function log_format() {
+    local timestamp
+    timestamp=$(date '+%Y-%m-%d %H:%M:%S')
+    local level="$1"
+    shift 1
+    echo "${level}: ${timestamp} - $*"
+}
+
+function log_debug() {
+    if [[ $HLC_LOG_LEVEL_DEBUG -ge $HLC_LOG_LEVEL ]]; then
+        local log_fmt
+        log_fmt=$(log_format "Debug" "$*")
+        echo "$log_fmt"
+    fi
+}
+
+function log_info() {
+    if [[ $HLC_LOG_LEVEL_INFO -ge $HLC_LOG_LEVEL ]]; then
+        local log_fmt
+        log_fmt=$(log_format "Info" "$*")
+        echo "$log_fmt"
+    fi
+}
+
+function log_warn() {
+    if [[ $HLC_LOG_LEVEL_WARN -ge $HLC_LOG_LEVEL ]]; then
+        local log_fmt
+        log_fmt=$(log_format "Warn" "$*")
+        echo "$log_fmt"
+    fi
+}
+
+function log_error() {
+    if [[ $HLC_LOG_LEVEL_ERROR -ge $HLC_LOG_LEVEL ]]; then
+        local log_fmt
+        log_fmt=$(log_format "Error" "$*")
+        echo "$log_fmt" >&2
+    fi
+}
+
+# HLC preload
+readonly HLC_PREFIX=/opt/hlc
+readonly HLC_LIB_PATH=$HLC_PREFIX/lib
+readonly HLC_LIB=$HLC_LIB_PATH/libhlc.so
+readonly MXE_LIB_PATH=/usr/local/softbus/ctrlbus/lib
+readonly BEIMING_LIB_PATH=/usr/local/ubs_mem/lib
+HLC_LIBRARY_PATH=""
+HLC_PRELOAD_PATH=""
+
+# argument parser
+# common config
+readonly CONST_POST_PRELOAD_NO="NO"
+readonly CONST_POST_PRELOAD_YES="YES"
+POST_PRELOAD="$CONST_POST_PRELOAD_NO"
+## No preload NIC control
+### nic_default
+readonly CONST_NIC_DEFAULT="default"
+NIC_TYPE="$CONST_NIC_DEFAULT" # default
+### nic_yusur
+readonly CONST_NIC_YUSUR="yusur"
+readonly CONST_DEFAULT_YUSUR_PATH="/usr/lib/libinstanta.so"
+YUS_LIB_PATH="$CONST_DEFAULT_YUSUR_PATH" # default
+## remain args
+REMAINING_ARGS=""
+
+function show_help() {
+cat <<EOF
+Usage:
+    $SCRIPT_PATH [options] <cmd_to_process>
+note: 
+    1) NHI-NIC: "non-HLC intercepted NIC"
+Description:
+[options]:
+    1) -n | --nic_type <default|yusur|"">, set the type of a NHI-NIC;
+    2) -l | --lib_path </path/to/libx.so>, set the custom path of NHI-NIC library;
+    3) -p | --post_preload, use post order to assemble LD_PRELOAD, e.g. LD_PRELOAD=\$LD_PRELOAD:\$HLC_LD_PT;
+    4) -h | --help, show usage.
+EOF
+}
+
+function parse_nic_type() {
+    # 转为小写进行比较
+    local lower_type="${1,,}"
+    case "$lower_type" in
+        "$CONST_NIC_DEFAULT"|"")
+            NIC_TYPE="$CONST_NIC_DEFAULT"
+            ;;
+        "$CONST_NIC_YUSUR")
+            NIC_TYPE="$CONST_NIC_YUSUR"
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+function parse_hlc_args()
+{
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -n|--nic_type)
+                if [[ $# -lt 2 || "$2" == "-"* ]]; then
+                    log_error "Argument required after -n | --nic_type."
+                    return 1
+                fi
+                NIC_TYPE=$2
+                shift 2
+                if ! parse_nic_type "$NIC_TYPE"; then
+                    log_error "Invalid nic_type: '$NIC_TYPE', 'default', 'yusur' or '' are supported."
+                    return 1
+                fi
+                ;;
+            -l|--lib_path)
+                if [[ $# -lt 2 ]]; then
+                    log_error "Argument required after -l | --lib_path."
+                    return 1
+                fi
+                YUS_LIB_PATH="$2"
+                shift 2
+                if [ ! -f "$YUS_LIB_PATH" ]; then
+                    log_error "Lib path is invalid."
+                    return 1
+                fi
+                ;;
+            -p|--post_preload)
+                POST_PRELOAD="$CONST_POST_PRELOAD_YES"
+                shift 1
+                ;;
+            -h|--help)
+                shift 1
+                show_help
+                return 1
+                ;;
+            *)
+                REMAINING_ARGS=("$@")
+                break
+                ;;
+        esac
+    done
+}
+
+# Hlc running check
+function parse_hlc_running_env() {
+    # 检查HLC_LIB_PATH是否存在
+    if [ ! -d "$HLC_LIB_PATH" ]; then
+        log_error "Directory $HLC_LIB_PATH does not exist."
+        return 1
+    fi
+
+    # 检查HLC_LIB是否存在
+    if [ ! -f "$HLC_LIB" ]; then
+        log_error "File $HLC_LIB does not exist."
+        return 1
+    fi
+
+    HLC_LIBRARY_PATH="$HLC_LIB_PATH"
+    if [ -d "$MXE_LIB_PATH" ] ; then
+        HLC_LIBRARY_PATH="$MXE_LIB_PATH:$HLC_LIBRARY_PATH"
+    fi
+
+    if [ -d "$BEIMING_LIB_PATH" ] ; then
+        HLC_LIBRARY_PATH="$BEIMING_LIB_PATH:$HLC_LIBRARY_PATH"
+    fi
+
+    if [ "$NIC_TYPE" == "yusur" ]; then
+        if [ ! -f "$YUS_LIB_PATH" ]; then
+            log_error "Yusur lib path is invalid."
+            return 1
+        fi
+        HLC_PRELOAD_PATH="$HLC_LIB:$YUS_LIB_PATH" # yusur path must be valid
+    else
+        HLC_PRELOAD_PATH="$HLC_LIB"
+    fi
+}
+
+function clear_hlc_startup_opt_env() {
+    if [[ -v HLC_NIC_TYPE ]]; then
+        unset HLC_NIC_TYPE
+    fi
+
+    if [[ -v HLC_LOAD_YUS_PATH ]]; then
+        unset HLC_LOAD_YUS_PATH
+    fi
+}
+
+function export_ld_preload() {
+    local LD_PRELOAD_VAL
+    if [ -z "$LD_PRELOAD" ]; then
+        LD_PRELOAD_VAL="$HLC_PRELOAD_PATH"
+    else
+        if [[ "$POST_PRELOAD" == "$CONST_POST_PRELOAD_NO" ]]; then
+            LD_PRELOAD_VAL="$HLC_PRELOAD_PATH:$LD_PRELOAD" # default: hlc first
+        else
+            LD_PRELOAD_VAL="$LD_PRELOAD:$HLC_PRELOAD_PATH"
+        fi
+    fi
+    export LD_PRELOAD="$LD_PRELOAD_VAL"
+}
+
+function export_hlc_startup_env() {
+    # running base
+    export LD_LIBRARY_PATH="$HLC_LIBRARY_PATH:$LD_LIBRARY_PATH"
+    export_ld_preload
+    # opt env
+    clear_hlc_startup_opt_env
+    ## opt nic env: only non-default nic-type will be exported
+    if [[ "$NIC_TYPE" != "$CONST_NIC_DEFAULT" && "$NIC_TYPE" != "" ]]; then
+        export HLC_NIC_TYPE="$NIC_TYPE"
+    fi
+
+    ## opt yus env: only yusur nic will be exported
+    if [[ "$NIC_TYPE" == "$CONST_NIC_YUSUR" ]]; then
+        export HLC_LOAD_YUS_PATH="$YUS_LIB_PATH" # yusur path must be valid
+    fi
+}
+
+# Hlc main
+function main() {
+    # parse args
+    if ! parse_hlc_args "$@"; then
+        return 1
+    fi
+
+    if [[ ${#REMAINING_ARGS[@]} -eq 0 ]]; then
+        log_error "The command needs to be provided."
+        return 1
+    fi
+
+    if ! parse_hlc_running_env; then
+        return 1
+    fi
+
+    export_hlc_startup_env
+
+    log_debug "env: LD_LIBRARY_PATH: '$LD_LIBRARY_PATH', LD_PRELOAD: '$LD_PRELOAD', HLC_NIC_TYPE: '$HLC_NIC_TYPE', HLC_LOAD_YUS_PATH: '$HLC_LOAD_YUS_PATH'"
+
+    exec "${REMAINING_ARGS[@]}"
+}
+
+# start
+main "$@"

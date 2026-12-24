@@ -1,0 +1,28 @@
+/*
+ * Copyright (c) 2025-2026 Huawei Technologies Co., Ltd.
+ *
+ * HLC is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *          http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
+ * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+#ifndef HLC_H_
+#define HLC_H_
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+// 对外接口头文件
+int HlcInit(void);
+void HlcFini(void);
+/* 进程正在执行 HlcFini：此时断链/清理不应再等待对端握手（否则会被 disconnectTimeout 拖住）。 */
+int HlcIsShuttingDown(void);
+#ifdef __cplusplus
+}
+#endif
+#endif // HLC_H_
