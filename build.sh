@@ -12,6 +12,10 @@
 #------------------------------------------------------------------------------------
 set -e
 
+# 打包版本号，可通过 HLC_VERSION 环境变量覆盖
+HLC_VERSION="${HLC_VERSION:-1.2.0}"
+export HLC_VERSION
+
 ut=no
 type=release
 sim=yes

@@ -34,13 +34,13 @@ done
 
 # 设置hlc默认值
 HLC_PKG_NAME="hlc"
-HLC_PKG_VERSION="1.0.0"
+HLC_PKG_VERSION="${HLC_VERSION:-1.2.0}"
 HLC_PKG_RELEASE="1"
 HLC_PKG_ARCH="arm64"
 
 # 设置hlcperf默认值
 HLCPERF_PKG_NAME="hlcperf"
-HLCPERF_PKG_VERSION="1.0.0"
+HLCPERF_PKG_VERSION="${HLC_VERSION:-1.2.0}"
 HLCPERF_PKG_RELEASE="1"
 HLCPERF_PKG_ARCH="arm64"
 
@@ -95,6 +95,7 @@ initialize_deb()
 create_hlc_control_file()
 {
     cp -rfp hlc_control "$HLC_DEBIAN_DIR/control"
+    sed -i "s/^Version: .*/Version: ${HLC_PKG_VERSION}-${HLC_PKG_RELEASE}/" "$HLC_DEBIAN_DIR/control"
 }
 
 create_hlc_postinst_file()
@@ -143,6 +144,7 @@ initialize_perf_deb()
 create_hlcperf_control_file()
 {
     cp -rfp hlcperf_control "$HLCPERF_DEBIAN_DIR/control"
+    sed -i "s/^Version: .*/Version: ${HLCPERF_PKG_VERSION}-${HLCPERF_PKG_RELEASE}/" "$HLCPERF_DEBIAN_DIR/control"
 }
 
 create_hlcperf_postinst_file()

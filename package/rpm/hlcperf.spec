@@ -1,5 +1,5 @@
 %define name BoostKit-HLCperf
-%define version 1.0.0
+%define version 1.2.0
 %define _topdir %(echo $PWD)/..
 %define hlcperfbuilddir %{_builddir}/%{name}-%{version}
 %define hlcperfinstalldir /opt

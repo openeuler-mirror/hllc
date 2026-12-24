@@ -1,5 +1,5 @@
 Package: hlc
-Version: 1.0.0-1
+Version: 1.2.0-1
 Architecture: arm64
 Maintainer: HLC Software
 Description: HLC interface functions hlc deb, include .so file and configure file.

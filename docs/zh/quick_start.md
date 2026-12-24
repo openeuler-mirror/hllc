@@ -19,8 +19,8 @@ To view a copy of this license, visit https://creativecommons.org/licenses/by/4.
 执行以下命令，安装 HLC。
 
 ```bash
-rpm -ivh BoostKit-HLC-1.1.RC1.aarch64.rpm
-rpm -ivh BoostKit-HLCperf-1.1.RC1.aarch64.rpm
+rpm -ivh BoostKit-HLC-1.2.0.aarch64.rpm
+rpm -ivh BoostKit-HLCperf-1.2.0.aarch64.rpm
 ```
 
 ## 用户权限

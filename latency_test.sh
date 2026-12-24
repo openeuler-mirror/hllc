@@ -12,9 +12,12 @@
 #------------------------------------------------------------------------------------
 set -e
 
+# 与构建时使用的版本号一致，默认 1.2.0
+HLC_VERSION="${HLC_VERSION:-1.2.0}"
+
 # 定义变量
-RPM1="./output/ub-sim/release/BoostKit-HLC-1.1.RC1-1.aarch64.rpm"
-RPM2="./output/ub-sim/release/BoostKit-HLCperf-1.1.RC1-1.aarch64.rpm"
+RPM1="./output/ub-sim/release/BoostKit-HLC-${HLC_VERSION}-1.aarch64.rpm"
+RPM2="./output/ub-sim/release/BoostKit-HLCperf-${HLC_VERSION}-1.aarch64.rpm"
 LIB_PATH="/opt/hlc/lib"
 SERVER_CORE=4
 CLIENT_CORE=5

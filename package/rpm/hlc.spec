@@ -3,7 +3,7 @@
 %undefine _debuginfo_subpackages
 
 %define name BoostKit-HLC
-%define version 1.0.0
+%define version 1.2.0
 %define _topdir %(echo $PWD)/..
 %define hlcbuilddir %{_builddir}/%{name}-%{version}
 %define hlcinstalldir /opt

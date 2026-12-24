@@ -15,7 +15,7 @@ To view a copy of this license, visit https://creativecommons.org/licenses/by/4.
 
 |产品名称|产品版本|软件名称|软件版本|
 |--|--|--|--|
-|Kunpeng BoostKit|26.3.0|HLC|V1.1|
+|Kunpeng BoostKit|26.3.0|HLC|V1.2.0|
 
 ### 软件版本配套说明
 
@@ -25,8 +25,8 @@ To view a copy of this license, visit https://creativecommons.org/licenses/by/4.
 
 |软件名称|版本|
 |--|--|
-|BoostKit-HLC-1.1.RC1.aarch64.rpm|V1.1|
-|BoostKit-HLCperf-1.1.RC1.aarch64.rpm|V1.1|
+|BoostKit-HLC-1.2.0.aarch64.rpm|V1.2.0|
+|BoostKit-HLCperf-1.2.0.aarch64.rpm|V1.2.0|
 
 ### 硬件版本配套说明
 
@@ -79,7 +79,7 @@ To view a copy of this license, visit https://creativecommons.org/licenses/by/4.
 
 版本使用注意事项请参见《HLC 特性指南》。
 
-## V1.2 更新说明
+## V1.2.0 更新说明
 
 ### 特性变更说明
 

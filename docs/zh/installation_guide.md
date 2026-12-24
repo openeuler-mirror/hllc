@@ -105,6 +105,8 @@ cd HLC-BK
 
 `build.sh` 每次执行都会先删除 `build/` 目录再重新配置，因此不同编译类型之间不会相互影响。物理机与仿真版本的区别：物理机版本输出到 `output/ub-physical/<type>`，仿真版本输出到 `output/ub-sim/<type>`。
 
+打包版本号可通过环境变量 `HLC_VERSION` 指定，默认值为 `1.2.0`。例如：`HLC_VERSION=1.2.1 ./build.sh rpm`。
+
 ### 编译步骤
 
 1. 编译发行版本。
@@ -163,9 +165,9 @@ cd package/rpm
 安装包输出目录中包含以下文件：
 
 ```text
-BoostKit-HLC-1.1.RC1.aarch64.rpm
-BoostKit-HLC-1.1.RC1.aarch64.debuginfo.rpm
-BoostKit-HLCperf-1.1.RC1.aarch64.rpm
+BoostKit-HLC-1.2.0.aarch64.rpm
+BoostKit-HLC-1.2.0.aarch64.debuginfo.rpm
+BoostKit-HLCperf-1.2.0.aarch64.rpm
 ```
 
 ### 完整性校验
@@ -180,8 +182,8 @@ BoostKit-HLCperf-1.1.RC1.aarch64.rpm
 执行以下命令安装 HLC 与测试工具。
 
 ```bash
-rpm -ivh BoostKit-HLC-1.1.RC1.aarch64.rpm
-rpm -ivh BoostKit-HLCperf-1.1.RC1.aarch64.rpm
+rpm -ivh BoostKit-HLC-1.2.0.aarch64.rpm
+rpm -ivh BoostKit-HLCperf-1.2.0.aarch64.rpm
 ```
 
 安装完成后目录结构与权限如[**表 3** 安装目录](#安装目录)所示。
@@ -382,8 +384,8 @@ tcpdump -r /opt/hlc/dump/tx_<pid>_<seq>.pcap
 执行以下命令，卸载 HLC。
 
 ```bash
-rpm -e BoostKit-HLC-1.1.RC1.aarch64.rpm
-rpm -e BoostKit-HLCperf-1.1.RC1.aarch64.rpm
+rpm -e BoostKit-HLC-1.2.0.aarch64.rpm
+rpm -e BoostKit-HLCperf-1.2.0.aarch64.rpm
 ```
 
 ## 常见问题
