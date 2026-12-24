@@ -985,6 +985,17 @@ int ParseInput(char *input)
     return HLC_OK;
 }
 
+/* MUXER_READ 下只应把 muxer 的收包命令交给对应处理器；其它输入（exit/help/close 等）
+ * 必须按普通命令处理，否则一个残留的就绪事件会把下一条命令吞掉（如 exit 被当作 recv 解析）。 */
+static int IsMuxerRecvCommand(const char *input)
+{
+    char cmd[PARAM_MAX_LENGTH] = {0};
+    if (input == NULL || sscanf_s(input, "%s", cmd, sizeof(cmd)) != 1) {
+        return 0;
+    }
+    return strcmp(cmd, "recv") == 0 || strcmp(cmd, "recvfrom") == 0;
+}
+
 void EnterCli(char *title)
 {
     char *input = NULL;
@@ -1007,12 +1018,18 @@ void EnterCli(char *title)
                 printf("Please enter the command: tcp use recv, udp use recvfrom\n");
                 continue;
             }
-            if (strcmp(title, "tcp>") == 0) {
-                TcpCommFdProcess(input);
-            } else if (strcmp(title, "udp>") == 0) {
-                UdpCommFdProcess(input);
-            }
             atomic_store(&g_readlineType, MAIN_READ);
+            int ret = HLC_OK;
+            if (IsMuxerRecvCommand(input) && strcmp(title, "tcp>") == 0) {
+                TcpCommFdProcess(input);
+            } else if (IsMuxerRecvCommand(input) && strcmp(title, "udp>") == 0) {
+                UdpCommFdProcess(input);
+            } else {
+                ret = ParseInput(input);
+            }
+            if (ret != HLC_OK) {
+                break;
+            }
         }
         free(input);
     }
