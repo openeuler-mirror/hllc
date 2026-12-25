@@ -10,11 +10,13 @@ To view a copy of this license, visit https://creativecommons.org/licenses/by/4.
 配置文件路径：`/opt/hlc/conf/hlc_config.json`。支持使用环境变量 `HLC_CONFIG_PATH` 选择指定的配置文件，值为包含文件名的路径，建议使用绝对路径。例如，为两个业务进程分别指定配置：
 
 ```bash
-HLC_CONFIG_PATH=/opt/hlc/app_a.json ./app_a
-HLC_CONFIG_PATH=/opt/hlc/app_b.json ./app_b
+HLC_CONFIG_PATH=/opt/hlc/app_a.json /opt/hlc/bin/hlc ./app_a
+HLC_CONFIG_PATH=/opt/hlc/app_b.json /opt/hlc/bin/hlc ./app_b
 ```
 
 不同进程可选择不同文件，也可共用同一文件；单个进程一次只加载一份完整配置，不做多文件合并或运行时热更新。不同配置文件不代表通信资源自动隔离，相互通信的进程仍需保持相关协议、端口及共享资源参数兼容。
+
+`infra`、`mpa`、`ubr` 和 `shm` 表中的默认值为随包配置值。请基于随包配置文件修改，保留表中未列出的字段。`dump` 段可省略。
 
 ## infra配置项
 
@@ -25,11 +27,11 @@ HLC_CONFIG_PATH=/opt/hlc/app_b.json ./app_b
 |配置项|类型|取值范围|默认值|说明|
 |--|--|--|--|--|
 |`latency_stat_num`|整数|1 ~ 1048576|1024|每条任务统计的时延最大数。|
-|`hlc_log_level`|整数|0 ~ 3|0|日志等级：0 为 debug，1 为 info，2 为 warn，3 为 error。|
+|`hlc_log_level`|整数|0 ~ 3|0|0 为 info，1 为 warn，2 为 error，3 关闭日志。|
 |`stat_printf_switch`|整数|0 ~ 1|0|统计信息打印开关，0 为关，1 为开。|
 |`stat_printf_cycle`|整数|1 ~ 300|5|统计信息打印周期，单位秒。|
 |`timer_cpu_cores`|整数数组|不与主进程绑相同核心|`[1, 2, 3]`|Timer 模块绑核核心。|
-|`bind_numa`|整数|-1 ~ 3|-1|共享内存亲和 numa。|
+|`bind_numa`|整数|-1 或本机有效 NUMA 节点号|-1|共享内存的 NUMA 亲和性。|
 
 ### latency_stat_num
 
@@ -48,7 +50,7 @@ HLC_CONFIG_PATH=/opt/hlc/app_b.json ./app_b
 
 **配置作用**
 
-日志等级，取值为 `[0|1|2|3]`，分别对应 debug、info、warn、error。
+日志等级 0、1、2、3 分别对应 info、warn、error 和关闭日志。
 
 **配置建议**
 
@@ -82,7 +84,7 @@ Timer 模块绑核核心，即 HLC 后台定时器线程绑定的核。
 
 **配置作用**
 
-共享内存亲和 numa，-1 表示不绑定。
+使用 UBS 后端时，`-1` 表示优先选择当前 CPU 所在的 NUMA 节点，显式指定时请使用本机有效的节点号。
 
 **配置建议**
 
@@ -101,12 +103,12 @@ Timer 模块绑核核心，即 HLC 后台定时器线程绑定的核。
 |`hlc_udp_port`|二维数组|1025 ~ 65535，支持多个区间配置|`[[50000, 51023]]`|udp 支持的区间。|
 |`hlc_random_port`|区间|1025 ~ 65535，不和 `hlc_tcp_port`/`hlc_udp_port` 重叠|`[60000, 61023]`|随机端口区间。|
 |`reuse_ports`|整数数组|`hlc_udp_port` 配置范围内|`[]`|udp 复用端口。|
-|`max_reuse_times`|整数|0 ~ 2|1|端口最大复用次数。|
+|`max_reuse_times`|整数|1 ~ 2|1|端口最大复用次数。|
 |`white_list`|字符串数组|合法 IP 地址|`[]`|ip 白名单。|
 |`white_list_switch`|整数|0 ~ 1|0|白名单开关，0 为关，1 为开。|
 |`black_list`|字符串数组|合法 IP 地址|`[]`|ip 黑名单。|
 |`black_list_switch`|整数|0 ~ 1|0|黑名单开关，0 为关，1 为开。|
-|`black_list_ports`|整数数组|`hlc_min_port` ~ `hlc_max_port`|`[]`|端口黑名单。|
+|`black_list_ports`|整数数组|0 ~ 65535|`[]`|端口黑名单。|
 |`ip`|字符串|合法 IP 地址，建议配置为本机网口 ip|`127.0.0.1`|本端网口 IP（虚拟 IP）。|
 |`min_remote_ip`|字符串|需包含本端 ip 地址|`127.0.0.1`|HLC 支持的远端最小 ip。|
 |`max_remote_ip`|字符串|需包含本端 ip 地址|`127.0.0.100`|HLC 支持的远端最大 ip。|
@@ -150,7 +152,7 @@ tcp 与 udp 支持的区间，取值范围 1025 ~ 65535，支持多个区间配�
 
 **配置作用**
 
-`reuse_ports` 为 udp 复用端口，取值必须在 `hlc_udp_port` 配置范围内；`max_reuse_times` 为端口最大复用次数，取值范围 0 ~ 2。
+`reuse_ports` 为 udp 复用端口，取值必须在 `hlc_udp_port` 配置范围内；`max_reuse_times` 为端口最大复用次数，取值范围 1 ~ 2。
 
 **配置建议**
 
@@ -160,7 +162,7 @@ tcp 与 udp 支持的区间，取值范围 1025 ~ 65535，支持多个区间配�
 
 **配置作用**
 
-`white_list` / `black_list` 为 ip 白名单与黑名单，取值为合法 IP 地址；`white_list_switch` / `black_list_switch` 为对应开关，0 为关、1 为开；`black_list_ports` 为端口黑名单，取值在 `hlc_min_port` ~ `hlc_max_port` 之间。
+`white_list` / `black_list` 为 ip 白名单与黑名单，取值为合法 IP 地址；`white_list_switch` / `black_list_switch` 为对应开关，0 为关、1 为开；`black_list_ports` 为端口黑名单，取值在 0 ~ 65535 之间。
 
 **配置建议**
 
@@ -174,19 +176,20 @@ tcp 与 udp 支持的区间，取值范围 1025 ~ 65535，支持多个区间配�
 
 **配置建议**
 
-- **需保证此项配置在每端都一致**，且 max、min 尽量在同一网段，即配置的范围不超过 255。
+- 各端的 `ip` 填写各自的本地地址。
+- `min_remote_ip` 和 `max_remote_ip` 指定的范围应覆盖通信双方，**建议此项配置在每端都一致**。
 - 本配置项影响 udp sendto 性能。
 
 ### min_remote_multicast_ip 与 max_remote_multicast_ip
 
 **配置作用**
 
-udp 组播支持的远端最小与最大 ip，取值为合法 IP 地址。
+起止地址必须为 IPv4 组播地址，含首尾最多 255 个。组播地址数 × UDP 端口总数（含随机端口段）× 8 不得超过 4,194,304。
 
 **配置建议**
 
 - **需保证此项配置在每端都一致**，且 max、min 在同一子网。
-- 本配置项影响 udp sendto 性能。
+- 组播地址范围越大，每个 UDP 套接字为目标地址表预分配的内存越多，**本配置项影响 udp sendto 性能**。
 
 ### muxer_spin_usec 与 muxer_max_usleep
 
@@ -216,10 +219,10 @@ udp 组播支持的远端最小与最大 ip，取值为合法 IP 地址。
 
 |配置项|类型|取值范围|默认值|说明|
 |--|--|--|--|--|
-|`data_queue_size`|整数|4 ~ 128|4|dataQ 大小，单位 MB。|
+|`data_queue_size`|整数|4 ~ 128，4 的整数倍|4|单个 Data 或 Meta 共享对象的大小，单位 MiB。|
 |`tail_update_after_read`|整数|1 ~ 1024|8|dataQ 长度与触发更新 tail 时读取的数据量之间比例。|
 |`flying_io_timeout`|整数|1 ~ 30|1|ST/LD 指令的 flying_io 时间，单位秒。|
-|`event_queue_timer_interval`|整数|1 ~ 1000，需小于 `disconnect_timeout`|10|断链时查询 eventQ 状态定时器时间，单位毫秒。|
+|`event_queue_timer_interval`|整数|1 ~ 1000，需小于 `disconnect_timeout` * 1000 |10|断链时查询 eventQ 状态定时器时间，单位毫秒。|
 |`connect_timeout`|整数|10 ~ 30|10|建链超时时间，单位秒。|
 |`disconnect_timeout`|整数|1 ~ 30|1|断链超时时间，单位秒。|
 |`ubr_max_managed_num`|整数|1 ~ 1024|1024|UBR_Mgr 管理的 UB_TRX 最大数量。|
@@ -232,10 +235,12 @@ udp 组播支持的远端最小与最大 ip，取值为合法 IP 地址。
 
 **配置作用**
 
-`data_queue_size` 表示申请链路共享内存的大小，单位 MB。`/etc/ubse/ubse.conf` 中的 `obmm.memory.block.size` 代表能够申请的最小共享内存粒度，两者共同决定实际申请的大小：
+`data_queue_size` 以 MiB 为单位，必须是 4 的整数倍。每端为一条连接分别申请 Data 和 Meta 两个共享对象。两端均配置为 4 时，四个对象合计申请 16 MiB。
 
-- `obmm.memory.block.size` > `data_queue_size` 时，申请的共享内存大小为 `obmm.memory.block.size`。例如 `obmm.memory.block.size=128`、`data_queue_size=4`，实际申请 128MB。
-- `obmm.memory.block.size` <= `data_queue_size` 时，申请的共享内存大小为 `data_queue_size`。
+使用 UBS 后端时，底层实际内存占用还受 `/etc/ubse/ubse.conf` 中 `obmm.memory.block.size` 指定的分配粒度影响。
+
+- `obmm.memory.block.size` > `data_queue_size` 时，申请的共享内存大小为 `obmm.memory.block.size`。例如 `obmm.memory.block.size=128`、`data_queue_size=4`，单个对象实际申请 128MB。
+- `obmm.memory.block.size` <= `data_queue_size` 时，单个对象申请的共享内存大小为 `data_queue_size`。
 
 HLC 将 UB-Mem 以 RingBuffer 方式循环使用，并通过本配置项调整其大小。
 
@@ -269,7 +274,7 @@ dataQ 长度与触发更新 tail 时读取的数据量之间比例，取值范�
 
 **配置建议**
 
-本配置项影响 send、recv 性能（性能调优）。
+- 本配置项影响 send、recv 性能，除数越大，通常回写越频繁。取 1 时门限等于队列容量。
 
 ### flying_io_timeout
 
@@ -279,7 +284,7 @@ ST/LD 指令的 flying_io 时间，单位秒，取值范围 1 ~ 30。
 
 **配置建议**
 
-不影响断链性能。
+该值影响断链后异步清理资源的等待时间和共享内存重试周期。
 
 ### connect_timeout 与 disconnect_timeout
 
@@ -295,11 +300,11 @@ ST/LD 指令的 flying_io 时间，单位秒，取值范围 1 ~ 30。
 
 **配置作用**
 
-断链时查询 eventQ 状态定时器时间，单位毫秒，取值范围 1 ~ 1000，取值需小于 `disconnect_timeout`。
+断链时查询 eventQ 状态定时器时间，单位毫秒，取值范围 1 ~ 1000。
 
 **配置建议**
 
-影响断链性能。**取值需小于 `disconnect_timeout`**，否则断链查询周期比断链超时还长。
+影响断链性能。建议设置为 1 ~ 999 毫秒。**查询周期应小于断链超时时间**，即 `event_queue_timer_interval < disconnect_timeout × 1000`。
 
 ### ubr_max_managed_num 与 ubr_max_listener_num
 
@@ -329,14 +334,14 @@ ST/LD 指令的 flying_io 时间，单位秒，取值范围 1 ~ 30。
 
 |配置项|类型|取值范围|默认值|说明|
 |--|--|--|--|--|
-|`shm_type`|整数|0、1、2|2|shm 类型：0 为 UB，1 为 IPC，2 为 UBS。取值非法时告警并按 0 处理。|
+|`shm_type`|整数|1、2|2|1 为 IPC，2 为 UBS。|
 |`shm_wr_delay_comp_switch`|整数|0 ~ 1|0|shm 接力 flag 开关，0 为接力模式，1 为非接力模式。|
 
 ### shm_type
 
 **配置作用**
 
-shm 类型，0 为 UB，1 为 IPC，2 为 UBS。取值非法时告警并按 0 处理。
+1 为本机 IPC，2 为 UBS。配置为 0 会导致初始化失败。其他非法整数值会触发告警并回退到 IPC。
 
 **配置建议**
 
@@ -362,8 +367,8 @@ shm 接力 flag 开关，0 为接力模式，1 为非接力模式。
 |--|--|--|--|--|
 |`dump_enable`|整数|0 ~ 1|0|数据 dump 开关，0 或 1。|
 |`dump_path`|字符串|非空目录路径，启用时须已存在且可写|`/opt/hlc/dump`|PCAP 文件输出目录。|
-|`dump_flush_interval_us`|整数|1 ~ 4294967295|1000|Timer 检查是否需要落盘的周期，单位微秒。|
-|`dump_max_file_bytes`|整数|1048576 ~ 4294967295|1073741824|单文件最大限制，单位字节。|
+|`dump_flush_interval_us`|整数|1 ~ 2147483|1000|Timer 检查是否需要落盘的周期，单位微秒。|
+|`dump_max_file_bytes`|整数|1048576 ~ 2147483647|1073741824|单文件最大限制，单位字节。|
 |`dump_cpu_cores`|整数数组|不与主进程绑相同核|`[]`|后台写文件线程绑核核心。|
 
 ### dump_enable
@@ -390,7 +395,7 @@ PCAP 文件输出目录，需为非空目录路径，启用时须已存在且可
 
 **配置作用**
 
-`dump_flush_interval_us` 为 Timer 检查是否需要落盘的周期，单位微秒，取值范围 1 ~ 4294967295；`dump_max_file_bytes` 为单文件最大限制，单位字节，取值范围 1048576 ~ 4294967295。
+`dump_flush_interval_us` 为 Timer 检查是否需要落盘的周期，单位微秒，取值范围 1 ~ 2147483；`dump_max_file_bytes` 为单文件最大限制，单位字节，取值范围 1048576 ~ 2147483647。
 
 **配置建议**
 

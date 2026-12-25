@@ -28,7 +28,7 @@ HLC 基于灵衢（UB）总线的跨节点共享内存池化能力，以内存�
 | --- | --- |
 | 操作系统 | openEuler 24.03 LTS SP3（AArch64），HLC 依赖其提供的 UB 驱动与内核支持 |
 | 内核 | 6.6.0-145.3.34.165.oe2403sp3 |
-| 编译器 | GCC 12 及以上，需支持 C11（`-std=gnu17`） |
+| 编译器 | GCC 12 及以上 |
 | 构建工具 | CMake 3.16 及以上、GNU Make |
 | 编程语言 | HLC 以 C 语言实现 `libhlc.so`，对外适配标准 POSIX socket 接口；业务侧支持 C / C++，无需链接 HLC |
 
@@ -68,13 +68,13 @@ HLC 运行依赖一系列 UB 相关组件与驱动，版本要求如[**表 1** U
 | `readline` | `hlcperf` 的交互式命令行 | 系统包 `readline-devel`（运行时需要 `readline` 库） |
 | `rpm-build` | 生成 rpm 安装包 | 系统包 `rpm-build` |
 
-执行构建时，`build.sh` 会自动下载缺失的 cJSON（1.7.19）和 googletest（1.17.0）源码到 `third_party/` 对应目录，并拉取 libboundscheck v1.1.16 源码构建静态库；cJSON 和 googletest 下载会校验 SHA-256，校验失败会终止构建。
+`build.sh` 按需下载 cJSON 和 libboundscheck，仅在执行 `ut` 时按需下载 googletest。cJSON 和 googletest 下载后会校验 SHA-256，校验失败会终止构建。
 
 安装系统依赖：
 
 ```bash
 sudo yum install -y cmake make gcc gcc-c++ rpm-build \
-  numactl-devel readline-devel
+  numactl-devel readline-devel git curl tar
 ```
 
 ## 编译构建
@@ -88,7 +88,7 @@ cd HLC-BK
 
 ### 编译选项说明
 
-`build.sh` 支持以下参数，可组合使用。
+`build.sh` 支持以下参数。`debug`、`nolat`、`asan` 和 `all` 不可同时指定。
 
 | 参数 | 说明 | 默认值 |
 | --- | --- | --- |
@@ -98,21 +98,20 @@ cd HLC-BK
 | `asan` | 开启 AddressSanitizer / UBSan（`-DUSE_ASAN=True`） | 关 |
 | `physical` 或 `ls64` | 物理机场景，追加 `-DLS64=1`，编译选项为 `-march=armv8.7-a+sve` | 关 |
 | `all` | 依次编译 Debug、nolat、Release、asan 的物理机与仿真两种版本 | 关 |
-| `pmu` | 追加 `-DPMU_ENABLE=1`，并编译 `driver/` 下的 PMU 内核模块到 `output/driver` | 关 |
 | `rpm` | 追加 `-DHLC_SKIP_RPATH=1`，编译完成后调用 `package/rpm/hlc_pack.sh` 生成 rpm | 关 |
 | `deb` | 编译完成后调用 `package/deb/hlc_pack_deb.sh` 生成 deb | 关 |
-| `ut` | 编译并执行单元测试（GTest），生成覆盖率报告 | 关 |
+| `ut` | 编译并执行单元测试（GTest），使用 `lcov` 和 `genhtml` 生成覆盖率报告 | 关 |
 
-`build.sh` 每次执行都会先删除 `build/` 目录再重新配置，因此不同编译类型之间不会相互影响。物理机与仿真版本的区别：物理机版本输出到 `output/ub-physical/<type>`，仿真版本输出到 `output/ub-sim/<type>`。
+`build.sh` 每次执行都会先删除 `build/` 目录再重新配置。打包时，物理机与仿真版本的安装包分别输出到 `output/ub-physical/<type>` 和 `output/ub-sim/<type>`。
 
-打包版本号可通过环境变量 `HLC_VERSION` 指定，默认值为 `1.2.0`。例如：`HLC_VERSION=1.2.1 ./build.sh rpm`。
+打包版本号可通过环境变量 `HLC_VERSION` 指定，默认值为 `1.2.0`。例如：`HLC_VERSION=1.2.1 bash build.sh rpm`。
 
 ### 编译步骤
 
 1. 编译发行版本。
 
 ```bash
-./build.sh
+bash build.sh
 ```
 
 2. 编译产物位于 `build/my_pkg_root`。
@@ -120,25 +119,26 @@ cd HLC-BK
 ```text
 build/my_pkg_root/
 ├── lib/libhlc.so
-└── bin/hlcperf
+├── bin/hlcperf
+└── bin/hlctool
 ```
 
 3. 物理机场景编译。
 
 ```bash
-./build.sh physical
+bash build.sh physical
 ```
 
-4. 关闭时延统计以获取最低开销的发行版本（不生成 `delay_info` 等统计文件）。
+4. 编译关闭时延打点的发行版本。其他周期统计仍由 `stat_printf_switch` 控制。
 
 ```bash
-./build.sh nolat
+bash build.sh nolat
 ```
 
 5. 单元测试。
 
 ```bash
-./build.sh ut
+bash build.sh ut
 ```
 
 单元测试会先生成仓库根目录的 `test_detail.xml`，再由脚本移动到 `result/` 目录；覆盖率页面（`genhtml` 产物）也输出到 `result/`。
@@ -150,24 +150,24 @@ build/my_pkg_root/
 方式一：编译时直接打包（推荐）。
 
 ```bash
-./build.sh rpm            # 发行版本 rpm，输出到 output/ub-sim/release/
-./build.sh physical rpm   # 物理机发行版本 rpm，输出到 output/ub-physical/release/
-./build.sh deb            # deb 包，输出到 output/ub-sim/release/
+bash build.sh rpm            # 发行版本 rpm，输出到 output/ub-sim/release/
+bash build.sh physical rpm   # 物理机发行版本 rpm，输出到 output/ub-physical/release/
+bash build.sh deb            # deb 包，输出到 output/ub-sim/release/
 ```
 
 方式二：完成编译后单独打包。
 
 ```bash
 cd package/rpm
-./hlc_pack.sh            # 或 ./hlc_pack.sh physical
+bash hlc_pack.sh            # 或 bash hlc_pack.sh physical
 ```
 
-安装包输出目录中包含以下文件：
+以默认版本的 Release RPM 为例，源码打包产物如下。部分环境会在 HLC 包的发行号后附加系统标识。
 
 ```text
-BoostKit-HLC-1.2.0.aarch64.rpm
-BoostKit-HLC-1.2.0.aarch64.debuginfo.rpm
-BoostKit-HLCperf-1.2.0.aarch64.rpm
+BoostKit-HLC-1.2.0-1.aarch64.rpm
+BoostKit-HLC-debuginfo-1.2.0-1.aarch64.rpm
+BoostKit-HLCperf-1.2.0-1.aarch64.rpm
 ```
 
 ### 完整性校验
@@ -179,11 +179,11 @@ BoostKit-HLCperf-1.2.0.aarch64.rpm
 
 ### 安装HLC
 
-执行以下命令安装 HLC 与测试工具。
+在安装包所在目录执行以下命令，请按实际文件名替换示例中的包名。
 
 ```bash
-rpm -ivh BoostKit-HLC-1.2.0.aarch64.rpm
-rpm -ivh BoostKit-HLCperf-1.2.0.aarch64.rpm
+rpm -ivh BoostKit-HLC-1.2.0-1.aarch64.rpm
+rpm -ivh BoostKit-HLCperf-1.2.0-1.aarch64.rpm
 ```
 
 安装完成后目录结构与权限如[**表 3** 安装目录](#安装目录)所示。
@@ -195,6 +195,7 @@ rpm -ivh BoostKit-HLCperf-1.2.0.aarch64.rpm
 | `/opt/hlc/lib/libhlc.so` | HLC 主库 | 550 |
 | `/opt/hlc/bin/hlc` | LD_PRELOAD 启动脚本 | 550 |
 | `/opt/hlc/bin/hlcperf` | 压测工具（随 `BoostKit-HLCperf` 安装） | 550 |
+| `/opt/hlc/bin/hlctool` | 共享内存测试工具 | 550 |
 | `/opt/hlc/conf` | 配置目录 | 750 |
 | `/opt/hlc/conf/hlc_config.json` | 配置文件 | 640 |
 | `/opt/hlc/run` | 运行统计文件输出目录 | 770 |
@@ -208,8 +209,8 @@ rpm -ivh BoostKit-HLCperf-1.2.0.aarch64.rpm
 配置文件路径：`/opt/hlc/conf/hlc_config.json`。支持使用环境变量 `HLC_CONFIG_PATH` 选择指定的配置文件，值为包含文件名的路径，建议使用绝对路径。例如，为两个业务进程分别指定配置：
 
 ```bash
-HLC_CONFIG_PATH=/opt/hlc/app_a.json ./app_a
-HLC_CONFIG_PATH=/opt/hlc/app_b.json ./app_b
+HLC_CONFIG_PATH=/opt/hlc/app_a.json /opt/hlc/bin/hlc ./app_a
+HLC_CONFIG_PATH=/opt/hlc/app_b.json /opt/hlc/bin/hlc ./app_b
 ```
 
 不同进程可选择不同文件，也可共用同一文件；单个进程一次只加载一份完整配置，不做多文件合并或运行时热更新。不同配置文件不代表通信资源自动隔离，相互通信的进程仍需保持相关协议、端口及共享资源参数兼容。
@@ -314,7 +315,7 @@ taskset -c [cpu核] /opt/hlc/bin/hlc [待加速的应用]
 需要避免以下常见异常情况。
 
 - 避免多个加速进程绑定到同一个核运行时，彼此之间存在严重竞争，导致进程卡死或运行慢。
-- 避免隔离核时使用 numa node 中前几个 cpu 隔离。此时采用 `numactl -C [numa node]` 时，进程将会被绑定到开头的 cpu 核上（如 48 核）。当多个进程采用此方式进行绑核则会产生与异常情况 1 相同的效果。
+- `numactl -C` 接受 CPU 编号列表。若按 NUMA 节点绑定 CPU，请使用 `numactl -N`。
 
 ## 常用命令
 
@@ -324,9 +325,9 @@ taskset -c [cpu核] /opt/hlc/bin/hlc [待加速的应用]
 
 | 操作 | 命令 |
 | --- | --- |
-| 查看共享内存（IPC 后端） | `ll /dev/shm` |
-| 查看共享内存（UB 后端） | `ubsectl display memory -t borrow_detail` |
-| 删除共享内存（IPC 后端） | `rm -rf /dev/shm/*` |
+| 查看共享内存（IPC 后端） | `ls -l /dev/shm` |
+| 查看共享内存（UBS 后端） | `ubsectl display memory -t borrow_detail` |
+| 清理残留共享内存（IPC 后端） | 确认相关进程已退出后，删除HLC残留文件，如 `rm /dev/shm/HLC_127.0.0.1:50010_LISTENER` |
 | 查看 HLC 日志 | `cat /var/log/messages \| grep HLC` |
 | 查看 ubse 日志 | `cat -t /var/log/ubse/ubse.log` |
 | 查看 beiming ubsmd 日志 | `cat -t /var/log/ubsm/ubsmd.log` |
@@ -336,11 +337,11 @@ taskset -c [cpu核] /opt/hlc/bin/hlc [待加速的应用]
 
 数据 dump 功能可将 HLC 的 TCP、UDP 业务收发数据保存为 `.pcap` 文件。联调或排查收发问题时，可用 `tcpdump` 或 Wireshark 查看源地址、目的地址、端口及报文内容。该功能默认关闭。使用前请确认已部署支持数据 dump 的 HLC 版本，并在查看文件的机器上准备好 `tcpdump`。
 
-HLC 仅提供通信数据 dump 功能，不会保存和处理相关数据，用户需自行保证数据安全与合规，建议仅用于调试目的。
+HLC 仅提供通信数据 dump 功能，用户需自行保证数据安全与合规，建议仅用于调试目的。
 
 ### 开启数据 dump
 
-1. 准备输出目录。默认目录 `/opt/hlc/dump` 已在 HLC 安装时自动创建。若想写入其他目录，需手动创建并确保运行 HLC 的用户能够访问并写入该目录。
+1. 准备输出目录。默认目录 `/opt/hlc/dump` 已在 HLC 安装时自动创建。若想写入其他目录，需手动创建并修改 `dump_path`。请确保运行 HLC 的用户能够访问并写入所选目录。
 
 ```bash
 mkdir -p -m 0700 [指定目录]
@@ -384,8 +385,8 @@ tcpdump -r /opt/hlc/dump/tx_<pid>_<seq>.pcap
 执行以下命令，卸载 HLC。
 
 ```bash
-rpm -e BoostKit-HLC-1.2.0.aarch64.rpm
-rpm -e BoostKit-HLCperf-1.2.0.aarch64.rpm
+rpm -e BoostKit-HLCperf
+rpm -e BoostKit-HLC
 ```
 
 ## 常见问题
@@ -409,7 +410,7 @@ ubsectl display memory -t borrow_detail
 
 **问题现象**：通信两端都设置为 `nonblock` 时建链失败。
 
-**解决方法**：避免双端均设置为 `nonblock` 的非预期场景。若业务必须这样设置，必须保证先执行 `accept`。
+**解决方法**：服务端先执行 `listen`。若 `accept` 返回 `-1` 且 `errno` 为 `EAGAIN`，待监听 fd 可读后重试。客户端 `connect` 返回 `-1` 且 `errno` 为 `EINPROGRESS` 时，可通过 `getsockopt` 查询 `SO_ERROR` 获取建链结果。
 
 #### 建链超时、共享内存未删除
 
@@ -423,7 +424,7 @@ ubsectl display memory -t borrow_detail
 
 **问题现象**：一端断链后，另一端的 fd 没有立即删除。
 
-**答复**：这是当前的设计策略——一端断链后对端状态被设置为不可用，但不会立刻删除 fd，由后续的断链流程或心跳超时完成清理。
+**答复**：这是当前的设计策略——一端断链后对端状态被设置为不可用，但不会立刻删除 fd，链路资源由后续的断链流程或心跳超时清理。应用仍需调用 `close` 释放本端 fd。
 
 ### 收发场景常见问题
 
@@ -431,17 +432,17 @@ ubsectl display memory -t borrow_detail
 
 **问题现象**：epoll/ET 模式下，非阻塞客户端发送 `send` 请求后，服务端没有收到需要 `recv` 的就绪提示。
 
-**解决方法**：`epoll` 模式下由客户端直接 `connect` 建链即可，不要在服务端手动执行 `accept`，否则会导致 fd 未被 epoll 记录。
+`hlcperf` 的 epoll 模式自动完成accept，无需重复输入 `accept` 命令，否则会导致 fd 未被 epoll 记录。普通应用收到监听 fd 的可读事件后，需调用 `accept`，再将返回的通信 fd 注册到 epoll。
 
 #### send/recv 超出 buffer 长度仍然成功
 
 **问题现象**：`send`/`recv` 的数据超出 buffer 长度时调用仍然返回成功。
 
-**解决方法**：若希望某一端在超限时报错，需将该端设置为 `nonblock`，同时建议对端保持 `block` 以控制时序；`send` 出现溢出报错后，对端再进行 `recv`。
+**解决方法**：TCP 按字节流收发。若一次 `recv` 未收完数据，请按实际返回的字节数继续读取。设置 `nonblock` 不会改变接收缓冲区大小。
 
 #### 接收端不接收时 send 大量数据失败
 
-**答复**：即使接收端不接收数据，发送端 `send` 仍可向共享内存写入。写入前会计算本次写入所需空间，若共享内存中剩余可写空间不小于该需求则写入成功，否则写入失败。这是共享内存环形缓冲的固有行为，需通过增大 `data_queue_size` 或控制收发速率来匹配业务。
+**答复**：即使接收端不接收数据，发送端 `send` 仍可向共享内存写入。写入前会计算本次写入所需空间，若共享内存中剩余可写空间不小于该需求则写入成功。空间不足时，TCP 阻塞发送会等待，非阻塞发送或等待超时会返回 `-1`，并将 `errno` 设为 `EAGAIN`。这是共享内存环形缓冲的固有行为，需通过增大 `data_queue_size` 或控制收发速率来匹配业务。
 
 ### 其他问题
 

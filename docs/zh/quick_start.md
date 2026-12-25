@@ -16,7 +16,7 @@ To view a copy of this license, visit https://creativecommons.org/licenses/by/4.
 
 ## 安装HLC
 
-执行以下命令，安装 HLC。
+以下命令以发布包为例，安装时请使用实际的 RPM 文件名。
 
 ```bash
 rpm -ivh BoostKit-HLC-1.2.0.aarch64.rpm
@@ -37,7 +37,7 @@ groups [用户名]
 
 ```bash
 groups hlc_test_A
-hlc_test : hlc_test ubsmd ubse hlc
+hlc_test_A : hlc_test_A ubsmd ubse hlc
 ```
 
 如果没有相应权限，请执行以下步骤完成权限增加。
@@ -56,7 +56,7 @@ sudo usermod -a -G hlc [用户名]
 [用户名] = default_ubsm
 ```
 
-3. 以 `hlc_test` 为例，可能的修改如下。
+3. 以 `hlc_test_A` 为例，可能的修改如下。
 
 ```text
 # Default authentication configuration file
@@ -84,8 +84,8 @@ systemctl restart ubse.service
 配置文件路径：`/opt/hlc/conf/hlc_config.json`。支持使用环境变量 `HLC_CONFIG_PATH` 选择指定的配置文件，值为包含文件名的路径，建议使用绝对路径。例如，为两个业务进程分别指定配置：
 
 ```bash
-HLC_CONFIG_PATH=/opt/hlc/app_a.json ./app_a
-HLC_CONFIG_PATH=/opt/hlc/app_b.json ./app_b
+HLC_CONFIG_PATH=/opt/hlc/app_a.json /opt/hlc/bin/hlc ./app_a
+HLC_CONFIG_PATH=/opt/hlc/app_b.json /opt/hlc/bin/hlc ./app_b
 ```
 
 不同进程可选择不同文件，也可共用同一文件；单个进程一次只加载一份完整配置，不做多文件合并或运行时热更新。不同配置文件不代表通信资源自动隔离，相互通信的进程仍需保持相关协议、端口及共享资源参数兼容。
@@ -109,28 +109,28 @@ taskset -c [cpu核] /opt/hlc/bin/hlc [待加速的应用]
 需要避免以下常见异常情况。
 
 - 避免多个加速进程绑定到同一个核运行时，彼此之间存在严重竞争，导致进程卡死或运行慢。
-- 避免隔离核时使用 numa node 中前几个 cpu 隔离。此时采用 `numactl -C [numa node]` 时，进程将会被绑定到开头的 cpu 核上（如 48 核）。当多个进程采用此方式进行绑核则会产生与异常情况 1 相同的效果。
+- `numactl -C` 接受 CPU 编号列表。若按 NUMA 节点绑定 CPU，请使用 `numactl -N`。
 
 ## 运行 HLCperf
 
 Hlcperf 是一个用于测试 HLC 库的工具，支持 tcp 和 udp 测试，调用方式如下。
 
 ```bash
-taskset -c [cpu核] /opt/hlc/bin/hlcperf [一级命令]
+taskset -c [cpu核] /opt/hlc/bin/hlc /opt/hlc/bin/hlcperf [一级命令]
 ```
 
 常用命令及其说明如下。
 
 |命令|描述|
 |--|--|
-|help|输出说明信息|
+|help|进入 tcp 或 udp 视图后查看命令说明|
 |tcp|进入 tcp 视图|
 |udp|进入 udp 视图|
 
 ### Tcp 测试
 
 1. 使用一级命令 `tcp`，进入 Tcp 视图。
-2. Tcp 视图结果如下。
+2. 以下示例中的 fd 由各进程动态分配，请使用各自终端实际返回的值。
 
 server 端示例。
 
@@ -155,10 +155,10 @@ tcp>connect 127.0.0.1:50015 127.0.0.1:50010
 Connect to server success, fd=16.
 Export addr: 0xffff80200000, name: HLC_127.0.0.1:50015_C.
 Import addr: 0xffff36000000, name: HLC_127.0.0.1:50015_S.
-tcp>rttc 7 240 0 10000 block
+tcp>rttc 16 240 0 10000 block
 Rttc success.
-tcp>close 7
-Close fd=7 success.
+tcp>close 16
+Close fd=16 success.
 ```
 
 ### Udp 测试
@@ -204,12 +204,12 @@ udp>exit
 
 ## 日志说明
 
-Hlcperf 会在 `/opt/hlc/run` 路径下生成以下内容。
+将 `infra.stat_printf_switch` 设为 `1` 后，HLC 在 `/opt/hlc/run` 下周期输出统计信息。时延采样需在编译时保留时延统计功能。心跳文件由链路单独创建。
 
 - `delay_info_[pid].txt`：时延统计信息（P50/P90/P95/P99/AVG 分别表示 50/90/95/99 分位数和平均值）。
 - `link_info_[pid].txt`：建链/断链信息。
 - `ub_event_[pid].txt`：记录 UB_event 故障上报触发次数。
-- `full_delay_info_[pid]/full_delay_info_[num]_[pid].csv`：时延统计表。
+- `full_delay_info_[pid]/full_delay_info_[fd]_[pid].csv`：时延统计表。
 - `heartbeat_<pid>_<fd>.txt`：记录心跳触发信息。
 - pid：为该链路所在进程的进程号。
 - fd：为该链路对应的 socket 文件描述符。
