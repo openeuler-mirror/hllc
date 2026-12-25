@@ -25,7 +25,6 @@
 #include "shm_mgr.h"
 #include "common.h"
 #include "hlc.h"
-#include "ubr_wait_util.h"
 #include "latency_mgr.h"
 #include "ubr_listener.h"
 #include "hlc_config.h"
@@ -42,7 +41,6 @@ char g_clientName[SHM_MAX_NAME_BUFF_LEN] = {0};
 char g_serverName[SHM_MAX_NAME_BUFF_LEN] = {0};
 
 class UbrTest : public ::testing::Test{
-    void TearDown() override { WaitUbrAsyncClear(); }
 public:
     UbrTest() {
     }
@@ -52,7 +50,6 @@ public:
 
     static void SetUpTestCase() {
         HlcInit();
-        WaitUbrAsyncClear();
         InitFdStats(0);
         SetShmType(SHM_TYPE_IPC);
         pid_t pid = getpid();
@@ -336,10 +333,6 @@ void Server(UbrTrx *trx, UbrListener *listener)
         printf("Listener accept failed.\n");
     }
 
-    /* accept 失败时也要释放 listener，否则残留的 <pid>_LISTENER_LISTENER 会让
-     * 同 suite 后续用例的 UbrListenerCreate 因 "shm exists" 全部失败。 */
-    int ret = UbrListenerDestroy(listener);
-    printf("UbrListenerDestroy: %d\n", ret);
     ASSERT_EQ(rc, HLC_OK);
     char recvBuf[1024];
     int recvLen = 0;
@@ -353,6 +346,8 @@ void Server(UbrTrx *trx, UbrListener *listener)
     printf("Server recv: %s\n", recvBuf);
     int sendLen = UbrTrxSend(trx, recvBuf, strlen(recvBuf) + 1);
     EXPECT_EQ(sendLen, recvLen);
+    int ret = UbrListenerDestroy(listener);
+    printf("UbrListenerDestroy: %d\n", ret);
     UbrTrxClose(trx);
     sleep(1);
     printf("Server End.\n");
@@ -1314,11 +1309,6 @@ TEST_F(UbrTest, TEST_UBR_CLOSE_TIMEOUT) {
     clientT.join();
     UbrListenerDestroy(listener);
     ASSERT_EQ(UbrTrxClose(clientTrx), HLC_ERR_TIMEOUT);
-    if (serverTrx != nullptr) {
-        (void)UbrTrxClose(serverTrx);
-    }
-    /* close 走异步销毁（定时器排空 refCnt 后 munmap），需等清理完成再断言无残留定时器。 */
-    WaitUbrAsyncClear();
     ASSERT_EQ(GetActiveTimerNum(), timerNum);
     UbrSetTimeout(UBR_TASK_ACCEPT_MAP_AFTER, 0);
 }
@@ -2269,7 +2259,6 @@ TEST_F(UbrTest, TEST_UBR_CLOSE_CALLBACK_FULL_CLEANUP)
     Stub stub;
     UtStubCloseResources(&stub);
     EXPECT_EQ(UbrTrxCloseCallback(&trx), (void *)NULL);
-    WaitUbrAsyncClear();
     UtResetCloseResources(&stub);
 
     EXPECT_EQ(ATOMIC_LOAD(trx.closeCnt), MAX_CLOSE_COUNT - 1);
@@ -2315,7 +2304,6 @@ TEST_F(UbrTest, TEST_UBR_CLOSE_LOCAL_SUCCESS)
     Stub stub;
     UtStubCloseResources(&stub);
     EXPECT_EQ(UbrTrxCloseLocal(&trx), HLC_OK);
-    WaitUbrAsyncClear();
     UtResetCloseResources(&stub);
 
     EXPECT_EQ(ATOMIC_LOAD(trx.closeCnt), MAX_CLOSE_COUNT - 1);

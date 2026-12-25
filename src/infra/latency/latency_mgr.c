@@ -210,7 +210,7 @@ RETURN_CODE EnlargeFdStats(uint32_t fd, LatencyTaskType type, uint32_t size)
 
 RETURN_CODE DestroyFdStats(int32_t fd)
 {
-    if (fd < 0) {
+    if (fd < 0 || (uint32_t)fd >= g_hlcConfig->maxSystemFd) {
         HLC_LOG_ERROR("Invalid fd=%d", fd);
         return HLC_ERR;
     }

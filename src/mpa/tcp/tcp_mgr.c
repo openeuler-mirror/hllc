@@ -171,7 +171,6 @@ RETURN_CODE TcpComSocketCreate(TcpSocket *tcpSock, int fd, UbrTrx *ubrTrx, SOCKE
     }
     ATOMIC_INIT(tcpComSock->closingCnt, 0);
     ATOMIC_INIT(tcpComSock->connThreadCnt, 0);
-    ATOMIC_INIT(tcpComSock->ioInFlightCnt, 0);
     tcpComSock->sock = *tcpSock;
     tcpComSock->sock.sock.fd = fd;
     tcpComSock->trx = ubrTrx;
@@ -481,13 +480,10 @@ static void *ConnectThreadFunc(void* arg)
         tcpSock->sock.bgErrno = ECONNREFUSED;
         tcpSock->sock.status = SOCKET_STATUS_CLOSED; // 失败后转终止态，避免阻塞send/recv在CONNECTING上无限等待
     } else {
-        /* 先发布 trx/callbackArgs，再发布 CONNECTED 状态；poll 线程一旦看到 CONNECTED
-         * 就能通过 tcpComSock->trx 正常判断可写，避免短暂看到 NULL 而漏报 POLLOUT。 */
+        tcpSock->sock.status = SOCKET_STATUS_CONNECTED;
+        tcpSock->sock.bgErrno = 0;
         tcpComSock->trx = trx;
         trx->callbackArgs = &tcpComSock->sock.sock;
-        __sync_synchronize();
-        tcpSock->sock.bgErrno = 0;
-        tcpSock->sock.status = SOCKET_STATUS_CONNECTED;
     }
     FREE_PTR(listenerName);
     FREE_PTR(localName);
@@ -694,23 +690,6 @@ RETURN_CODE TcpListenSocketClose(TcpListenSocket *tcpListenSock)
     return HLC_OK;
 }
 
-/* 等待在途 send/recv 退出：close 会 unmap trx 的 shm 并释放 fd，必须先确保没有线程
- * 还在这条连接的数据面上读写，否则会解引用已释放的映射。有界等待，超时后继续关闭。 */
-static RETURN_CODE TcpWaitIoInFlight(TcpComSocket *tcpComSock, int fd)
-{
-    uint64_t start = GetCurNanoSeconds();
-    while (ATOMIC_LOAD(tcpComSock->ioInFlightCnt) > 0) {
-        if (GetCurNanoSeconds() - start >
-            (uint64_t)(g_hlcConfig->disconnectTimeout + g_hlcConfig->flyingIoTimeOut) * SEC_TO_NSEC) {
-            HLC_LOG_ERROR("Wait in-flight IO timeout, ioInFlightCnt=%d, fd=%d.",
-                ATOMIC_LOAD(tcpComSock->ioInFlightCnt), fd);
-            break;
-        }
-        usleep(WAIT_UNLOCK_TIME_US);
-    }
-    return HLC_OK;
-}
-
 static RETURN_CODE TcpComSocketClose(TcpComSocket *tcpComSock)
 {
     if (tcpComSock->sock.sock.status == SOCKET_STATUS_CLOSING ||
@@ -720,8 +699,6 @@ static RETURN_CODE TcpComSocketClose(TcpComSocket *tcpComSock)
         return HLC_OK;
     }
     tcpComSock->sock.sock.status = SOCKET_STATUS_CLOSING;
-    /* 先等数据面在途 IO 退出，再关闭 trx/释放 fd。 */
-    (void)TcpWaitIoInFlight(tcpComSock, tcpComSock->sock.sock.fd);
     if (tcpComSock->trx != NULL) {
         // fork 共享引用决策（UbrTrxForkCloseIsLast）：本 close 若为最后一个持有者则做完整断链
         // （UbrTrxClose：与对端握手、写 CLOSED）；否则仅本地清理（UbrTrxCloseLocal：unmap 本进程
@@ -987,44 +964,7 @@ RETURN_CODE TcpSocketCreate(Socket **out, int fd, int domain, int sflag)
     return HLC_OK;
 }
 
-static ssize_t TcpSendErrResult(TcpComSocket *sock, int fd, int isNonBlock)
-{
-    if (sock->trx->ubrTx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
-        HLC_LOG_WARN("%s, connection reset by peer, fd=%d.",
-            isNonBlock ? "Non-blocking send msg is failed" : "Send msg failed", fd);
-        errno = ECONNRESET;
-        return HLC_ERR;
-    }
-    HLC_LOG_ERROR("%s, broken pipe, fd=%d.",
-        isNonBlock ? "Non-blocking send msg is failed" : "Send msg failed", fd);
-    errno = EPIPE;
-    return HLC_ERR;
-}
-
-static ssize_t TcpSendBlock(TcpComSocket *sock, const void *buf, size_t buflen, Socket *innerSock, int savedErrno)
-{
-    int rc = 0;
-    uint64_t sendEndNs = SockTimeoutEndNs(&innerSock->sntTimeout);
-    while ((rc = UbrTrxSend(sock->trx, buf, (uint32_t)buflen)) == HLC_RETRY) {
-        if (sock->trx->ubrTx.trxState == UBR_STATE_SHUTDOWN) {
-            HLC_LOG_INFO("Send failed due to local SHUT_WR, return EPIPE, fd=%d.", innerSock->fd);
-            errno = EPIPE;
-            return HLC_ERR;
-        }
-        if (UNLIKELY(SockIsTimeoutExpired(sendEndNs))) {
-            HLC_LOG_ERROR("Send timed out, fd=%d.", innerSock->fd);
-            errno = EAGAIN;
-            return HLC_ERR;
-        }
-    }
-    if (UNLIKELY(rc == HLC_ERR)) {
-        return TcpSendErrResult(sock, innerSock->fd, 0);
-    }
-    errno = savedErrno;
-    return rc;
-}
-
-static ssize_t TcpSendImpl(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
+ssize_t TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
 {
     if (sock->trx == NULL) {
         HLC_LOG_ERROR("Tcp connection has been closed, sock is NULL %u", errno);
@@ -1050,10 +990,18 @@ static ssize_t TcpSendImpl(TcpComSocket *sock, const void *buf, size_t buflen, i
     }
 
     // Non-block mode
+    int rc = 0;
     if (isNonBlock) {
-        int rc = UbrTrxSend(sock->trx, buf, (uint32_t)buflen);
+        rc = UbrTrxSend(sock->trx, buf, (uint32_t)buflen);
         if (UNLIKELY(rc == HLC_ERR)) {
-            return TcpSendErrResult(sock, innerSock->fd, 1);
+            if (sock->trx->ubrTx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
+                HLC_LOG_WARN("Non-blocking send msg is failed, connection reset by peer, fd=%d.", innerSock->fd);
+                errno = ECONNRESET;
+                return HLC_ERR;
+            }
+            HLC_LOG_ERROR("Non-blocking send msg is failed, broken pipe, fd=%d.", innerSock->fd);
+            errno = EPIPE;
+            return HLC_ERR;
         } else if (UNLIKELY(rc == HLC_RETRY)) {
             errno = EAGAIN;
             return HLC_ERR;
@@ -1062,29 +1010,35 @@ static ssize_t TcpSendImpl(TcpComSocket *sock, const void *buf, size_t buflen, i
     }
 
     // Block mode
-    return TcpSendBlock(sock, buf, buflen, innerSock, lastErrno);
-}
-
-ssize_t TcpSend(TcpComSocket *sock, const void *buf, size_t buflen, int flags)
-{
-    if (UNLIKELY(sock == NULL)) {
-        errno = EBADF;
-        return HLC_ERR;
+    uint64_t sendEndNs = SockTimeoutEndNs(&innerSock->sntTimeout);
+    while ((rc = UbrTrxSend(sock->trx, buf, (uint32_t)buflen)) == HLC_RETRY) {
+        if (sock->trx->ubrTx.trxState == UBR_STATE_SHUTDOWN) {
+            HLC_LOG_INFO("Send failed due to local SHUT_WR, return EPIPE, fd=%d.", innerSock->fd);
+            errno = EPIPE;
+            return HLC_ERR;
+        }
+        if (UNLIKELY(SockIsTimeoutExpired(sendEndNs))) {
+            HLC_LOG_ERROR("Send timed out, fd=%d.", innerSock->fd);
+            errno = EAGAIN;
+            return HLC_ERR;
+        }
     }
-    /* 先登记在途，再复查状态：close 先置 CLOSING 再等待计数归零，两边配合不会漏检。 */
-    ATOMIC_ADD(sock->ioInFlightCnt, 1);
-    if (UNLIKELY(sock->sock.sock.status >= SOCKET_STATUS_CLOSING)) {
-        ATOMIC_SUB(sock->ioInFlightCnt, 1);
-        HLC_LOG_ERROR("Tcp connection has been closed normally, fd=%d.", sock->sock.sock.fd);
+    if (UNLIKELY(rc == HLC_ERR)) {
+        if (sock->trx->ubrTx.trxState >= UBR_STATE_CLOSING && sock->sock.sock.closeType == UBR_CALL_BACK_CLOSE) {
+            HLC_LOG_WARN("Send msg failed, connection reset by peer, fd=%d.", innerSock->fd);
+            errno = ECONNRESET;
+            return HLC_ERR;
+        }
+        HLC_LOG_ERROR("Send msg failed, broken pipe, fd=%d.", innerSock->fd);
         errno = EPIPE;
         return HLC_ERR;
     }
-    ssize_t ret = TcpSendImpl(sock, buf, buflen, flags);
-    ATOMIC_SUB(sock->ioInFlightCnt, 1);
-    return ret;
+
+    errno = lastErrno;
+    return rc;
 }
 
-static ssize_t TcpRecvImpl(TcpComSocket *sock, void *buf, size_t buflen, int flags)
+ssize_t TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags)
 {
     // 不判断指针是否为空
     int lastErrno = errno;
@@ -1130,23 +1084,6 @@ static ssize_t TcpRecvImpl(TcpComSocket *sock, void *buf, size_t buflen, int fla
 
     errno = lastErrno;
     return rc; // 返回发送的字节数
-}
-
-ssize_t TcpRecv(TcpComSocket *sock, void *buf, size_t buflen, int flags)
-{
-    if (UNLIKELY(sock == NULL)) {
-        errno = EBADF;
-        return HLC_ERR;
-    }
-    /* 先登记在途，再复查状态：close 先置 CLOSING 再等待计数归零，两边配合不会漏检。 */
-    ATOMIC_ADD(sock->ioInFlightCnt, 1);
-    if (UNLIKELY(sock->sock.sock.status >= SOCKET_STATUS_CLOSING)) {
-        ATOMIC_SUB(sock->ioInFlightCnt, 1);
-        return 0; // 被正常关闭
-    }
-    ssize_t ret = TcpRecvImpl(sock, buf, buflen, flags);
-    ATOMIC_SUB(sock->ioInFlightCnt, 1);
-    return ret;
 }
 
 ssize_t TcpWritev(TcpComSocket *sock, const struct iovec *iov, int iovcnt)

@@ -17,7 +17,6 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <errno.h>
-#include <time.h>
 #include <sys/epoll.h>
 #include <sys/resource.h>
 #include "common.h"
@@ -140,30 +139,8 @@ void SocketMgrDeInit(void)
         (void)MpaCloseFd((int)i);
     }
 
-    struct timespec waitStart;
-    (void)clock_gettime(CLOCK_MONOTONIC, &waitStart);
-    const int64_t waitLimitNs =
-        (int64_t)(g_hlcConfig->flyingIoTimeOut + 5) * SEC_TO_NSEC;
-    uint32_t waitLoops = 0;
-    while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {
-        struct timespec now;
-        (void)clock_gettime(CLOCK_MONOTONIC, &now);
-        int64_t elapsedNs = (int64_t)(now.tv_sec - waitStart.tv_sec) * SEC_TO_NSEC +
-            (int64_t)(now.tv_nsec - waitStart.tv_nsec);
-        if (elapsedNs < 0) {
-            elapsedNs = 0;
-        }
-        if (elapsedNs >= waitLimitNs) {
-            HLC_LOG_ERROR("SocketMgrDeInit wait async clear timeout, remaining=%u, elapsed=%lldns.",
-                (uint32_t)ATOMIC_LOAD(g_ubrAsyncClearNum), (long long)elapsedNs);
-            break;
-        }
+    while (ATOMIC_LOAD(g_ubrAsyncClearNum) > 0) {    // 等待所有异步断链任务退出
         usleep(WAIT_UNLOCK_TIME_US);
-        ++waitLoops;
-        if (waitLoops % 5000U == 0) {
-            HLC_LOG_WARN("SocketMgrDeInit waiting async clear, remaining=%u.",
-                (uint32_t)ATOMIC_LOAD(g_ubrAsyncClearNum));
-        }
     }
 
     // 尝试销毁组播表
@@ -213,10 +190,10 @@ static RETURN_CODE MpaReleaseStreamFd(Socket *sock, int fd, bool closeKernelFd)
             HLC_LOG_ERROR("Failed to close tcp socket, fd=%d, ret=%d.", fd, ret);
         }
     }
+    DestroyFdStats(fd);
     if (closeKernelFd) {
         hlc_nic_close(fd);
     }
-    DestroyFdStats(fd);
     return ret;
 }
 
@@ -252,10 +229,10 @@ static int MpaReleaseDupRef(int fd, Socket *sock, bool closeKernelFd)
             usleep(WAIT_UNLOCK_TIME_US);
         }
     }
+    DestroyFdStats(fd);
     if (closeKernelFd) {
         (void)hlc_nic_close(fd);
     }
-    DestroyFdStats(fd);
     return HLC_OK;
 }
 

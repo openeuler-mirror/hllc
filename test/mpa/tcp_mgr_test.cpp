@@ -26,7 +26,6 @@
 #include "securec.h"
 #include "log.h"
 #include "hlc.h"
-#include "ubr_wait_util.h"
 #include "common.h"
 #include "stub.h"
 #include "hlc_config.h"
@@ -38,7 +37,6 @@
 #include "statistics.h"
 
 class TcpMgrTest : public ::testing::Test {
-    void TearDown() override { WaitUbrAsyncClear(); }
 public:
     TcpMgrTest() {}
 
