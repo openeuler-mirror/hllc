@@ -1177,11 +1177,13 @@ static RETURN_CODE CheckTrxRecvParam(UbrTrx *trx, const void *buf, uint32_t bufL
 {
     if (UNLIKELY(trx == NULL)) {
         HLC_LOG_ERROR("Trx recv failed, trx is null.");
+        errno = EINTR;
         return HLC_ERR;
     }
 
     if (UNLIKELY((UbrEventQMsg *)trx->ubrRx.localRxEventQ.addr == NULL)) {
         HLC_LOG_ERROR("Trx recv failed, localRxEventQ addr is NULL.");
+        errno = EINTR;
         return HLC_ERR;
     }
 
@@ -1189,6 +1191,7 @@ static RETURN_CODE CheckTrxRecvParam(UbrTrx *trx, const void *buf, uint32_t bufL
         /* 对端关闭后该 trx 仍暂存于 rdlist 等待版本号重建，UbrTrxRecv 会按 HLC_RETRY 轮询直至被剔除；
          * 此处仅状态不对，属依赖上述正常回收流程的过渡场景，用限频 WARN 避免阻塞 recvfrom/FairRecv 刷屏。 */
         HLC_LOG_WARN_LIMIT("Trx recv failed, trx is not connected state=%d.", trx->ubrRx.trxState);
+        errno = EINTR;
         return HLC_ERR;
     }
     if (UNLIKELY(buf == NULL)) {
