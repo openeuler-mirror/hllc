@@ -146,6 +146,7 @@ typedef struct {
     UdpTrxTable trxTable;
     uint8_t connectedAddrSet;
     uint8_t multicastLoop; // IP_MULTICAST_LOOP, 1: 开启组播回环, 0: 关闭组播回环
+    AtomicUintFast64 trxAsyncClearCnt; // 异步回调引用计数, 初始1为释放方持有的引用, 归0者负责free
 } UdpSocket;
 
 typedef struct {
