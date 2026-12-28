@@ -58,6 +58,7 @@ typedef struct Socket {
     socklen_t remoteAddrLen;
     UbrCloseType closeType;     // 标识断链是主动发起的，还是由对端发起的; ep只在对端发起断链才触发本端的读事件
     int32_t refCount;
+    AtomicBool isAsyncConnectFailed; // 非阻塞建链失败标记: 建链线程失败时置位, epoll层据此上报EPOLLHUP通知上层
     AtomicInt epInUse;  // epoll_ctl等持有的在途引用计数; close需等待其归零后才释放socket, 避免并发UAF
     pthread_mutex_t lock;
     AtomicBool quit;    // true = 要求所有持有引用的读者退出
@@ -74,7 +75,7 @@ typedef struct Socket {
     Socket()
         : status(), sflag(), type(), bgErrno(), fd(), domain(), closeFlag(), reuseFlag(),
           localAddr(), localAddrLen(), remoteAddr(), remoteAddrLen(),
-          closeType(), refCount(), lock(), quit(false), cnt(0), sntTimeout(), rcvTimeout()
+          closeType(), refCount(), isAsyncConnectFailed(false), lock(), quit(false), cnt(0), sntTimeout(), rcvTimeout()
     {
     }
     Socket(const Socket &other)
@@ -82,7 +83,8 @@ typedef struct Socket {
           domain(other.domain), closeFlag(other.closeFlag), reuseFlag(other.reuseFlag),
           localAddr(other.localAddr), localAddrLen(other.localAddrLen),
           remoteAddr(other.remoteAddr), remoteAddrLen(other.remoteAddrLen),
-          closeType(other.closeType), refCount(other.refCount), lock(other.lock),
+          closeType(other.closeType), refCount(other.refCount), isAsyncConnectFailed(other.isAsyncConnectFailed.load()),
+          lock(other.lock),
           quit(other.quit.load()), cnt(other.cnt.load()),
           sntTimeout(other.sntTimeout), rcvTimeout(other.rcvTimeout)
     {
@@ -106,6 +108,7 @@ typedef struct Socket {
             remoteAddrLen = other.remoteAddrLen;
             closeType = other.closeType;
             refCount = other.refCount;
+            isAsyncConnectFailed.store(other.isAsyncConnectFailed.load());
             lock = other.lock;
             quit.store(other.quit.load());
             cnt.store(other.cnt.load());
