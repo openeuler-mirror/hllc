@@ -53,6 +53,8 @@ static RETURN_CODE InitUdpSocket(UdpSocket *sock, int fd, int domain, int sflag)
     sock->sock.reuseFlag = 0;
     sock->multicastLoop = 1; // 默认开启组播回环
     sock->reuseIndex = 0;
+    // 初始1: 释放方(UdpAsyncClearCallback)持有回调中的引用, 归0才最终free
+    ATOMIC_INIT(sock->trxAsyncClearCnt, 1);
     ((struct sockaddr_in *)&sock->sock.localAddr)->sin_family = AF_INET;
     (void)inet_pton(AF_INET, g_hlcConfig->ip, &((struct sockaddr_in *)&sock->sock.localAddr)->sin_addr);
     ((struct sockaddr_in *)&sock->sock.localAddr)->sin_port = 0;
@@ -577,6 +579,23 @@ RETURN_CODE UdpSetSockOpt(UdpSocket * const udpSocket, int level, int optionName
     return HLC_OK;
 }
 
+/*
+ * 统一释放口: 每次调用释放一个引用, 只有把引用计数减到 0 的最后一次调用才执行 free, 保证恰好释放一次.
+ * trxAsyncClearCnt 初始为 1, 该引用为释放方(UdpAsyncClearCallback)在回调中持有的引用;
+ * 其他回调进入时 +1, 退出时释放该引用; 释放方在 teardown 完成后释放自己的引用.
+ * 最后释放者在 teardown 之后, 且计数归 0 之后任何一方都不会再访问该 socket.
+ */
+void UdpTryFreeSocket(UdpSocket *udpSocket)
+{
+    if (udpSocket == NULL) {
+        return;
+    }
+    if (ATOMIC_SUB(udpSocket->trxAsyncClearCnt, 1) != 1) {
+        return; // 还有其他持有者在途, 由最后一个退出者负责释放
+    }
+    FREE_PTR(udpSocket);
+}
+
 void *UdpAsyncClearCallback(void *args)
 {
     UdpSocket* udpSocket = (UdpSocket *)args;
@@ -594,7 +613,8 @@ void *UdpAsyncClearCallback(void *args)
     }
 
     ATOMIC_SUB(g_ubrAsyncClearNum, 1);
-    FREE_PTR(udpSocket);
+    // 引用计数兜底: 释放自己持有的引用, 若其他回调(UbrTrxCloseCallback)仍在途则由其最后释放
+    UdpTryFreeSocket(udpSocket);
     return NULL;
 }
 
@@ -806,7 +826,7 @@ RETURN_CODE UdpClose(UdpSocket *udpSocket)
             HLC_LOG_ERROR("Failed to cleanup udp socket multicast listeners, fd=%d.", udpSocket->sock.fd);
         }
         udpSocket->sock.status = SOCKET_STATUS_CLOSED;
-        FREE_PTR(udpSocket);
+        UdpTryFreeSocket(udpSocket);
         return HLC_ERR;
     }
 

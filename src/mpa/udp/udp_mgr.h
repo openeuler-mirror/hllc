@@ -48,6 +48,7 @@ RETURN_CODE UdpSetSockOpt(UdpSocket * const udpSocket, int level, int optionName
     const void *optionValue, socklen_t optionLen);
 RETURN_CODE UdpAddClearTimer(UdpSocket *udpSocket);
 void *UdpAsyncClearCallback(void *args);
+void UdpTryFreeSocket(UdpSocket *udpSocket);
 RETURN_CODE UdpClose(UdpSocket *udpSocket);
 void UdpSocketFree(UdpSocket *sock);
 RETURN_CODE UdpSocketInEventReady(UdpSocket *udpSocket, uint32_t epEvent);

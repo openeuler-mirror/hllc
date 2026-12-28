@@ -2585,6 +2585,13 @@ void *UbrTrxCloseCallback(void *args)
         return NULL;
     }
     trx->ubrRx.trxState = UBR_STATE_CLOSED;
+    /* 与 UdpAsyncClearCallback 的释放竞态: 断链回调持有 socket 引用, 退出时释放;
+     * 若释放方已退出, 由最后一个引用者(本回调)执行 free */
+    UdpSocket *udpSocket = NULL;
+    if (trx->type == UDP_TRX) {
+        udpSocket = GET_UDP_SOCKET((Socket *)trx->callbackArgs);
+        ATOMIC_ADD(udpSocket->trxAsyncClearCnt, 1);
+    }
     /* fork 共享连接：仅最后持有者做完整断链（写共享 flag、ClearTrxResource 释放 shm、after 钩子）；
      * 其余持有者只做本进程回收（本地状态置 CLOSED + UDP 从本进程 trxTable/rdlist 摘除），防止
      * “先退出的代” teardown 掉其它代仍持有的共享连接（此前表现为 parent 端 recvfrom 硬失败与
@@ -2597,6 +2604,9 @@ void *UbrTrxCloseCallback(void *args)
         }
         HLC_LOG_INFO("Fork-shared trx %s: peer closed, sibling holder(s) remain, local-only notify.",
             trx->localShm.name);
+        if (trx->type == UDP_TRX) {
+            UdpTryFreeSocket(udpSocket);
+        }
         UbrTrxRefPut(trx);
         return NULL;
     }
@@ -2619,6 +2629,10 @@ void *UbrTrxCloseCallback(void *args)
     HandleCloseCallbackCleanup(trx, localTxEventQ);
     if (trxType == TCP_TRX) {
         NotifyAfterClose(trxType, callbackArgs, remoteShmName, sockFd, trx);
+    }
+    if (trxType == UDP_TRX) {
+        // 释放本回调持有的引用; 若释放方已退出, 由本回调(最后一个引用者)执行 free
+        UdpTryFreeSocket(udpSocket);
     }
     UbrTrxRefPut(trx);
     return NULL;
