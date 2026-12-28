@@ -514,7 +514,8 @@ static RETURN_CODE FillRdListMulticast(uint32_t ipIndex, uint32_t portIndex, con
                                        UdpTrxRdlist *rdList, UdpTrxComponent *component)
 {
     for (uint8_t trxIndex = 0; trxIndex < MAX_NODE_NUM; trxIndex++) {
-        if (component->trxlist[trxIndex] == NULL) {
+        if (component->trxlist[trxIndex] == NULL ||
+            component->trxlist[trxIndex]->localShm.addr == NULL) { // 半死trx: shm已释放, 不入rdlist
             continue;
         }
         if (UNLIKELY(rdList->size >= UDP_TRX_READLIST_CAP)) {

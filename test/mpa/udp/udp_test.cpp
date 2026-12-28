@@ -1435,6 +1435,74 @@ TEST_F(UdpTest, UDP_FILL_RD_LIST_NULL_TRXLIST) {
     close(fd);
 }
 
+TEST_F(UdpTest, ADD_TRX_MULTICAST_REPLACE_HALF_DEAD_TRX) {
+    UdpTrxComponent component = {};
+    component.type = UDP_TRX_TYPE_MULTICAST;
+    component.trxlist = (UbrTrx **)calloc(MAX_NODE_NUM, sizeof(UbrTrx *));
+    ASSERT_NE(component.trxlist, nullptr);
+
+    /* 半死 trx：槽位指针存在，但共享内存已释放（localShm.addr == NULL） */
+    UbrTrx halfDeadTrx = {0};
+    strcpy_s(halfDeadTrx.localShm.name, SHM_MAX_NAME_BUFF_LEN, "HLC_7F000001:C350_1_E1000001:C350_2_S");
+    halfDeadTrx.localShm.addr = NULL;
+    component.trxlist[0] = &halfDeadTrx;
+
+    UbrTrx newTrx = {0};
+    strcpy_s(newTrx.localShm.name, SHM_MAX_NAME_BUFF_LEN, "HLC_7F000001:C350_1_E1000001:C350_2_S");
+
+    /* 同一节点（node 1）重新建链，半死槽不应被当作活链路而走 Node conflict 分支 */
+    RETURN_CODE ret = AddTrxMulticast(&component, &newTrx, MP_JOINED);
+    EXPECT_EQ(ret, HLC_OK);
+    EXPECT_EQ(component.trxlist[0], &newTrx);   /* 半死槽被新 trx 覆盖 */
+    EXPECT_EQ(component.trxlist[4], nullptr);   /* 未走 +4 备份槽 */
+
+    FREE_PTR(component.trxlist);
+}
+
+TEST_F(UdpTest, FILL_RD_LIST_SKIP_HALF_DEAD_TRX) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_GT(fd, 0);
+    UdpSocket *sock = GET_UDP_SOCKET(g_socketMgr.table[fd]);
+    UdpTrxRdlist *rdList = (UdpTrxRdlist *)calloc(1, sizeof(UdpTrxRdlist));
+    ASSERT_NE(rdList, nullptr);
+    rdList->components = (UdpRdListComponent *)calloc(UDP_TRX_READLIST_CAP, sizeof(UdpRdListComponent));
+    ASSERT_NE(rdList->components, nullptr);
+
+    /* hllc 的组播 ipIndex 含单播区间基址（测试配置 udpRemoteIpRangeSize=100），
+     * 须取组播区间下标，否则 FillRdListMulticastItem 内 MulticastIndex2Ip 拒绝 */
+    uint32_t ipIndex = (uint32_t)g_hlcConfig->udpRemoteIpRangeSize;
+    uint32_t portIndex = 0;
+    UdpTrxComponent *component = &sock->trxTable.components[portIndex][ipIndex];
+    (void)memset(component, 0, sizeof(UdpTrxComponent));
+    component->type = UDP_TRX_TYPE_MULTICAST;
+    component->isMulticastJoined = 1;
+    component->trxlist = (UbrTrx **)calloc(MAX_NODE_NUM, sizeof(UbrTrx *));
+    ASSERT_NE(component->trxlist, nullptr);
+
+    /* node 1 半死：指针存在但 addr 为空 */
+    UbrTrx halfDeadTrx = {0};
+    strcpy_s(halfDeadTrx.remoteShm.name, SHM_MAX_NAME_BUFF_LEN, "HLC_7F000001:C350_1_E1000001:C350_2_S");
+    halfDeadTrx.localShm.addr = NULL;
+    component->trxlist[0] = &halfDeadTrx;
+
+    /* node 2 正常：addr 非空 */
+    UbrTrx aliveTrx = {0};
+    strcpy_s(aliveTrx.remoteShm.name, SHM_MAX_NAME_BUFF_LEN, "HLC_7F000001:C350_1_E1000001:C350_2_S");
+    aliveTrx.localShm.addr = (uint8_t *)&aliveTrx;
+    component->trxlist[1] = &aliveTrx;
+
+    RETURN_CODE ret = FillRdList(ipIndex, portIndex, sock, rdList);
+    EXPECT_EQ(ret, HLC_OK);
+    EXPECT_EQ(rdList->size, 1);                        /* 半死 trx 不进入 rdlist */
+    EXPECT_EQ(rdList->components[0].trx, &aliveTrx);   /* 只收活链路 */
+
+    FREE_PTR(component->trxlist);
+    component->trxlist = NULL;   /* 避免 close(fd) 清理时触碰栈上的 UbrTrx */
+    FREE_PTR(rdList->components);
+    FREE_PTR(rdList);
+    close(fd);
+}
+
 TEST_F(UdpTest, UDP_DESTROY_RDLIST_COMPONENTS_NULL) {
     UdpTrxRdlist rdlist = {0};
     rdlist.components = NULL;
