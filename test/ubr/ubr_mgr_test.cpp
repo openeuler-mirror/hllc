@@ -16,7 +16,6 @@
 #include "gtest/gtest.h"
 #include "stub.h"
 #include "hlc.h"
-#include "ubr_wait_util.h"
 #include "thread_lock.h"
 #include "latency_mgr.h"
 #include "ubr_mgr.h"
@@ -30,7 +29,6 @@ int g_listenerSum = 0;
 pthread_mutex_t g_mtx = PTHREAD_MUTEX_INITIALIZER;
 
 class UbrMgrTest : public ::testing::Test{
-    void TearDown() override { WaitUbrAsyncClear(); }
 public:
     UbrMgrTest() {
     }

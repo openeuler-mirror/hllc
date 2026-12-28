@@ -841,16 +841,11 @@ RETURN_CODE CloseUdpSocketListener(UdpSocket * const udpSocket)
     RETURN_CODE ret = HLC_ERR;
     if (udpSocket->listener != NULL) {
         /* 尝试删除socket中的listener */
-        uint64_t destroyStartTime = GetCurNanoSeconds();
         ret = UbrListenerDestroy(udpSocket->listener);
         while (ret == SHM_ERR_RESOURCE_ATTACHED) {
-            if (GetCurNanoSeconds() - destroyStartTime >= LISTENER_DESTROY_MAX_RETRY_INTERVAL_NS) {
-                HLC_LOG_ERROR("Destroy listener timeout, resources are still attached, fd=%d.", udpSocket->sock.fd);
-                break;
-            }
             HLC_LOG_WARN_LIMIT("Attempt to destroy listener. Some resources are still attached.");
-            usleep(LISTENER_DESTROY_RETRY_INTERVAL);
             ret = UbrListenerDestroy(udpSocket->listener);
+            usleep(LISTENER_DESTROY_RETRY_INTERVAL);
         }
 
         if (ret != HLC_OK) {

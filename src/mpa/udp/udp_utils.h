@@ -25,8 +25,6 @@ extern "C" {
 
 #define ACCEPT_RETRY 5
 #define LISTENER_DESTROY_RETRY_INTERVAL 10 // us
-/* listener销毁时等待对端detach的最长时间，避免对端未释放共享内存导致close永久阻塞 */
-#define LISTENER_DESTROY_MAX_RETRY_INTERVAL_NS 1000000000ULL // 1s
 #define ACCEPT_INTERVAL_NS 100000000 // 纳秒
 
 RETURN_CODE InitUdpSocketRdList(UdpTrxRdlist *rdlist);
