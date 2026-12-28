@@ -336,7 +336,8 @@ RETURN_CODE AddTrxMulticast(UdpTrxComponent *component, UbrTrx *trx, UDP_MULTICA
     }
     component->type = UDP_TRX_TYPE_MULTICAST;
     component->isMulticastJoined = multicastFlag == MP_NOT_JOINED ? 0 : 1;
-    if (component->trxlist[remoteNodeLocation - 1] != NULL) {
+    if (component->trxlist[remoteNodeLocation - 1] != NULL &&
+        component->trxlist[remoteNodeLocation - 1]->localShm.addr != NULL) {
         HLC_LOG_WARN("Node conflict. Cannot accept a trx from same node and having same ip addr.");
         trx->isLocal = (remoteNodeLocation == g_hlcConfig->nodeLocation) ? 1 : 0;
         if (remoteNodeLocation <= 4) { // 支持组播2:1, 当前客户场景组网 <= 4节点
