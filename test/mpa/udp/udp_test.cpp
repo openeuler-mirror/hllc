@@ -1698,6 +1698,7 @@ TEST_F(UdpTest, UDP_MCAST_ADD_TRX_NODE_CONFLICT) {
     ASSERT_NE(comp.trxlist, nullptr);
 
     UbrTrx existing = {0};
+    existing.localShm.addr = (uint8_t *)&existing;
     comp.trxlist[1] = &existing;
 
     UbrTrx trx = {0};
