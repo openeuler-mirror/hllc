@@ -590,6 +590,7 @@ HLC_INTERCEPT(int, socket, (int domain, int type, int protocol))
         return HLC_ERR;
     }
     sock->refCount = 1;
+    ATOMIC_INIT(sock->isAsyncConnectFailed, false);
     int rc = pthread_mutex_init(&sock->lock, NULL);
     if (UNLIKELY(rc != 0)) {
         HLC_LOG_ERROR("Init socket mutex failed, fd=%d, errno=%d %s.", fd, errno, HLC_STRERROR(errno));

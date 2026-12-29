@@ -485,6 +485,10 @@ static void *ConnectThreadFunc(void* arg)
         tcpComSock->trx = trx;
         trx->callbackArgs = &tcpComSock->sock.sock;
     }
+    if (status != HLC_OK || trx == NULL) {
+        // 建链失败已置终态CLOSED(见上), 再置异步建链失败标记, epoll层凭此上报EPOLLHUP通知上层
+        ATOMIC_STORE(tcpSock->sock.isAsyncConnectFailed, true);
+    }
     FREE_PTR(listenerName);
     FREE_PTR(localName);
     FREE_PTR(params);
