@@ -27,8 +27,6 @@ STATIC int UdpEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
 STATIC int EpInEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
 STATIC int TcpCommEpOutProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
 STATIC int EpOutEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
-STATIC int TcpCommEpHupProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
-STATIC int EpHupEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket);
 STATIC void HlcEpollProcess(EventPoll *eventPoll);
 STATIC void EpollEventProcess(EventPoll *eventPoll, struct epoll_event *events, int maxevents, int *rdCnt,
     const sigset_t *sigmask);

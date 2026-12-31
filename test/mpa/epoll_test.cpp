@@ -362,33 +362,6 @@ void HlcServer(int listenFd, int epTimeout, uint8_t isEtMode, uint8_t needRecv, 
                 }
                 TcpComSocket *commSock = (TcpComSocket *)sock;
                 if (needRecv) {
-                    if (isEtMode) {
-                        // ET语义: 一次边沿事件须把接收队列收干. IsUbrTrxReadable 的 ET 分支会一次性
-                        // 推进 epEofPos 掠过当前所有可见消息(仅上报一次), 若像 LT 一样一事件只收
-                        // 一条, 多条消息挤在同一批到达时后续消息永远等不到新边沿, ioNum 凑不满
-                        // times 导致忙等卡死. 故事件内循环 recv 到收满为止(暂无数据时小睡重试).
-                        uint32_t got = 0;
-                        while (got < times) {
-                            char recvBuf[BUFFER_SIZE] = {0};
-                            int recvLen = UbrTrxRecv(commSock->trx, recvBuf, BUFFER_SIZE);
-                            if (recvLen <= 0) {
-                                usleep(100);
-                                continue;
-                            }
-                            // 数据校验
-                            for (uint32_t i = 0; i < BUFFER_SIZE - 1; ++i) {
-                                if (recvBuf[i] != i) {
-                                    printf("[Server] Data check failed. recvBuf[%d]=%d, realvalue=%d\n", i, recvBuf[i], i);
-                                    ASSERT_EQ(recvBuf[i], i);
-                                }
-                            }
-                            printf("[Server] Data check success.\n");
-                            ++got;
-                        }
-                        printf("[Server] recv total end (et drain).\n");
-                        UbrTrxClose(commSock->trx);
-                        return;
-                    }
                     char recvBuf[BUFFER_SIZE] = {0};
                     int recvLen = UbrTrxRecv(commSock->trx, recvBuf, BUFFER_SIZE);
                     // 数据校验

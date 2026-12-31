@@ -32,6 +32,7 @@
 #include "ubr_util.h"
 #include "ubr_listener_util.h"
 #include "tcp_socket_def.h"
+#include "udp_sock_def.h"
 #include "tcp_mgr.h"
 #include "common_stub.h"
 
@@ -2073,9 +2074,12 @@ static void UtReleaseLinkNoop(UbrTrx *trx)
 static RETURN_CODE UtAfterUdpCloseCb(const char *name, Socket *sock, int fd, UbrTrx *trx)
 {
     (void)name;
-    (void)sock;
     (void)fd;
-    (void)trx;
+    EXPECT_EQ(trx->callbackArgs, sock);
+    EXPECT_NE(sock, nullptr);
+    if (sock != nullptr && sock == trx->callbackArgs) {
+        EXPECT_EQ(ATOMIC_LOAD((GET_UDP_SOCKET(sock))->trxAsyncClearCnt), 2U);
+    }
     ++g_utAfterUdpCloseCnt;
     return HLC_OK;
 }
@@ -2228,6 +2232,10 @@ TEST_F(UbrTest, TEST_UBR_CLOSE_CALLBACK_FORK_NOT_LAST)
     alignas(8) uint8_t shm[128] = {0};
     UtInitTrxQueues(&trx, &ltx, &lrx, &rtx, &rrx, shm);
     trx.type = UDP_TRX;
+    UdpSocket udpSocket{};
+    udpSocket.sock.type = SOCKET_TYPE_UDP;
+    ATOMIC_INIT(udpSocket.trxAsyncClearCnt, 1);
+    trx.callbackArgs = &udpSocket.sock;
     lrx.flag = UBR_STATE_CLOSED;
     ltx.flag = UBR_STATE_CONNECTED;
     AtomicInt *forkCnt = (AtomicInt *)(shm + UBR_TRX_FORK_REF_OFFSET);
@@ -2241,6 +2249,7 @@ TEST_F(UbrTest, TEST_UBR_CLOSE_CALLBACK_FORK_NOT_LAST)
 
     EXPECT_EQ(ATOMIC_LOAD((*forkCnt)), 1);
     EXPECT_EQ(g_utAfterUdpCloseCnt, 1);
+    EXPECT_EQ(ATOMIC_LOAD(udpSocket.trxAsyncClearCnt), 1U);
     EXPECT_EQ(trx.ubrRx.trxState, UBR_STATE_CLOSED);
     EXPECT_EQ(trx.ubrTx.trxState, UBR_STATE_CLOSED);
 }
