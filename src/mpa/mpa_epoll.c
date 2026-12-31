@@ -117,9 +117,6 @@ int EpollCtl(int epfd, int op, int fd, Socket *targetSocket, struct epoll_event 
             return HLC_OK;
         }
         case EPOLL_CTL_DEL: {
-            if (fd >= 0 && fd < (int)g_socketMgr.capacity && g_socketMgr.table[fd] != NULL) {
-                ATOMIC_STORE(g_socketMgr.table[fd]->isAsyncConnectFailed, false);
-            }
             return EpollListRemove(eventPoll->waitList, fd);
         }
         case EPOLL_CTL_MOD: {
@@ -207,16 +204,10 @@ STATIC int TcpCommEpInProcess(EventPoll *eventPoll, EpItem epItem, Socket *socke
             break;
         }
         if (socket->status != SOCKET_STATUS_CONNECTED) {
+            HLC_LOG_WARN("Tcp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
             if (socket->closeType == UBR_SEND_CLOSE) {
                 return MPA_MUXER_DEL_CURNODE;
             }
-            // 非阻塞建链未完成/已失败待上报时, 保留节点以等待EPOLLHUP事件上报
-            // (hllc建链失败后状态为终态CLOSED, 须凭失败标记放行, 否则节点先被IN判死导致HUP无法上报)
-            if ((socket->sflag & SOCK_NONBLOCK) &&
-                (socket->status < SOCKET_STATUS_CLOSING || ATOMIC_LOAD(socket->isAsyncConnectFailed))) {
-                return MPA_MUXER_NOT_READY;
-            }
-            HLC_LOG_WARN("Tcp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
             return HLC_ERR;
         }
         rc = IsUbrTrxReadable(tcpComm->trx, epItem.event.events);
@@ -278,13 +269,10 @@ STATIC int TcpCommEpOutProcess(EventPoll *eventPoll, EpItem epItem, Socket *sock
     }
     
     if (socket->status != SOCKET_STATUS_CONNECTED) {
+        HLC_LOG_WARN("Tcp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
         if (socket->closeType == UBR_SEND_CLOSE) {
             return MPA_MUXER_DEL_CURNODE;
         }
-        if (socket->sflag & SOCK_NONBLOCK) {    // 非阻塞模式可能之后建链完成, 不能判死
-            return MPA_MUXER_NOT_READY;
-        }
-        HLC_LOG_WARN("Tcp socket is not ready, fd=%d, current status=%d", socket->fd, socket->status);
         return HLC_ERR;
     }
     TcpComSocket *tcpComm = GET_TCP_COM_SOCKET(socket);
@@ -311,36 +299,6 @@ STATIC int EpOutEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket
             return HLC_RETRY;
         default:
             HLC_LOG_ERROR("Invalid socket type. type=%d, fd=%d.", socket->type, socket->fd);
-            return HLC_ERR;
-    }
-}
-
-STATIC int TcpCommEpHupProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
-{
-    // 仅非阻塞建链失败(状态已置终态CLOSED)时才上报HUP, 避免误报
-    if (socket->status != SOCKET_STATUS_CLOSED || !ATOMIC_LOAD(socket->isAsyncConnectFailed)) {
-        return MPA_MUXER_NOT_READY;
-    }
-    ATOMIC_STORE(socket->isAsyncConnectFailed, false);
-    RETURN_CODE rc = AddEventIntoRdList(eventPoll->rdllist, epItem, EPOLLHUP);
-    if (UNLIKELY(rc != HLC_OK)) {
-        HLC_LOG_ERROR("Add epoll event into rdllist failed. fd=%d.", epItem.fd);
-    }
-    return rc;
-}
-
-STATIC int EpHupEventProcess(EventPoll *eventPoll, EpItem epItem, Socket *socket)
-{
-    switch (socket->type) {
-        case SOCKET_TYPE_TCP:
-        case SOCKET_TYPE_TCP_CLIENT:
-            return TcpCommEpHupProcess(eventPoll, epItem, socket);
-        case SOCKET_TYPE_TCP_LISTEN:
-        case SOCKET_TYPE_TCP_SERVER:
-        case SOCKET_TYPE_UDP:
-            return MPA_MUXER_NOT_READY;
-        default:
-            HLC_LOG_WARN_LIMIT("EPOLLHUP is not supported, fd=%d, type=%d", socket->fd, socket->type);
             return HLC_ERR;
     }
 }
@@ -387,15 +345,7 @@ static void EpollProcessEvents(EventPoll *eventPoll, EpListNode *curNode,
         }
     }
     if (curNode->epItem.event.events & EPOLLHUP) {
-        RETURN_CODE rc = EpHupEventProcess(eventPoll, curNode->epItem, socket);
-        if (rc == HLC_ERR) {
-            HLC_LOG_WARN("Invalid fd in epoll wait list, epfd=%d, fd=%d.", eventPoll->epfd, fd);
-            curNode->status = EPOLL_NODE_FREE;
-            return;
-        } else if (rc == MPA_MUXER_DEL_CURNODE) {
-            (void)EpollListRemove(eventPoll->waitList, fd);
-            return;
-        }
+        HLC_LOG_WARN_LIMIT("EPOLLHUP is not supported, fd=%d", fd);
     }
 }
 
