@@ -1,17 +1,14 @@
-Copyright (c) 2026 Huawei Technologies Co., Ltd.
-
-This work (HLC API参考) is licensed under the Creative Commons Attribution 4.0 International License (CC BY 4.0).
-To view a copy of this license, visit https://creativecommons.org/licenses/by/4.0
-
 # API参考
+
+本文档提供 HLLC 接口参考，涵盖总体接口说明以及各项接口的定义、描述、约束、参数说明以及接口返回值，适用于需要调用 HLLC 接口的用户。
 
 ## 接口说明
 
-HLC 以 `libhlc.so` 通过 `LD_PRELOAD` 注入业务进程，以同名强符号覆盖 C 标准库的 socket 系统调用，将 IPv4 TCP/UDP 通信由内核协议栈透明地切换到基于共享内存的中转，业务代码无需改动，也无需链接 HLC 库。
+HLLC 以 `libhlc.so` 通过 `LD_PRELOAD` 注入业务进程，以同名强符号覆盖 C 标准库的 socket 系统调用，将 IPv4 TCP/UDP 通信由内核协议栈透明地切换到基于共享内存的中转，业务代码无需改动，也无需链接 HLLC 库。
 
-HLC 对外提供 38 个接口，接口原型与标准 socket 接口一致，仅在满足拦截条件时改变内部实现，否则透传内核。接口列表如[**表 1** HLC接口列表](#HLC接口列表)所示。
+HLLC 对外提供 38 个接口，接口原型与标准 socket 接口一致，仅在满足拦截条件时改变内部实现，否则透传内核。接口列表如[**表 1** HLLC接口列表](#HLLC接口列表)所示。
 
-**表 1** HLC接口列表<a id="HLC接口列表"></a>
+**表 1** HLLC 接口列表<a id="HLLC接口列表"></a>
 
 |序号|接口名称|接口说明|
 |--|--|--|
@@ -51,15 +48,15 @@ HLC 对外提供 38 个接口，接口原型与标准 socket 接口一致，仅�
 |34|`recvmmsg`|一次调用批量接收消息。|
 |35|`getsockname`|获取 socket 当前的本地地址。|
 |36|`fcntl`|对文件描述符执行控制操作。|
-|37|`fcntl64`|`fcntl` 的 64 位版本。|
+|37|`fcntl64`|`fcntl` 的64位版本。|
 |38|`ioctl`|对文件描述符执行设备控制操作。|
 
 **约束**
 
-以下约束适用于 HLC 接管的套接字。
+以下约束适用于 HLLC 接管的套接字。
 
-1. `max_fd_num` 表示 HLC 可管理的最大文件描述符编号，为初始化时 `RLIMIT_NOFILE` 的软限制减 1。
-2. 单个收发缓冲区的长度或单条消息的缓冲区总长度不得超过 `UINT32_MAX` 字节。UDP 每条报文最多发送 65535 字节。
+- `max_fd_num` 表示 HLLC 可管理的最大文件描述符编号，为初始化时 `RLIMIT_NOFILE` 的软限制减 1。
+- 单个收发缓冲区的长度或单条消息的缓冲区总长度不得超过 `UINT32_MAX` 字节。UDP 每条报文最多发送 65535 字节。
 
 ## socket
 
@@ -607,7 +604,7 @@ NA。
 
 |输入参数|输入/输出|范围|数据类型|含义|版本|
 |--|--|--|--|--|--|
-|`size`|I|`>0`|int|epoll 实例分配的文件描述符数量（Linux 2.6.8 之后被忽略）|1.0.0|
+|`size`|I|`>0`|int|epoll 实例分配的文件描述符数量（Linux 2.6.8之后被忽略）|1.0.0|
 
 **接口返回值**
 
@@ -647,7 +644,7 @@ NA。
 |`epfd`|I|`>=0`|int|epoll 实例的文件描述符|1.0.0|
 |`op`|I|`EPOLL_CTL_ADD`、`EPOLL_CTL_MOD`、`EPOLL_CTL_DEL`|int|要执行的操作|1.0.0|
 |`fd`|I|`>=0`|int|要操作的目标文件描述符|1.0.0|
-|`event`|I|valid ptr，`EPOLL_CTL_DEL` 时可为 NULL|struct epoll_event *|监听的事件|1.0.0|
+|`event`|I|valid ptr，`EPOLL_CTL_DEL` 时可为 NULL|struct epoll_event *|侦听的事件|1.0.0|
 
 **接口返回值**
 
@@ -1031,7 +1028,7 @@ pid_t fork(void);
 
 **接口约束**
 
-子进程继承 TCP 连接或监听套接字后，父子进程应分别关闭各自不再使用的文件描述符。
+子进程继承 TCP 连接或侦听套接字后，父子进程应分别关闭各自不再使用的文件描述符。
 
 **参数说明**
 
@@ -1251,9 +1248,9 @@ ssize_t sendmsg(int fd, const struct msghdr *message, int flags);
 **接口描述**
 
 发送 `msg_iov` 指定的一个或多个缓冲区中的数据。
-
+ 
 **接口约束**
-
+ 
 `msg_iovlen` 必须小于 1024，不支持发送辅助数据。
 
 **参数说明**
@@ -1290,9 +1287,9 @@ ssize_t recvmsg(int fd, struct msghdr *message, int flags);
 **接口描述**
 
 将接收的数据写入 `msg_iov` 指定的缓冲区。UDP 可通过 `msg_name` 返回源地址。
-
+ 
 **接口约束**
-
+ 
 `msg_iovlen` 必须小于 1024，不返回辅助数据和消息标志。
 
 **参数说明**
@@ -1489,7 +1486,7 @@ int fcntl64(int fd, int cmd, ...);
 
 **接口描述**
 
-对文件描述符 `fd` 执行 `cmd` 指定的控制操作，包括复制文件描述符、获取或设置描述符标志、获取或设置文件状态标志，以及文件锁操作等。为 `fcntl` 的 64 位版本。
+对文件描述符 `fd` 执行 `cmd` 指定的控制操作，包括复制文件描述符、获取或设置描述符标志、获取或设置文件状态标志，以及文件锁操作等。为 `fcntl` 的64位版本。
 
 **接口约束**
 
@@ -1561,7 +1558,7 @@ int ioctl(int fd, unsigned long int op, ...);
 
 | 缩略语 | 英文全名 | 中文解释 |
 | --- | --- | --- |
-| HLC | Hyper-Lowlatency-Communication | 面向证券核心交易系统的极速内存中间件 |
+| HLLC | Hyper-Lowlatency-Communication | 面向证券核心交易系统的极速内存中间件 |
 | IPC | Inter-Process Communication | 进程间通信 |
 | UB | Unified Bus | 灵衢总线 |
 | UBSE | UB_Service_Engine | 灵衢服务引擎 |
@@ -1571,6 +1568,6 @@ int ioctl(int fd, unsigned long int op, ...);
 
 ## 修订记录
 
-| 发布日期 | 修订记录 |
-| --- | --- |
-| 2026-12-30 | 第一次正式发布。 |
+| 文档版本| 发布日期 | 修改说明 |
+| --- | --- |---|
+| 01| 2026-12-30 | 第一次正式发布。 |
