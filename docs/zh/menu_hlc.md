@@ -1,7 +1,7 @@
 - 《[项目介绍](../../README.md)》
-- 《[API参考](./api_reference.md)》
+- 《[版本说明书](./release_notes.md)》
 - 《[安装指南](./installation_guide.md)》
 - 《[快速入门](./quick_start.md)》
 - 《[配置说明书](./configuration_description.md)》
-- 《[版本说明书](./release_notes.md)》
+- 《[API 参考](./api_reference.md)》
 - 《[常见问题](./faq.md)》

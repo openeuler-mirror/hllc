@@ -18,10 +18,10 @@
 
 |项目|内容|
 |--|--|
-|产品名称|产品版本|
-|Kunpeng BoostKit|26.3.0|
-|软件名称|软件版本|
-|HLLC|V1.2.0|
+|产品名称|Kunpeng BoostKit|
+|产品版本|26.3.0|
+|软件名称|HLLC（Hyper-Lowlatency-Communication）|
+|软件版本|V1.2.0|
 
 ### 软件版本配套说明
 
@@ -31,8 +31,8 @@
 
 |软件名称|版本|
 |--|--|
-|BoostKit-HLC-1.1.RC1.aarch64.rpm|V1.2|
-|BoostKit-HLCperf-1.1.RC1.aarch64.rpm|V1.2|
+|BoostKit-HLC-1.1.RC1.aarch64.rpm|V1.2.0|
+|BoostKit-HLCperf-1.1.RC1.aarch64.rpm|V1.2.0|
 
 ### 硬件版本配套说明
 
@@ -40,7 +40,7 @@
 
 **表 3** 硬件版本配套说明<a id="硬件版本配套说明"></a>
 
-|项目|配置|
+|项目|内容|
 |--|--|
 |CPU|鲲鹏950处理器|
 |内存|无强依赖|
@@ -114,7 +114,7 @@
 
 无
 
-## V1.1 更新说明
+## V1.1.0 更新说明
 
 ### 特性变更说明
 

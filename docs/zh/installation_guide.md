@@ -1,6 +1,6 @@
 # 安装指南
 
-本文介绍如何在 openEuler 环境编译、安装并验证HLLC（Hyper-Lowlatency-Communication，面向证券核心交易系统的极速内存中间件）。
+本文介绍如何在 openEuler 环境编译、安装并验证 HLLC（Hyper-Lowlatency-Communication，面向证券核心交易系统的极速内存中间件）。
 
 ## 环境要求
 
@@ -8,7 +8,7 @@
 
 HLLC 基于灵衢（UB）总线的跨节点共享内存池化能力，以内存语义替代网络语义，因此必须运行在支持灵衢架构的硬件平台上。当前仅支持单机柜内通过电组网互联的超节点部署，节点数量不超过 8 个（`MAX_NODE_NUM = 8`）。
 
-| 类别 | 要求 |
+| 项目 | 要求 |
 | --- | --- |
 | CPU | 鲲鹏 950 处理器 |
 | 整机 | 鲲鹏超节点机柜，支持灵衢架构 |
@@ -19,7 +19,7 @@ HLLC 基于灵衢（UB）总线的跨节点共享内存池化能力，以内存�
 
 ### 操作系统和编程语言
 
-| 类别 | 要求 |
+| 项目 | 要求 |
 | --- | --- |
 | 操作系统 | openEuler 24.03 LTS SP3（AArch64），HLLC 依赖其提供的 UB 驱动与内核支持 |
 | 内核 | 6.6.0-145.3.34.165.oe2403sp3 |
@@ -159,7 +159,7 @@ cd HLC-BK
    ```
 
 以默认版本的 Release RPM 为例，源码打包产物如下。部分环境会在 HLC 包的发行号后附加系统标识。
- 
+
 ```output
 BoostKit-HLC-1.2.0-1.aarch64.rpm
 BoostKit-HLC-debuginfo-1.2.0-1.aarch64.rpm
@@ -176,7 +176,7 @@ BoostKit-HLCperf-1.2.0-1.aarch64.rpm
 ### 安装 HLLC
 
 在安装包所在目录执行以下命令，请按实际文件名替换示例中的包名。
- 
+
 ```bash
 rpm -ivh BoostKit-HLC-1.2.0-1.aarch64.rpm
 rpm -ivh BoostKit-HLCperf-1.2.0-1.aarch64.rpm
@@ -286,12 +286,12 @@ HLLC 通过 Linux 有效用户组 ID（egid）控制访问权限，只有主用�
 
 HLLC 仅对超节点内部流量加速，并将超节点整体视为信任域，建议实施以下措施。
 
-1. **避免用 root 用户运行 HLLC 加速业务**，改用专用的普通用户。
-2. 电组网内管理员权限归一，定时修改登录凭据。
-3. 控制 `/opt/hlc` 目录属主与权限，禁止普通用户写 `lib` 与 `conf` 目录。
-4. 数据面 dump 文件含原始报文，仅在定位问题时开启，并限制 `dump_path` 目录的访问权限。
-5. 合理配置 `white_list` / `black_list`，限制可参与加速的对端地址与端口。
-6. 定期检查 `/var/log/messages` 中的 `HLC` 日志，关注异常断链与权限失败记录。
+- **避免用 root 用户运行 HLLC 加速业务**，改用专用的普通用户。
+- 电组网内管理员权限归一，定时修改登录凭据。
+- 控制 `/opt/hlc` 目录属主与权限，禁止普通用户写 `lib` 与 `conf` 目录。
+- 数据面 dump 文件含原始报文，仅在定位问题时开启，并限制 `dump_path` 目录的访问权限。
+- 合理配置 `white_list` / `black_list`，限制可参与加速的对端地址与端口。
+- 定期检查 `/var/log/messages` 中的 `HLC` 日志，关注异常断链与权限失败记录。
 
 ## 使用 HLLC 加速
 

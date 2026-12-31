@@ -27,7 +27,7 @@
 
 **回答**
 
-服务端先执行 `listen`。若 `accept` 返回 `-1` 且 `errno` 为 `EAGAIN`，待监听 fd 可读后重试。客户端 `connect` 返回 `-1` 且 `errno` 为 `EINPROGRESS` 时，可通过 `getsockopt` 查询 `SO_ERROR` 获取建链结果。
+服务端先执行 `listen`。若 `accept` 返回 `-1` 且 `errno` 为 `EAGAIN`，待侦听 fd 可读后重试。客户端 `connect` 返回 `-1` 且 `errno` 为 `EINPROGRESS` 时，可通过 `getsockopt` 查询 `SO_ERROR` 获取建链结果。
 
 ### 建链超时、共享内存未删除
 
