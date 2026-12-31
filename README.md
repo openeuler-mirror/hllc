@@ -1,10 +1,17 @@
-# HLC介绍
+# HLLC介绍
 
-## 简介
+本文档介绍 HLLC（Hyper-Lowlatency-Communication），提供 HLLC 的基本概念与核心功能介绍，提供学习文档入口。
 
-HLC（Hyper-Lowlatency-Communication）是一款面向证券行情分发、交易请求等场景的低时延通信库。它利用共享内存加速同一主机上的进程间通信和鲲鹏超节点内的跨节点通信。
+## 最新消息
 
-HLC 支持 IPv4 TCP、UDP 单播和组播。使用标准 Socket 接口的动态链接应用可通过 HLC 启动脚本接入，沿用已有的通信接口。
+- [2026-12-30]：新增支持配置文件可选，离散端口配置，支持dump功能和新增支持fork接口。
+- [2026-09-30]：首次发布。
+
+## 项目介绍
+
+HLLC（Hyper-Lowlatency-Communication）是一款面向证券行情分发、交易请求等场景的低时延通信库。它利用共享内存加速同一主机上的进程间通信和鲲鹏超节点内的跨节点通信。
+
+HLLC 支持 IPv4 TCP、UDP 单播和组播。使用标准 Socket 接口的动态链接应用可通过 HLLC 启动脚本接入，沿用已有的通信接口。
 
 ### 核心模块
 
@@ -24,7 +31,14 @@ HLC 支持 IPv4 TCP、UDP 单播和组播。使用标准 Socket 接口的动态�
 
 ```text
 hllc/
-├── docs/             # 项目文档
+├── docs/                                                           # 项目文档
+├── zh
+       ├── api_reference.md                                         // API参考
+       ├── configuration_description.md                             // 配置说明书
+       ├── installation_guide.md                                    // 安装指南
+       ├── quick_start.md                                           // 快速入门
+       ├── faq.md                                                   // 常见问题
+       └── release_notes.md                                         // 版本说明书   
 ├── include/          # 对外头文件
 ├── src/              # 通信库源码
 ├── util/             # 测试与诊断工具
@@ -34,7 +48,8 @@ hllc/
 ├── conf/             # 应用启动脚本
 ├── config.json       # 配置样例
 ├── build.sh          # 构建入口
-└── CMakeLists.txt    # CMake 构建配置
+├── CMakeLists.txt    # CMake 构建配置
+└──README.md          # 项目介绍
 ```
 
 ## 版本说明书
@@ -43,21 +58,22 @@ hllc/
 
 ## 环境部署
 
-环境要求、编译和安装步骤请参见《[安装指南](docs/zh/installation_guide.md)》。运行参数请参见《[配置说明书](docs/zh/hlc_configuration_description.md)》。
+环境要求、编译和安装步骤请参见《[安装指南](docs/zh/installation_guide.md)》。运行参数请参见《[配置说明书](./docs/zh/configuration_description.md)》。
 
 ## 快速入门
 
 应用接入和通信测试示例请参见《[快速入门](docs/zh/quick_start.md)》。
 
-## 文档
+## 学习文档
 
-| 资源名称 | 资源简介 |
+| 学习文档名称 | 学习文档简介 |
 | -- | -- |
-| [版本说明书](docs/zh/release_notes.md) | 版本变更及软硬件配套信息。 |
-| [安装指南](docs/zh/installation_guide.md) | 环境准备、编译安装和常见问题。 |
-| [快速入门](docs/zh/quick_start.md) | 应用启动及 TCP、UDP 测试示例。 |
-| [配置说明书](docs/zh/hlc_configuration_description.md) | 配置项说明、取值范围和使用建议。 |
-| [API 参考](docs/zh/api_reference.md) | 接口原型、参数和返回值。 |
+| 《[版本说明书](docs/zh/release_notes.md)》 | 版本变更及软硬件配套信息。 |
+| 《[安装指南](docs/zh/installation_guide.md)》 | 环境准备、编译安装和常见问题。 |
+| 《[快速入门](docs/zh/quick_start.md)》 | 应用启动及 TCP、UDP 测试示例。 |
+| 《[配置说明书](./docs/zh/configuration_description.md)》 | 配置项说明、取值范围和使用建议。 |
+| 《[API 参考](docs/zh/api_reference.md)》 | 接口原型、参数和返回值。 |
+| 《[常见问题](./docs/zh/faq.md)》 | 使用 HLLC 过程中的常见问题及解决方法。 |
 
 ## 免责声明
 
@@ -65,7 +81,9 @@ hllc/
 
 ## License
 
-HLC 源代码采用木兰宽松许可证第 2 版（Mulan PSL v2），详见 [LICENSE](LICENSE)。`docs/` 下的文档采用知识共享署名 4.0 国际许可协议（CC BY 4.0），详见 [docs/LICENSE](docs/LICENSE)。
+HLLC 源代码采用木兰宽松许可证第 2 版（Mulan PSL v2），详见 [LICENSE](LICENSE)。
+
+本仓库的文档采用知识共享署名 4.0 国际许可协议（CC BY 4.0），详见 [docs/LICENSE](docs/LICENSE)。
 
 ## 贡献声明
 
@@ -73,4 +91,4 @@ HLC 源代码采用木兰宽松许可证第 2 版（Mulan PSL v2），详见 [LI
 
 ## 致谢
 
-感谢 openEuler 灵衢社区以及参与 HLC 开发、测试和文档维护的贡献者。
+感谢 openEuler 灵衢社区以及参与 HLLC 开发、测试和文档维护的贡献者。

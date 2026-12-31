@@ -1,9 +1,12 @@
-Copyright (c) 2026 Huawei Technologies Co., Ltd.
-
-This work (HLC 版本说明书) is licensed under the Creative Commons Attribution 4.0 International License (CC BY 4.0).
-To view a copy of this license, visit https://creativecommons.org/licenses/by/4.0
-
 # 版本说明书
+
+本文档提供 HLLC 版本变更信息和软硬件配套信息。
+
+## 修订记录
+
+| 文档版本 | 发布日期 | 修改说明 |
+| --- | --- | --- |
+| 01 | 2026-12-30 | 第一次正式发布。 |
 
 ## 版本配套说明
 
@@ -13,9 +16,12 @@ To view a copy of this license, visit https://creativecommons.org/licenses/by/4.
 
 **表 1** 产品版本信息<a id="产品版本信息"></a>
 
-|产品名称|产品版本|软件名称|软件版本|
-|--|--|--|--|
-|Kunpeng BoostKit|26.3.0|HLC|V1.2.0|
+|项目|内容|
+|--|--|
+|产品名称|产品版本|
+|Kunpeng BoostKit|26.3.0|
+|软件名称|软件版本|
+|HLLC|V1.2.0|
 
 ### 软件版本配套说明
 
@@ -25,8 +31,8 @@ To view a copy of this license, visit https://creativecommons.org/licenses/by/4.
 
 |软件名称|版本|
 |--|--|
-|BoostKit-HLC-1.2.0.aarch64.rpm|V1.2.0|
-|BoostKit-HLCperf-1.2.0.aarch64.rpm|V1.2.0|
+|BoostKit-HLC-1.1.RC1.aarch64.rpm|V1.2|
+|BoostKit-HLCperf-1.1.RC1.aarch64.rpm|V1.2|
 
 ### 硬件版本配套说明
 
@@ -77,26 +83,26 @@ To view a copy of this license, visit https://creativecommons.org/licenses/by/4.
 
 ## 版本使用注意事项
 
-安装和使用注意事项请参见《[安装指南](installation_guide.md)》和《[快速入门](quick_start.md)》。
+安装和使用注意事项请参见《[安装指南](./installation_guide.md)》和《[快速入门](quick_start.md)》。
 
 ## V1.2.0 更新说明
 
 ### 特性变更说明
 
-新增特性
+**新增特性**
 
 |特性描述|更新说明|
 |--|--|
-|新增支持配置文件可选|支持 HLC 启动时通过环境变量读取指定配置文件|
-|新增离散端口配置|支持配置多段 HLC 劫持端口号|
-|新增支持 dump 功能|支持数据包 dump 功能，dump 格式与 pcap 兼容，可用于上层应用时延分析|
-|新增支持 fork 接口|支持 HLC 独立加速父进程和子进程|
+|新增支持配置文件可选|支持 HLLC 启动时通过环境变量读取指定配置文件|
+|新增离散端口配置|支持配置多段 HLLC 劫持端口号|
+|新增支持dump功能|支持数据包 dump 功能，dump 格式与 pcap 兼容，可用于上层应用时延分析|
+|新增支持fork接口|支持 HLLC 独立加速父进程和子进程|
 
-修改特性
+**修改特性**
 
 无。
 
-删除特性
+**删除特性**
 
 无。
 
@@ -112,17 +118,17 @@ To view a copy of this license, visit https://creativecommons.org/licenses/by/4.
 
 ### 特性变更说明
 
-新增特性
+**新增特性**
 
 |特性描述|更新说明|
 |--|--|
-|HLC 支持 TCP 和 UDP 两种场景 socket 劫持|HLC 基于底层 UB 共享内存构造可靠传输链路，以二进制 .so 方式对外提供 TCP、UDP 接口能力，提供配套 HLC 测试工具。|
+|HLLC 支持 TCP 和 UDP 两种场景socket劫持|HLLC 基于底层UB共享内存构造可靠传输链路，以二进制.so方式对外提供TCP、UDP接口能力，提供配套 HLLC 测试工具。|
 
-修改特性
+**修改特性**
 
 无。
 
-删除特性
+**删除特性**
 
 无。
 
@@ -136,10 +142,15 @@ To view a copy of this license, visit https://creativecommons.org/licenses/by/4.
 
 ## 版本配套文档
 
-配置项和接口说明请参见《[配置说明书](hlc_configuration_description.md)》和《[API参考](api_reference.md)》。
+|文档名称|内容简介|交付形式|
+|---|---|---|
+|《API参考》|本文档提供 HLLC 接口参考。|  开源仓 |
+|《安装指南》|本文档提供 HLLC 安装部署等开发指导。| 开源仓 |
+|《快速入门》|本文档介绍如何快速部署并验证 HLLC。| 开源仓  |
+|《配置说明书》|本文档提供 HLLC 配置建议。| 开源仓 |
+|《版本说明书》|本文档提供 HLLC 的版本发布信息。| 开源仓  |
+|《常见问题》|本文档提供使用 HLLC 过程中的常见问题及解决方法。|  开源仓 |
 
-## 修订记录
+### 获取文档的方法
 
-|文档版本|发布日期|修改说明|
-|--|--|--|
-|01|2026-12-30|第一次正式发布。|
+您可以通过访问[开源仓](https://gitcode.com/openeuler/hllc)浏览和获取相关文档。
