@@ -77,7 +77,7 @@ To view a copy of this license, visit https://creativecommons.org/licenses/by/4.
 
 ## 版本使用注意事项
 
-版本使用注意事项请参见《HLC 特性指南》。
+安装和使用注意事项请参见《[安装指南](installation_guide.md)》和《[快速入门](quick_start.md)》。
 
 ## V1.2.0 更新说明
 
@@ -136,7 +136,7 @@ To view a copy of this license, visit https://creativecommons.org/licenses/by/4.
 
 ## 版本配套文档
 
-HLC 详细特性介绍请参见《HLC特性指南》。
+配置项和接口说明请参见《[配置说明书](hlc_configuration_description.md)》和《[API参考](api_reference.md)》。
 
 ## 修订记录
 
