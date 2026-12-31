@@ -32,7 +32,7 @@
 |软件名称|版本|
 |--|--|
 |BoostKit-HLC-1.2.0-1.aarch64.rpm|V1.2.0|
-|BoostKit-HLCperf-1.2.0.aarch64.rpm|V1.2.0|
+|BoostKit-HLCperf-1.2.0-1.aarch64.rpm|V1.2.0|
 
 ### 硬件版本配套说明
 

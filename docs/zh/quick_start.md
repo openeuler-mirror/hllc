@@ -34,8 +34,8 @@ HLLC 基于灵衢（UB）总线的跨节点共享内存池化能力，以内存�
 执行以下命令，安装 HLLC。以下命令以发布包为例，安装时请使用实际的 RPM 文件名。
 
 ```bash
-rpm -ivh BoostKit-HLC-1.2.0.aarch64.rpm
-rpm -ivh BoostKit-HLCperf-1.2.0.aarch64.rpm
+rpm -ivh BoostKit-HLC-1.2.0-1.aarch64.rpm
+rpm -ivh BoostKit-HLCperf-1.2.0-1.aarch64.rpm
 ```
 
 ## 用户权限
